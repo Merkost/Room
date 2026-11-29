@@ -854,6 +854,7 @@ struct RoomDiskMapView: View {
             map: { if let url = shown.flatMap({ model.url(for: $0.relativePath) }) { insights.scanDisk(url: url) } },
             rescan: { if let shown { insights.rescanMappedFolder(shown.relativePath) } },
             inspect: insights.analyzeStorage,
+            stopDescribing: insights.cancelStorageAnalysis,
             inspectCacheSource: cacheSource.map { candidate in { inspectCacheSource(candidate) } })
     }
 

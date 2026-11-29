@@ -7,7 +7,8 @@ extension CacheConfiguration {
     /// Each is still a named, rebuildable kind of folder; an unknown folder is never made removable.
     static func addingSmartSources(to base: CacheConfiguration,
                                    opener: ((URL) -> Int32)? = nil,
-                                   installedApps: [String]? = nil) -> CacheConfiguration {
+                                   installedApps: [String]? = nil,
+                                   appBundles: [InstalledApp]? = nil) -> CacheConfiguration {
         let home = base.homeDirectory
         let open = opener ?? CatalogueMetadata.openDirectory
         let week: TimeInterval = 7 * 86_400
@@ -142,6 +143,22 @@ extension CacheConfiguration {
                 }
             }
         }
+
+        #if !ROOM_APP_STORE
+        // Installed apps' own cache folders, offered and never ticked. Last, so every named rule keeps its folder.
+        // Two copies of an app can share an identifier, so every one of their process names keeps the folder.
+        let bundles = Dictionary(grouping: appBundles ?? InstalledApp.all(in: InstalledApp.standardFolders(home: home)),
+                                 by: \.bundleID)
+        for name in folders("Library/Caches") {
+            guard let apps = bundles[name], let title = apps.map(\.name).min(by: { ($0.count, $0) < ($1.count, $1) }),
+                  CacheRoot.isOfferableAppCacheName(name) else { continue }
+            let processes = Set(apps.flatMap { [$0.name, $0.executable].compactMap { $0 } }).sorted()
+            let root = CacheRoot.appCache(bundleID: name, title: title, processes: processes, home: home)
+            guard !automaticContainerApprovalRequired(for: root.url, home: home),
+                  CatalogueMetadata.hasPhysicalExistingAncestors(root.url), !taken(root.url) else { continue }
+            roots.append(root)
+        }
+        #endif
 
         return CacheConfiguration(roots: roots, protectedLocations: base.protectedLocations, homeDirectory: home,
             inspectionIssues: base.inspectionIssues, readAccessRoots: base.readAccessRoots,

@@ -107,7 +107,7 @@ struct RoomCachesView: View {
             partial: model.isPartialScan || model.isScanning, store: store, storeHasFolders: hasFolders,
             totalBytes: model.totalBytes, clearableBytes: model.clearableBytes, selectedBytes: model.selectedBytes,
             sourceCount: model.measuredSourceCount, readableSourceCount: model.readableSourceCount,
-            recentBytes: model.recentBytes))
+            recentBytes: model.recentBytes + model.offeredBytes))
     }
 
     private var words: RoomCachesWords {
@@ -241,6 +241,10 @@ struct RoomCachesView: View {
     }
 
     private var dockSide: RoomDockAction? {
+        if model.descriptions.isDescribing, !model.isScanning {
+            return RoomDockAction(title: "Stop describing", symbol: "stop.fill", identifier: "RoomCachesStopDescribing",
+                                  perform: model.descriptions.stop)
+        }
         guard dock.checkAgain else { return nil }
         return RoomDockAction(title: "Check again", enabled: model.canScan, identifier: "RoomCachesCheckAgain", perform: model.scan)
     }

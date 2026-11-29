@@ -683,9 +683,9 @@ final class RoomInsightsModel {
                   self.fileAccess.scope(for: root) != nil else { return }
             self.analysisReport = result
             let status = result.findings.isEmpty
-                ? "No measured items were available to analyse."
+                ? "No measured items were available to describe."
                 : result.availability.reason
-            self.analysisStatus = scanned == nil ? "Reviewed the saved map. \(status)" : status
+            self.analysisStatus = scanned == nil ? "Described the saved map. \(status)" : status
         }
     }
 
@@ -697,7 +697,7 @@ final class RoomInsightsModel {
     }
 
     func cancelStorageAnalysis() {
-        if isAnalyzingStorage { analysisStatus = "Analysis stopped. Current review kept." }
+        if isAnalyzingStorage { analysisStatus = "Stopped. Earlier descriptions kept." }
         analysisRequest = nil
         analysisTask?.cancel()
         analysisTask = nil

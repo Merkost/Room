@@ -45,7 +45,7 @@ struct StorageAIEngineTests {
         #expect(unknown.disposition == .review)
         #expect(unknown.category == .archives)
         #expect(unknown.source == .onDevice)
-        #expect(unknown.reason.contains("not been verified"))
+        #expect(unknown.reason.contains("nothing proves it is unneeded"))
         let cache = try #require(result.findings.first { $0.item.name == "model.bin" })
         #expect(cache.disposition == .cache)
         #expect(cache.source == .ruleBased)
@@ -62,7 +62,7 @@ struct StorageAIEngineTests {
         #expect(result.findings.first?.disposition == .protected)
         #expect(result.findings.first?.category == .documents)
         #expect(result.findings.first?.source == .onDevice)
-        #expect(result.findings.first?.reason.contains("metadata-only") == true)
+        #expect(result.findings.first?.reason.contains("From names, sizes and dates only") == true)
     }
 
     @Test("Invented IDs, duplicate IDs, categories and advice are rejected as an entire response")

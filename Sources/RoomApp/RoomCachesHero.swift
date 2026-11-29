@@ -25,7 +25,7 @@ nonisolated struct RoomCachesHero: Equatable, Sendable {
         var selectedBytes: Int64
         var sourceCount: Int
         var readableSourceCount: Int
-        var recentBytes: Int64 = 0     // used recently: nothing ticked, still reviewable
+        var recentBytes: Int64 = 0     // yours to tick: nothing ticked, still reviewable
     }
 
     static func make(_ i: Input) -> RoomCachesHero {

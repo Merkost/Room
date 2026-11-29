@@ -122,7 +122,8 @@ public actor CacheEngine {
                     entries: group.entries.map { entry in
                         CacheEntry(id: entry.id, url: entry.url, name: entry.name, byteCount: entry.byteCount,
                             modifiedAt: entry.modifiedAt,
-                            eligibility: .blocked("The scan has not completed. Scan again before cleanup."), fileCount: entry.fileCount)
+                            eligibility: .blocked("The scan has not completed. Scan again before cleanup."), fileCount: entry.fileCount,
+                            isDirectory: entry.isDirectory)
                     }, issues: group.issues, isPartial: group.isPartial, isInspectionOnly: group.isInspectionOnly)
             } : groups
             return ScanReport(id: scanID, scannedAt: Date(), groups: visibleGroups, protectedData: protectedData,
@@ -157,7 +158,7 @@ public actor CacheEngine {
             do {
                 try Self.validateAncestors(root.url)
                 let rootStat = try Self.metadata(root.url)
-                let anchor = root.scope == .singleFile ? root.url.deletingLastPathComponent() : root.url
+                let anchor = root.anchorURL
                 let anchorMetadata = try Self.metadata(anchor)
                 guard rootStat.owner == getuid(), anchorMetadata.owner == getuid() else {
                     throw EngineError.message("This cache location is owned by another user. It was skipped.")
@@ -185,6 +186,9 @@ public actor CacheEngine {
                         .map { root.url.appendingPathComponent($0, isDirectory: false) }
                 case .singleFile:
                     guard rootStat.isRegular else { throw EngineError.message("Expected a cache file. This location was skipped.") }
+                    children = [root.url]
+                case .folderItself:
+                    guard rootStat.isDirectory else { throw EngineError.message("Expected a cache folder. This location was skipped.") }
                     children = [root.url]
                 }
                 for child in children {
@@ -216,11 +220,12 @@ public actor CacheEngine {
                                 for unit in measured.children { append(unit.url, unit.snapshot, parentIdentity: measured.identity) }
                                 return
                             }
-                            let relative = root.scope == .singleFile ? url.lastPathComponent
+                            let relative = root.scope != .children ? url.lastPathComponent
                                 : String(url.path.dropFirst(root.url.path.count + 1))
                             let entry = CacheEntry(id: UUID(), url: url.roomLexicallyNormalized,
                                 name: relative, byteCount: measured.byteCount,
-                                modifiedAt: measured.latestModification, eligibility: eligibility, fileCount: measured.fileCount)
+                                modifiedAt: measured.latestModification, eligibility: eligibility, fileCount: measured.fileCount,
+                                isDirectory: measured.isDirectory)
                             entries.append(entry)
                             if eligibility.isSelectable {
                                 pendingCandidates[entry.id] = Candidate(entry: entry, root: root,
@@ -535,11 +540,11 @@ public actor CacheEngine {
                 let trashScope = try restoreTrashAccess(item, approvedTrashItems: approvedTrashItems)
                 defer { if trashScope.scoped { trashScope.url.stopAccessingSecurityScopedResource() } }
                 #endif
-                guard let root = configuration.roots.first(where: { $0.id == item.rootID }) else {
+                guard let root = recoveryRoot(item.rootID) else {
                     throw EngineError.message("This receipt refers to a location outside the cache catalogue.")
                 }
                 try Self.validateCandidatePath(item.originalURL, root: root)
-                let anchor = root.scope == .singleFile ? root.url.deletingLastPathComponent() : root.url
+                let anchor = root.anchorURL
                 try Self.validateAncestors(anchor)
                 let anchorMetadata = try Self.metadata(anchor)
                 guard anchorMetadata.owner == getuid(), Self.sameObject(anchorMetadata.identity, item.rootIdentity) else {
@@ -592,6 +597,11 @@ public actor CacheEngine {
         return RestoreReport(receipt: receipt, restoredCount: restoredCount, issues: issues, skips: skips)
     }
 
+    /// An app cache moved to Trash can still be put back after its app is uninstalled and has left the catalogue.
+    private func recoveryRoot(_ id: String) -> CacheRoot? {
+        configuration.roots.first { $0.id == id } ?? CacheRoot.appCache(recovering: id, home: configuration.homeDirectory)
+    }
+
     private func validateRestoreParent(_ item: ActivityItem) throws {
         let parent = item.originalURL.deletingLastPathComponent()
         try Self.validateAncestors(parent)
@@ -621,11 +631,18 @@ public actor CacheEngine {
         if snapshot.hasForeignOwner { return .blocked("Contains files owned by another user. Review this item in Finder.") }
         if snapshot.hasMultipleLinks { return .blocked("Contains shared hard links. Reclaimed space cannot be guaranteed; review in Finder.") }
         if snapshot.hasUnsupportedType { return .blocked("Contains a special filesystem item. Review this item in Finder.") }
+        if root.isAppCache {
+            if snapshot.hasPersonalFiles { return .blocked("Holds documents or a project. Review it in Finder.") }
+            if snapshot.byteCount < CacheRoot.smallestAppCache { return .blocked("Too small to be worth moving.") }
+        }
         let minimumAge = root.contentValidation == nil ? root.minimumAge : max(root.minimumAge, NPMContentPolicy.minimumAge)
         let isRecent = now.timeIntervalSince(snapshot.latestModification) < minimumAge
         let days = max(1, Int(minimumAge / 86_400))
         if isRecent, root.contentValidation != nil {
             return .blocked("Modified within the last \(days) days. This npm object stays in place.")
+        }
+        if isRecent, root.isAppCache {
+            return .blocked("Changed within the last \(days) days. Kept until everything inside has sat unchanged.")
         }
         // With no owner to watch for, a fresh file could be in use right now.
         if isRecent, root.guardedProcesses.isEmpty {
@@ -647,6 +664,7 @@ public actor CacheEngine {
             }
         }
         if isRecent { return .recent("Used within the last \(days) days.") }
+        if root.isAppCache { return .offered("Its app is installed and closed, and nothing inside changed in \(days) days.") }
         return .eligible
     }
 
@@ -669,7 +687,7 @@ public actor CacheEngine {
         guard !intersectsProtected(candidate.entry.url) else { throw EngineError.message("Protected user work intersects this item. Nothing moved.") }
         try Self.validateCandidatePath(candidate.entry.url, root: candidate.root)
         try Self.validateAncestors(candidate.entry.url)
-        let anchor = candidate.root.scope == .singleFile ? candidate.root.url.deletingLastPathComponent() : candidate.root.url
+        let anchor = candidate.root.anchorURL
         let anchorMetadata = try Self.metadata(anchor)
         guard anchorMetadata.owner == getuid(), Self.sameObject(anchorMetadata.identity, candidate.anchorIdentity) else {
             throw EngineError.move(.changed, "The cache folder was replaced after scanning. Scan again.")
@@ -690,6 +708,7 @@ public actor CacheEngine {
         }
         let minimumAge = candidate.root.contentValidation == nil ? candidate.root.minimumAge : max(candidate.root.minimumAge, NPMContentPolicy.minimumAge)
         let ownerCanBeChecked = candidate.root.contentValidation == nil && !candidate.root.guardedProcesses.isEmpty
+            && !candidate.root.isAppCache
         guard allowingRecent && ownerCanBeChecked || Date().timeIntervalSince(current.latestModification) >= minimumAge else {
             throw EngineError.move(.changed, "The item was recently modified. It will stay in place.")
         }
@@ -849,6 +868,9 @@ private struct TreeSnapshot: Sendable {
     let hasForeignOwner: Bool
     let hasMultipleLinks: Bool
     let hasUnsupportedType: Bool
+    /// A document, a project or a Git folder, by name.
+    let hasPersonalFiles: Bool
+    let isDirectory: Bool
     let issues: [ScanIssue]
     let measurementLimited: Bool
     let visitedNodes: Int
@@ -872,6 +894,7 @@ private final class SnapshotAccumulator {
     var foreignOwner = false
     var multipleLinks = false
     var unsupported = false
+    var personalFiles = false
     var issues: [ScanIssue] = []
     var measurementLimited = false
     var nodes = 0
@@ -885,6 +908,7 @@ private final class SnapshotAccumulator {
         latest = max(latest, value.modifiedAt)
         foreignOwner = foreignOwner || value.owner != getuid()
         symlink = symlink || value.isSymbolicLink
+        personalFiles = personalFiles || PersonalFile.matches(current.lastPathComponent, isDirectory: value.isDirectory)
         if value.isRegular {
             files += 1
             multipleLinks = multipleLinks || value.linkCount > 1
@@ -894,7 +918,8 @@ private final class SnapshotAccumulator {
     func snapshot() -> TreeSnapshot {
         TreeSnapshot(identity: initial.identity, fingerprint: digest.value, latestModification: latest,
             byteCount: bytes, fileCount: files, hasSymbolicLink: symlink, hasForeignOwner: foreignOwner,
-            hasMultipleLinks: multipleLinks, hasUnsupportedType: unsupported, issues: issues,
+            hasMultipleLinks: multipleLinks, hasUnsupportedType: unsupported, hasPersonalFiles: personalFiles,
+            isDirectory: initial.isDirectory, issues: issues,
             measurementLimited: measurementLimited, visitedNodes: nodes, children: children, partitionComplete: partitionComplete)
     }
 }
@@ -1036,6 +1061,8 @@ extension CacheEngine {
             }
         case .singleFile:
             guard url.path == root.url.path else { throw EngineError.message("The item is outside its allowlisted cache file.") }
+        case .folderItself:
+            guard url.path == root.url.path else { throw EngineError.message("The item is outside its allowlisted cache folder.") }
         }
     }
 
