@@ -60,6 +60,8 @@ struct RoomSource: Identifiable, Sendable {
     var cleanupConsequences: [String] = []
     /// What moving this source's recently used items costs.
     var recentConsequences: [String] = []
+    /// What moving an installed app's cache costs; offered, never ticked.
+    var offeredConsequences: [String] = []
     var isAvailable: Bool { eligibleBytes > 0 && selectableCount > 0 }
 }
 
@@ -75,6 +77,17 @@ struct RoomCacheRow: Identifiable, Sendable, Equatable {
 
     static func recentKey(_ sourceID: String) -> String { "recent:" + sourceID }
     static func isRecentKey(_ key: String) -> Bool { key.hasPrefix("recent:") }
+    static func offeredKey(_ sourceID: String) -> String { "offered:" + sourceID }
+    static func isOfferedKey(_ key: String) -> Bool { key.hasPrefix("offered:") }
+    /// Rows Room never ticks, whatever was ticked last time or by "choose recommended".
+    static func isHandPicked(_ key: String) -> Bool { isRecentKey(key) || isOfferedKey(key) }
+
+    static func unchangedNote(newest: Date, now: Date) -> String {
+        let days = max(0, Int(now.timeIntervalSince(newest) / 86_400))
+        if days >= 730 { return "unchanged for \(days / 365) years" }
+        if days >= 60 { return "unchanged for \(days / 30) months" }
+        return "unchanged for \(days) days"
+    }
 
     static func recentNote(newest: Date, now: Date) -> String {
         switch max(0, Int(now.timeIntervalSince(newest) / 86_400)) {

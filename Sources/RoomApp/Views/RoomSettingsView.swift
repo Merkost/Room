@@ -134,6 +134,13 @@ private struct RoomGeneralSettingsView: View {
                     .accessibilityHint("Follows Reduce Motion in System Settings.")
             }
 
+            RoomSettingsFormRow("Caches", hint: RoomDescribeModel.settingHint(model.descriptions.availability)) {
+                RoomSettingsSwitch(title: "Describe unknown folders", isOn: Binding(
+                    get: { model.descriptions.isOn }, set: { model.descriptions.setOn($0) }))
+                    .disabled(model.descriptions.availability != .ready && !model.descriptions.isOn)
+                    .accessibilityIdentifier("RoomSettingsDescribeFolders")
+            }
+
             RoomSettingsFormRow("Developer") {
                 Picker("Flag unpinned versions after", selection: $unpinnedFlagDays) {
                     ForEach(RoomDevUnreferenced.thresholdChoices, id: \.self) { days in
@@ -191,6 +198,7 @@ private struct RoomGeneralSettingsView: View {
         .padding(.top, 18).padding(.bottom, 18).padding(.horizontal, 40)
         .fixedSize(horizontal: false, vertical: true)
         .onAppear { loginItem.refreshStatus() }
+        .task { await model.descriptions.refreshAvailability() }
         .task {
             await insights.volumeHistory.waitForLoad()
             await model.cachesCheckStore.waitForLoad()
@@ -198,7 +206,10 @@ private struct RoomGeneralSettingsView: View {
         }
         .onDisappear { confirmation.finish(forgetID) }
         .onChange(of: controlActiveState) { _, state in
-            if state == .key { loginItem.refreshStatus() }
+            if state == .key {
+                loginItem.refreshStatus()
+                Task { await model.descriptions.refreshAvailability() }
+            }
         }
     }
 
@@ -246,6 +257,7 @@ private struct RoomGeneralSettingsView: View {
                 insights.clearPressureHistory()
                 insights.volumeHistory.clearInMemory()
                 model.cachesCheckStore.clearInMemory()
+                model.descriptions.forget()
                 rooms.clearSizeHistory()
                 NotificationCenter.default.post(name: .roomSavedHistoryForgotten, object: nil)
                 suspendHistory(false)

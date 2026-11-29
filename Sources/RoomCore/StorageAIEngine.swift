@@ -6,6 +6,9 @@ import FoundationModels
 public actor StorageAIEngine {
     private let availabilityProvider: @Sendable () -> StorageAIAvailability
     private let generationProvider: @Sendable ([StorageModelCandidate]) async throws -> [StorageModelLabel]
+    let describeProvider: @Sendable ([FolderModelInput]) async throws -> [FolderModelAnswer]
+    /// Describing uses Apple's on-device model only, never the external local runtime.
+    var appleAvailability: StorageAIAvailability { availabilityProvider() }
 
     private let allowsLocalModel: Bool
     #if !ROOM_APP_STORE
@@ -24,13 +27,16 @@ public actor StorageAIEngine {
         allowsLocalModel = Self.supportsExternalLocalRuntime
         availabilityProvider = Self.systemAvailability
         generationProvider = Self.generate
+        describeProvider = Self.describeWithSystemModel
     }
 
     init(availability: @escaping @Sendable () -> StorageAIAvailability,
-         generate: @escaping @Sendable ([StorageModelCandidate]) async throws -> [StorageModelLabel]) {
+         generate: @escaping @Sendable ([StorageModelCandidate]) async throws -> [StorageModelLabel],
+         describe: @escaping @Sendable ([FolderModelInput]) async throws -> [FolderModelAnswer] = { _ in [] }) {
         allowsLocalModel = false
         availabilityProvider = availability
         generationProvider = generate
+        describeProvider = describe
     }
 
     public static func shutdownOwnedWorkers() {
@@ -59,7 +65,7 @@ public actor StorageAIEngine {
         var available = await availability()
         #endif
         guard available.isAvailable else { return fallback(baseline, availability: available) }
-        guard !Task.isCancelled else { return fallback(baseline, availability: available, note: "On-device analysis was cancelled. Rule-based results are shown.") }
+        guard !Task.isCancelled else { return fallback(baseline, availability: available, note: "Describing was cancelled. Room’s own rules are shown.") }
         let candidateLimit = available.provider == "Local model" ? 3 : 12
         let candidates = baseline.findings.filter { $0.disposition == .review }.prefix(candidateLimit).enumerated().map { index, finding in
             StorageModelCandidate(id: "item-\(index)", findingID: finding.id,
@@ -73,7 +79,7 @@ public actor StorageAIEngine {
                 modifiedAt: finding.item.modifiedAt, category: finding.category.rawValue,
                 disposition: finding.disposition.rawValue)
         }
-        guard !candidates.isEmpty else { return fallback(baseline, availability: available, note: "All measured items already match protection or cache rules, or no items were measured. No unclassified items need on-device review.") }
+        guard !candidates.isEmpty else { return fallback(baseline, availability: available, note: "Room’s own rules already explain everything measured here.") }
         do {
             let labels: [StorageModelLabel]
             #if ROOM_APP_STORE
@@ -89,16 +95,16 @@ public actor StorageAIEngine {
             #endif
             try Task.checkCancellation()
             guard let result = Self.merge(labels: labels, candidates: candidates, baseline: baseline, availability: available) else {
-                return fallback(baseline, availability: available, note: "The on-device response could not be validated. Rule-based results are shown.")
+                return fallback(baseline, availability: available, note: "The answer could not be validated, so Room’s own rules are shown.")
             }
             return result
         } catch let failure as LocalModelFailure {
             return fallback(baseline, availability: available, note: failure.reason)
         } catch is CancellationError {
-            return fallback(baseline, availability: available, note: "On-device analysis was cancelled. Rule-based results are shown.")
+            return fallback(baseline, availability: available, note: "Describing was cancelled. Room’s own rules are shown.")
         } catch {
             // Model errors may contain prompt fragments; never expose their text.
-            return fallback(baseline, availability: available, note: "On-device analysis could not complete. Rule-based results are shown.")
+            return fallback(baseline, availability: available, note: "Describing could not complete. Room’s own rules are shown.")
         }
     }
 
@@ -124,11 +130,11 @@ public actor StorageAIEngine {
             let suggestion = protected ? "Keep this item protected." : "Inspect this item manually before making changes."
             return StorageFinding(id: finding.id, item: finding.item, category: acceptedCategory,
                 disposition: protected ? .protected : .review,
-                reason: "On-device metadata-only suggestion: \(reason.text) \(suggestion) File contents were not read; necessity or redundancy has not been verified.", source: .onDevice)
+                reason: "\(reason.text) \(suggestion) From names, sizes and dates only: nothing inside was read, and nothing proves it is unneeded.", source: .onDevice)
         }
         return StorageAnalysisReport(id: UUID(), scanID: baseline.scanID, generatedAt: Date(), findings: findings,
             source: .onDevice, availability: availability,
-            summary: "On-device suggestions cover \(candidates.count) large \(candidates.count == 1 ? "item" : "items") using names, paths, sizes and dates only. Deterministic protections stay in force. Review suggestions do not authorize cleanup or prove that files are unnecessary.")
+            summary: "Covers \(candidates.count) large \(candidates.count == 1 ? "item" : "items"), from names, paths, sizes and dates only. Room’s own protections still apply, and nothing here makes anything removable.")
     }
 
     static func validLabels(_ labels: [StorageModelLabel], candidates: [StorageModelCandidate]) -> Bool {
@@ -144,17 +150,17 @@ public actor StorageAIEngine {
     static func systemAvailability() -> StorageAIAvailability {
         switch SystemLanguageModel.default.availability {
         case .available:
-            StorageAIAvailability(isAvailable: true, reason: "Apple Intelligence is available for private on-device metadata analysis.")
+            StorageAIAvailability(isAvailable: true, reason: "Apple Intelligence works on this Mac, from names, sizes and dates only.")
         case .unavailable(let reason):
             switch reason {
             case .deviceNotEligible:
-                StorageAIAvailability(isAvailable: false, reason: "This Mac does not support the on-device Apple Intelligence model. Rule-based analysis is available.")
+                StorageAIAvailability(isAvailable: false, reason: "This Mac does not support Apple Intelligence. Room’s own rules are shown.")
             case .appleIntelligenceNotEnabled:
-                StorageAIAvailability(isAvailable: false, reason: "Apple Intelligence is turned off. Enable it in System Settings to use on-device analysis. Rule-based analysis is available.")
+                StorageAIAvailability(isAvailable: false, reason: "Apple Intelligence is off. Turn it on in System Settings to describe folders. Room’s own rules are shown.")
             case .modelNotReady:
-                StorageAIAvailability(isAvailable: false, reason: "The on-device Apple Intelligence model is not ready. Its download or preparation may still be in progress. Rule-based analysis is available.")
+                StorageAIAvailability(isAvailable: false, reason: "Apple Intelligence is not ready yet. It may still be downloading. Room’s own rules are shown.")
             @unknown default:
-                StorageAIAvailability(isAvailable: false, reason: "The on-device Apple Intelligence model is unavailable. Rule-based analysis is available.")
+                StorageAIAvailability(isAvailable: false, reason: "Apple Intelligence is unavailable. Room’s own rules are shown.")
             }
         }
     }

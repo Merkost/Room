@@ -41,7 +41,8 @@ struct RoomApp: App {
         let fixtureEngine: CacheEngine? = nil
         #endif
         let cacheModel = RoomViewModel(engine: fixtureEngine, cachesCheckStore: RoomCachesCheckStore(writer: .shared),
-            makeRoomStore: ledger, activityCenter: activity, ignoreStore: RoomIgnoreStore(), mapStore: .shared)
+            makeRoomStore: ledger, activityCenter: activity, ignoreStore: RoomIgnoreStore(), mapStore: .shared,
+            descriptions: RoomDescribeModel(writer: .shared))
         _model = State(initialValue: cacheModel)
         #if ROOM_APP_STORE
         _rooms = State(initialValue: RoomRoomsModel(isWorking: { cacheModel.isWorking }))

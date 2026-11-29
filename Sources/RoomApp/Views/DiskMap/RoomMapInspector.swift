@@ -49,6 +49,7 @@ struct RoomMapInspector: View {
     let map: () -> Void
     let rescan: () -> Void
     let inspect: () -> Void
+    let stopDescribing: () -> Void
     var inspectCacheSource: (() -> Void)?
     @State private var showsReview = false
 
@@ -126,7 +127,7 @@ struct RoomMapInspector: View {
                     if showSizes, node.relativePath.isEmpty {
                         storageReview
                     } else if showSizes, let finding = analysis?.findings.first(where: { $0.item.url.path == url?.path }) {
-                        DisclosureGroup("Smart review") {
+                        DisclosureGroup("What this is") {
                             Text(finding.reason).fixedSize(horizontal: false, vertical: true)
                         }
                         .font(RoomTokens.Typography.caption)
@@ -147,9 +148,15 @@ struct RoomMapInspector: View {
 
     private var storageReview: some View {
         VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
-            action(isAnalyzing ? "Analysing…" : "Analyse storage", symbol: "magnifyingglass", perform: inspect)
-                .disabled(!canAnalyze)
-                .accessibilityIdentifier("RoomAnalyzeStorage")
+            if isAnalyzing {
+                Text("Describing large folders…").foregroundStyle(RoomTokens.Ink.secondary)
+                action("Stop describing", symbol: "stop.fill", perform: stopDescribing)
+                    .accessibilityIdentifier("RoomStopAnalyzeStorage")
+            } else {
+                action("Describe large folders", symbol: "text.magnifyingglass", perform: inspect)
+                    .disabled(!canAnalyze)
+                    .accessibilityIdentifier("RoomAnalyzeStorage")
+            }
             if let analysisStatus {
                 Text(analysisStatus).fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(RoomTokens.Ink.secondary)
@@ -168,7 +175,7 @@ struct RoomMapInspector: View {
                     }
                     .fixedSize(horizontal: false, vertical: true)
                 } label: {
-                    Text("Smart review")
+                    Text("What these are")
                 }
             }
         }

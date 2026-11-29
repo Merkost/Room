@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Caches' evidence: everything found, grouped by what you can do with it. Safe places are ticked for you,
-/// recently used ones are yours to tick, and places whose app is open wait until it is closed.
+/// recently used ones and installed apps' caches are yours to tick, places whose app is open wait until it is
+/// closed, and the folders Room leaves alone come last.
 struct RoomCachesPlaces: View {
     let model: RoomViewModel
     let inspect: (RoomSource) -> Void
@@ -32,7 +33,7 @@ struct RoomCachesPlaces: View {
         #endif
     }
 
-    private var keys: [String] { safe.map(\.id) + model.recentRows.map(\.id) }
+    private var keys: [String] { safe.map(\.id) + model.recentRows.map(\.id) + model.offeredRows.map(\.id) }
 
     var body: some View {
         let safe = safe
@@ -53,11 +54,21 @@ struct RoomCachesPlaces: View {
                         note: item.note, path: item.path, bytes: item.bytes)
                 }
             }
+            if !model.offeredRows.isEmpty {
+                head("Installed apps’ caches", bytes: model.offeredBytes, hint: "unchanged for a month · yours to tick",
+                     first: safe.isEmpty && model.recentRows.isEmpty)
+                ForEach(model.offeredRows) { item in
+                    row(key: item.id, source: model.sources.first { $0.id == item.sourceID }, name: item.name,
+                        note: item.note, path: item.path, bytes: item.bytes)
+                }
+            }
             if !model.inUseRows.isEmpty {
                 head(inUseTitle, bytes: model.inUseRows.reduce(0) { $0 + $1.bytes }, hint: inUseHint,
-                     first: safe.isEmpty && model.recentRows.isEmpty)
+                     first: safe.isEmpty && model.recentRows.isEmpty && model.offeredRows.isEmpty)
                 ForEach(model.inUseRows) { waitingRow($0) }
             }
+            RoomCachesLeft(model: model, first: safe.isEmpty && model.recentRows.isEmpty
+                           && model.offeredRows.isEmpty && model.inUseRows.isEmpty)
         }
         .animation(motion.animation(RoomTokens.Motion.ui, fallback: RoomTokens.Motion.fade), value: keys)
         .onKeyPress(.upArrow) { move(-1) }
@@ -65,17 +76,7 @@ struct RoomCachesPlaces: View {
     }
 
     private func head(_ title: String, bytes: Int64, hint: String, first: Bool) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: RoomTokens.Space.inner) {
-            Text(title).font(RoomTokens.Screen2.listName).foregroundStyle(RoomTokens.Ink.graphite)
-            RoomMaskable(RoomFormat.gb(bytes)).font(RoomTokens.Screen2.listMeta).foregroundStyle(RoomTokens.Ink.secondary)
-            Spacer(minLength: RoomTokens.Space.row)
-            Text(hint).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.tertiary)
-        }
-        .padding(.top, first ? 0 : RoomTokens.Space.group)
-        .padding(.bottom, RoomTokens.Space.tight)
-        .overlay(alignment: .bottom) { Rectangle().fill(RoomTokens.Surface.line).frame(height: 1) }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
+        RoomCachesHead(title: title, bytes: bytes, hint: hint, first: first)
     }
 
     private func row(key: String, source: RoomSource?, name: String, note: String, path: String, bytes: Int64) -> some View {
@@ -145,6 +146,30 @@ struct RoomCachesPlaces: View {
         let current = focused.flatMap { ids.firstIndex(of: $0) } ?? (delta > 0 ? -1 : ids.count)
         focused = ids[min(ids.count - 1, max(0, current + delta))]
         return .handled
+    }
+}
+
+/// A group's title, what it adds up to and what you can do with it.
+struct RoomCachesHead: View {
+    let title: String
+    let bytes: Int64
+    var atLeast = false
+    let hint: String
+    let first: Bool
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: RoomTokens.Space.inner) {
+            Text(title).font(RoomTokens.Screen2.listName).foregroundStyle(RoomTokens.Ink.graphite)
+            RoomMaskable(atLeast ? RoomFormat.lowerBound(RoomFormat.gb(bytes)) : RoomFormat.gb(bytes))
+                .font(RoomTokens.Screen2.listMeta).foregroundStyle(RoomTokens.Ink.secondary)
+            Spacer(minLength: RoomTokens.Space.row)
+            Text(hint).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.tertiary)
+        }
+        .padding(.top, first ? 0 : RoomTokens.Space.group)
+        .padding(.bottom, RoomTokens.Space.tight)
+        .overlay(alignment: .bottom) { Rectangle().fill(RoomTokens.Surface.line).frame(height: 1) }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 

@@ -34,7 +34,7 @@ extension CacheConfiguration {
                 candidateDepth: root.id == "gradle" ? 3 : (root.id == "npm" ? 5 : root.candidateDepth),
                 excludedURLs: root.excludedURLs, childNameRule: root.childNameRule, excludedChildNameRules: root.excludedChildNameRules, inspectionNodeLimit: root.inspectionNodeLimit,
                 inspectionTimeLimit: root.inspectionTimeLimit, contentValidation: root.contentValidation,
-                runningLock: root.runningLock)
+                runningLock: root.runningLock, isAppCache: root.isAppCache)
         }
         let temporary = automaticDirectory(temporaryDirectory)
         let generated = temporary.map { generatedKarmaFolders(in: $0) } ?? []
