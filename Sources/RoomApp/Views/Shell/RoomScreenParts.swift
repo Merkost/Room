@@ -6,14 +6,17 @@ struct RoomDotBar: View {
     let bytes: Int64
     var color: Color = RoomTokens.Ink.secondary
     var dimmed = false
+    @Environment(\.roomHide) private var hide
 
-    static func count(_ bytes: Int64) -> Int {
+    /// With Hide on there are no dots: counting them would give the size away.
+    static func count(_ bytes: Int64, hidden: Bool = false) -> Int {
+        guard !hidden else { return 0 }
         let gb = Int((Double(bytes) / 1e9).rounded())
         return min(RoomTokens.Screen2.dotBarMax, max(bytes > 0 ? 1 : 0, gb))
     }
 
     var body: some View {
-        let n = Self.count(bytes)
+        let n = Self.count(bytes, hidden: hide.masksNow)
         Canvas { context, size in
             let pitch = RoomTokens.Screen2.dotBarPitch, d = RoomTokens.Screen2.dotBarDot
             let fit = min(n, Int(size.width / pitch))
@@ -127,6 +130,8 @@ struct RoomColourTile: View {
 struct RoomEvidenceRow<Icon: View, Trailing: View>: View {
     let name: String
     var meta: String?
+    /// How Hide masks the quiet line: a size in it, or a name. nil when it holds neither.
+    var metaMask: RoomMaskKind? = nil
     let bytes: Int64
     /// The size as shown; nil formats `bytes` as a disk size. Memory rows pass `RoomFormat.memory`.
     var value: String? = nil
@@ -155,7 +160,10 @@ struct RoomEvidenceRow<Icon: View, Trailing: View>: View {
                 .lineLimit(1)
                 .layoutPriority(1)
                 if let meta {
-                    Text(meta).font(RoomTokens.Screen2.listMeta).foregroundStyle(RoomTokens.Ink.secondary).lineLimit(1)
+                    Group {
+                        if let metaMask { RoomMaskable(meta, kind: metaMask) } else { Text(meta) }
+                    }
+                    .font(RoomTokens.Screen2.listMeta).foregroundStyle(RoomTokens.Ink.secondary).lineLimit(1)
                 }
             }
             .frame(maxWidth: showsBar ? nameColumn : .infinity, alignment: .leading)
@@ -176,11 +184,11 @@ struct RoomEvidenceRow<Icon: View, Trailing: View>: View {
 }
 
 extension RoomEvidenceRow where Trailing == EmptyView {
-    init(name: String, meta: String? = nil, bytes: Int64, value: String? = nil, masksName: Bool = true,
+    init(name: String, meta: String? = nil, metaMask: RoomMaskKind? = nil, bytes: Int64, value: String? = nil, masksName: Bool = true,
          barColor: Color = RoomTokens.Ink.secondary, dimmed: Bool = false,
          nameColumn: CGFloat = RoomTokens.Screen2.listNameColumn, showsBar: Bool = true, namesFirst: Bool = false,
          @ViewBuilder icon: @escaping () -> Icon) {
-        self.init(name: name, meta: meta, bytes: bytes, value: value, masksName: masksName, barColor: barColor, dimmed: dimmed,
+        self.init(name: name, meta: meta, metaMask: metaMask, bytes: bytes, value: value, masksName: masksName, barColor: barColor, dimmed: dimmed,
                   nameColumn: nameColumn, showsBar: showsBar, namesFirst: namesFirst, icon: icon, trailing: { EmptyView() })
     }
 }

@@ -157,7 +157,10 @@ struct RoomFoundListTests {
             try FileManager.default.moveItem(at: source, to: destination)
             return destination
         }
-        let review = try #require(model.review(found: [(url: cache, name: "blob", bytes: 4_000_000_000)]))
+        let row = RoomFoundRow(item: RoomLeftItem(url: cache, place: .appCaches, name: "blob", bytes: 4_000_000_000,
+                                                  files: 1, reason: nil), category: .cache, tickable: true)
+        let review = try #require(model.review(found: [row]))
+        #expect(review.requests.map(\.offer) == [.folder(.appCaches)], "looked at again at the move")
         #expect(review.isFound)
         #expect(RoomReviewWords.body(.foundFolders).contains("can be wrong"))
         let receipt = try #require(await model.move(review.accepting(await model.cautions(for: review))))

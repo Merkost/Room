@@ -50,6 +50,22 @@ nonisolated struct RoomMenuBarOutput: Equatable, Sendable {
     var diskUsed: Double? = nil
     /// Whether free space is under a goal that is switched on.
     var diskBelowGoal: Bool = false
+
+    /// What the item shows with Hide on: figures masked, nothing spoken or in the tooltip, and no ring, whose fill
+    /// would say how full the disk is.
+    func hiding(_ hide: RoomHideState) -> RoomMenuBarOutput {
+        guard hide.masksNow else { return self }
+        var output = self
+        output.title = RoomHideMask.display(title, kind: .figure, hide: hide)
+        output.stackedLines = stackedLines?.map {
+            RoomMenuBarStackedLine(symbolName: $0.symbolName,
+                                   text: RoomHideMask.display($0.text, kind: .figure, hide: hide))
+        }
+        output.accessibilityValue = RoomHideSpeech.hidden
+        output.toolTip = "Room · \(RoomHideSpeech.hidden)"
+        output.diskUsed = nil
+        return output
+    }
 }
 
 /// The app passes RoomFormat; the checks pass `fixtureGigabytes`.

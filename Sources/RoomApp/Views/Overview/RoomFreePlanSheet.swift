@@ -183,7 +183,7 @@ struct RoomFreePlanSheet: View {
             if !folders.isEmpty {
                 // Folders and installers are reviewed on their own, with the warnings a folder needs.
                 Button(hide.masksNow ? "Review folders…" : "Review folders, \(RoomFormat.gb(folderBytes))…") {
-                    review = folderTrash?.review(found: folders.map { (url: $0.item.url, name: $0.item.name, bytes: $0.item.bytes) })
+                    review = folderTrash?.review(found: folders)
                 }
                 .roomSecondary()
                 .disabled(folderTrash?.canMove != true || !model.canEditSelection)

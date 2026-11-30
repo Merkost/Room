@@ -14,6 +14,23 @@ nonisolated struct RoomDeveloperLargestRow: Identifiable, Equatable, Sendable {
     var buildBytes: Int64 = 0
     /// Sizes are lower bounds.
     var partial = false
+    /// The quiet line is a name (a worktree's branch), so Hide masks its letters too.
+    var metaIsName = false
+
+    var metaMask: RoomMaskKind { metaIsName ? .name : .figure }
+}
+
+/// What Developer may show and say about a project while Hide is on.
+nonisolated enum RoomDeveloperWords {
+    /// VoiceOver's label for a tickable project: its name, folders and quiet line, none of them with Hide on.
+    static func rowLabel(name: String, summary: String, meta: String?, hidden: Bool) -> String {
+        hidden ? "Project, name hidden" : "\(name), \(summary), \(meta ?? "")"
+    }
+
+    /// The running scan's line, which names the project being measured.
+    static func progress(_ progress: String, hidden: Bool) -> String {
+        hidden && progress.hasPrefix("Measuring ") ? "Measuring build folders…" : progress
+    }
 }
 
 /// The rows each Developer section leads with, largest first.
@@ -84,7 +101,7 @@ enum RoomDeveloperLargest {
         guard let report else { return [] }
         return report.items.map {
             RoomDeveloperLargestRow(id: $0.id, name: $0.title, meta: $0.branch, bytes: $0.allocatedBytes,
-                                    path: $0.url.path, glyph: .branch)
+                                    path: $0.url.path, glyph: .branch, metaIsName: true)
         }.sorted { $0.bytes > $1.bytes }
     }
     #endif

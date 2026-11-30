@@ -99,6 +99,63 @@ struct RoomGrowthAlertTests {
         #expect(later.news == nil)
     }
 
+    @MainActor private final class Walk {
+        var count = 0
+        var released = false
+        var cancelled = false
+        var priority: TaskPriority?
+    }
+
+    @Test(arguments: [true, false])
+    func forgettingOrSwitchingOffStopsTheMeasurement(forgets: Bool) async throws {
+        let suite = roomTestSuite("RoomGrowth-\(UUID())")
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: RoomGrowthScheduler.enabledKey)
+        let directory = try reserveStateFixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let writer = RoomStateWriter(store: RoomStateStore(directory: directory), debounce: .zero)
+        let mac = Mac()
+        let walk = Walk()
+        let scheduler = RoomGrowthScheduler(defaults: defaults, writer: writer, requestPermission: { true },
+            readFree: { mac.free },
+            measure: {
+                let priority = Task.currentPriority
+                let number = await MainActor.run {
+                    walk.count += 1
+                    walk.priority = priority
+                    return walk.count
+                }
+                // The first walk makes the baseline; the second stays until it is cancelled or let go.
+                while number > 1, !Task.isCancelled, await !walk.released { try? await Task.sleep(for: .milliseconds(2)) }
+                if Task.isCancelled { await MainActor.run { walk.cancelled = true } }
+                return []
+            }, post: { title, _ in mac.posted.append(title) }, now: { mac.time })
+        await scheduler.run()
+        await writer.flush(deadline: .seconds(5))
+        #expect(walk.priority == .utility)
+
+        mac.free = 20 * gb
+        let run = Task { await scheduler.run() }
+        #expect(await RoomTestWait.until { walk.count == 2 })
+        if forgets {
+            scheduler.forget()
+            await writer.store.remove(.growth)
+        } else {
+            scheduler.setEnabled(false)
+        }
+        #expect(await RoomTestWait.until(timeout: .seconds(2)) { walk.cancelled })
+        walk.released = true
+        await run.value
+        await writer.flush(deadline: .seconds(5))
+
+        #expect(mac.posted.isEmpty)
+        #expect(scheduler.news == nil)
+        let stored = await writer.store.load(RoomGrowthState.self, from: .growth).value
+        if forgets { #expect(stored == nil) }
+        else { #expect(stored?.baselineFree == 60 * gb) }
+    }
+
     @Test func switchedOffItDoesNothing() async throws {
         let suite = roomTestSuite("RoomGrowth-\(UUID())")
         let defaults = try #require(UserDefaults(suiteName: suite))

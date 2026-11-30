@@ -151,8 +151,8 @@ struct RoomScanSegments: View {
         HStack(spacing: 3) {
             ForEach(0..<max(0, count), id: \.self) { index in
                 ZStack {
-                    RoundedRectangle(cornerRadius: 3).fill(index < filled ? accent.text : RoomTokens.Surface.track)
-                    if index == filled { RoomScanOutline(cornerRadius: 3, reading: true, done: false) }
+                    RoundedRectangle(cornerRadius: RoomTokens.Radius.scanSegment).fill(index < filled ? accent.text : RoomTokens.Surface.track)
+                    if index == filled { RoomScanOutline(cornerRadius: RoomTokens.Radius.scanSegment, reading: true, done: false) }
                 }
             }
         }

@@ -109,6 +109,7 @@ struct RoomMemoryCurve: View {
 
 struct RoomMemoryFigures: View {
     let report: MemoryReport
+    @Environment(\.roomHide) private var hide
 
     var body: some View {
         let figures = RoomMemoryWords.figures(used: report.usedBytes, compressed: report.compressedBytes,
@@ -123,7 +124,7 @@ struct RoomMemoryFigures: View {
                     Text(figure.label).font(RoomTokens.Screen2.listMeta).foregroundStyle(RoomTokens.Ink.secondary)
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("\(figure.label): \(figure.bytes.map(RoomFormat.memory) ?? "not measured")")
+                .accessibilityLabel("\(figure.label): \(RoomMemoryPage.appValue(figure.bytes, hidden: hide.masksNow))")
             }
         }
     }

@@ -31,6 +31,8 @@ struct RoomVolumeMeter: View {
             if let meter = RoomNameplateMeter.make(capacityBytes: capacityBytes, freeBytes: freeBytes, couldGoBytes: couldGoBytes) {
                 RoomNameplateMeterView(meter: meter)
                     .animation(motion.animation(RoomTokens.Motion.room, fallback: nil), value: meter)
+                    // The segments are the sizes, so Hide takes them away and keeps their room.
+                    .opacity(hide.masksNow ? 0 : 1)
             }
         }
         .accessibilityElement(children: .ignore)

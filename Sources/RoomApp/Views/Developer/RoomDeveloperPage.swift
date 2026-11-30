@@ -25,6 +25,8 @@ struct RoomDeveloperPage: Equatable {
     let parts: [Part]
     let headline: RoomHeadline
     let supporting: String
+    /// Whether the supporting line holds a size that Hide masks (a project count is not one).
+    let supportingHasSize: Bool
 
     var total: Int64 { RoomDeveloperPresentation.sum(parts.map(\.bytes)) }
 
@@ -46,7 +48,8 @@ struct RoomDeveloperPage: Equatable {
         let supporting = clearable > 0 ? "\(RoomFormat.gb(clearable)) of build folders in projects untouched for a month"
             : unused > 0 ? "\(RoomFormat.gb(unused)) that nothing uses"
             : projects == 1 ? "1 project" : "\(projects) projects"
-        return RoomDeveloperPage(parts: parts, headline: words, supporting: supporting)
+        return RoomDeveloperPage(parts: parts, headline: words, supporting: supporting,
+                                 supportingHasSize: clearable > 0 || unused > 0)
     }
 }
 

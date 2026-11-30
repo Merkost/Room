@@ -1,6 +1,15 @@
 import RoomCore
 import SwiftUI
 
+/// A place's quiet line and VoiceOver label. With Hide on only what would be lost is left: the rest can name an app.
+nonisolated enum RoomCachesPlaceWords {
+    static func note(loss: String, rest: String, hidden: Bool) -> String { hidden ? loss : "\(loss) · \(rest)" }
+
+    static func label(_ name: String, note: String, hidden: Bool) -> String {
+        hidden ? "Place, name hidden, \(note)" : "\(name), \(note)"
+    }
+}
+
 /// Caches' evidence: everything found, grouped by what you can do with it. Safe places are ticked for you,
 /// recently used ones and installed apps' caches are yours to tick, places whose app is open wait until it is
 /// closed, and the folders Room leaves alone come last.
@@ -81,7 +90,7 @@ struct RoomCachesPlaces: View {
 
     /// What is lost comes first, so a cut-off line still says it.
     private func note(_ sourceID: String, _ matches: (Eligibility) -> Bool, _ rest: String) -> String {
-        "\(model.lossLabel(of: sourceID, matches).loss.title) · \(rest)"
+        RoomCachesPlaceWords.note(loss: model.lossLabel(of: sourceID, matches).loss.title, rest: rest, hidden: hide.masksNow)
     }
 
     private func head(_ title: String, bytes: Int64, hint: String, first: Bool) -> some View {
@@ -95,7 +104,7 @@ struct RoomCachesPlaces: View {
         return Button {
             model.toggleSelection(id: key)
         } label: {
-            RoomEvidenceRow(name: name, meta: note, bytes: bytes, masksName: false, barColor: accent.text,
+            RoomEvidenceRow(name: name, meta: note, bytes: bytes, barColor: accent.text,
                             dimmed: !on, nameColumn: RoomTokens.Screen2.listNameColumnWide) {
                 HStack(spacing: RoomTokens.Space.row) {
                     RoomTick(on: on, partial: partial)
@@ -109,7 +118,7 @@ struct RoomCachesPlaces: View {
         .padding(.horizontal, -RoomTokens.Space.row)
         .disabled(!model.canEditSelection)
         .focused($focused, equals: key)
-        .accessibilityLabel("\(name), \(note)")
+        .accessibilityLabel(RoomCachesPlaceWords.label(name, note: note, hidden: hide.masksNow))
         .accessibilityValue("\(hide.masksNow ? "size hidden" : RoomFormat.gb(bytes)), \(on ? (partial ? "partly chosen" : "chosen") : "not chosen")")
         .accessibilityAddTraits(on ? [.isSelected] : [])
         .accessibilityHint("Toggles this place in the review")
@@ -124,7 +133,7 @@ struct RoomCachesPlaces: View {
 
     /// Not a button: there is nothing to tick until its app is closed.
     private func waitingRow(_ item: RoomCacheRow) -> some View {
-        RoomEvidenceRow(name: item.name, meta: item.note, bytes: item.bytes, masksName: false, dimmed: true,
+        RoomEvidenceRow(name: item.name, meta: hide.masksNow ? "Details hidden" : item.note, bytes: item.bytes, dimmed: true,
                         nameColumn: RoomTokens.Screen2.listNameColumnWide) {
             HStack(spacing: RoomTokens.Space.row) {
                 Circle()

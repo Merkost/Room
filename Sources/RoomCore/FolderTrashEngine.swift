@@ -43,6 +43,14 @@ public enum FolderCaution: String, Codable, Sendable, CaseIterable {
     }
 }
 
+/// Why a folder could be ticked without the person picking it out on the map, so it can be asked again at the move.
+public enum FolderOffer: Equatable, Sendable {
+    /// A folder Caches sorted into a group, found in this kind of place.
+    case folder(FolderPlace)
+    /// An installer that had sat unchanged.
+    case installer
+}
+
 /// One item chosen on the Disk Map, with the identity Room saw when the review opened.
 public struct FolderTrashRequest: Equatable, Sendable {
     public let url: URL
@@ -53,11 +61,13 @@ public struct FolderTrashRequest: Equatable, Sendable {
     public let project: URL?
     /// The cautions the person accepted in the review. Anything new since then keeps the item where it is.
     public var accepted: Set<FolderCaution>
+    /// Set when Room offered the tick. Accepting a caution never accepts that the offer no longer holds.
+    public let offer: FolderOffer?
 
     public init(url: URL, bytes: Int64, device: UInt64, inode: UInt64, project: URL? = nil,
-                accepted: Set<FolderCaution> = []) {
+                accepted: Set<FolderCaution> = [], offer: FolderOffer? = nil) {
         self.url = url; self.bytes = bytes; self.device = device; self.inode = inode; self.project = project
-        self.accepted = accepted
+        self.accepted = accepted; self.offer = offer
     }
 }
 
@@ -92,7 +102,7 @@ public struct FolderTrashReceipt: Codable, Identifiable, Equatable, Sendable {
     public var movedBytes: Int64 { items.filter { $0.status == .trashed || $0.status == .restored }.reduce(0) { $0 + $1.bytes } }
     public var movedCount: Int { items.filter { $0.status == .trashed || $0.status == .restored }.count }
     public var trashedBytes: Int64 { items.filter { $0.status == .trashed }.reduce(0) { $0 + $1.bytes } }
-    public var canRestore: Bool { items.contains { $0.status == .trashed } }
+    public var canRestore: Bool { items.contains { $0.status == .trashed && $0.trashPath != nil } }
     public var restoredCount: Int { items.filter { $0.status == .restored }.count }
     public var failedCount: Int { items.filter { $0.status == .failed }.count }
 }
@@ -108,11 +118,13 @@ public actor FolderTrashEngine {
     /// Room's own folder: it, what is in it and what holds it never move.
     private let records: URL
     private let trash: @Sendable (URL) throws -> URL
+    private let now: @Sendable () -> Date
     /// Receipts from this launch, so Restore works even when a write failed.
     private var recent: [UUID: FolderTrashReceipt] = [:]
 
     public init(home: URL = FileManager.default.homeDirectoryForCurrentUser, directory: URL, records: URL? = nil,
-                trash: (@Sendable (URL) throws -> URL)? = nil) {
+                trash: (@Sendable (URL) throws -> URL)? = nil, now: @escaping @Sendable () -> Date = Date.init) {
+        self.now = now
         self.home = home.standardizedFileURL.resolvingSymlinksInPath()
         self.directory = directory
         self.records = (records ?? directory).standardizedFileURL.resolvingSymlinksInPath()
@@ -305,9 +317,12 @@ public actor FolderTrashEngine {
                 let destination = try trash(url)
                 receipt.items[index].trashPath = destination.path
                 receipt.items[index].status = .trashed
-            } catch {
+            } catch where Self.isStillThere(item) {
                 receipt.items[index].status = .failed
                 receipt.items[index].message = "macOS did not let this move. It is where it was."
+            } catch {
+                receipt.items[index].status = .trashed
+                receipt.items[index].message = "Moved, but macOS did not say where to. Put it back from Trash in Finder."
             }
             do { try save(receipt) } catch { receipt.receiptWriteFailed = true }
         }
@@ -362,7 +377,25 @@ public actor FolderTrashEngine {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         return files.filter { $0.pathExtension == "json" }
             .compactMap { try? JSONDecoder().decode(FolderTrashReceipt.self, from: Data(contentsOf: $0)) }
+            .map(Self.interrupted)
             .sorted { $0.date > $1.date }
+    }
+
+    /// An item still pending here was never answered for: Room quit during the move. Say what the disk shows.
+    private nonisolated static func interrupted(_ receipt: FolderTrashReceipt) -> FolderTrashReceipt {
+        var receipt = receipt
+        for index in receipt.items.indices where receipt.items[index].status == .pending {
+            let stayed = isStillThere(receipt.items[index])
+            receipt.items[index].status = stayed ? .failed : .trashed
+            receipt.items[index].message = stayed ? "Room quit before this moved. It is where it was."
+                : "Room quit while moving this. Look for it in Trash."
+        }
+        return receipt
+    }
+
+    private nonisolated static func isStillThere(_ item: FolderTrashItem) -> Bool {
+        var info = stat()
+        return lstat(item.originalPath, &info) == 0 && UInt64(info.st_ino) == item.inode && UInt64(info.st_dev) == item.device
     }
 
     private func check(_ url: URL, _ request: FolderTrashRequest) -> String? {
@@ -378,6 +411,13 @@ public actor FolderTrashEngine {
         guard Self.mapProtection(for: real, home: home, records: records) == nil, real.path == resolved.path else {
             return "It moved or became a link. It stays."
         }
+        switch request.offer {
+        case .folder(let place) where !stillOfferable(resolved, place: place):
+            return "Something changed inside it since the check, so it stays."
+        case .installer where !OldInstallerFinder.isStillOld(resolved, now: now()):
+            return "It changed since the check, so it stays."
+        default: break
+        }
         // Looking inside can take a while, so it happens once and the identity is checked after it, nearest the move.
         let unaccepted = cautions(for: resolved).subtracting(request.accepted)
         if let new = FolderCaution.allCases.first(where: unaccepted.contains) {
@@ -386,6 +426,14 @@ public actor FolderTrashEngine {
         guard let now = Self.identity(of: resolved) else { return "Room could not check this, so it stays." }
         guard now.device == request.device, now.inode == request.inode else { return "It changed since the review. It stays." }
         return nil
+    }
+
+    /// Looks inside again, the same way the check did: a repository or a document may have arrived since.
+    private func stillOfferable(_ url: URL, place: FolderPlace) -> Bool {
+        let request = FolderEvidence.Request(url: url, place: place, bytes: 0, files: 0, modifiedAt: nil)
+        let found = FolderEvidence.subjects(for: [request], home: home, owners: [:], secondsPerFolder: 10, secondsInAll: 10)
+        guard let subject = found[url] else { return false }
+        return !FolderCategory.vetoes(subject)
     }
 
     /// A build folder may be hidden (.venv, .next) and may be too large to walk for libraries; instead it must still

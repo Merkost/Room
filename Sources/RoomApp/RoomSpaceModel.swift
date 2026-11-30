@@ -74,22 +74,26 @@ final class RoomSpaceModel {
     private(set) var reading = RoomSpaceReading()
     private(set) var isReading = false
     @ObservationIgnored private let read: @Sendable (@Sendable (RoomSpaceReading) async -> Void) async -> Void
+    @ObservationIgnored private var newest = 0
 
     init(read: @escaping @Sendable (@Sendable (RoomSpaceReading) async -> Void) async -> Void = RoomSpaceModel.readMac) {
         self.read = read
     }
 
-    /// Reads afresh, filling in as each part is known.
+    /// Reads afresh, filling in as each part is known. The newest request always runs: an earlier one may still be
+    /// stopping, and what it reads from then on is dropped.
     func refresh() async {
-        guard !isReading else { return }
+        newest += 1
+        let request = newest
         isReading = true
-        defer { isReading = false }
+        defer { if request == newest { isReading = false } }
         await read { [weak self] reading in
-            await self?.publish(reading)
+            await self?.publish(reading, for: request)
         }
     }
 
-    private func publish(_ reading: RoomSpaceReading) {
+    private func publish(_ reading: RoomSpaceReading, for request: Int) {
+        guard request == newest, !Task.isCancelled else { return }
         self.reading = reading
     }
 
@@ -102,7 +106,10 @@ final class RoomSpaceModel {
         await publish(reading)
         for entry in RoomSpaceReader.places {
             if Task.isCancelled { return }
-            if let place = RoomSpaceReader.place(entry) {
+            let place = RoomSpaceReader.place(entry)
+            // A walk cut off by cancelling has measured only part of its folder.
+            if Task.isCancelled { return }
+            if let place {
                 reading.places.append(place)
                 await publish(reading)
             }

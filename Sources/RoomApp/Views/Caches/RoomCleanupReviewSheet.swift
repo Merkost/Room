@@ -1,3 +1,4 @@
+import RoomCore
 import SwiftUI
 
 struct RoomCleanupReviewSheet: View {
@@ -12,6 +13,8 @@ struct RoomCleanupReviewSheet: View {
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomMotion) private var motion
     @State private var committed: RoomCleanupReview?
+    /// Held from the moment of the move, so the sheet's words do not change as the list empties.
+    @State private var committedComesBack = false
     @State private var mapSelection: Set<String>?
     @State private var listHeight: CGFloat?
 
@@ -29,6 +32,10 @@ struct RoomCleanupReviewSheet: View {
         #else
         return .init(rows: reviewRows, selected: selectedRows, store: false)
         #endif
+    }
+
+    private func comesBack(_ review: RoomCleanupReview) -> Bool {
+        committed == nil ? RoomReviewWords.comesBack(model.reviewLosses(review)) : committedComesBack
     }
 
     private func dismiss() {
@@ -51,7 +58,7 @@ struct RoomCleanupReviewSheet: View {
                 .foregroundStyle(RoomTokens.Ink.graphite)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityLabel(hidden ? "Move selected items to Trash?" : RoomReviewWords.title(review.selectedBytes, hidden: false))
-            Text(RoomReviewWords.body(kind))
+            Text(RoomReviewWords.body(kind, comesBack: comesBack(review)))
                 .font(RoomTokens.Typography.body)
                 .foregroundStyle(RoomTokens.Ink.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -63,6 +70,7 @@ struct RoomCleanupReviewSheet: View {
                                   && model.canEditSelection && mapIssue == nil)
                     }
                     VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
+                        // Shown with Hide on too: nothing should move before its consequence could be read.
                         ForEach(review.beforeYouMove(keptBytes: nil, keptExample: nil, format: format), id: \.self) { line in
                             Text(line).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -137,6 +145,8 @@ struct RoomCleanupReviewSheet: View {
         let selected = review.selected.contains(row.id)
         let partial = selected && row.selectedBytes < row.bytes
         let path = row.location ?? model.sources.first { $0.id == row.id }?.path
+        let kept = !ticked && review.phase == .moving && row.entryIDs.contains { model.cleanupProgress[$0] == .failed }
+        let size = RoomFormat.gb(selected ? row.selectedBytes : row.bytes)
         return Button {
             setSelection(row.id, selected: !selectedRows.contains(row.id))
         } label: {
@@ -154,10 +164,10 @@ struct RoomCleanupReviewSheet: View {
                         .stroke(accent.text, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
                         .frame(width: 9, height: 6)
                         .accessibilityLabel("Saved in receipt")
-                } else if review.phase == .moving, row.entryIDs.contains(where: { model.cleanupProgress[$0] == .failed }) {
+                } else if kept {
                     Text("Kept").foregroundStyle(RoomTokens.Ink.secondary)
                 }
-                RoomMaskable(RoomFormat.gb(selected ? row.selectedBytes : row.bytes))
+                RoomMaskable(size)
                     .foregroundStyle(RoomTokens.Ink.secondary)
             }
             .frame(minHeight: RoomTokens.Screen2.sheetRow)
@@ -167,7 +177,9 @@ struct RoomCleanupReviewSheet: View {
         .disabled(!editable)
         .help(hidden ? "" : row.location ?? "")
         .accessibilityLabel(hidden ? "Place, name hidden" : row.name)
-        .accessibilityValue(partial ? "Some items selected" : selected ? "Selected" : "Not selected")
+        // The button speaks as one element, so the size and how the move went are said here.
+        .accessibilityValue(RoomReviewWords.rowValue(size: size, selected: selected, partial: partial,
+                                                     saved: ticked, kept: kept, hidden: hidden))
     }
 
     private func mapCleanupIssue(_ review: RoomCleanupReview) -> String? {
@@ -227,6 +239,7 @@ struct RoomCleanupReviewSheet: View {
         guard canCommit(review) else { return }
         var moving = review
         moving.phase = .moving
+        committedComesBack = comesBack(review)
         committed = moving
         Task {
             if let mapCleanup {
@@ -280,5 +293,34 @@ struct RoomCleanupReviewSheet: View {
     private func format(_ bytes: Int64) -> String {
         if mapCleanup != nil { return RoomCachesVisibility.figure(RoomFormat.gb(bytes), hidden: hidden) }
         return RoomCachesVisibility.bytes(bytes, hidden: hidden)
+    }
+}
+
+extension RoomViewModel {
+    /// What each selected review row would lose, from the rules that matched it. A Disk Map row is a single item, so it
+    /// takes the loss of the place that holds it.
+    func reviewLosses(_ review: RoomCleanupReview) -> [RoomLoss] {
+        var losses: [RoomLoss] = []
+        var items: Set<UUID> = []
+        for row in review.selectedRows {
+            if RoomCacheRow.isRecentKey(row.id), let found = recentRows.first(where: { $0.id == row.id }) {
+                losses.append(lossLabel(of: found.sourceID, \.isRecent).loss)
+            } else if RoomCacheRow.isOfferedKey(row.id), let found = offeredRows.first(where: { $0.id == row.id }) {
+                losses.append(lossLabel(of: found.sourceID, \.isOffered).loss)
+            } else if sources.contains(where: { $0.id == row.id }) {
+                losses.append(lossLabel(of: row.id, \.isEligible).loss)
+            } else {
+                items.formUnion(row.entryIDs)
+                if row.entryIDs.isEmpty { losses.append(.unknown) }
+            }
+        }
+        for source in sources where !items.isEmpty {
+            let held = items.intersection(cleanupCandidates(for: source.id).map(\.id))
+            guard !held.isEmpty else { continue }
+            items.subtract(held)
+            losses.append(lossLabel(of: source.id, \.isEligible).loss)
+        }
+        if !items.isEmpty { losses.append(.unknown) }
+        return losses
     }
 }

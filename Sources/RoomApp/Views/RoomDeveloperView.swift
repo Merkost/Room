@@ -99,7 +99,8 @@ struct RoomDeveloperView: View {
                 }
                 .transition(.opacity)
             case .firstScan:
-                RoomScreenFrame(headline: .words("Finding your developer files"), supporting: model.progress,
+                RoomScreenFrame(headline: .words("Finding your developer files"),
+                                supporting: RoomDeveloperWords.progress(model.progress, hidden: hide.masksNow),
                                 note: "Room only reads sizes and version files") {
                     RoomScanStrip(tiles: model.scanTiles)
                         .padding(.top, RoomTokens.Space.breath2)
@@ -109,7 +110,10 @@ struct RoomDeveloperView: View {
                 .transition(.opacity)
             case .workspace:
                 let page = page
-                RoomScreenFrame(headline: page.headline, supporting: model.isScanning ? model.progress : page.supporting,
+                RoomScreenFrame(headline: page.headline,
+                                supporting: model.isScanning
+                                    ? RoomDeveloperWords.progress(model.progress, hidden: hide.masksNow) : page.supporting,
+                                supportingMasked: !model.isScanning && page.supportingHasSize,
                                 note: note, noteAccessory: AnyView(foldersLine), scrollsEvidence: true,
                                 entersEvidence: false) {
                     VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
@@ -222,6 +226,8 @@ struct RoomDeveloperView: View {
                 }
             }
             .frame(height: 10)
+            // With Hide on the shares would still say how big each part is.
+            .opacity(hide.masksNow ? 0 : 1)
             .accessibilityHidden(true)
             RoomWrappingRow(spacing: RoomTokens.Space.group) {
                 ForEach(page.parts) { part in
@@ -337,7 +343,7 @@ struct RoomDeveloperView: View {
 
     private func evidence<Leading: View>(_ row: RoomDeveloperLargestRow, kind: RoomDeveloperPage.Kind, dimmed: Bool = false,
                                          @ViewBuilder leading: @escaping () -> Leading) -> some View {
-        RoomEvidenceRow(name: row.name, meta: row.meta, bytes: row.bytes, barColor: color(kind), dimmed: dimmed,
+        RoomEvidenceRow(name: row.name, meta: row.meta, metaMask: row.metaMask, bytes: row.bytes, barColor: color(kind), dimmed: dimmed,
                         nameColumn: Self.nameColumn(width: width),
                         showsBar: width < Self.twoColumnWidth || width >= RoomTokens.Developer.barsBreak,
                         namesFirst: true, icon: leading)
@@ -376,14 +382,18 @@ struct RoomDeveloperView: View {
         .disabled(model.isScanning)
         .help(hide.masksNow ? "" : ([project.map(RoomDeveloperBuildFolders.summary) ?? ""]
             + folders.map { "\($0.name)  \(RoomFormat.gb($0.bytes))" }).joined(separator: "\n"))
-        .accessibilityLabel("\(row.name), \(project.map(RoomDeveloperBuildFolders.summary) ?? ""), \(row.meta ?? "")")
+        .accessibilityLabel(RoomDeveloperWords.rowLabel(name: row.name,
+            summary: project.map(RoomDeveloperBuildFolders.summary) ?? "", meta: row.meta, hidden: hide.masksNow))
         .accessibilityValue("\(hide.masksNow ? "size hidden" : RoomFormat.gb(row.buildBytes)) of build folders, \(on ? "chosen" : "not chosen")")
         .accessibilityAddTraits(on ? [.isSelected] : [])
         .accessibilityHint("Toggles this project's build folders in the review")
         .contextMenu {
             finderItem(row.path)
-            ForEach(folders) { folder in
-                Button("Show \(folder.name) in Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder.url]) }
+            ForEach(Array(folders.enumerated()), id: \.element.id) { index, folder in
+                let name = hide.masksNow ? "folder \(index + 1)" : folder.name
+                Button("Show \(name) in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([folder.url])
+                }
             }
         }
     }
@@ -410,7 +420,7 @@ struct RoomDeveloperView: View {
         Button { openChip = openChip == chip.id ? nil : chip.id } label: {
             HStack(spacing: 5) {
                 RoomMaskable(chip.label, kind: .name)
-                Text(chip.detail).foregroundStyle(RoomTokens.Ink.secondary)
+                RoomMaskable(chip.detail).foregroundStyle(RoomTokens.Ink.secondary)
             }
             .font(RoomTokens.Typography.caption)
             .padding(.horizontal, RoomTokens.Space.row + 2)
@@ -430,7 +440,7 @@ struct RoomDeveloperView: View {
 
     private func chipDetail(_ chip: RoomDeveloperVersionChip) -> some View {
         VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
-            Text(chip.label).font(RoomTokens.Typography.section)
+            RoomMaskable(chip.label, kind: .name).font(RoomTokens.Typography.section)
             ForEach(chip.projects, id: \.self) { RoomMaskable($0, kind: .name) }
             if chip.unused {
                 Text("No project Room found asks for it.").foregroundStyle(RoomTokens.Ink.secondary)

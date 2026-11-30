@@ -12,6 +12,8 @@ nonisolated struct RoomMapSelection: Equatable, Sendable {
     }
 
     private(set) var ticked: [String] = []    // relative paths, in tick order
+    /// The map the ticks were made on.
+    private var map: String?
 
     var isEmpty: Bool { ticked.isEmpty }
     var count: Int { ticked.count }
@@ -25,6 +27,12 @@ nonisolated struct RoomMapSelection: Equatable, Sendable {
     }
 
     mutating func clear() { ticked.removeAll() }
+
+    /// Called with the map on screen. Ticks are paths relative to a root, so another root's `data` is not this one.
+    mutating func shows(map root: String?) {
+        if map != root { ticked.removeAll() }
+        map = root
+    }
 
     /// Keeps only ticks that are still rooms on this level (a rescan or a step elsewhere drops the rest).
     mutating func keep(only paths: Set<String>) { ticked.removeAll { !paths.contains($0) } }
@@ -136,11 +144,19 @@ final class RoomFolderTrashModel {
         return requests.isEmpty ? nil : Review(requests: requests, names: names, dropped: dropped)
     }
 
-    /// Builds the review for folders ticked in Caches' groups: checked like anything chosen on the Disk Map.
-    func review(found rooms: [(url: URL, name: String, bytes: Int64)]) -> Review? {
-        var review = review(rooms)
-        review?.origin = Review.found
-        return review
+    /// Builds the review for what was ticked in Caches' groups: checked like anything chosen on the Disk Map, and
+    /// each is looked at again at the move for what made Room offer it.
+    func review(found rows: [RoomFoundRow]) -> Review? {
+        guard var found = review(rows.map { (url: $0.item.url, name: $0.item.name, bytes: $0.item.bytes) }) else { return nil }
+        let offers = Dictionary(rows.map { row -> (String, FolderOffer) in
+            (row.item.url.path, row.category == .installers ? .installer : .folder(row.item.place))
+        }, uniquingKeysWith: { first, _ in first })
+        found.origin = Review.found
+        found.requests = found.requests.map { request in
+            FolderTrashRequest(url: request.url, bytes: request.bytes, device: request.device, inode: request.inode,
+                               accepted: request.accepted, offer: offers[request.url.path])
+        }
+        return found
     }
 
     /// Where the folders still in Trash came from.
@@ -231,7 +247,7 @@ final class RoomFolderTrashModel {
                          details: receipt.items.filter { $0.status == .trashed || $0.status == .restored }.map { item in
                              RoomActivityItem(id: UUID(), name: (item.originalPath as NSString).lastPathComponent,
                                               path: item.originalPath, message: item.message ?? "", isRestored: item.status == .restored,
-                                              canRestore: item.status == .trashed, bytes: item.bytes,
+                                              canRestore: item.status == .trashed && item.trashPath != nil, bytes: item.bytes,
                                               source: receipt.origin ?? "diskMap")
                          })
         }

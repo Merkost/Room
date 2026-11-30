@@ -16,7 +16,8 @@ struct RoomSourceSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            RoomSheetHeading(title: source.name, subtitle: source.subtitle)
+            RoomSheetHeading(title: hidden ? "Name hidden" : source.name,
+                             subtitle: hidden ? "Details hidden" : source.subtitle)
 
             HStack(alignment: .firstTextBaseline, spacing: 24) {
                 VStack(alignment: .leading, spacing: 5) {
@@ -74,7 +75,9 @@ struct RoomSourceSheet: View {
                                             .foregroundStyle(.secondary)
                                             .fixedSize()
                                     }
-                                    Text(entry.reason ?? (source.isPartial ? "Measured; verification incomplete" : "Clearable after review"))
+                                    // A reason can name the app that is open.
+                                    Text(hidden ? "Details hidden"
+                                         : entry.reason ?? (source.isPartial ? "Measured; verification incomplete" : "Clearable after review"))
                                         .font(RoomTokens.Typography.caption).foregroundStyle(.secondary)
                                         .lineLimit(1)
                                 }
@@ -89,7 +92,7 @@ struct RoomSourceSheet: View {
                             VStack(alignment: .leading, spacing: 12) {
                                 ForEach(source.heldReasons, id: \.reason) { held in
                                     HStack(alignment: .top, spacing: 16) {
-                                        Text(held.reason)
+                                        Text(hidden ? "Reason hidden" : held.reason)
                                             .font(RoomTokens.Typography.body)
                                             .fixedSize(horizontal: false, vertical: true)
                                         Spacer(minLength: 0)

@@ -2,6 +2,13 @@ import AppKit
 import RoomCore
 import SwiftUI
 
+/// How Settings refers to a folder while Hide is on: never by its name.
+nonisolated enum RoomFolderAccessWords {
+    static func name(_ name: String, hidden: Bool) -> String { hidden ? "this folder" : name }
+
+    static func pickerName(_ name: String, index: Int, hidden: Bool) -> String { hidden ? "Folder \(index + 1)" : name }
+}
+
 @MainActor
 struct RoomFolderAccessSettingsView: View {
     @Bindable var insights: RoomInsightsModel
@@ -12,6 +19,7 @@ struct RoomFolderAccessSettingsView: View {
     @Environment(\.controlActiveState) private var controlActiveState
     @State private var accessRevision = 0
     @Environment(\.roomMotion) private var motion
+    @Environment(\.roomHide) private var hide
 
     private var folders: [RoomSettingsFolder] {
         var result = insights.accessFolders.map {
@@ -60,8 +68,12 @@ struct RoomFolderAccessSettingsView: View {
                 Section("Folders that need access") {
                     ForEach(insights.unavailableAccessFolders) { folder in
                         HStack(spacing: RoomTokens.Space.inner) {
-                            Label(folder.name, systemImage: "folder.badge.questionmark")
-                                .lineLimit(1)
+                            Label {
+                                RoomMaskable(folder.name, kind: .name)
+                            } icon: {
+                                Image(systemName: "folder.badge.questionmark")
+                            }
+                            .lineLimit(1)
                             Spacer(minLength: 0)
                             if folder.url != nil {
                                 Button("Renew Access…") { insights.renewAccess(to: folder) }
@@ -74,7 +86,11 @@ struct RoomFolderAccessSettingsView: View {
             }
 
             if !confirmation.stagedLines(prefix: removalPrefix).isEmpty {
-                Section { RoomInlineUndoRows(prefix: removalPrefix) }
+                Section {
+                    RoomInlineUndoRows(prefix: removalPrefix, hiddenText: String.localizedStringWithFormat(
+                        String(localized: "confirm.removeAccess.done", defaultValue: "Room no longer reads %@.", bundle: RoomCopy.bundle),
+                        RoomFolderAccessWords.name("", hidden: true)))
+                }
             }
 
             Section {
@@ -118,8 +134,8 @@ struct RoomFolderAccessSettingsView: View {
         return HStack(spacing: RoomTokens.Space.inner) {
             Image(systemName: "folder").foregroundStyle(.secondary).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
-                Text(folder.name).font(RoomTokens.Typography.bodyStrong).lineLimit(1)
-                Text(folder.url.path).font(RoomTokens.Typography.path).foregroundStyle(.secondary)
+                RoomMaskable(folder.name, kind: .name).font(RoomTokens.Typography.bodyStrong).lineLimit(1)
+                RoomMaskable(folder.url.path, kind: .name).font(RoomTokens.Typography.path).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -136,7 +152,7 @@ struct RoomFolderAccessSettingsView: View {
                     insights.openPrivacySettings()
                     #endif
                 }
-                .accessibilityLabel("Allow access to \(folder.name)")
+                .accessibilityLabel("Allow access to \(RoomFolderAccessWords.name(folder.name, hidden: hide.masksNow))")
             }
             // A saved folder can always be forgotten, readable or not (a stale or locked one most of all).
             if let savedID = folder.savedID {
@@ -149,9 +165,10 @@ struct RoomFolderAccessSettingsView: View {
     private func removeFolder(id: String, name: String) -> some View {
         let question = String(localized: "confirm.removeAccess", defaultValue: "Remove access to %@?", bundle: RoomCopy.bundle)
         let done = String(localized: "confirm.removeAccess.done", defaultValue: "Room no longer reads %@.", bundle: RoomCopy.bundle)
+        let shown = RoomFolderAccessWords.name(name, hidden: hide.masksNow)
         return RoomInlineConfirmButton(id: removalPrefix + id, title: "Remove",
-            confirmTitle: String.localizedStringWithFormat(question, name),
-            doneLine: String.localizedStringWithFormat(done, name), isAllowed: !isWorking(),
+            confirmTitle: String.localizedStringWithFormat(question, shown),
+            doneLine: String.localizedStringWithFormat(done, shown), isAllowed: !isWorking(),
             stage: {
                 if rooms.rooms.contains(where: { $0.accessFolderID == id }) { rooms.cancelMeasurement() }
                 insights.stageAccessRemoval(id: id)

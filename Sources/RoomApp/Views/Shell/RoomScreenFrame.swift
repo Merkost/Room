@@ -27,6 +27,8 @@ struct RoomScreenFrame<Evidence: View, Action: View>: View {
     var supporting: String?
     var supportingMasked = false
     var note: String?
+    /// Whether the note holds a size that Hide masks.
+    var noteMasked = false
     /// A quiet line with a control, after the note (Developer's "Folders…").
     var noteAccessory: AnyView? = nil
     var scrollsEvidence = false
@@ -77,7 +79,9 @@ struct RoomScreenFrame<Evidence: View, Action: View>: View {
             .padding(.top, RoomTokens.Screen2.evidenceGap)
             HStack(alignment: .center, spacing: RoomTokens.Space.group) {
                 if let note {
-                    Text(note)
+                    Group {
+                        if noteMasked { RoomMaskable(note) } else { Text(note) }
+                    }
                         .font(RoomTokens.Typography.body)
                         .foregroundStyle(RoomTokens.Ink.secondary)
                         .lineLimit(2)

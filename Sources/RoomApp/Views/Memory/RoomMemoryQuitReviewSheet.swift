@@ -7,6 +7,7 @@ struct MemoryQuitReviewSheet: View {
     let isApplying: Bool
     let cancel: () -> Void
     let request: () -> Void
+    @Environment(\.roomHide) private var hide
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -23,11 +24,16 @@ struct MemoryQuitReviewSheet: View {
                 VStack(spacing: 14) {
                     ForEach(review.applications) { application in
                         HStack(spacing: 12) {
-                            if let icon = application.icon { Image(nsImage: icon).resizable().frame(width: 26, height: 26) }
-                            Text(application.name).font(RoomTokens.Typography.body)
+                            if hide.masksNow {
+                                RoomQuietTile(glyph: .window, size: 26)
+                            } else if let icon = application.icon {
+                                Image(nsImage: icon).resizable().frame(width: 26, height: 26)
+                            }
+                            RoomMaskable(application.name, kind: .name).font(RoomTokens.Typography.body)
                             Spacer()
                             if let resident = application.residentBytes {
-                                Text("≈ \(RoomFormat.memory(resident))").font(RoomTokens.Typography.body).monospacedDigit().foregroundStyle(.secondary)
+                                RoomMaskable("≈ \(RoomFormat.memory(resident))")
+                                    .font(RoomTokens.Typography.body).monospacedDigit().foregroundStyle(.secondary)
                             }
                         }
                     }
@@ -37,7 +43,7 @@ struct MemoryQuitReviewSheet: View {
             .frame(maxHeight: 230)
             VStack(alignment: .leading, spacing: 8) {
                 if review.residentBytes > 0 {
-                    Text("About \(RoomFormat.memory(review.residentBytes)) resident in this sample")
+                    RoomMaskable("About \(RoomFormat.memory(review.residentBytes)) resident in this sample")
                         .font(RoomTokens.Typography.bodyStrong)
                 }
                 if review.unmeasuredCount > 0 {

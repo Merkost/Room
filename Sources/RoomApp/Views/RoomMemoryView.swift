@@ -9,6 +9,7 @@ struct RoomMemoryView: View {
     @AppStorage("RoomMemoryRange") private var range = RoomMemoryRange.now
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomMotion) private var motion
+    @Environment(\.roomHide) private var hide
     @State private var showingIssues = false
     @State private var sideBySide = true
     @State private var showingAllBackground = false
@@ -220,8 +221,8 @@ struct RoomMemoryView: View {
                 }
                 .buttonStyle(RoomHoverButtonStyle(cornerRadius: RoomTokens.Radius.group))
                 .disabled(memoryActions.isApplying)
-                .accessibilityLabel("\(selected ? "Deselect" : "Select") \(application.name)")
-                .accessibilityValue(application.residentBytes.map(RoomFormat.memory) ?? "Not measured")
+                .accessibilityLabel(RoomMemoryPage.appLabel(application.name, selected: selected, hidden: hide.masksNow))
+                .accessibilityValue(RoomMemoryPage.appValue(application.residentBytes, hidden: hide.masksNow))
                 .accessibilityAddTraits(selected ? [.isSelected] : [])
             }
             if apps.isEmpty {
@@ -250,7 +251,7 @@ struct RoomMemoryView: View {
                     Image(systemName: result.status == .closed ? "checkmark.circle" : result.status == .pending ? "clock" : "info.circle")
                         .foregroundStyle(result.status == .closed ? RoomTokens.Status.normal : RoomTokens.Ink.secondary)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(result.name).font(RoomTokens.Typography.bodyStrong)
+                        RoomMaskable(result.name, kind: .name).font(RoomTokens.Typography.bodyStrong)
                         Text(result.message).font(RoomTokens.Typography.caption).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }

@@ -41,6 +41,12 @@ nonisolated struct RoomSpaceWords: Equatable, Sendable {
         }
     }
 
+    /// VoiceOver's words for a row's link. One of the person's own folders is not named while Hide is on.
+    static func actionLabel(_ action: Action, part id: String, title: String, hidden: Bool) -> String {
+        let personal = hidden && id.hasPrefix(SpaceReport.folderPrefix)
+        return "\(action.title) for \(personal ? "a folder, name hidden" : title)"
+    }
+
     static func action(for part: String) -> Action? {
         switch part {
         case "caches": .caches
@@ -150,7 +156,8 @@ struct RoomSpaceSheet: View {
                     Button(action.title) { perform(action) }
                         .roomLink(accent)
                         .font(RoomTokens.Typography.caption.weight(.medium))
-                        .accessibilityLabel("\(action.title) for \(part.title)")
+                        .accessibilityLabel(RoomSpaceWords.actionLabel(action, part: part.id, title: part.title,
+                                                                       hidden: hide.masksNow))
                 }
                 RoomMaskable(size).font(RoomTokens.Screen2.listValue).frame(minWidth: 72, alignment: .trailing)
             }

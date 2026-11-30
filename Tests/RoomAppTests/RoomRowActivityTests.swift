@@ -100,7 +100,7 @@ struct RoomRowActivityTests {
         let move = RoomRowSignals.makeRoom(isMoving: true, movedBytes: 7_000_000_000, totalBytes: 22_000_000_000,
                                            madeBytes: nil, failed: 0)
         #expect(move.sentence == "Moving 7 of 22 GB" && move.of == 22 && move.done == 7)
-        #expect(move.doneSentence == "Made 22 GB")
+        #expect(move.doneSentence == "Moved 22 GB to Trash")
         let developer = RoomRowSignals.developer(isScanning: false, progress: "", totalBytes: 120_000_000_000,
                                                  projects: 48, error: nil)
         #expect(developer.doneSentence == "120 GB in 48 projects")

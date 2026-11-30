@@ -37,6 +37,59 @@ struct RoomSpaceTests {
         #expect(words.notes == ["1 local Time Machine snapshot. macOS removes it itself as space runs short."])
     }
 
+    /// Reads that stay open until a test lets them finish.
+    @MainActor private final class HeldReads {
+        private(set) var count = 0
+        private var waiting: [Int: CheckedContinuation<Void, Never>] = [:]
+
+        func hold() async -> Int {
+            count += 1
+            let number = count
+            await withCheckedContinuation { waiting[number] = $0 }
+            return number
+        }
+
+        func release(_ number: Int) { waiting.removeValue(forKey: number)?.resume() }
+    }
+
+    private func heldModel(_ reads: HeldReads) -> RoomSpaceModel {
+        RoomSpaceModel(read: { publish in
+            let number = await reads.hold()
+            await publish(RoomSpaceReading(snapshots: number))
+        })
+    }
+
+    @Test func reopeningWhileTheOldReadStopsStillMeasures() async {
+        let reads = HeldReads()
+        let model = heldModel(reads)
+        let first = Task { await model.refresh() }
+        #expect(await RoomTestWait.until { reads.count == 1 })
+        first.cancel()
+        let second = Task { await model.refresh() }
+        #expect(await RoomTestWait.until { reads.count == 2 })
+        #expect(model.isReading)
+        reads.release(2)
+        await second.value
+        #expect(model.reading.snapshots == 2)
+        #expect(!model.isReading)
+        reads.release(1)
+        await first.value
+        #expect(model.reading.snapshots == 2)
+        #expect(!model.isReading)
+    }
+
+    @Test func aCancelledReadPublishesNothing() async {
+        let reads = HeldReads()
+        let model = heldModel(reads)
+        let task = Task { await model.refresh() }
+        #expect(await RoomTestWait.until { reads.count == 1 })
+        task.cancel()
+        reads.release(1)
+        await task.value
+        #expect(model.reading == RoomSpaceReading())
+        #expect(!model.isReading)
+    }
+
     @Test func eachPartPointsWhereItCanBeDealtWith() {
         #expect(RoomSpaceWords.action(for: "caches") == .caches)
         #expect(RoomSpaceWords.action(for: "developer") == .developer)

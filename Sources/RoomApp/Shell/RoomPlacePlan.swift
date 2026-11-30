@@ -95,7 +95,7 @@ nonisolated enum RoomPlaceValue: Equatable, Sendable {
 /// One plain sentence per place, shown above its dock item, so a figure is never left to be guessed at.
 nonisolated enum RoomPlacePeek {
     static func sentence(_ place: RoomDestination, _ input: RoomPlaceValue.Input, belowGoal: Bool = false,
-                         size: (Int64) -> String) -> String {
+                         hide: RoomHideState = .off, size: (Int64) -> String) -> String {
         switch place {
         case .overview:
             guard let free = input.freeBytes else { return "Free space not read yet" }
@@ -112,7 +112,7 @@ nonisolated enum RoomPlacePeek {
             return "\(size(bytes)) found by the last scan"
         case .memory:
             guard let used = input.memoryUsedBytes, used > 0 else { return "Open to read memory" }
-            return "\(RoomFormat.memory(used)) of memory in use"
+            return "\(RoomHideMask.display(RoomFormat.memory(used), kind: .figure, hide: hide)) of memory in use"
         case .history:
             return RoomPlacePlan.title(place)
         }

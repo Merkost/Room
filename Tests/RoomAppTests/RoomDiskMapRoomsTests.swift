@@ -26,6 +26,16 @@ struct RoomDiskMapRoomsTests {
         #expect(selection.isEmpty)
     }
 
+    @Test func aTickNeverCarriesToAnotherMap() {
+        var selection = RoomMapSelection()
+        selection.shows(map: "A")
+        selection.toggle(room("data", 4))
+        selection.shows(map: "A")
+        #expect(selection.contains("data"), "the same map keeps it")
+        selection.shows(map: "B")
+        #expect(selection.isEmpty, "B's data is another folder")
+    }
+
     @Test func columnsFollowTheMockup() {
         #expect(RoomDiskRoomsLayout.columns(count: 7) == [[0], [1, 2], [3, 4], [5, 6]])
         #expect(RoomDiskRoomsLayout.columns(count: 8) == [[0], [1, 2], [3, 4], [5, 6, 7]], "a lone last room joins the column before")

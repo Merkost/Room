@@ -76,6 +76,16 @@ nonisolated enum RoomMemoryPage {
         return runs
     }
 
+    /// VoiceOver's words for an app that can be ticked to quit. With Hide on it names nothing and says no size.
+    static func appLabel(_ name: String, selected: Bool, hidden: Bool) -> String {
+        "\(selected ? "Deselect" : "Select") \(hidden ? "app, name hidden" : name)"
+    }
+
+    static func appValue(_ residentBytes: Int64?, hidden: Bool) -> String {
+        guard let residentBytes else { return "Not measured" }
+        return hidden ? "size hidden" : RoomFormat.memory(residentBytes)
+    }
+
     static func background(_ processes: [MemoryProcess], apps: Set<Int32>) -> [MemoryProcess] {
         processes.filter { !apps.contains($0.id) }
     }
