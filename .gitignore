@@ -22,5 +22,6 @@ docs/*
 !docs/RELEASE.md
 !docs/APP_STORE.md
 !docs/INTERFACE-REVIEW.md
+!docs/media/
 xcuserdata/
 *.xcuserstate
