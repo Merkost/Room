@@ -145,6 +145,11 @@ final class RoomViewModel {
     var offeredBytes: Int64 { offeredRows.reduce(0) { $0 + $1.bytes } }
     /// What the check measured and leaves where it is, with what Room can say about each folder.
     let descriptions: RoomDescribeModel
+    /// What the person ticked among the folders Caches sorted into groups.
+    var found = RoomFoundSelection()
+    /// Installers left in Downloads, as of the last finished check. Never ticked.
+    private(set) var installers: [RoomLeftItem] = []
+    @ObservationIgnored private let findInstallers: (@Sendable () -> [OldInstaller])?
     var heldBytes: Int64 { max(0, totalBytes - clearableBytes) }
     var hasPartialMeasurements: Bool {
         isPartialScan || report?.npmDiscovery?.isBatch == true || !scanIssues.isEmpty || sources.contains(where: \.isPartial)
@@ -260,8 +265,10 @@ final class RoomViewModel {
          makeRoomStore: RoomMakeRoomStore? = nil, activityCenter: RoomActivityCenter? = nil,
          ignoreStore: RoomIgnoreStore? = nil, mapStore: RoomTreeStore? = nil,
          access: RoomFileAccess? = nil, beforeScanPublication: (@MainActor (ScanReport) async -> Void)? = nil,
-         storePicker: (@MainActor (URL, Bool) async -> URL?)? = nil, descriptions: RoomDescribeModel? = nil) {
-        self.descriptions = descriptions ?? RoomDescribeModel()
+         storePicker: (@MainActor (URL, Bool) async -> URL?)? = nil, descriptions: RoomDescribeModel? = nil,
+         findInstallers: (@Sendable () -> [OldInstaller])? = nil) {
+        self.findInstallers = findInstallers
+        self.descriptions = descriptions ?? RoomDescribeModel(most: RoomDescribeModel.everyFolder)
         self.cachesCheckStore = cachesCheckStore
         self.makeRoomStore = makeRoomStore
         self.activityCenter = activityCenter
@@ -325,6 +332,7 @@ final class RoomViewModel {
     }
 
     func scan() {
+        found.clear()
         scan(npmContinuation: nil)
     }
 
@@ -954,9 +962,25 @@ final class RoomViewModel {
             let scopes: [URL] = []
             #endif
             descriptions.update(Self.leftItems(in: groups, excluding: movedEntryIDs.union(ignoredEntryIDs)), scopes: scopes)
+            Task { await refreshInstallers() }
         } else {
             descriptions.reset()
+            installers = []
         }
+    }
+
+    /// Looks for old installers again. The folder walk runs off the main thread.
+    func refreshInstallers() async {
+        guard let findInstallers else { return }
+        let found = await Task.detached(priority: .utility) { findInstallers() }.value
+        installers = found.map { installer in
+            RoomLeftItem(url: installer.url, place: .mapped, name: installer.url.lastPathComponent,
+                         bytes: installer.bytes, files: 1, reason: Self.unchangedSince(installer.changedAt))
+        }
+    }
+
+    nonisolated static func unchangedSince(_ date: Date) -> String {
+        "Unchanged since \(date.formatted(.dateTime.day().month(.abbreviated).year()))"
     }
 
     /// Folders of some size in places Room only reads, and installed apps' caches it won't offer yet.
@@ -969,7 +993,7 @@ final class RoomViewModel {
                 let name = group.id.hasPrefix(CacheRoot.appCachePrefix) ? group.title : entry.url.lastPathComponent
                 return RoomLeftItem(url: entry.url, place: place, name: name, bytes: entry.byteCount,
                                     files: entry.fileCount, modifiedAt: entry.modifiedAt, reason: reason,
-                                    isPartial: group.isPartial)
+                                    isPartial: group.isPartial, holdsOtherPlaces: entry.holdsOtherPlaces == true)
             }
         }
     }
@@ -981,6 +1005,15 @@ final class RoomViewModel {
     func debugInstall(_ result: ScanReport) {
         apply(result, selectInitially: true)
         selectRecommended()
+    }
+    /// Screenshot fixture only: holds a check part-way.
+    func debugScanning(done: Int, total: Int) {
+        report = nil
+        selection = []
+        isScanning = true
+        isPartialScan = true
+        scannedLocationCount = done
+        scanLocationCount = total
     }
     #endif
 

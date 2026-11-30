@@ -123,7 +123,7 @@ public actor CacheEngine {
                         CacheEntry(id: entry.id, url: entry.url, name: entry.name, byteCount: entry.byteCount,
                             modifiedAt: entry.modifiedAt,
                             eligibility: .blocked("The scan has not completed. Scan again before cleanup."), fileCount: entry.fileCount,
-                            isDirectory: entry.isDirectory)
+                            isDirectory: entry.isDirectory, holdsOtherPlaces: entry.holdsOtherPlaces)
                     }, issues: group.issues, isPartial: group.isPartial, isInspectionOnly: group.isInspectionOnly)
             } : groups
             return ScanReport(id: scanID, scannedAt: Date(), groups: visibleGroups, protectedData: protectedData,
@@ -222,10 +222,13 @@ public actor CacheEngine {
                             }
                             let relative = root.scope != .children ? url.lastPathComponent
                                 : String(url.path.dropFirst(root.url.path.count + 1))
+                            let inside = url.roomLexicallyNormalized.path + "/"
+                            let holds = configuration.roots.contains { $0.url.path.hasPrefix(inside) }
+                                || configuration.protectedLocations.contains { $0.url.path.hasPrefix(inside) }
                             let entry = CacheEntry(id: UUID(), url: url.roomLexicallyNormalized,
                                 name: relative, byteCount: measured.byteCount,
                                 modifiedAt: measured.latestModification, eligibility: eligibility, fileCount: measured.fileCount,
-                                isDirectory: measured.isDirectory)
+                                isDirectory: measured.isDirectory, holdsOtherPlaces: holds ? true : nil)
                             entries.append(entry)
                             if eligibility.isSelectable {
                                 pendingCandidates[entry.id] = Candidate(entry: entry, root: root,

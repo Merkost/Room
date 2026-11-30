@@ -61,9 +61,10 @@ struct RoomHistoryScreen: View {
     var body: some View {
         let presentation = presentation
         RoomScreenFrame(headline: presentation.headline, supporting: presentation.supporting,
-                        note: presentation.receipts == 0 ? nil : "Restore puts everything back where it was",
+                        note: presentation.receipts == 0 ? nil : "Restore puts everything back until you empty Trash",
                         scrollsEvidence: true, entersEvidence: false) {
             VStack(alignment: .leading, spacing: 0) {
+                if presentation.receipts == 0 { RoomReceiptSkeleton() }
                 ForEach(presentation.months, id: \.start) { month in
                     RoomGroupLabel(text: month.start.formatted(.dateTime.month(.wide)))
                     ForEach(month.receiptIDs, id: \.self) { id in
@@ -71,11 +72,6 @@ struct RoomHistoryScreen: View {
                             row(receipt).roomEnter(2 + (activity.firstIndex { $0.id == id } ?? 0))
                         }
                     }
-                }
-                if presentation.receipts > 0 {
-                    Text("In Trash until you empty it.").foregroundStyle(RoomTokens.Ink.secondary)
-                    .font(RoomTokens.Typography.body)
-                    .padding(.top, RoomTokens.Space.row)
                 }
             }
         } action: {
@@ -114,5 +110,36 @@ struct RoomHistoryScreen: View {
             return date.formatted(.dateTime.weekday(.wide))
         }
         return date.formatted(.dateTime.day().month(.wide))
+    }
+}
+
+/// The shape of a receipt before there is one: planned lines, no name, size or date.
+private struct RoomReceiptSkeleton: View {
+    private static let widths: [(name: CGFloat, size: CGFloat)] = [(150, 44), (96, 36), (124, 40)]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
+            RoomGroupLabel(text: "A receipt keeps what moved, how big it was and the way back")
+            ForEach(Self.widths.indices, id: \.self) { index in
+                HStack(spacing: RoomTokens.Space.inner) {
+                    RoomQuietTile(glyph: .box)
+                    bar(Self.widths[index].name)
+                    Spacer(minLength: RoomTokens.Space.group)
+                    bar(Self.widths[index].size)
+                    Text("Restore")
+                        .font(RoomTokens.Typography.bodyStrong)
+                        .foregroundStyle(RoomTokens.Ink.tertiary)
+                        .frame(minWidth: 64, alignment: .trailing)
+                }
+                .frame(minHeight: RoomTokens.Screen2.listRow)
+                .opacity(1 - Double(index) * 0.3)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("No receipts yet. A receipt keeps what moved, how big it was and the way back.")
+    }
+
+    private func bar(_ width: CGFloat) -> some View {
+        Capsule().fill(RoomTokens.Surface.line2).frame(width: width, height: 8)
     }
 }

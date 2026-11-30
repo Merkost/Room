@@ -1,46 +1,58 @@
 import SwiftUI
 
-/// Step 3's three big icon tiles. Map my home folder is the one filled tile and the default action (Return);
-/// Check caches and Watch memory are quiet. Hover lifts a tile, a press squashes it and it springs back.
-struct RoomOnboardingTiles: View {
+/// Step 3's three choices, one row each, read top to bottom: what it is, then what happens. Map my home folder is the
+/// one filled row and the default action (Return); Check caches and Watch memory are quiet.
+struct RoomOnboardingChoiceRows: View {
     let needsPicker: Bool
     let edition: RoomOnboardingEdition
     let enabled: Bool
     let focus: FocusState<RoomOnboardingChoice?>.Binding
-    @Binding var hovered: RoomOnboardingChoice?
     let choose: (RoomOnboardingChoice) -> Void
 
     @Environment(\.roomAccent) private var accent
+    @State private var hovered: RoomOnboardingChoice?
 
     private typealias Onboarding = RoomTokens.Onboarding
 
     var body: some View {
-        HStack(spacing: Onboarding.tileGap) {
+        VStack(spacing: Onboarding.rowGap) {
             ForEach(RoomOnboardingChoice.allCases, id: \.self) { choice in
-                tile(choice)
+                row(choice)
             }
         }
-        .frame(height: Onboarding.tileHeight)
         .disabled(!enabled)
         .opacity(enabled ? 1 : Onboarding.disabledOpacity)
     }
 
-    @ViewBuilder private func tile(_ choice: RoomOnboardingChoice) -> some View {
+    @ViewBuilder private func row(_ choice: RoomOnboardingChoice) -> some View {
+        let filled = RoomOnboardingFlow.isProminent(choice)
         let button = Button { choose(choice) } label: {
-            VStack(spacing: RoomTokens.Space.inner) {
+            HStack(spacing: RoomTokens.Space.group) {
                 Image(systemName: Self.glyph(choice))
-                    .font(Onboarding.tileGlyph)
-                    .frame(height: 36)
-                Text(title(choice))
-                    .font(RoomTokens.Typography.bodyStrong)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                    .font(Onboarding.rowGlyph)
+                    .frame(width: Onboarding.rowIcon, height: Onboarding.rowIcon)
+                    .background(filled ? Color.white.opacity(Onboarding.rowIconOpacity) : RoomTokens.Surface.tile,
+                                in: RoundedRectangle(cornerRadius: Onboarding.rowIconRadius, style: .continuous))
+                VStack(alignment: .leading, spacing: Onboarding.rowTitleGap) {
+                    Text(title(choice)).font(Onboarding.rowTitle)
+                    Text(detail(choice))
+                        .font(Onboarding.rowDetail)
+                        .foregroundStyle(filled ? Color.white : RoomTokens.Ink.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.right")
+                    .font(Onboarding.rowTitle)
+                    .opacity(filled || hovered == choice ? 1 : Onboarding.rowArrowOpacity)
+                    .accessibilityHidden(true)
             }
-            .padding(.horizontal, RoomTokens.Space.inner)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.horizontal, Onboarding.rowInset)
+            .frame(maxWidth: .infinity, minHeight: Onboarding.rowHeight, maxHeight: Onboarding.rowHeight, alignment: .leading)
         }
-        .buttonStyle(RoomOnboardingTileStyle(filled: RoomOnboardingFlow.isProminent(choice), accent: accent,
-                                             hovered: hovered == choice, focused: focus.wrappedValue == choice))
+        .buttonStyle(RoomOnboardingRowStyle(filled: filled, accent: accent, hovered: hovered == choice,
+                                            focused: focus.wrappedValue == choice))
         .focused(focus, equals: choice)
         .onHover { inside in
             if inside { hovered = choice } else if hovered == choice { hovered = nil }
@@ -48,7 +60,7 @@ struct RoomOnboardingTiles: View {
         .accessibilityLabel(title(choice))
         .accessibilityHint(hint(choice))
         .accessibilityIdentifier(Self.identifier(choice))
-        if RoomOnboardingFlow.isProminent(choice) {
+        if filled {
             button.keyboardShortcut(.defaultAction)
         } else {
             button
@@ -63,11 +75,19 @@ struct RoomOnboardingTiles: View {
         }
     }
 
-    private func hint(_ choice: RoomOnboardingChoice) -> String {
+    private func detail(_ choice: RoomOnboardingChoice) -> String {
         switch choice {
         case .mapHome: RoomOnboardingCopy.mapContext(edition: edition, needsPicker: needsPicker)
-        case .checkCaches: RoomOnboardingCopy.cachesHint(edition: edition)
-        case .menuBar: RoomOnboardingCopy.menuBarHint
+        case .checkCaches: RoomOnboardingCopy.cachesDetail(edition: edition)
+        case .menuBar: RoomOnboardingCopy.menuBarDetail
+        }
+    }
+
+    private func hint(_ choice: RoomOnboardingChoice) -> String {
+        switch choice {
+        case .mapHome: detail(choice)
+        case .checkCaches: "\(detail(choice)) \(RoomOnboardingCopy.cachesHint(edition: edition))"
+        case .menuBar: "\(detail(choice)) \(RoomOnboardingCopy.menuBarHint)"
         }
     }
 
@@ -88,22 +108,21 @@ struct RoomOnboardingTiles: View {
     }
 }
 
-/// A tile: filled in the accent (the screen's one filled control) or quiet on the group surface.
-/// Hover lifts with a light spring, a press squashes; Reduce Motion keeps only the colour change.
-private struct RoomOnboardingTileStyle: ButtonStyle {
+/// A row: filled in the accent (the screen's one filled control) or quiet on the group surface.
+/// Hover lifts a little, a press squashes; Reduce Motion keeps only the colour change.
+private struct RoomOnboardingRowStyle: ButtonStyle {
     let filled: Bool
     let accent: RoomTokens.Accent
     let hovered: Bool
     let focused: Bool
 
     @Environment(\.roomMotion) private var motion
-    @Environment(\.isEnabled) private var enabled
     @Environment(\.colorSchemeContrast) private var contrast
 
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: RoomTokens.Radius.group)
+        let shape = RoundedRectangle(cornerRadius: RoomTokens.Radius.group, style: .continuous)
         let pressed = configuration.isPressed
-        let scale: CGFloat = pressed ? RoomTokens.Onboarding.tilePress : (hovered ? RoomTokens.Onboarding.tileHover : 1)
+        let scale: CGFloat = pressed ? RoomTokens.Onboarding.rowPress : (hovered ? RoomTokens.Onboarding.rowHover : 1)
         return configuration.label
             .foregroundStyle(filled ? Color.white : RoomTokens.Ink.graphite)
             .background {

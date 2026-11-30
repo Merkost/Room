@@ -17,6 +17,18 @@ final class RoomInsightsModel {
             memorySamples.append(value, at: now.addingTimeInterval(Double(index - values.count) * 20), level: .normal)
         }
     }
+    /// Screenshot fixture only: holds a map part-way, or stopped there.
+    func debugMapping(url: URL, update: DiskScanProgress, stopped: Bool) {
+        diskMap.begin(url: url)
+        diskMap.accept(update)
+        isScanningDisk = !stopped
+        if stopped {
+            diskMap.debugStop()
+            diskReport = DiskMapReport(id: UUID(), url: url, scannedAt: .now, children: [], largestFiles: [],
+                allocatedBytes: update.allocatedBytes, logicalBytes: update.allocatedBytes,
+                fileCount: update.visitedFiles, issues: [], cancelled: true, isPartial: true)
+        }
+    }
     #endif
     private(set) var isScanningMemory = false
     let diskMap = RoomDiskMapModel()
@@ -46,6 +58,10 @@ final class RoomInsightsModel {
     private(set) var analysisReport: StorageAnalysisReport?
     private(set) var isAnalyzingStorage = false
     private(set) var analysisStatus: String?
+    /// What can be said about the shown map's large folders. It describes only when asked.
+    let mapDescriptions: RoomDescribeModel
+    /// How many items the local model is labelling, while it is.
+    private(set) var localLabelCount: Int?
     var canAnalyzeStorage: Bool {
         guard !isAnalyzingStorage, !isScanningDisk, diskMap.current != nil,
               let root = diskMap.rootURL else { return false }
@@ -75,7 +91,7 @@ final class RoomInsightsModel {
     @ObservationIgnored private var monitorEnabled = false
     @ObservationIgnored private var memoryActive = false
     @ObservationIgnored private let diskEngine = DiskMapEngine()
-    @ObservationIgnored private let storageAI = StorageAIEngine()
+    @ObservationIgnored private let storageAI: StorageAIEngine
     @ObservationIgnored private let fileAccess: RoomFileAccess
     @ObservationIgnored private let folderPicker: @MainActor (String, String, String, URL?) async -> URL?
     @ObservationIgnored private let confirmHomeMap: @MainActor () async -> Bool
@@ -114,7 +130,11 @@ final class RoomInsightsModel {
          waitForMemoryTick: @escaping @MainActor () async throws -> Void = {
              try await Task.sleep(for: RoomInsightsModel.monitorInterval)
          },
-         diskFallbackConfiguration: (@MainActor ([URL], URL) async -> CacheConfiguration)? = nil) {
+         diskFallbackConfiguration: (@MainActor ([URL], URL) async -> CacheConfiguration)? = nil,
+         storageAI: StorageAIEngine? = nil,
+         mapDescriptions: RoomDescribeModel? = nil) {
+        self.storageAI = storageAI ?? StorageAIEngine()
+        self.mapDescriptions = mapDescriptions ?? RoomDescribeModel(automatic: false)
         self.pressureStore = pressureStore
         self.pressureWriter = pressureWriter
         self.activityCenter = activityCenter
@@ -487,9 +507,7 @@ final class RoomInsightsModel {
         guard !savedHistorySuspended else { return }
         diskTask?.cancel()
         isReviewingCompletedDiskScan = false
-        cancelStorageAnalysis()
-        analysisReport = nil
-        analysisStatus = nil
+        clearAnalysis()
         let generation = UUID()
         diskGeneration = generation
         diskOpenGeneration = UUID()
@@ -611,10 +629,11 @@ final class RoomInsightsModel {
         guard let map = diskMap.current, let root = diskMap.rootURL,
               let measured = measuredDiskReport(for: map, root: root) else {
             analysisReport = nil
+            mapDescriptions.reset()
             return
         }
-        analysisReport = StorageAnalyzer.analyze(report: measured,
-            configuration: configuration ?? baseDiskConfiguration)
+        analysisReport = described(StorageAnalyzer.analyze(report: measured,
+            configuration: configuration ?? baseDiskConfiguration))
     }
 
     private var baseDiskConfiguration: CacheConfiguration {
@@ -655,6 +674,8 @@ final class RoomInsightsModel {
         }
     }
 
+    /// Describes the shown map's large folders that Room's rules leave open. Words can add protection to a folder and
+    /// nothing else: no category, colour or Trash choice follows from them.
     func analyzeStorage() {
         guard canAnalyzeStorage, let map = diskMap.current, let root = diskMap.rootURL else { return }
         let scanned = measuredDiskReport(for: map, root: root)
@@ -664,7 +685,7 @@ final class RoomInsightsModel {
         isAnalyzingStorage = true
         analysisStatus = nil
         let approved = fileAccess.folders.map(\.url)
-        analysisTask = Task { [weak self, storageAI] in
+        analysisTask = Task { [weak self, storageAI, mapDescriptions] in
             defer { self?.finishStorageAnalysis(request: request) }
             #if ROOM_APP_STORE
             let scopes = approved.map { ($0, $0.startAccessingSecurityScopedResource()) }
@@ -675,33 +696,85 @@ final class RoomInsightsModel {
             let report: DiskMapReport
             if let scanned { report = scanned }
             else { report = await Task.detached(priority: .utility) { map.metadataReport(for: root) }.value }
-            guard !Task.isCancelled else { return }
-            let result = await storageAI.analyze(report: report, configuration: configuration,
-                includesLogicalBytes: scanned != nil)
-            guard let self, !Task.isCancelled, self.analysisRequest == request, self.diskGeneration == generation,
-                  self.diskMap.rootURL == root, self.diskMap.current == map,
-                  self.fileAccess.scope(for: root) != nil else { return }
-            self.analysisReport = result
-            let status = result.findings.isEmpty
-                ? "No measured items were available to describe."
-                : result.availability.reason
-            self.analysisStatus = scanned == nil ? "Described the saved map. \(status)" : status
+            guard self?.isCurrentAnalysis(request, generation, map, root) == true else { return }
+            let baseline = StorageAnalyzer.analyze(report: report, configuration: configuration)
+            self?.analysisReport = baseline
+            let folders = StorageAnalyzer.describable(baseline).map(RoomLeftItem.init(mapped:))
+            await mapDescriptions.refreshAvailability()
+            guard self?.isCurrentAnalysis(request, generation, map, root) == true else { return }
+            mapDescriptions.describe(folders, scopes: approved)
+            await mapDescriptions.settle()
+            guard self?.isCurrentAnalysis(request, generation, map, root) == true else { return }
+
+            var result = baseline
+            var note: String?
+            if baseline.findings.isEmpty {
+                note = "No measured items were available to describe."
+            } else if mapDescriptions.availability == .ready {
+                note = folders.isEmpty ? "Room’s own rules already cover every large folder here." : mapDescriptions.note
+            } else {
+                // The Direct edition's local model is the one fallback, and only where Apple's isn't ready.
+                let local = await storageAI.availability()
+                guard self?.isCurrentAnalysis(request, generation, map, root) == true else { return }
+                if local.isAvailable, local.provider == "Local model" {
+                    self?.localLabelCount = min(StorageAIEngine.localCandidateLimit,
+                                                baseline.findings.filter { $0.disposition == .review }.count)
+                    result = await storageAI.analyze(report: report, configuration: configuration,
+                        includesLogicalBytes: scanned != nil)
+                    guard self?.isCurrentAnalysis(request, generation, map, root) == true else { return }
+                    note = result.availability.reason
+                } else {
+                    note = Self.unavailableNote(mapDescriptions.availability)
+                }
+            }
+            guard let self else { return }
+            self.analysisReport = self.described(result)
+            let parts = [scanned == nil ? "Described the saved map." : nil, note].compactMap { $0 }
+            self.analysisStatus = parts.isEmpty ? nil : parts.joined(separator: " ")
         }
+    }
+
+    /// Whether the map and the request an analysis began with are still the ones on screen.
+    private func isCurrentAnalysis(_ request: UUID, _ generation: UUID, _ map: RoomStoredTree, _ root: URL) -> Bool {
+        !Task.isCancelled && analysisRequest == request && diskGeneration == generation && diskMap.rootURL == root
+            && diskMap.current == map && fileAccess.scope(for: root) != nil
+    }
+
+    nonisolated static func unavailableNote(_ availability: FolderModelAvailability) -> String {
+        RoomCachesLeftCopy.unavailable(availability) ?? "This Mac can’t use Apple’s model. Room’s own rules are shown."
+    }
+
+    private func described(_ report: StorageAnalysisReport) -> StorageAnalysisReport {
+        StorageAnalyzer.protecting(report, with: mapDescriptions.wordsByPath)
+    }
+
+    private func clearAnalysis() {
+        cancelStorageAnalysis()
+        analysisReport = nil
+        analysisStatus = nil
+        mapDescriptions.reset()
     }
 
     private func finishStorageAnalysis(request: UUID) {
         guard analysisRequest == request else { return }
         analysisRequest = nil
         isAnalyzingStorage = false
+        localLabelCount = nil
         analysisTask = nil
     }
 
+    /// Stop keeps what has been described, and the protection it adds.
     func cancelStorageAnalysis() {
-        if isAnalyzingStorage { analysisStatus = "Stopped. Earlier descriptions kept." }
+        if isAnalyzingStorage {
+            analysisStatus = "Stopped. Earlier descriptions kept."
+            mapDescriptions.stop()
+            analysisReport = analysisReport.map(described)
+        }
         analysisRequest = nil
         analysisTask?.cancel()
         analysisTask = nil
         isAnalyzingStorage = false
+        localLabelCount = nil
     }
 
     func stageAccessRemoval(id: String) {
@@ -726,11 +799,10 @@ final class RoomInsightsModel {
         if let folder = accessFolders.first(where: { $0.id == id }),
            let diskURL, RoomFileAccess.contains(parent: folder.url, child: diskURL) {
             cancelDiskScan()
-            cancelStorageAnalysis()
+            clearAnalysis()
             diskGeneration = UUID()
             diskReport = nil
             diskProgress = nil
-            analysisReport = nil
             self.diskURL = nil
             diskMap.removeCurrent()
             finishDiskScan()
@@ -773,9 +845,7 @@ final class RoomInsightsModel {
                 if let relativePath { diskMap.go(to: relativePath) }
                 await treeStore.open(id)
             } else {
-                cancelStorageAnalysis()
-                analysisReport = nil
-                analysisStatus = nil
+                clearAnalysis()
                 diskURL = rootURL
                 diskReport = nil
                 statusMessage = nil
@@ -931,9 +1001,7 @@ final class RoomInsightsModel {
         diskReport = nil
         diskProgress = nil
         statusMessage = nil
-        cancelStorageAnalysis()
-        analysisReport = nil
-        analysisStatus = nil
+        clearAnalysis()
         diskMap.restore(map, previous: previous, root: root, url: url)
     }
 
@@ -1009,5 +1077,14 @@ final class RoomInsightsModel {
         if let application = NSRunningApplication(processIdentifier: id),
            !application.isTerminated, application.activate() { return }
         openActivityMonitor()
+    }
+}
+
+extension RoomLeftItem {
+    /// A large folder on a map that Room's rules leave open.
+    nonisolated init(mapped finding: StorageFinding) {
+        let item = finding.item
+        self.init(url: item.url, place: .mapped, name: item.name, bytes: item.allocatedBytes, files: item.fileCount,
+                  modifiedAt: item.modifiedAt, reason: nil)
     }
 }

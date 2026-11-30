@@ -7,14 +7,14 @@ import Testing
 struct RoomSavedMapAnalysisTests {
     @Test func analysisUsesSavedMeasurementsWithoutMappingAgain() async throws {
         let suite = "RoomSavedMapAnalysis-\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
         let directory = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent(suite, isDirectory: true)
         let root = directory.appendingPathComponent("Mapped", isDirectory: true)
         let state = directory.appendingPathComponent("State", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer {
-            defaults.removePersistentDomain(forName: suite)
+            defaults.removePersistentDomain(forName: roomTestSuite(suite))
             try? FileManager.default.removeItem(at: directory)
         }
 
@@ -132,7 +132,7 @@ private struct DiskClassificationFixture {
     init() throws {
         let suite = "RoomDiskClassification-\(UUID())"
         self.suite = suite
-        defaults = try #require(UserDefaults(suiteName: suite))
+        defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
         directory = URL(fileURLWithPath: "/private/tmp", isDirectory: true)
             .appendingPathComponent(suite, isDirectory: true)
         let candidate = directory.appendingPathComponent("Mapped", isDirectory: true)
@@ -157,7 +157,7 @@ private struct DiskClassificationFixture {
     }
 
     func remove() {
-        defaults.removePersistentDomain(forName: suite)
+        defaults.removePersistentDomain(forName: roomTestSuite(suite))
         try? FileManager.default.removeItem(at: directory)
     }
 }

@@ -96,7 +96,7 @@ struct RoomScreenHierarchyTests {
         scanning.scanning = true
         scanning.checked = 3
         scanning.toCheck = 11
-        #expect(RoomCachesWords.make(scanning).supporting == "Checking 4 of 11 places")
+        #expect(RoomCachesWords.make(scanning).supporting == "3 of 11 places checked")
         #expect(RoomCachesWords.make(RoomCachesWords.Input()).headline == .words("Not checked yet"))
     }
 
@@ -118,6 +118,21 @@ struct RoomScreenHierarchyTests {
                                            partial: false, folders: 4, scannedAt: now, now: now)
         #expect(inside.headline.words == "in Developer" && inside.headline.masksWords, "Hide masks the folder name")
         #expect(inside.supporting == "4 folders inside")
+    }
+
+    @Test func mappingCountsOnceUnderItsHeadline() {
+        let home = RoomDiskMapWords.mapping(name: nil, stopped: false, measured: 5, total: 11, files: 12,
+                                            bytes: 86_000_000_000, hidden: false)
+        #expect(home.headline == .words("Mapping your home"))
+        #expect(home.supporting == "5 of 11 folders · 12 files · 86 GB so far")
+        let folder = RoomDiskMapWords.mapping(name: "Studio", stopped: false, measured: 0, total: nil, files: 0,
+                                              bytes: 0, hidden: true)
+        #expect(folder.headline.words == "Studio" && folder.headline.masksWords, "Hide masks the folder name")
+        #expect(folder.supporting == "Reading folders", "Hide leaves no size or file count")
+        let stopped = RoomDiskMapWords.mapping(name: nil, stopped: true, measured: 4, total: 11, files: 12,
+                                               bytes: 86_000_000_000, hidden: false)
+        #expect(stopped.headline == .words("Mapping stopped"))
+        #expect(stopped.supporting == "4 of 11 folders measured · 86 GB so far")
     }
 
     @Test func historyCountsThisMonthAndGroupsByMonth() {
@@ -142,5 +157,16 @@ struct RoomScreenHierarchyTests {
         #expect(headline.spoken(hidden: false) == "120 GB in Developer")
         let hidden = RoomHideState(isOn: true)
         #expect(!RoomHideMask.display("120 GB", kind: .figure, hide: hidden).contains("120"))
+    }
+}
+
+@Suite("Developer row columns") @MainActor
+struct RoomDeveloperColumnTests {
+    @Test func theNameColumnGrowsWithTheWindowAndStopsAtItsLimits() {
+        #expect(RoomDeveloperView.nameColumn(width: 726) == RoomTokens.Developer.nameColumnMin)
+        let middle = RoomDeveloperView.nameColumn(width: RoomTokens.Developer.barsBreak)
+        #expect(middle > RoomTokens.Developer.nameColumnMin && middle < RoomTokens.Developer.nameColumnMax)
+        #expect(RoomDeveloperView.nameColumn(width: 1100) == RoomTokens.Developer.nameColumnMax)
+        #expect(RoomDeveloperView.nameColumn(width: 600) == RoomTokens.Developer.nameColumnMax)
     }
 }

@@ -172,6 +172,10 @@ struct RoomMenuBarPreview {
         case .mark:
             return RoomPocketMark.image(fill: output.pocketFill, pointSize: iconPoints, tint: color)
         case .symbol:
+            if output.symbolName == "internaldrive", let used = output.diskUsed {
+                return RoomDiskGauge.image(used: used, pointSize: iconPoints, belowGoal: output.diskBelowGoal,
+                                           ink: resolved(ink))
+            }
             let image = NSImage(systemSymbolName: output.symbolName, accessibilityDescription: "Room")?
                 .withSymbolConfiguration(.init(paletteColors: [resolved(color)]))
             image?.size = NSSize(width: iconPoints, height: iconPoints)

@@ -49,15 +49,27 @@ nonisolated struct RoomMapSelection: Equatable, Sendable {
 final class RoomFolderTrashModel {
     struct Review: Identifiable, Equatable {
         let id = UUID()
-        let requests: [FolderTrashRequest]
+        var requests: [FolderTrashRequest]
         let names: [String]
         /// Rooms that were ticked but could not be verified, so they are not in this review.
         var dropped: [String] = []
         /// nil for Disk Map folders; "developer" for project build folders.
         var origin: String?
         var isBuildFolders: Bool { origin == Self.developer }
+        /// Folders Caches sorted into a group and the person ticked there.
+        var isFound: Bool { origin == Self.found }
         static let developer = "developer"
+        static let found = "caches"
         var bytes: Int64 { requests.reduce(0) { $0 + $1.bytes } }
+
+        /// The same review with each item's cautions accepted, in the review's order.
+        func accepting(_ cautions: [Set<FolderCaution>]) -> Review {
+            var accepted = self
+            for index in accepted.requests.indices where cautions.indices.contains(index) {
+                accepted.requests[index].accepted = cautions[index]
+            }
+            return accepted
+        }
     }
 
     static var isAvailable: Bool {
@@ -76,13 +88,17 @@ final class RoomFolderTrashModel {
     @ObservationIgnored var otherCleanupBusy: () -> Bool = { false }
     @ObservationIgnored private let engine: FolderTrashEngine
     @ObservationIgnored let home: URL
+    @ObservationIgnored private let records: URL
 
     init(home: URL = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.resolvingSymlinksInPath(),
          directory: URL? = nil, trash: (@Sendable (URL) throws -> URL)? = nil) {
         self.home = home
-        let directory = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Room/FolderReceipts", isDirectory: true)
-        engine = FolderTrashEngine(home: home, directory: directory, trash: trash)
+        let room = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Room", isDirectory: true)
+        let records = directory ?? room
+        self.records = records.standardizedFileURL.resolvingSymlinksInPath()
+        let receipts = directory ?? room.appendingPathComponent("FolderReceipts", isDirectory: true)
+        engine = FolderTrashEngine(home: home, directory: receipts, records: records, trash: trash)
     }
 
     func load() async { receipts = await engine.history() }
@@ -92,7 +108,16 @@ final class RoomFolderTrashModel {
     func protection(for url: URL?) -> FolderProtection? {
         guard Self.isAvailable else { return .unverified }
         guard let url else { return .unverified }
-        return FolderTrashEngine.protection(for: url, home: home)
+        return FolderTrashEngine.mapProtection(for: url, home: home, records: records)
+    }
+
+    /// What each item in a review needs accepted, in the review's order. Build folders are proven by their project.
+    func cautions(for review: Review) async -> [Set<FolderCaution>] {
+        var found: [Set<FolderCaution>] = []
+        for request in review.requests {
+            found.append(request.project == nil ? await engine.cautions(for: request.url) : [])
+        }
+        return found
     }
 
     /// Builds the review from ticked rooms, capturing each folder's identity now; rooms Room cannot verify drop out.
@@ -109,6 +134,18 @@ final class RoomFolderTrashModel {
             names.append(room.name)
         }
         return requests.isEmpty ? nil : Review(requests: requests, names: names, dropped: dropped)
+    }
+
+    /// Builds the review for folders ticked in Caches' groups: checked like anything chosen on the Disk Map.
+    func review(found rooms: [(url: URL, name: String, bytes: Int64)]) -> Review? {
+        var review = review(rooms)
+        review?.origin = Review.found
+        return review
+    }
+
+    /// Where the folders still in Trash came from.
+    var trashedPaths: Set<String> {
+        Set(receipts.flatMap(\.items).filter { $0.status == .trashed }.map(\.originalPath))
     }
 
     /// Builds the review for project build folders chosen on Developer. Each is checked again on disk when it moves.
@@ -154,8 +191,9 @@ final class RoomFolderTrashModel {
     static func summary(_ receipt: FolderTrashReceipt) -> String? {
         var lines: [String] = []
         let failed = receipt.failedCount
+        let noun = receipt.origin == Review.developer ? "folder" : "item"
         if failed > 0 {
-            lines.append(failed == 1 ? "1 folder did not move. It is where it was." : "\(failed) folders did not move. They are where they were.")
+            lines.append(failed == 1 ? "1 \(noun) did not move. It is where it was." : "\(failed) \(noun)s did not move. They are where they were.")
         }
         if receipt.receiptWriteFailed {
             lines.append("Room could not finish writing the receipt. Restore works until Room quits.")
@@ -194,7 +232,7 @@ final class RoomFolderTrashModel {
                              RoomActivityItem(id: UUID(), name: (item.originalPath as NSString).lastPathComponent,
                                               path: item.originalPath, message: item.message ?? "", isRestored: item.status == .restored,
                                               canRestore: item.status == .trashed, bytes: item.bytes,
-                                              source: receipt.origin == Review.developer ? "developer" : "diskMap")
+                                              source: receipt.origin ?? "diskMap")
                          })
         }
     }
@@ -206,6 +244,9 @@ final class RoomFolderTrashModel {
         if receipt.origin == Review.developer {
             return count == 1 ? "1 build folder from Developer" : "\(count) build folders from Developer"
         }
-        return count == 1 ? "1 folder from Disk Map" : "\(count) folders from Disk Map"
+        if receipt.origin == Review.found {
+            return count == 1 ? "1 item found in Caches" : "\(count) items found in Caches"
+        }
+        return count == 1 ? "1 item from Disk Map" : "\(count) items from Disk Map"
     }
 }

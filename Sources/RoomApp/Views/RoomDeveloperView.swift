@@ -90,7 +90,10 @@ struct RoomDeveloperView: View {
                                     ? "Allow your home folder once and Room finds your projects, devices and tool storage."
                                     : "Room finds your projects, devices, build tools and AI tools by itself. macOS may ask about Documents, Desktop and Downloads.",
                                 note: "Room only reads sizes and version files", scrollsEvidence: true) {
-                    foldersLine
+                    VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
+                        RoomDeveloperPreview()
+                        foldersLine
+                    }
                 } action: {
                     EmptyView()
                 }
@@ -110,10 +113,12 @@ struct RoomDeveloperView: View {
                                 note: note, noteAccessory: AnyView(foldersLine), scrollsEvidence: true,
                                 entersEvidence: false) {
                     VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
+                        // The scan's rooms stand where the bar of earlier shares was, so no share is said twice.
                         if model.isScanning, !model.scanTiles.isEmpty {
                             RoomScanStrip(tiles: model.scanTiles).transition(.opacity)
+                        } else if !page.parts.isEmpty {
+                            composition(page)
                         }
-                        if !page.parts.isEmpty { composition(page) }
                         columns(page)
                     }
                     .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
@@ -177,8 +182,12 @@ struct RoomDeveloperView: View {
                                   enabled: folderTrash?.canMove == true, hint: "Review the ticked build folders.",
                                   identifier: "RoomDeveloperReview", perform: reviewBuildFolders)
         case .stop:
+            let tiles = model.scanTiles
             return RoomDockAction(title: Self.scanTitle(isScanning: true, hasResults: hasResults), filled: false,
-                                  identifier: id) { model.stop() }
+                                  identifier: id,
+                                  progress: .init(done: tiles.filter { $0.state == .done }.count, total: tiles.count)) {
+                model.stop()
+            }
         case .allowHome:
             return RoomDockAction(title: "Allow Home Folder…", symbol: "folder.badge.plus",
                                   enabled: !model.isChoosingFolder, identifier: id) { model.allowHome() }
@@ -252,6 +261,7 @@ struct RoomDeveloperView: View {
                     : canTick && model.projectScan?.projects.contains(where: { $0.buildBytes > 0 }) == true
                         ? "\(projectCount) found · tick to clear build folders" : "\(projectCount) found",
                 empty: model.report == nil && model.projectScan == nil ? "Not read yet" : "No projects found")
+        RoomDeveloperOtherSection(model: model)
         versions
     }
 
@@ -318,15 +328,23 @@ struct RoomDeveloperView: View {
         }
     }
 
+    /// One name column for both sides, so their bars start in line: as wide as the column allows beside a bar and a size.
+    static func nameColumn(width: CGFloat) -> CGFloat {
+        let column = width >= twoColumnWidth ? (width - RoomTokens.Space.breath2) / 2 : width
+        return min(RoomTokens.Developer.nameColumnMax,
+                   max(RoomTokens.Developer.nameColumnMin, column - RoomTokens.Developer.besideName))
+    }
+
     private func evidence<Leading: View>(_ row: RoomDeveloperLargestRow, kind: RoomDeveloperPage.Kind, dimmed: Bool = false,
-                                         ticking: Bool = false, @ViewBuilder leading: @escaping () -> Leading) -> some View {
+                                         @ViewBuilder leading: @escaping () -> Leading) -> some View {
         RoomEvidenceRow(name: row.name, meta: row.meta, bytes: row.bytes, barColor: color(kind), dimmed: dimmed,
-                        nameColumn: RoomTokens.Developer.nameColumn + (ticking ? RoomTokens.Developer.tickColumn : 0),
-                        showsBar: width < Self.twoColumnWidth || width >= RoomTokens.Developer.barsBreak, icon: leading)
+                        nameColumn: Self.nameColumn(width: width),
+                        showsBar: width < Self.twoColumnWidth || width >= RoomTokens.Developer.barsBreak,
+                        namesFirst: true, icon: leading)
     }
 
     private func plainRow(_ row: RoomDeveloperLargestRow, kind: RoomDeveloperPage.Kind, reservesTick: Bool = false) -> some View {
-        evidence(row, kind: kind, ticking: reservesTick) {
+        evidence(row, kind: kind) {
             HStack(spacing: RoomTokens.Space.row) {
                 if reservesTick { Color.clear.frame(width: RoomTokens.Screen2.tick, height: RoomTokens.Screen2.tick) }
                 RoomThingIcon(path: row.path, name: row.name, fallback: row.glyph, project: row.project)
@@ -344,7 +362,7 @@ struct RoomDeveloperView: View {
         let project = model.projectScan?.projects.first { $0.id == row.id }
         let folders = project?.buildFolders ?? []
         return Button { model.toggleBuildFolders(row.id) } label: {
-            evidence(row, kind: kind, dimmed: !on, ticking: true) {
+            evidence(row, kind: kind, dimmed: !on) {
                 HStack(spacing: RoomTokens.Space.row) {
                     RoomTick(on: on)
                     RoomThingIcon(path: row.path, name: row.name, fallback: row.glyph, project: row.project)

@@ -298,6 +298,10 @@ final class RoomStatusMonitor: NSObject, NSPopoverDelegate {
             button.image = pocketImage(fill: output.pocketFill, tint: output.tint)
             displayedPocketFill = output.pocketFill
         case .symbol:
+            if output.symbolName == "internaldrive", let used = output.diskUsed {
+                button.image = RoomDiskGauge.image(used: used, belowGoal: output.diskBelowGoal)
+                return
+            }
             var image = NSImage(systemSymbolName: output.symbolName, accessibilityDescription: "Room")
             if let color = tintColor(output.tint) {
                 var resolved = color

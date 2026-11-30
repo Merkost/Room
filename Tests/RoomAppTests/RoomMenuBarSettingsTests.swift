@@ -9,8 +9,8 @@ struct RoomMenuBarSettingsTests {
 
     private func withDefaults(_ body: (UserDefaults) throws -> Void) throws {
         let suite = "RoomMenuBarSettingsTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(suite)) }
         try body(defaults)
     }
 

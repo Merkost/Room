@@ -58,7 +58,6 @@ nonisolated enum RoomMenuModel {
         case developer
         case memory
         case history
-        case settingsScreen
         case pinnedRooms
         case showHistory
         case goTo
@@ -138,7 +137,6 @@ nonisolated enum RoomMenuModel {
             case .developer: String(localized: "menu.developer", defaultValue: "Developer", bundle: RoomCopy.bundle)
             case .memory: String(localized: "menu.memory", defaultValue: "Memory", bundle: RoomCopy.bundle)
             case .history: String(localized: "menu.history", defaultValue: "History", bundle: RoomCopy.bundle)
-            case .settingsScreen: String(localized: "menu.settingsScreen", defaultValue: "Settings", bundle: RoomCopy.bundle)
             case .pinnedRooms: String(localized: "Rooms")
             case .showHistory: String(localized: "menu.showHistory", defaultValue: "Show History", bundle: RoomCopy.bundle)
             case .goTo: String(localized: "menu.goTo", defaultValue: "Go to…", bundle: RoomCopy.bundle)
@@ -178,7 +176,7 @@ nonisolated enum RoomMenuModel {
     }
 
     enum Destination: String, CaseIterable, Sendable {
-        case overview, disk, clean, developer, memory, history, settings
+        case overview, disk, clean, developer, memory, history
 
         var item: ID {
             switch self {
@@ -188,11 +186,10 @@ nonisolated enum RoomMenuModel {
             case .developer: .developer
             case .memory: .memory
             case .history: .history
-            case .settings: .settingsScreen
             }
         }
 
-        /// ⌘1 … ⌘7 in dock order.
+        /// ⌘1 … ⌘6 in dock order.
         var shortcut: Shortcut? {
             switch self {
             case .overview: .init("1")
@@ -201,7 +198,6 @@ nonisolated enum RoomMenuModel {
             case .developer: .init("4")
             case .memory: .init("5")
             case .history: .init("6")
-            case .settings: .init("7")
             }
         }
 
@@ -213,7 +209,6 @@ nonisolated enum RoomMenuModel {
             case .developer: "hammer"
             case .memory: "memorychip"
             case .history: "doc.plaintext"
-            case .settings: "slider.horizontal.3"
             }
         }
 
@@ -224,14 +219,14 @@ nonisolated enum RoomMenuModel {
             case .clean: .rescanCaches
             case .developer: .rescanDeveloper
             case .memory: .refreshMemory
-            case .history, .settings: nil
+            case .history: nil
             }
         }
 
         var canStop: Bool {
             switch self {
             case .disk, .clean, .developer: true
-            case .overview, .memory, .history, .settings: false
+            case .overview, .memory, .history: false
             }
         }
     }

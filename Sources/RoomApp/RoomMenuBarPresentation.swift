@@ -27,6 +27,7 @@ nonisolated struct RoomMenuBarInput: Equatable, Sendable {
     var memoryTotalBytes: Int64?
     var pressure: RoomMenuBarPressure = .unknown
     var diskFreeBytes: Int64?              // nil: unavailable
+    var diskCapacityBytes: Int64?          // nil: unavailable; the ring needs it
     var goalBytes: Int64 = 0               // 0: no goal (the app never stores 0; this is defensive)
 }
 
@@ -45,6 +46,10 @@ nonisolated struct RoomMenuBarOutput: Equatable, Sendable {
     var toolTip: String                    // "Room · " + accessibilityValue (MB-8)
     var announcementKey: String            // changes only when the tone changes (MB-7)
     var stackedLines: [RoomMenuBarStackedLine]? = nil
+    /// How full the disk is, where the item shows the disk; the ring is drawn from it.
+    var diskUsed: Double? = nil
+    /// Whether free space is under a goal that is switched on.
+    var diskBelowGoal: Bool = false
 }
 
 /// The app passes RoomFormat; the checks pass `fixtureGigabytes`.
@@ -149,6 +154,8 @@ nonisolated enum RoomMenuBarPresentation {
         // and a change of the number alone does not.
         let key = "m\(usesMemory ? String(memoryLevel.rawValue) : "-")d\(usesDisk ? (belowGoal ? "1" : "0") : "-")"
 
+        let showsDisk = i.value == .disk || (i.value == .both && i.layout == .stacked)
+
         return RoomMenuBarOutput(
             title: title, icon: icon,
             symbolName: i.value == .disk ? "internaldrive" : "memorychip",
@@ -157,7 +164,9 @@ nonisolated enum RoomMenuBarPresentation {
             stackedLines: i.layout == .stacked && i.value == .both ? [
                 RoomMenuBarStackedLine(symbolName: "memorychip", text: memoryTitle),
                 RoomMenuBarStackedLine(symbolName: "internaldrive", text: diskNumber)
-            ] : nil)
+            ] : nil,
+            diskUsed: showsDisk ? RoomDiskGauge.used(free: i.diskFreeBytes, capacity: i.diskCapacityBytes) : nil,
+            diskBelowGoal: usesDisk && belowGoal)
     }
 }
 

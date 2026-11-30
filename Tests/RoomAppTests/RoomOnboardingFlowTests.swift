@@ -238,6 +238,10 @@ struct RoomOnboardingFlowTests {
             #expect(words(RoomOnboardingCopy.cachesTitle(edition: edition)) <= 4)
         }
         #expect(words(RoomOnboardingCopy.menuBarTitle) <= 4)
+        // A row's detail and a beat's name stay one short thought each.
+        #expect(words(RoomOnboardingCopy.menuBarDetail) <= 10)
+        for edition in editions { #expect(words(RoomOnboardingCopy.cachesDetail(edition: edition)) <= 10) }
+        for beat in RoomDemoBeat.allCases { #expect(words(RoomOnboardingCopy.beatName(beat)) <= 3) }
     }
 
     // MARK: The example on step 2
@@ -285,20 +289,20 @@ struct RoomOnboardingFlowTests {
         }
     }
 
-    // MARK: Geometry on the two stage sizes, through the shared RoomDotPlan
+    // MARK: Geometry of step 1's plan, through the shared RoomDotPlan
 
     @Test func onc35to37_StageGeometry() throws {
         let p = try #require(drawn(.make(capacityBytes: 494 * gb, freeBytes: 64 * gb)))
         let q = try #require(drawn(.make(capacityBytes: 994 * gb, freeBytes: 312 * gb)))
-        let sizes = [RoomOnboardingStage.layoutSize(wallHeight: RoomOnboardingStage.introWallHeight),
-                     RoomOnboardingStage.layoutSize(wallHeight: RoomOnboardingStage.chooseWallHeight)]
-        // ONC-35 every free ring is placed on both stages
-        #expect(sizes.allSatisfy { p.layout(size: $0).dots.count == p.freeDots && q.layout(size: $0).dots.count == q.freeDots })
-        // ONC-36 stage sizes
-        #expect(sizes == [CGSize(width: 590, height: 286), CGSize(width: 590, height: 118)])
-        #expect(RoomOnboardingStage.wallHeight(for: .yourSay) == 296 && RoomOnboardingStage.wallHeight(for: .firstStep) == 128)
+        let size = RoomOnboardingStage.layoutSize(wallHeight: RoomOnboardingStage.planHeight)
+        // ONC-35 every free ring is placed
+        #expect(p.layout(size: size).dots.count == p.freeDots && q.layout(size: size).dots.count == q.freeDots)
+        // ONC-36 the figures and the plan fill the one scene
+        #expect(size == CGSize(width: 590, height: 222))
+        #expect(RoomOnboardingStage.figuresHeight + RoomOnboardingStage.figuresGap + RoomOnboardingStage.planHeight
+                == RoomOnboardingStage.height)
         // ONC-37 rings stay inside the free room and none sit in Not mapped
-        let plan = p.layout(size: sizes[0])
+        let plan = p.layout(size: size)
         let free = try #require(plan.rooms.first { $0.id == .free }).rect
         #expect(plan.dots.allSatisfy { $0.room == .free && free.insetBy(dx: -0.5, dy: -0.5).contains($0.center) })
     }
@@ -438,7 +442,7 @@ struct RoomOnboardingFlowTests {
         let views = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("Sources/RoomApp/Views", isDirectory: true)
         for path in ["RoomOnboardingView.swift", "Onboarding/RoomOnboardingPlanView.swift", "Onboarding/RoomOnboardingExample.swift",
-                     "Onboarding/RoomOnboardingTiles.swift"] {
+                     "Onboarding/RoomOnboardingChoiceRows.swift"] {
             let source = try String(contentsOf: views.appendingPathComponent(path), encoding: .utf8)
             #expect(!source.contains("ScrollView"), "\(path)")
             #expect(!source.contains("TimelineView"), "\(path)")
@@ -450,11 +454,13 @@ struct RoomOnboardingFlowTests {
     @Test func sheetTokensMatchTheSpec() {
         typealias O = RoomTokens.Onboarding
         #expect(O.width == 680 && O.height == 540)
-        // Pips, header, the scene and the footer fit the fixed sheet with no scroll view, with room to breathe.
-        let used = O.top + O.headerHeight + O.headerToStage
-            + RoomOnboardingStage.introWallHeight + O.footerHeight + O.bottom
+        // Header, the scene and the footer fit the fixed sheet with no scroll view, with room to breathe.
+        let used = O.top + O.headerHeight + O.headerToStage + RoomOnboardingStage.height + O.footerHeight + O.bottom
         #expect(used <= O.height - 16, "\(used)")
-        #expect(RoomOnboardingStage.chooseWallHeight + O.stageToTiles + O.tileHeight <= RoomOnboardingStage.introWallHeight)
+        // The three rows, and the example with its beats under the wall, fit the same scene.
+        let rows = O.rowHeight * 3 + O.rowGap * 2
+        #expect(rows <= RoomOnboardingStage.height)
+        #expect(RoomOnboardingStage.exampleWallHeight + O.beatHeight <= RoomOnboardingStage.height)
         #expect(O.width - 2 * O.side == RoomOnboardingStage.width)
     }
 

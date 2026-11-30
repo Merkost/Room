@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Step 2's toy: three example rooms of dots and a small Trash. Click or flick a room and it hops into the Trash;
+/// Step 2's toy: three named example rooms of dots, a small Trash, and the three beats the toy walks through. Click or flick a room and it hops into the Trash;
 /// Put back springs it home. It only changes this drawing: its buttons send `.demoTrash` and `.demoPutBack`, which
 /// never produce an effect, and nothing here calls a file, Trash, scan, picker or permission API
 /// (`exampleNeverTouchesFiles`). The "Example" chip carries the honesty; its sentence is the tooltip and the label.
@@ -21,13 +21,13 @@ struct RoomOnboardingExample: View {
 
     private typealias Onboarding = RoomTokens.Onboarding
 
-    /// The example plan, in stage points (600 x 296): three rooms on the left, the Trash on the right.
+    /// The example plan, in stage points (600 x 320): three rooms on the left, the Trash on the right.
     private static let rooms: [CGRect] = [
-        CGRect(x: 32, y: 64, width: 184, height: 124),
-        CGRect(x: 228, y: 64, width: 136, height: 124),
-        CGRect(x: 32, y: 200, width: 332, height: 64),
+        CGRect(x: 32, y: 56, width: 184, height: 116),
+        CGRect(x: 228, y: 56, width: 136, height: 116),
+        CGRect(x: 32, y: 184, width: 332, height: 68),
     ]
-    private static let trashCenter = CGPoint(x: 486, y: 136)
+    private static let trashCenter = CGPoint(x: 486, y: 130)
     private static let flick: CGFloat = 36
 
     private var holding: Bool { beat == .trashed }
@@ -37,6 +37,10 @@ struct RoomOnboardingExample: View {
             RoundedRectangle(cornerRadius: RoomTokens.Radius.plan)
                 .strokeBorder(contrast == .increased ? RoomTokens.Ink.secondary : RoomTokens.Surface.line2,
                               lineWidth: contrast == .increased ? 1.5 : Onboarding.wallStroke)
+                .frame(height: RoomOnboardingStage.exampleWallHeight)
+            beats
+                .frame(width: RoomOnboardingStage.width, height: Onboarding.beatHeight)
+                .offset(y: RoomOnboardingStage.height - Onboarding.beatHeight)
             chip
                 .offset(x: RoomTokens.Space.group, y: RoomTokens.Space.group)
             ForEach(Self.rooms.indices, id: \.self) { index in
@@ -47,7 +51,7 @@ struct RoomOnboardingExample: View {
                 room(index)
             }
         }
-        .frame(width: RoomOnboardingStage.width, height: RoomOnboardingStage.introWallHeight, alignment: .topLeading)
+        .frame(width: RoomOnboardingStage.width, height: RoomOnboardingStage.height, alignment: .topLeading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(RoomOnboardingCopy.demoAccessibility(beat))
         .accessibilityHint(RoomOnboardingCopy.exampleLead)
@@ -75,8 +79,8 @@ struct RoomOnboardingExample: View {
             .font(RoomTokens.Typography.micro)
             .foregroundStyle(RoomTokens.Ink.secondary)
             .padding(.horizontal, RoomTokens.Space.row)
-            .frame(height: 20)
-            .overlay { Capsule().strokeBorder(RoomTokens.Surface.line2) }
+            .frame(height: Onboarding.chipHeight)
+            .background(RoomTokens.Surface.tile, in: Capsule())
             .help(RoomOnboardingCopy.exampleOnly)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(RoomOnboardingCopy.exampleOnly)
@@ -109,7 +113,7 @@ struct RoomOnboardingExample: View {
         return Button {
             send(index)
         } label: {
-            roomDrawing(rect.size, lifted: lifted)
+            roomDrawing(rect.size, name: RoomOnboardingCopy.exampleRoomNames[index], lifted: lifted)
         }
         .buttonStyle(.plain)
         .disabled(holding)
@@ -124,7 +128,7 @@ struct RoomOnboardingExample: View {
             if inside { hovered = index } else if hovered == index { hovered = nil }
         }
         .simultaneousGesture(flickGesture(index))
-        .accessibilityLabel(RoomOnboardingCopy.exampleRoom)
+        .accessibilityLabel("\(RoomOnboardingCopy.exampleRoom), \(RoomOnboardingCopy.exampleRoomNames[index])")
         .accessibilityHint(RoomOnboardingCopy.exampleRoomHint)
         .accessibilityHidden(inTrash)
         .accessibilityIdentifier("RoomOnboardingExampleRoom\(index + 1)")
@@ -151,25 +155,31 @@ struct RoomOnboardingExample: View {
             }
     }
 
-    private func roomDrawing(_ size: CGSize, lifted: Bool) -> some View {
+    private func roomDrawing(_ size: CGSize, name: String, lifted: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: RoomTokens.Radius.card)
         let pitch = Onboarding.examplePitch
         return ZStack {
             shape.fill(RoomTokens.Surface.group)
-            Canvas { context, size in
-                let columns = Int((size.width - pitch) / pitch), rows = Int((size.height - pitch) / pitch)
-                let x0 = (size.width - CGFloat(columns - 1) * pitch) / 2, y0 = (size.height - CGFloat(rows - 1) * pitch) / 2
-                var dots = Path()
-                for row in 0..<max(rows, 1) {
-                    for column in 0..<max(columns, 1) {
-                        let r = Onboarding.exampleDot
-                        dots.addEllipse(in: CGRect(x: x0 + CGFloat(column) * pitch - r, y: y0 + CGFloat(row) * pitch - r,
-                                                   width: 2 * r, height: 2 * r))
+            VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
+                Text(verbatim: name)
+                    .font(Onboarding.exampleName)
+                    .foregroundStyle(RoomTokens.Ink.graphite)
+                    .lineLimit(1)
+                Canvas { context, size in
+                    let columns = max(Int(size.width / pitch), 1), rows = max(Int(size.height / pitch), 1)
+                    let x0 = (size.width - CGFloat(columns - 1) * pitch) / 2, y0 = (size.height - CGFloat(rows - 1) * pitch) / 2
+                    var dots = Path()
+                    for row in 0..<rows {
+                        for column in 0..<columns {
+                            let r = Onboarding.exampleDot
+                            dots.addEllipse(in: CGRect(x: x0 + CGFloat(column) * pitch - r,
+                                                       y: y0 + CGFloat(row) * pitch - r, width: 2 * r, height: 2 * r))
+                        }
                     }
+                    context.fill(dots, with: .color(RoomTokens.Ink.secondary.opacity(lifted ? 0.85 : 0.45)))
                 }
-                context.fill(dots, with: .color(RoomTokens.Ink.secondary.opacity(lifted ? 0.85 : 0.45)))
             }
-            .clipShape(shape)
+            .padding(Onboarding.exampleInset)
             shape.strokeBorder(lifted ? accent.text : RoomTokens.Surface.line, lineWidth: lifted ? 1.5 : 1)
         }
         .frame(width: size.width, height: size.height)
@@ -179,7 +189,7 @@ struct RoomOnboardingExample: View {
     // MARK: Trash and Put back
 
     private var trashCan: some View {
-        VStack(spacing: RoomTokens.Space.group) {
+        VStack(spacing: RoomTokens.Space.inner) {
             ZStack {
                 Circle().fill(holding ? accent.wash : RoomTokens.Surface.group)
                 Circle().strokeBorder(holding ? accent.text : RoomTokens.Surface.line2, lineWidth: holding ? 1.5 : 1)
@@ -192,6 +202,10 @@ struct RoomOnboardingExample: View {
             .frame(width: Onboarding.trashSize, height: Onboarding.trashSize)
             .animation(motion.animation(RoomTokens.Motion.standard), value: holding)
             .accessibilityHidden(true)
+            Text(verbatim: RoomOnboardingCopy.exampleTrash)
+                .font(Onboarding.exampleName)
+                .foregroundStyle(RoomTokens.Ink.secondary)
+                .accessibilityHidden(true)
             Button(action: putBack) {
                 Label(RoomOnboardingCopy.putBack, systemImage: "arrow.uturn.backward")
                     .font(RoomTokens.Typography.bodyStrong)
@@ -208,7 +222,38 @@ struct RoomOnboardingExample: View {
             .accessibilityHidden(!holding)
             .accessibilityIdentifier("RoomOnboardingPutBack")
         }
-        .frame(width: 200)
-        .position(x: Self.trashCenter.x, y: Self.trashCenter.y + 23)
+        .frame(width: 200, height: Onboarding.trashStack, alignment: .top)
+        // The circle's centre is where a room lands.
+        .position(x: Self.trashCenter.x,
+                  y: Self.trashCenter.y - Onboarding.trashSize / 2 + Onboarding.trashStack / 2)
+    }
+
+    // MARK: Beats
+
+    /// Review first, goes to Trash, put it back: the current one is marked. The container speaks the same sentence.
+    private var beats: some View {
+        HStack(spacing: RoomTokens.Space.inner) {
+            ForEach(RoomDemoBeat.allCases, id: \.rawValue) { step in
+                let current = step == beat
+                if step != .review {
+                    Rectangle().fill(RoomTokens.Surface.line2).frame(width: Onboarding.beatLink, height: 1)
+                }
+                HStack(spacing: RoomTokens.Space.tight) {
+                    Text(verbatim: "\(step.rawValue)")
+                        .font(Onboarding.beatNumber)
+                        .foregroundStyle(current ? accent.text : RoomTokens.Ink.secondary)
+                        .frame(width: Onboarding.beatMark, height: Onboarding.beatMark)
+                        .background(Circle().strokeBorder(current ? accent.text : RoomTokens.Surface.line2))
+                    Text(verbatim: RoomOnboardingCopy.beatName(step))
+                        .font(Onboarding.beatFont)
+                        .foregroundStyle(current ? RoomTokens.Ink.graphite : RoomTokens.Ink.secondary)
+                }
+                .padding(.horizontal, RoomTokens.Space.inner)
+                .frame(height: Onboarding.beatHeight)
+                .background { if current { Capsule().fill(accent.wash) } }
+            }
+        }
+        .animation(motion.animation(RoomTokens.Motion.standard), value: beat)
+        .accessibilityHidden(true)
     }
 }

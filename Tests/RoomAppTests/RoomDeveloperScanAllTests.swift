@@ -215,7 +215,7 @@ private actor ScanAllGate {
 
     init() throws {
         root = URL(fileURLWithPath: "/private/tmp/" + name, isDirectory: true)
-        defaults = try #require(UserDefaults(suiteName: name))
+        defaults = try #require(UserDefaults(suiteName: roomTestSuite(name)))
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         access = RoomFileAccess(defaults: defaults)
         _ = try access.remember(root)
@@ -233,7 +233,7 @@ private actor ScanAllGate {
     }
 
     func remove() {
-        defaults.removePersistentDomain(forName: name)
+        defaults.removePersistentDomain(forName: roomTestSuite(name))
         try? FileManager.default.removeItem(at: root)
     }
 }

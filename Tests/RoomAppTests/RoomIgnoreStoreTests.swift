@@ -31,8 +31,8 @@ import Testing
         let engine = CacheEngine(configuration: .init(roots: roots, homeDirectory: root),
             activityDirectory: root.appendingPathComponent("activity"), processProvider: { [] })
         let suite = root.lastPathComponent
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(suite)) }
         let check = RoomCachesCheckStore(defaults: defaults)
         let model = RoomViewModel(engine: engine, cachesCheckStore: check, ignoreStore: store)
         model.scan()

@@ -1,16 +1,20 @@
 import Darwin
 import Foundation
 
-/// Why Room will not move a folder from the Disk Map. Protected rooms have no tick.
+/// Why Room will not move something. Protected rooms have no tick.
 public enum FolderProtection: Equatable, Sendable {
     case outsideHome, home, library, standardFolder, cloud, hidden, package, containsLibrary, notAFolder, unverified
+    case inTrash, roomRecords
 
     /// One plain sentence for the note under the map.
     public func sentence(name: String) -> String {
         switch self {
         case .outsideHome: "Room only moves folders inside your home folder"
         case .home: "Room will not move your home folder"
-        case .library, .standardFolder: "Room will not move \(name)"
+        case .library: "Room will not move \(name)"
+        case .standardFolder: "macOS keeps your \(name) folder"
+        case .inTrash: "It is already in Trash"
+        case .roomRecords: "Room keeps its own records here"
         case .cloud: "Room will not move a synced folder"
         case .containsLibrary: "Room will not move a folder that holds a library"
         case .hidden: "Room will not move hidden folders"
@@ -21,7 +25,25 @@ public enum FolderProtection: Equatable, Sendable {
     }
 }
 
-/// One folder chosen on the Disk Map, with the identity Room saw when the review opened.
+/// Something a person should hear before a file or folder moves. Disk Map moves it only once each one is accepted.
+public enum FolderCaution: String, Codable, Sendable, CaseIterable {
+    // The order they are read in, the costliest mistake first.
+    case secrets, synced, holdsLibrary, package, library, hidden, unread
+
+    public var sentence: String {
+        switch self {
+        case .secrets: "Holds keys or passwords. Losing them can lock you out"
+        case .synced: "Synced, so it also leaves your other devices"
+        case .holdsLibrary: "Holds a photo, music or project library"
+        case .package: "Part of an app or a library, which may stop working"
+        case .library: "In your Library, where apps keep settings, sign-ins and data"
+        case .hidden: "Hidden. Tools keep their settings and downloads in places like this"
+        case .unread: "Room could not read all of it, so it may hold more than shown"
+        }
+    }
+}
+
+/// One item chosen on the Disk Map, with the identity Room saw when the review opened.
 public struct FolderTrashRequest: Equatable, Sendable {
     public let url: URL
     public let bytes: Int64
@@ -29,9 +51,13 @@ public struct FolderTrashRequest: Equatable, Sendable {
     public let inode: UInt64
     /// Set for a project's build folder (node_modules, .venv): the project it must still be the build output of.
     public let project: URL?
+    /// The cautions the person accepted in the review. Anything new since then keeps the item where it is.
+    public var accepted: Set<FolderCaution>
 
-    public init(url: URL, bytes: Int64, device: UInt64, inode: UInt64, project: URL? = nil) {
+    public init(url: URL, bytes: Int64, device: UInt64, inode: UInt64, project: URL? = nil,
+                accepted: Set<FolderCaution> = []) {
         self.url = url; self.bytes = bytes; self.device = device; self.inode = inode; self.project = project
+        self.accepted = accepted
     }
 }
 
@@ -71,21 +97,25 @@ public struct FolderTrashReceipt: Codable, Identifiable, Equatable, Sendable {
     public var failedCount: Int { items.filter { $0.status == .failed }.count }
 }
 
-/// Moves a person's own folders to Trash from the Disk Map, with a receipt and Restore (nav-v3, Direct edition).
+/// Moves a person's own files and folders to Trash from the Disk Map, with a receipt and Restore (Direct edition).
 /// Separate from `CacheEngine` on purpose: that engine only moves candidates minted by a completed cache scan, and
-/// this one must never widen it. Every folder is re-checked just before it moves: still inside home, not protected,
-/// a real folder (no link, no mount point), and the same folder (device and inode) Room saw in the review.
+/// this one must never widen it. Everything is re-checked just before it moves: still inside home, not locked, a
+/// real file or folder (no link, no mount point), the same one (device and inode) Room saw in the review, and with
+/// no caution the person has not accepted.
 public actor FolderTrashEngine {
     private let home: URL
     private let directory: URL
+    /// Room's own folder: it, what is in it and what holds it never move.
+    private let records: URL
     private let trash: @Sendable (URL) throws -> URL
     /// Receipts from this launch, so Restore works even when a write failed.
     private var recent: [UUID: FolderTrashReceipt] = [:]
 
-    public init(home: URL = FileManager.default.homeDirectoryForCurrentUser, directory: URL,
+    public init(home: URL = FileManager.default.homeDirectoryForCurrentUser, directory: URL, records: URL? = nil,
                 trash: (@Sendable (URL) throws -> URL)? = nil) {
         self.home = home.standardizedFileURL.resolvingSymlinksInPath()
         self.directory = directory
+        self.records = (records ?? directory).standardizedFileURL.resolvingSymlinksInPath()
         self.trash = trash ?? { url in
             var result: NSURL?
             try FileManager.default.trashItem(at: url, resultingItemURL: &result)
@@ -95,6 +125,18 @@ public actor FolderTrashEngine {
     }
 
     // MARK: Protection (pure)
+
+    /// The most items Room looks through before it says it could not read everything.
+    public static let walkLimit = 400_000
+    private static let secretFolders: Set<String> = [".ssh", ".gnupg", ".aws", ".kube"]
+    private static let secretNames: Set<String> = [".ssh", ".gnupg", "id_rsa", "id_ed25519", "id_ecdsa"]
+    private static let secretExtensions: Set<String> = ["kdbx", "keychain", "keychain-db", "p12", "agilekeychain", "opvault"]
+    /// How bundle identifiers start.
+    private static let identifierRoots: Set<String> = ["com", "org", "net", "io", "co", "me", "dev", "app", "ai", "de",
+                                                       "uk", "eu", "us", "jp", "cn", "fr", "ru", "ch", "nl", "se", "au"]
+
+    // `protection` is the strict rule for what Room finds on its own (Developer). `mapProtection` and the cautions
+    // are for what a person picks on the Disk Map, where only a few places stay locked.
 
     private static let libraryNames: Set<String> = ["library", "applications", "system", ".trash"]
     /// The standard folders at the home root: their contents stay selectable, the folders themselves never move.
@@ -128,10 +170,96 @@ public actor FolderTrashEngine {
         return nil
     }
 
-    /// The identity of a folder right now, or nil when it is not a plain folder Room can verify.
+    /// What stays locked on the Disk Map: only what macOS keeps, home itself, Trash and Room's own records.
+    public nonisolated static func mapProtection(for url: URL, home: URL, records: URL) -> FolderProtection? {
+        guard let inside = parts(of: url, inside: home) else { return .outsideHome }
+        guard let first = inside.first else { return .home }
+        if inside.contains("..") || inside.contains(".") { return .unverified }
+        if first == ".trash" { return .inTrash }
+        // macOS puts a "deny delete" rule on these.
+        if inside.count == 1, standardNames.contains(first) || first == "library" { return .standardFolder }
+        let item = url.standardizedFileURL.pathComponents.map { $0.lowercased() }
+        let kept = records.standardizedFileURL.pathComponents.map { $0.lowercased() }
+        if item.starts(with: kept) || kept.starts(with: item) { return .roomRecords }
+        return nil
+    }
+
+    /// The cautions a path alone shows. `cautions(for:)` adds what is inside.
+    public nonisolated static func pathCautions(for url: URL, home: URL) -> Set<FolderCaution> {
+        guard let inside = parts(of: url, inside: home), let first = inside.first else { return [] }
+        let librarySection = first == "library" && inside.count > 1 ? inside[1] : nil
+        var found: Set<FolderCaution> = []
+        if librarySection != nil { found.insert(.library) }
+        if secretFolders.contains(first) || librarySection == "keychains" || isSecret(inside.last ?? "") {
+            found.insert(.secrets)
+        }
+        if inside.dropLast().contains(where: { libraryExtensions.contains(($0 as NSString).pathExtension) }) {
+            found.insert(.holdsLibrary)
+        }
+        if cloudPrefixes.contains(where: { first == $0 || first.hasPrefix($0 + " ") })
+            || librarySection == "mobile documents" || librarySection == "cloudstorage" { found.insert(.synced) }
+        if inside.contains(where: { $0.hasPrefix(".") }) { found.insert(.hidden) }
+        if inside.contains(where: isPackage) { found.insert(.package) }
+        return found
+    }
+
+    /// A key or a password store by its name, wherever it sits.
+    private nonisolated static func isSecret(_ name: String) -> Bool {
+        let name = name.lowercased()
+        return secretNames.contains(name) || secretExtensions.contains((name as NSString).pathExtension)
+    }
+
+    /// "Tool.app" and "zoom.us.app" are packages. "com.example.app", a folder named by bundle identifier, is not.
+    private nonisolated static func isPackage(_ name: String) -> Bool {
+        let ext = (name as NSString).pathExtension
+        guard packageExtensions.contains(ext) else { return false }
+        let labels = name.split(separator: ".")
+        return !(ext == "app" && labels.count > 2 && !name.contains(" ")
+            && identifierRoots.contains(labels[0].lowercased()))
+    }
+
+    /// The lowercased path components below home, or nil when the path is not inside it. APFS ignores case.
+    private nonisolated static func parts(of url: URL, inside home: URL) -> [String]? {
+        let homeParts = home.standardizedFileURL.pathComponents.map { $0.lowercased() }
+        let parts = url.standardizedFileURL.pathComponents.map { $0.lowercased() }
+        guard parts.starts(with: homeParts) else { return nil }
+        return Array(parts.dropFirst(homeParts.count))
+    }
+
+    /// Everything to say about an item before it moves: what its path shows, and what is inside it now.
+    public func cautions(for url: URL) -> Set<FolderCaution> {
+        var found = Self.pathCautions(for: url, home: home)
+        var info = stat()
+        let exists = lstat(url.path, &info) == 0
+        // A downloaded "Setup.pkg" is a file of its own, not a piece of an app: only the folders above it count.
+        if exists, (info.st_mode & S_IFMT) == S_IFREG,
+           !Self.pathCautions(for: url.deletingLastPathComponent(), home: home).contains(.package) {
+            found.remove(.package)
+        }
+        if (try? url.resourceValues(forKeys: [.isUbiquitousItemKey]))?.isUbiquitousItem == true { found.insert(.synced) }
+        if Self.libraryExtensions.contains(url.pathExtension.lowercased()) { found.insert(.holdsLibrary) }
+        guard exists, (info.st_mode & S_IFMT) == S_IFDIR else { return found }
+        var unread = false
+        guard let walker = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.isDirectoryKey],
+                                                          options: [.skipsPackageDescendants],
+                                                          errorHandler: { _, _ in unread = true; return true }) else {
+            return found.union([.unread])
+        }
+        var seen = 0
+        for case let item as URL in walker {
+            seen += 1
+            if seen > Self.walkLimit { unread = true; break }
+            if Self.libraryExtensions.contains(item.pathExtension.lowercased()) { found.insert(.holdsLibrary) }
+            if Self.isSecret(item.lastPathComponent) { found.insert(.secrets) }
+        }
+        if unread { found.insert(.unread) }
+        return found
+    }
+
+    /// The identity of a file or folder right now, or nil when it is a link, a mount point or something else.
     public nonisolated static func identity(of url: URL) -> (device: UInt64, inode: UInt64)? {
         var info = stat()
-        guard lstat(url.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR else { return nil }
+        guard lstat(url.path, &info) == 0, [S_IFDIR, S_IFREG].contains(info.st_mode & S_IFMT) else { return nil }
         var parent = stat()
         guard lstat(url.deletingLastPathComponent().path, &parent) == 0, parent.st_dev == info.st_dev else { return nil }
         return (UInt64(info.st_dev), UInt64(info.st_ino))
@@ -139,7 +267,7 @@ public actor FolderTrashEngine {
 
     /// Whether a folder holds a library package anywhere inside (packages are not descended into). Nil when the walk
     /// is too large to finish, which counts as unverified.
-    public nonisolated static func containsLibrary(_ url: URL, limit: Int = 400_000) -> Bool? {
+    public nonisolated static func containsLibrary(_ url: URL, limit: Int = walkLimit) -> Bool? {
         guard let walker = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.isDirectoryKey],
                                                           options: [.skipsPackageDescendants]) else { return nil }
         var seen = 0
@@ -167,8 +295,8 @@ public actor FolderTrashEngine {
                 continue
             }
             let item = receipt.items[index]
-            let url = URL(fileURLWithPath: item.originalPath, isDirectory: true)
-            if let problem = check(url, device: item.device, inode: item.inode, project: requests[index].project) {
+            let url = URL(fileURLWithPath: item.originalPath)
+            if let problem = check(url, requests[index]) {
                 receipt.items[index].status = .failed
                 receipt.items[index].message = problem
                 continue
@@ -179,7 +307,7 @@ public actor FolderTrashEngine {
                 receipt.items[index].status = .trashed
             } catch {
                 receipt.items[index].status = .failed
-                receipt.items[index].message = "Trash refused this folder. It is where it was."
+                receipt.items[index].message = "macOS did not let this move. It is where it was."
             }
             do { try save(receipt) } catch { receipt.receiptWriteFailed = true }
         }
@@ -194,19 +322,19 @@ public actor FolderTrashEngine {
         for index in receipt.items.indices where receipt.items[index].status == .trashed {
             let item = receipt.items[index]
             guard let trashPath = item.trashPath else { continue }
-            let source = URL(fileURLWithPath: trashPath, isDirectory: true)
-            let destination = URL(fileURLWithPath: item.originalPath, isDirectory: true)
+            let source = URL(fileURLWithPath: trashPath)
+            let destination = URL(fileURLWithPath: item.originalPath)
             var info = stat()
             guard lstat(source.path, &info) == 0, UInt64(info.st_ino) == item.inode, UInt64(info.st_dev) == item.device else {
-                receipt.items[index].message = "The folder is no longer in Trash."
+                receipt.items[index].message = "It is no longer in Trash."
                 continue
             }
             guard !FileManager.default.fileExists(atPath: destination.path) else {
-                receipt.items[index].message = "Something else is at the original place now. The folder stays in Trash."
+                receipt.items[index].message = "Something else is at the original place now. It stays in Trash."
                 continue
             }
             guard FileManager.default.fileExists(atPath: destination.deletingLastPathComponent().path) else {
-                receipt.items[index].message = "Its original folder is gone. The folder stays in Trash."
+                receipt.items[index].message = "Its original folder is gone. It stays in Trash."
                 continue
             }
             // The place it goes back to must still be a real folder inside home, not a link to somewhere else.
@@ -214,7 +342,7 @@ public actor FolderTrashEngine {
             let realParent = parent.resolvingSymlinksInPath()
             guard realParent.path == parent.path,
                   Self.protection(for: realParent, home: home) != .outsideHome else {
-                receipt.items[index].message = "Its original folder is now a link or outside home. The folder stays in Trash."
+                receipt.items[index].message = "Its original folder is now a link or outside home. It stays in Trash."
                 continue
             }
             do {
@@ -237,25 +365,26 @@ public actor FolderTrashEngine {
             .sorted { $0.date > $1.date }
     }
 
-    private func check(_ url: URL, device: UInt64, inode: UInt64, project: URL?) -> String? {
+    private func check(_ url: URL, _ request: FolderTrashRequest) -> String? {
         let resolved = url.standardizedFileURL
-        if let project { return checkBuildFolder(resolved, project: project.standardizedFileURL, device: device, inode: inode) }
-        if let protection = Self.protection(for: resolved, home: home) {
+        if let project = request.project {
+            return checkBuildFolder(resolved, project: project.standardizedFileURL, device: request.device, inode: request.inode)
+        }
+        if let protection = Self.mapProtection(for: resolved, home: home, records: records) {
             return protection.sentence(name: resolved.lastPathComponent)
         }
         // A link anywhere above it could point outside home: the real path must still be inside.
         let real = resolved.resolvingSymlinksInPath()
-        guard Self.protection(for: real, home: home) == nil, real.path == resolved.path else {
-            return "The folder moved or became a link. It stays."
+        guard Self.mapProtection(for: real, home: home, records: records) == nil, real.path == resolved.path else {
+            return "It moved or became a link. It stays."
         }
-        guard let now = Self.identity(of: resolved) else { return "Room could not check this folder, so it stays." }
-        guard now.device == device, now.inode == inode else { return "The folder changed since the review. It stays." }
-        switch Self.containsLibrary(resolved) {
-        case .some(false): break
-        case .some(true): return FolderProtection.containsLibrary.sentence(name: resolved.lastPathComponent)
-        case .none: return "The folder is too large for Room to check, so it stays."
+        // Looking inside can take a while, so it happens once and the identity is checked after it, nearest the move.
+        let unaccepted = cautions(for: resolved).subtracting(request.accepted)
+        if let new = FolderCaution.allCases.first(where: unaccepted.contains) {
+            return "\(new.sentence). Review it again to move it."
         }
-        guard !directory.standardizedFileURL.path.hasPrefix(resolved.path + "/") else { return "Room keeps its own records here." }
+        guard let now = Self.identity(of: resolved) else { return "Room could not check this, so it stays." }
+        guard now.device == request.device, now.inode == request.inode else { return "It changed since the review. It stays." }
         return nil
     }
 

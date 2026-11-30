@@ -13,6 +13,7 @@ struct RoomCleanupReviewSheet: View {
     @Environment(\.roomMotion) private var motion
     @State private var committed: RoomCleanupReview?
     @State private var mapSelection: Set<String>?
+    @State private var listHeight: CGFloat?
 
     private var reviewRows: [RoomCleanupReview.Row] { mapCleanup?.rows ?? model.cleanupRows }
     private var selectedRows: Set<String> {
@@ -90,10 +91,11 @@ struct RoomCleanupReviewSheet: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: { listHeight = $0 })
             }
             // As tall as the list, up to 300 pt, so a short review has no empty band above the buttons.
             .scrollBounceBehavior(.basedOnSize)
-            .frame(maxHeight: min(300, CGFloat(review.rows.count) * RoomTokens.Screen2.sheetRow + RoomTokens.Screen2.sheetNotes))
+            .frame(height: min(300, listHeight ?? CGFloat(review.rows.count) * RoomTokens.Screen2.sheetRow))
             .padding(.top, RoomTokens.Space.group)
             HStack(spacing: RoomTokens.Space.row) {
                 Spacer()

@@ -9,7 +9,7 @@ struct RoomMakeRoomFlowTests {
         #expect(RoomReviewWords.title(22_400_000_000, hidden: false) == "Move 22 GB to Trash?")
         #expect(!RoomReviewWords.title(22_400_000_000, hidden: true).contains("22"), "Hide masks the sheet's size")
         #expect(RoomReviewWords.body(.caches).contains("History can put"))
-        #expect(RoomReviewWords.body(.ownFolders).hasPrefix("These are your own folders, not caches."))
+        #expect(RoomReviewWords.body(.ownFolders).hasPrefix("These are your own files and folders, not caches."))
     }
 
     @Test func reviewTotalsFollowTheTicks() {

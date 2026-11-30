@@ -51,6 +51,9 @@ public struct CacheEntry: Identifiable, Codable, Equatable, Sendable {
     public let fileCount: Int
     /// Whether the item is a folder; nil where it was not recorded.
     public var isDirectory: Bool? = nil
+    /// Whether a place Room lists on its own sits inside this item. Its size may leave that place out, so the item is
+    /// never offered as a whole.
+    public var holdsOtherPlaces: Bool? = nil
 }
 
 public struct CacheGroup: Identifiable, Codable, Equatable, Sendable {

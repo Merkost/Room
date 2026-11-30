@@ -195,26 +195,29 @@ enum RoomTokens {
         static let width: CGFloat = RoomDS.Layout.onboardingSheet.width
         static let height: CGFloat = RoomDS.Layout.onboardingSheet.height
         static let maxHeight: CGFloat = 600
-        static let top: CGFloat = 40
+        static let top: CGFloat = 32
         static let side: CGFloat = 40
-        static let bottom: CGFloat = 24
+        static let bottom: CGFloat = 22
         static let pipsHeight: CGFloat = 12
         static let titleToLine: CGFloat = 6
-        static let headerHeight: CGFloat = 92
-        static let headerToStage: CGFloat = 24
+        static let headerHeight: CGFloat = 76
+        static let headerToStage: CGFloat = 18
         static let footerHeight: CGFloat = 34
         static let linkGap: CGFloat = 20
         /// Progress pips: the current one stretches into a capsule.
         static let pip: CGFloat = 6
         static let pipCurrent: CGFloat = 22
         static let pipGap: CGFloat = 6
-        /// Display face (Fraunces) for the title and the one big number; SF for everything else.
+        /// Display face (Fraunces) for the title and step 1's two figures; SF for everything else.
         static let title = RoomDS.TypeRole.displayXl.font
         static let titleTracking: CGFloat = RoomDS.TypeRole.displayXl.spec.tracking
         static let line = RoomDS.TypeRole.lead.font
-        static let bigNumber = Font.custom(RoomDS.displayFamilyName, fixedSize: 76).weight(.semibold)
-        static let bigNumberTracking: CGFloat = -1.6
-        static let bigUnit = Font.system(size: 15, weight: .medium)
+        /// Step 1, above the plan: free space leads, used space follows at half the size.
+        static let freeFigure = Font.custom(RoomDS.displayFamilyName, fixedSize: 40).weight(.semibold)
+        static let freeFigureTracking: CGFloat = -0.8
+        static let freeUnit = Font.system(size: 15, weight: .medium)
+        static let usedFigure = Font.custom(RoomDS.displayFamilyName, fixedSize: 22).weight(.medium)
+        static let usedNote = Font.system(size: 13, weight: .regular)
         static let numberPopFrom: CGFloat = 0.82
         static let numberDelay: TimeInterval = 0.18
         /// Rings: centres from the shared RoomDotPlan, drawn larger than Overview's so the scene reads at a glance.
@@ -229,23 +232,38 @@ enum RoomTokens {
         /// Used space Room has not looked inside: quiet points on the ring lattice, never a guess.
         static let usedPoint: CGFloat = 1.4
         static let usedPointOpacity: Double = 0.4
-        /// The step 2 example: three rooms of filled dots, a Trash, a Put back link.
+        /// The step 2 example: three named rooms of filled dots, a Trash with Put back, and the three beats below.
         static let exampleDot: CGFloat = 3.4
         static let examplePitch: CGFloat = 14
+        static let exampleInset: CGFloat = 10
+        static let exampleName = Font.system(size: 12, weight: .semibold)
+        static let chipHeight: CGFloat = 22
         static let trashSize: CGFloat = 104
+        static let trashStack: CGFloat = 180
         static let trashGlyph = Font.system(size: 34, weight: .regular)
         static let trashLanded: CGFloat = 0.16
         static let roomLift: CGFloat = 1.04
         static let nudge: CGFloat = 8
         static let nudgeDelay: Duration = .milliseconds(1100)
-        static let chipGlyph = Font.system(size: 10, weight: .semibold)
-        /// Step 3 tiles: one filled (Map my home folder), two quiet.
-        static let tileHeight: CGFloat = 140
-        static let tileGap: CGFloat = 16
-        static let tileGlyph = Font.system(size: 30, weight: .regular)
-        static let tileHover: CGFloat = 1.035
-        static let tilePress: CGFloat = 0.95
-        static let stageToTiles: CGFloat = 20
+        static let beatMark: CGFloat = 18
+        static let beatHeight: CGFloat = 28
+        static let beatLink: CGFloat = 18
+        static let beatFont = Font.system(size: 12.5, weight: .medium)
+        static let beatNumber = Font.system(size: 11, weight: .semibold).monospacedDigit()
+        /// Step 3's rows: one filled (Map my home folder), two quiet.
+        static let rowHeight: CGFloat = 92
+        static let rowGap: CGFloat = 12
+        static let rowInset: CGFloat = 18
+        static let rowIcon: CGFloat = 44
+        static let rowIconRadius: CGFloat = 12
+        static let rowIconOpacity: Double = 0.18
+        static let rowGlyph = Font.system(size: 20, weight: .regular)
+        static let rowTitle = Font.system(size: 15, weight: .semibold)
+        static let rowDetail = Font.system(size: 12.5, weight: .regular)
+        static let rowTitleGap: CGFloat = 4
+        static let rowArrowOpacity: Double = 0.45
+        static let rowHover: CGFloat = 1.008
+        static let rowPress: CGFloat = 0.985
         /// The finishing mark: pops, then the sheet closes.
         static let markSize: CGFloat = 72
         static let markHold: Duration = .milliseconds(420)
@@ -376,20 +394,29 @@ enum RoomTokens {
     }
 
     enum Developer {
-        /// A row's name column inside one of the two columns.
-        static let nameColumn: CGFloat = 190
-        /// Extra name room for a row with a tick (or one keeping the tick's place), so the quiet line still fits.
-        static let tickColumn: CGFloat = 90
+        /// A row's name column: its tick, icon, name and quiet line.
+        static let nameColumnMin: CGFloat = 190
+        static let nameColumnMax: CGFloat = 280
+        /// What a row keeps beside the name for its bar and size.
+        static let besideName: CGFloat = 190
         /// Narrower than this, two columns have no room for bars beside readable names.
         static let barsBreak: CGFloat = 840
         static let actionSize: CGFloat = 28
+        /// The planned rooms shown before the first scan.
+        static let previewMinWidth: CGFloat = 156
+        static let previewHeight: CGFloat = 116
     }
 
     enum Map {
         static let inspectorWidth: CGFloat = 260
         static let inspectorBreakpoint: CGFloat = 688
-        static let minimumHeight: CGFloat = 360
         static let controlsHeight: CGFloat = 36
+        /// The "What these are" panel; it takes less height when it has less to say.
+        static let describeWidth: CGFloat = 320
+        static let describeMaxHeight: CGFloat = 360
+        /// The planned map shown before there is one.
+        static let planMinHeight: CGFloat = 180
+        static let planMaxHeight: CGFloat = 320
         static let readoutHeight: CGFloat = 28
         static let largestRowHeight: CGFloat = 23
         static let kindBarHeight: CGFloat = 12

@@ -48,6 +48,29 @@ struct StoreScreenshotEntry {
         }
         try String(ProcessInfo.processInfo.processIdentifier).write(
             to: directory.appendingPathComponent("pid"), atomically: true, encoding: .utf8)
+        // `--shot <png>`: write the window's own pixels and quit, for Macs where screen capture is refused.
+        if let shot = StoreScreenshotFixture.option("--shot") {
+            let wait = StoreScreenshotFixture.option("--wait").flatMap(Double.init) ?? 6
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
+                if let view = window.contentView, CommandLine.arguments.contains("--bottom") {
+                    var pending = [view]
+                    while let next = pending.popLast() {
+                        if let scroll = next as? NSScrollView, let document = scroll.documentView {
+                            let end = document.isFlipped ? document.bounds.height - scroll.contentView.bounds.height : 0
+                            scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, end)))
+                            scroll.reflectScrolledClipView(scroll.contentView)
+                        }
+                        pending.append(contentsOf: next.subviews)
+                    }
+                    RunLoop.current.run(until: Date().addingTimeInterval(1))
+                }
+                if let view = window.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                    view.cacheDisplay(in: view.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: shot))
+                }
+                exit(0)
+            }
+        }
         withExtendedLifetime(window) { app.run() }
     }
 }
@@ -55,7 +78,7 @@ struct StoreScreenshotEntry {
 struct StoreScreenshotFixture: View {
     private enum Screen: String {
         case overview, diskMap = "disk-map", cachesReview = "caches-review", developer, aiTools = "ai-tools", memory, monitor
-        case caches, history, settings
+        case caches, history, onboarding
     }
     /// `--light` captures the light appearance (the nav-v3 mockup frames are light).
     private static var light: Bool { CommandLine.arguments.contains("--light") }
@@ -81,6 +104,11 @@ struct StoreScreenshotFixture: View {
     /// nav-v3 media: rich sample data on every screen (Disk Map home, six caches, Developer rooms, receipts).
     /// `--sparse` keeps the old Store media set.
     static var rich: Bool { !CommandLine.arguments.contains("--sparse") }
+    /// `--empty`: nothing has been scanned yet, as on a first run.
+    static var empty: Bool { CommandLine.arguments.contains("--empty") }
+    /// `--scanning` holds the scene's scan part-way; `--stopped` shows a stopped map.
+    static var scanning: Bool { CommandLine.arguments.contains("--scanning") }
+    static var stopped: Bool { CommandLine.arguments.contains("--stopped") }
     static func option(_ name: String) -> String? {
         let arguments = CommandLine.arguments
         guard let index = arguments.firstIndex(of: name), index + 1 < arguments.count else { return nil }
@@ -102,10 +130,12 @@ struct StoreScreenshotFixture: View {
         workspace = sampleHome.appendingPathComponent("Studio Projects", isDirectory: true)
         try FileManager.default.createDirectory(at: workspace.appendingPathComponent("Mobile Studio", isDirectory: true),
             withIntermediateDirectories: true)
-        let sampleDefaults = UserDefaults(suiteName: "dev.merkost.room.screenshot-fixture.\(UUID())")!
+        // Named by a path, so the throwaway suite stays out of ~/Library/Preferences.
+        let sampleDefaults = UserDefaults(suiteName: directory.appendingPathComponent("settings-\(UUID())").path)!
         sampleDefaults.set(RoomOnboardingFlow.version, forKey: "RoomOnboardingVersion")
         let access = RoomFileAccess(defaults: sampleDefaults)
-        _ = try? access.remember(workspace)
+        // `--no-folders`: a first run before any folder is approved.
+        if !CommandLine.arguments.contains("--no-folders") { _ = try? access.remember(workspace) }
         approvalID = access.folders.first?.id
         if let approvalID,
            let role = try? JSONSerialization.data(withJSONObject: [["role": "project", "folderID": approvalID]]) {
@@ -133,7 +163,7 @@ struct StoreScreenshotFixture: View {
         case .memory: navigation.select(.memory)
         case .caches: navigation.select(.clean)
         case .history: navigation.select(.history)
-        case .settings: navigation.select(.settings)
+        case .onboarding: navigation.select(.overview)
         }
         let approvedCaches: [URL]
         if screen == .cachesReview || screen == .caches {
@@ -148,6 +178,7 @@ struct StoreScreenshotFixture: View {
             processProvider: { [] }, fixtureTrashDirectory: sampleHome.appendingPathComponent(".Trash"),
             trashProvider: { _ in throw CocoaError(.fileWriteNoPermission) })
         caches = RoomViewModel(engine: engine, cachesCheckStore: RoomCachesCheckStore(defaults: sampleDefaults), activityCenter: activity)
+        if Self.scanning, screen == .overview { RoomScanEverything.debugInjected = Self.heldBoard() }
         let developerEngine = DeveloperResourcesEngine()
         developer = RoomDeveloperModel(access: access, defaults: sampleDefaults,
             unreferencedStore: .init(directory: directory), home: sampleHome,
@@ -155,7 +186,8 @@ struct StoreScreenshotFixture: View {
                 if request.scope == .aiTools { return await developerEngine.scan(request: request, progress: progress) }
                 return Self.developerReport(workspace: sampleHome.appendingPathComponent("Studio Projects"))
             })
-        if Self.rich {
+        if Self.scanning { RoomDeveloperModel.debugInjected = developer }
+        if Self.rich, !Self.empty {
             developer.debugInstall(review: Self.richReview(workspace: workspace), devices: Self.richDevices(home: sampleHome),
                                    storage: Self.richStorage(home: sampleHome), aiTools: Self.richAI(home: sampleHome))
             developer.debugInstall(projects: Self.richBuildFolders(workspace: workspace))
@@ -189,6 +221,7 @@ struct StoreScreenshotFixture: View {
 
     var windowSize: CGSize {
         if screen == .monitor { return CGSize(width: 340, height: 440) }
+        if screen == .onboarding { return CGSize(width: RoomTokens.Onboarding.width, height: RoomTokens.Onboarding.height) }
         if let raw = Self.option("--size"), case let parts = raw.split(separator: "x").compactMap({ Double($0) }), parts.count == 2 {
             return CGSize(width: parts[0], height: parts[1])
         }
@@ -201,6 +234,8 @@ struct StoreScreenshotFixture: View {
             .modifier(RoomAccentRoot())
             .modifier(RoomHideRoot())
             .environment(\.roomActivityCenter, activity)
+            // A view's own bitmap cannot hold Liquid Glass.
+            .environment(\.roomSolidBars, Self.option("--shot") != nil)
             .preferredColorScheme(Self.light ? .light : .dark)
             .task { await prepare() }
             .roomSheetOverlay(isPresented: showReview, animated: CommandLine.arguments.contains("--tour")) {
@@ -209,7 +244,11 @@ struct StoreScreenshotFixture: View {
     }
 
     @ViewBuilder private var fixtureContent: some View {
-        if screen == .monitor {
+        if screen == .onboarding {
+            RoomOnboardingView(capacity: insights.volumeCapacity, isWorking: false, needsPicker: true,
+                               onFinish: { _ in false }, debugStep: Self.option("--step").flatMap(Int.init)
+                                .flatMap(RoomOnboardingStep.init(rawValue:)))
+        } else if screen == .monitor {
             RoomMenuBarView(insights: insights, cacheModel: caches, rooms: rooms, openRoom: {}, showSettings: {})
         } else if (screen == .developer || screen == .aiTools) && !Self.rich {
             RoomShellView(navigation: navigation, insights: insights,
@@ -240,6 +279,14 @@ struct StoreScreenshotFixture: View {
         guard !ready else { return }
         ready = true
         insights.refreshDiskCapacity()
+        if Self.scanning || Self.stopped {
+            await prepareScanning()
+            return
+        }
+        if Self.empty {
+            activity.setIdle(freeBytes: 120_000_000_000)
+            return
+        }
         if Self.rich {
             await prepareRich()
             return
@@ -278,7 +325,7 @@ struct StoreScreenshotFixture: View {
             caches.scan()
             while caches.isScanning, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(30)) }
             caches.selectRecommended()
-        case .history, .settings:
+        case .history, .onboarding:
             break
         case .memory, .monitor:
             if screen == .monitor {
@@ -286,6 +333,50 @@ struct StoreScreenshotFixture: View {
             }
             insights.scanMemory()
         }
+    }
+
+    private func prepareScanning() async {
+        activity.setIdle(freeBytes: 64_000_000_000)
+        switch screen {
+        case .overview:
+            RoomScanEverything.debugInjected?.start()
+        case .caches:
+            caches.debugInstall(Self.richCaches(home: workspace))
+            caches.debugScanning(done: 7, total: 18)
+        case .diskMap:
+            let rooms = [("Library", 41_000_000_000, "apps"), ("Studio Projects", 22_000_000_000, "developer"),
+                         ("Movies", 14_000_000_000, "media"), ("Documents", 9_000_000_000, "documents")]
+                .map { DiskTopLevelRoom(name: $0.0, bytes: Int64($0.1), files: 4_000, kindBytes: [$0.2: Int64($0.1)], isPartial: false) }
+            let update = DiskScanProgress(visitedFiles: 48_213, allocatedBytes: 86_000_000_000,
+                currentName: "Downloads", topLevelTotal: 11, currentTopLevel: "Downloads", completedTopLevel: rooms)
+            insights.debugMapping(url: workspace, update: update, stopped: Self.stopped)
+            // Finished rooms are drawn in batches, a second apart.
+            if !Self.stopped {
+                try? await Task.sleep(for: .milliseconds(1_200))
+                insights.diskMap.accept(.init(visitedFiles: 48_213, allocatedBytes: 86_000_000_000,
+                    currentName: "Downloads", topLevelTotal: 11, currentTopLevel: "Downloads"))
+            } else {
+                insights.diskMap.install(Self.homeMap(), url: workspace)
+            }
+        case .developer:
+            developer.debugScanning()
+        default:
+            break
+        }
+    }
+
+    private static func heldBoard() -> RoomScanEverything {
+        let board = RoomScanEverything()
+        let readings: [RoomScanEverything.Part: RoomScanEverything.Reading] = [
+            .caches: .init(finished: true, figure: "12.4 GB could go"),
+            .disk: .init(running: true, fraction: 0.45, detail: "5 of 11 folders"),
+            .developer: .init(running: true, fraction: 0.25, detail: "Reading devices"),
+            .memory: .init(finished: true, figure: "11.2 GB in use"),
+        ]
+        for (part, reading) in readings {
+            board.sources[part] = .init(unavailable: { nil }, start: {}, stop: {}, read: { _ in reading })
+        }
+        return board
     }
 
     private func prepareRich() async {

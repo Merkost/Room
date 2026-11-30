@@ -162,17 +162,18 @@ nonisolated enum RoomOnboardingPlanState: Equatable, Sendable {
     }
 }
 
-/// Stage sizes: the plan is laid out inside the wall with pad 5 (OVERVIEW-SPEC §6).
+/// Stage sizes: every step's scene has the same frame, so the footer never moves. The plan is laid out inside its wall
+/// with pad 5 (OVERVIEW-SPEC §6).
 nonisolated enum RoomOnboardingStage {
     static let width: CGFloat = 600
-    static let introWallHeight: CGFloat = 296      // steps 1 and 2: the scene
-    static let chooseWallHeight: CGFloat = 128     // step 3: the plan above the tiles
+    static let height: CGFloat = 320
+    static let figuresHeight: CGFloat = 76                                  // step 1: free and used, above the plan
+    static let figuresGap: CGFloat = 12
+    static let planHeight: CGFloat = height - figuresHeight - figuresGap    // step 1: the plan
+    static let exampleWallHeight: CGFloat = 268                             // step 2: the example, its beats below
     static let pad: CGFloat = 5
     static func layoutSize(wallHeight: CGFloat) -> CGSize {
         CGSize(width: width - 2 * pad, height: wallHeight - 2 * pad)
-    }
-    static func wallHeight(for step: RoomOnboardingStep) -> CGFloat {
-        step == .firstStep ? chooseWallHeight : introWallHeight
     }
 }
 
@@ -223,7 +224,7 @@ nonisolated enum RoomOnboardingCopy {
         }
     }
 
-    /// The big number's unit line: "GB free". The figure itself is `RoomFormat.gb(_, hero: true)` split at its space.
+    /// The free figure's unit: "GB free". The figure itself is `RoomFormat.gb` split at its space.
     static func freeUnit(_ unit: String) -> String { T.format("onboarding.v3.step1.free", "%@ free", unit) }
 
     static func lead(_ step: RoomOnboardingStep, plan: RoomOnboardingPlanState, hidden: Bool,
@@ -251,12 +252,12 @@ nonisolated enum RoomOnboardingCopy {
 
     static var tooLarge: String { T.string("onboarding.v3.step1.tooLarge", "Room draws plans of disks up to 26 TB for now.") }
 
-    /// Spoken with the Map tile and shown as the dashed area's tooltip on step 3.
-    static var hint: String { T.string("onboarding.v3.hint", "Rooms appear here as Room maps your home folder") }
     static func notMappedDetail(_ plan: RoomOverviewPlanInput, hidden: Bool, format: (Int64) -> String) -> String {
         hidden ? T.string("onboarding.v3.plan.notMappedDetail.hidden", "Room hasn’t looked inside.")
             : T.format("onboarding.v3.plan.notMappedDetail", "%@ used. Room hasn’t looked inside.", format(plan.notMappedBytes))
     }
+    /// Follows the used figure on step 1.
+    static var usedNote: String { T.string("onboarding.v3.step1.used", "used, not looked at yet") }
     static var freeName: String { T.string("onboarding.v3.plan.free", "Free") }
     static func freeSize(_ plan: RoomOverviewPlanInput, hidden: Bool, format: (Int64) -> String) -> String {
         hidden ? RoomPure.mask(format(plan.freeBytes), first: Int.max, lettersToo: false) : format(plan.freeBytes)
@@ -291,6 +292,15 @@ nonisolated enum RoomOnboardingCopy {
                           : T.string("onboarding.v3.a11y.caches", "Opens Caches and starts a check.")
     }
 
+    static func cachesDetail(edition: RoomOnboardingEdition) -> String {
+        edition == .store
+            ? T.string("onboarding.v3.caches.detail.store", "Choose a folder. Room finds its caches. You review first.")
+            : T.string("onboarding.v3.caches.detail", "Finds caches that rebuild themselves. You review first.")
+    }
+
+    static var menuBarDetail: String {
+        T.string("onboarding.v3.menuBar.detail", "Free space and memory pressure in the menu bar.")
+    }
     static var menuBarTitle: String { T.string("onboarding.v3.menuBar", "Watch memory") }
     static var menuBarHint: String { T.string("onboarding.v3.a11y.menuBar", "Adds Room to the menu bar.") }
     static var busy: String { T.string("onboarding.v3.busy", "Room is finishing up. One moment.") }
@@ -298,6 +308,21 @@ nonisolated enum RoomOnboardingCopy {
     static var exampleChip: String { T.string("onboarding.v3.example.chip", "Example") }
     static var exampleOnly: String { T.string("onboarding.v3.exampleOnly", "Example only. Nothing on your Mac has moved.") }
     static var putBack: String { T.string("onboarding.v3.example.putBack", "Put back") }
+    static var exampleTrash: String { T.string("onboarding.v3.example.trash", "Trash") }
+    /// The three made-up rooms on step 2.
+    static var exampleRoomNames: [String] {
+        [T.string("onboarding.v3.example.room.builds", "Old builds"),
+         T.string("onboarding.v3.example.room.downloads", "Downloads"),
+         T.string("onboarding.v3.example.room.caches", "App caches")]
+    }
+    /// The three beats under the example, in order.
+    static func beatName(_ beat: RoomDemoBeat) -> String {
+        switch beat {
+        case .review: T.string("onboarding.v3.example.beat.review", "Review first")
+        case .trashed: T.string("onboarding.v3.example.beat.trash", "Goes to Trash")
+        case .restored: T.string("onboarding.v3.example.beat.putBack", "Put it back")
+        }
+    }
     static var exampleRoom: String { T.string("onboarding.v3.a11y.example.room", "Example room") }
     static var exampleRoomHint: String {
         T.string("onboarding.v3.a11y.example.roomHint", "Moves to the example Trash. Nothing on your Mac moves.")
@@ -349,14 +374,14 @@ nonisolated enum RoomOnboardingCopy {
         }
         for e in [RoomOnboardingEdition.direct, .store] {
             for n in [false, true] { out += [mapTitle(needsPicker: n), mapContext(edition: e, needsPicker: n)] }
-            out += [cachesTitle(edition: e), cachesHint(edition: e)]
+            out += [cachesTitle(edition: e), cachesHint(edition: e), cachesDetail(edition: e)]
         }
         out += [menuBarTitle, menuBarHint, busy, exampleChip, exampleOnly, putBack, exampleRoom, exampleRoomHint, exampleLead,
-                tooLarge, hint, freeUnit("GB"),
+                tooLarge, freeUnit("GB"), usedNote, menuBarDetail, exampleTrash,
                 notMappedDetail(p, hidden: false, format: format), notMappedDetail(p, hidden: true, format: format),
                 freeLegend(p, hidden: false, format: format), unitCaption(p, hidden: false),
                 captionAccessibility(p, hidden: false, format: format)]
-        out += RoomDemoBeat.allCases.map(demoAccessibility)
+        out += exampleRoomNames + RoomDemoBeat.allCases.map(beatName) + RoomDemoBeat.allCases.map(demoAccessibility)
         return out.filter { !$0.isEmpty }
     }
 }

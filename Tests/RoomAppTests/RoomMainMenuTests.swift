@@ -9,6 +9,7 @@ struct RoomMainMenuTests {
         let files = FileManager.default
         let fixture = files.temporaryDirectory.appendingPathComponent("RoomMainMenuTests-\(UUID())")
         defer { try? files.removeItem(at: fixture) }
+        Self.removeEarlierSettings()
         let bundle = try await Self.prepareApp(at: fixture)
 
         let output = fixture.appendingPathComponent("menu.json")
@@ -68,8 +69,8 @@ struct RoomMainMenuTests {
         #expect(view.contains { $0.title == "Customise Overview…" && $0.key == "c" && $0.enabled })
 
         let go = try menu("Go")
-        #expect(go.map(\.title) == ["Back", "Forward", "Overview", "Disk Map", "Caches", "Developer", "Memory", "History", "Settings", "Show History", "Go to…", "Enclosing Folder"])
-        #expect(go.dropFirst(2).prefix(7).map(\.key) == ["1", "2", "3", "4", "5", "6", "7"])
+        #expect(go.map(\.title) == ["Back", "Forward", "Overview", "Disk Map", "Caches", "Developer", "Memory", "History", "Show History", "Go to…", "Enclosing Folder"])
+        #expect(go.dropFirst(2).prefix(6).map(\.key) == ["1", "2", "3", "4", "5", "6"])
         #expect(go.contains { $0.title == "Show History" && $0.key == "y" && $0.enabled })
         #expect(go.first { $0.title == "Enclosing Folder" }?.enabled == false)
         #expect(go.first { $0.title == "Back" }?.key == "[")
@@ -95,6 +96,16 @@ struct RoomMainMenuTests {
         let deferred = ["Scan Caches", "Stop Cache Scan", "Show Inspector",
                         "Toggle Sidebar"]
         #expect(allRows.allSatisfy { !deferred.contains($0.title) })
+    }
+
+    /// Each launch needs an identifier of its own, or it starts from the last one's state. macOS writes that copy's
+    /// settings file back after it quits, so the next run removes it and no more than one is ever left.
+    private static func removeEarlierSettings() {
+        let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences")
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        for name in names where name.hasPrefix("app.room.tests.menu.") && name.hasSuffix(".plist") {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
     }
 
     @concurrent

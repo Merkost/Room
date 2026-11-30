@@ -20,6 +20,11 @@ nonisolated enum RoomMemoryPage {
         return samples.filter { end.timeIntervalSince($0.at) <= range.seconds }
     }
 
+    /// True once the range holds a stretch long enough to draw.
+    static func hasLine(_ samples: [RoomMemorySampleRing.Sample], range: RoomMemoryRange) -> Bool {
+        runs(samples, range: range, size: CGSize(width: 1, height: 1)).contains { $0.count > 1 }
+    }
+
     /// One sentence about the samples on screen. Only the time between neighbouring readings that carry a
     /// pressure level counts; a sleep or a closed screen is never claimed.
     static func pressureSentence(_ window: [RoomMemorySampleRing.Sample]) -> String {

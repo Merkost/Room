@@ -86,7 +86,7 @@ import Testing
                     try FileManager.default.moveItem(at: original, to: destination)
                     return destination
                 })
-            let defaults = UserDefaults(suiteName: base.lastPathComponent)!
+            let defaults = UserDefaults(suiteName: roomTestSuite(base.lastPathComponent))!
             return RoomViewModel(engine: engine, cachesCheckStore: RoomCachesCheckStore(defaults: defaults))
         }
 
@@ -96,7 +96,7 @@ import Testing
         }
 
         func remove() {
-            UserDefaults(suiteName: base.lastPathComponent)?.removePersistentDomain(forName: base.lastPathComponent)
+            UserDefaults(suiteName: roomTestSuite(base.lastPathComponent))?.removePersistentDomain(forName: roomTestSuite(base.lastPathComponent))
             try? FileManager.default.removeItem(at: base)
         }
     }

@@ -5,7 +5,7 @@ import Foundation
 
 nonisolated enum RoomActivityPillState: Equatable, Sendable {
     // Board v4 states (B4 d34, `55-patterns.js` PILL): idle, scan, access, done, made, ok, stopped; plus failed (SPEC).
-    case idle(freeBytes: Int64?)                                   // "312 GB free" / "Up to date"; nil -> "Free space unavailable"
+    case idle(freeBytes: Int64?)                                   // "312 GB free"; nil -> "Free space unavailable"
     case scanning(tool: Tool, location: String, files: Int, bytes: Int64)
     case needsAccess(folders: Int)                                 // Store only: "Needs access · 2 folders"
     case moved(Receipt)                                            // stage 1 "Moved 8.4 GB to Trash" + Restore

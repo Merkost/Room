@@ -14,6 +14,7 @@ struct RoomMenuBarSettingsControls: View {
     @AppStorage(RoomMenuBarSettings.tintOnlyWhenNeededKey) private var tintOnlyWhenNeeded = true
     @AppStorage(RoomMenuBarSettings.showSwapKey) private var showSwap = RoomMenuBarSettings.showSwapDefault
     @AppStorage(RoomMenuBarSettings.goalBytesKey) private var storedGoal = Int(RoomMenuBarSettings.defaultGoalBytes)
+    @AppStorage(RoomMenuBarSettings.goalEnabledKey) private var goalEnabled = true
     @Environment(\.roomMotion) private var motion
     @Environment(\.roomAccent) private var accent
 
@@ -24,7 +25,7 @@ struct RoomMenuBarSettingsControls: View {
         input.layout = RoomMenuBarLayoutMode(rawValue: storedLayout) ?? .inline
         input.icon = RoomMenuBarIconMode(rawValue: storedIcon) ?? .symbol
         input.tintOnlyWhenNeeded = tintOnlyWhenNeeded
-        input.goalBytes = RoomMenuBarSettings.clampGoalBytes(Int64(storedGoal))
+        input.goalBytes = goalEnabled ? RoomMenuBarSettings.clampGoalBytes(Int64(storedGoal)) : 0
         return input
     }
 

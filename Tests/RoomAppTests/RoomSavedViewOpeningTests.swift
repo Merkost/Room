@@ -8,8 +8,8 @@ struct RoomSavedViewOpeningTests {
         let directory = try reserveStateFixture()
         defer { try? FileManager.default.removeItem(at: directory) }
         let name = "room-saved-views-\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(name)))
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(name)) }
         let state = RoomStateStore(directory: directory)
         let insights = RoomInsightsModel(access: RoomFileAccess(defaults: defaults), treeStore: RoomTreeStore(state: state),
             pressureStore: RoomPressureHistoryStore(directory: directory))
@@ -25,8 +25,8 @@ struct RoomSavedViewOpeningTests {
         let folder = directory.appendingPathComponent("Selected folder", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         let name = "room-saved-views-\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(name)))
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(name)) }
         let fileAccess = RoomFileAccess(defaults: defaults)
         let approved = try fileAccess.remember(folder)
         let approval = try #require(fileAccess.folders.first)

@@ -18,7 +18,12 @@ let package = Package(
             resources: [.process("Resources")],
             swiftSettings: [.defaultIsolation(MainActor.self)] + editionSettings
         ),
-        .testTarget(name: "RoomCoreTests", dependencies: ["RoomCore"], swiftSettings: editionSettings),
+        .testTarget(
+            name: "RoomCoreTests",
+            dependencies: ["RoomCore"],
+            resources: [.copy("Resources/folder-descriptions.json")],
+            swiftSettings: editionSettings
+        ),
         .testTarget(
             name: "RoomAppTests",
             dependencies: ["RoomApp", "RoomCore"],

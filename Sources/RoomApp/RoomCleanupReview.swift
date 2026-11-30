@@ -101,11 +101,11 @@ nonisolated struct RoomCleanupReview: Equatable, Sendable {
         allowed.formIntersection(requiredFolders)
     }
 
-    /// "Before you move" (CA-11): selected consequences deduplicated in row order, then the two fixed lines, then kept safe.
+    /// "Before you move" (CA-11): selected consequences deduplicated in row order, then kept safe.
+    /// What Trash means is said once, by `RoomReviewWords.body`.
     func beforeYouMove(keptBytes: Int64?, keptExample: String?, format: (Int64) -> String) -> [String] {
         var seen = Set<String>(); var lines: [String] = []
         for r in selectedRows where !r.consequence.isEmpty && seen.insert(r.consequence).inserted { lines.append(r.consequence) }
-        lines.append("They wait in Trash. The space comes back when you empty it; Room never empties Trash.")
         if let keptBytes, keptBytes > 0 {
             lines.append("Kept safe: \(format(keptBytes))" + (keptExample.map { ", including \($0)." } ?? "."))
         }
@@ -127,7 +127,7 @@ nonisolated enum RoomStoreGrantPlan {
 
 /// The review sheet's words (nav-v3): "Move 22 GB to Trash?" and one plain line about what happens next.
 nonisolated enum RoomReviewWords {
-    enum Kind: Sendable { case caches, cachesInFolder, ownFolders, buildFolders }
+    enum Kind: Sendable { case caches, cachesInFolder, ownFolders, foundFolders, buildFolders }
 
     static func title(_ bytes: Int64, hidden: Bool) -> String {
         hidden ? "Move ••• to Trash?" : "Move \(RoomFormat.gb(bytes)) to Trash?"
@@ -136,13 +136,15 @@ nonisolated enum RoomReviewWords {
     static func body(_ kind: Kind) -> String {
         switch kind {
         case .caches:
-            "Rebuildable caches. They stay in Trash until you empty it, and History can put all of it back."
+            "Rebuildable caches. History can put all of it back, and the space returns once you empty Trash."
         case .cachesInFolder:
-            "Rebuildable caches inside the folder you picked. They stay in Trash until you empty it, and History can put them back."
+            "Rebuildable caches inside the folder you picked. History can put them back, and the space returns once you empty Trash."
+        case .foundFolders:
+            "Room picked these out from their names, sizes and dates, and can be wrong. History can put them back, and the space returns once you empty Trash."
         case .ownFolders:
-            "These are your own folders, not caches. They stay in Trash until you empty it, and History can put them back."
+            "These are your own files and folders, not caches. History can put them back, and the space returns once you empty Trash."
         case .buildFolders:
-            "Folders your project tools make again when you install or build. They stay in Trash until you empty it, and History can put them back."
+            "Folders your project tools make again when you install or build. History can put them back, and the space returns once you empty Trash."
         }
     }
 }

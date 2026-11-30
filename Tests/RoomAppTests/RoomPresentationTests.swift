@@ -75,8 +75,8 @@ struct RoomPresentationTests {
 
     @Test func developerReviewRequiresExplicitRoleSelections() {
         let suite = "RoomDeveloperPresentation-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = UserDefaults(suiteName: roomTestSuite(suite))!
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(suite)) }
         let model = RoomDeveloperModel(access: RoomFileAccess(defaults: defaults), defaults: defaults)
         #expect(model.locations.isEmpty)
         #expect(!model.canScan)
@@ -86,8 +86,8 @@ struct RoomPresentationTests {
     }
     @Test func revokedFolderCannotRepublishALateDeveloperReport() async throws {
         let suite = "RoomDeveloperRevocation-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = UserDefaults(suiteName: roomTestSuite(suite))!
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(suite)) }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }

@@ -31,6 +31,10 @@ final class RoomScanEverything {
     }
 
     @ObservationIgnored var sources: [Part: Source] = [:]
+    #if DEBUG
+    /// Screenshot fixture only: a board whose sources the window leaves alone.
+    static var debugInjected: RoomScanEverything?
+    #endif
     /// True from the press until the finished rooms have had their moment.
     private(set) var isPresented = false
     private(set) var startedAt = Date.distantPast

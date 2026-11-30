@@ -375,7 +375,7 @@ private struct Fixture {
     }
 
     @MainActor var cachesCheckStore: RoomCachesCheckStore {
-        RoomCachesCheckStore(defaults: UserDefaults(suiteName: directory.lastPathComponent)!)
+        RoomCachesCheckStore(defaults: UserDefaults(suiteName: roomTestSuite(directory.lastPathComponent))!)
     }
 
     func addOldCache(named name: String) throws -> URL {
@@ -386,7 +386,7 @@ private struct Fixture {
     }
 
     func remove() {
-        UserDefaults(suiteName: directory.lastPathComponent)?.removePersistentDomain(forName: directory.lastPathComponent)
+        UserDefaults(suiteName: roomTestSuite(directory.lastPathComponent))?.removePersistentDomain(forName: roomTestSuite(directory.lastPathComponent))
         try? FileManager.default.removeItem(at: directory)
     }
 }

@@ -16,6 +16,8 @@ nonisolated enum RoomMenuBarSettings {
     static let iconKey = "RoomMenuBarIcon"
     static let tintOnlyWhenNeededKey = "RoomMenuBarTintOnlyWhenNeeded"
     static let goalBytesKey = "RoomGoalBytes"
+    /// Overview's switch for the goal. On unless the person turned it off.
+    static let goalEnabledKey = "RoomGoalEnabled"
     static let showSwapDefault = false
     static let showSwapKey = "RoomMonitorShowSwap"
 
@@ -39,6 +41,10 @@ nonisolated enum RoomMenuBarSettings {
         let rangeSteps = Int((maximumGoalBytes - minimumGoalBytes) / goalStepBytes)
         let boundedSteps = min(rangeSteps, max(-rangeSteps, steps))
         return clampGoalBytes(clampGoalBytes(bytes) + Int64(boundedSteps) * goalStepBytes)
+    }
+
+    static func goalEnabled(in defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: goalEnabledKey) as? Bool ?? true
     }
 
     static func setGoalBytes(_ bytes: Int64, in defaults: UserDefaults) {
@@ -91,7 +97,7 @@ nonisolated enum RoomMenuBarSettings {
             layout: layout(in: defaults),
             icon: defaults.string(forKey: iconKey).flatMap(RoomMenuBarIconMode.init(rawValue:)) ?? .symbol,
             tintOnlyWhenNeeded: defaults.object(forKey: tintOnlyWhenNeededKey) as? Bool ?? true,
-            goalBytes: goalBytes(in: defaults))
+            goalBytes: goalEnabled(in: defaults) ? goalBytes(in: defaults) : 0)
 
         if let report = memoryReport, report.totalBytes > 0,
            report.usedBytes > 0 || report.availableBytes > 0 {
@@ -105,6 +111,7 @@ nonisolated enum RoomMenuBarSettings {
             }
         }
         if diskCapacityBytes > 0 {
+            input.diskCapacityBytes = diskCapacityBytes
             input.diskFreeBytes = max(0, min(diskCapacityBytes, diskAvailableBytes))
         }
         return input

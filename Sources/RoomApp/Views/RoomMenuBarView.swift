@@ -10,6 +10,7 @@ struct RoomMenuBarView: View {
     let showSettings: () -> Void
     @AppStorage(RoomMenuBarSettings.showSwapKey) private var showSwap = RoomMenuBarSettings.showSwapDefault
     @AppStorage(RoomMenuBarSettings.goalBytesKey) private var storedGoal = Int(RoomMenuBarSettings.defaultGoalBytes)
+    @AppStorage(RoomMenuBarSettings.goalEnabledKey) private var goalEnabled = true
     @Environment(\.roomHide) private var hide
     @Environment(\.roomMotion) private var motion
     @Environment(\.roomAccent) private var accent
@@ -29,39 +30,19 @@ struct RoomMenuBarView: View {
 
     var body: some View {
         let content = presentation
-        VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
-            HStack(spacing: RoomTokens.Space.row) {
-                Image(nsImage: RoomPocketMark.image(fill: 0, pointSize: 18))
-                    .renderingMode(.template).frame(width: 18, height: 18).accessibilityHidden(true)
-                Text(RoomPopoverPresentation.title).font(RoomTokens.Typography.section)
-                Spacer(minLength: 0)
-                Button(action: openSettings) {
-                    Image(systemName: "gearshape").frame(width: 26, height: 26)
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: RoomTokens.Radius.field))
-                .help(RoomPopoverPresentation.settingsTitle)
-                .accessibilityLabel(RoomPopoverPresentation.settingsTitle)
-                .accessibilityIdentifier("RoomPopoverSettings")
+        VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
+            diskHero(content.disk)
+            nextStep(content.action)
+            VStack(spacing: 0) {
+                memoryRow(content.memory)
+                Rectangle().fill(RoomTokens.Surface.line).frame(height: 0.5)
+                roomRow(content.room, empty: content.roomIsEmpty)
             }
-            diskCard(content.disk)
-            memoryCard(content.memory)
-            if let caches = content.caches { cachesCard(caches) }
-            roomCard(content.room)
-            HStack(spacing: RoomTokens.Space.row) {
-                Button(action: openOverview) {
-                    Text(RoomPopoverPresentation.openRoomTitle).frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.glassProminent).tint(accent.fill)
-                .accessibilityIdentifier("RoomPopoverOpenRoom")
-                Button(RoomPopoverPresentation.quitTitle) { NSApp.terminate(nil) }
-                    .buttonStyle(.glass).tint(nil).accessibilityIdentifier("RoomPopoverQuit")
-            }
-            .font(RoomTokens.Typography.bodyStrong)
-            .padding(.top, RoomTokens.Space.inner - RoomTokens.Space.row)
+            .background(RoomTokens.Surface.group, in: RoundedRectangle(cornerRadius: RoomTokens.Radius.card))
+            footer
         }
         .foregroundStyle(RoomTokens.Ink.graphite)
-        .padding(14).frame(width: 340)
+        .padding(14).frame(width: 320)
         .background(RoomTokens.Surface.canvas)
         .animation(motion.isFull ? RoomTokens.Motion.standard : nil, value: content.disk.value)
         .animation(motion.isFull ? RoomTokens.Motion.standard : nil, value: content.memory.value)
@@ -72,90 +53,97 @@ struct RoomMenuBarView: View {
         }
     }
 
-    private func diskCard(_ disk: RoomPopoverPresentation.Disk) -> some View {
+    /// The first thing read: how much is free, on no card, the largest figure in the popup.
+    private func diskHero(_ disk: RoomPopoverPresentation.Disk) -> some View {
         Button { open(.disk) } label: {
-            card {
+            VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
                 HStack(alignment: .firstTextBaseline, spacing: RoomTokens.Space.tight) {
-                    metric(disk.value, suffix: " free", maskable: true)
-                        .foregroundStyle(disk.belowGoal ? RoomTokens.Status.elevated : RoomTokens.Ink.graphite)
+                    RoomMaskable(disk.value)
+                        .font(RoomTokens.Typography.hero)
+                        .tracking(RoomTokens.Typography.heroTracking)
+                        .monospacedDigit().contentTransition(.numericText()).lineLimit(1).fixedSize()
                     Spacer(minLength: 0)
                     maskedCaption(disk.caption)
                 }
                 if let used = disk.usedFraction {
                     RoomPopoverDiskBar(usedFraction: used, goalFraction: disk.goalFraction, belowGoal: disk.belowGoal)
-                        .padding(.top, 3).accessibilityHidden(true)
+                        .accessibilityHidden(true)
                 }
-                if let goal = disk.goalCaption { maskedCaption(goal) }
+                if let goal = disk.goalCaption {
+                    maskedCaption(goal)
+                        .foregroundStyle(disk.belowGoal ? RoomTokens.Status.elevated : RoomTokens.Ink.secondary)
+                }
             }
+            .padding(.horizontal, 2)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain).accessibilityLabel(hide.masksNow ? "Free space, hidden" : disk.accessibilityLabel)
         .accessibilityIdentifier("RoomPopoverDiskCard")
     }
 
-    private func memoryCard(_ memory: RoomPopoverPresentation.Memory) -> some View {
+    /// The one filled button.
+    private func nextStep(_ action: RoomPopoverPresentation.Action) -> some View {
+        VStack(spacing: RoomTokens.Space.tight) {
+            Button(action: openCaches) {
+                RoomMaskable(action.title).font(RoomTokens.Typography.bodyStrong)
+                    .contentTransition(.numericText())
+                    .frame(maxWidth: .infinity)
+            }
+            .roomPrimary(accent)
+            .accessibilityLabel(hide.masksNow ? "Caches, hidden" : action.accessibilityLabel)
+            .accessibilityIdentifier("RoomPopoverCachesCard")
+            maskedCaption(action.caption)
+        }
+    }
+
+    private func memoryRow(_ memory: RoomPopoverPresentation.Memory) -> some View {
         Button { open(.memory) } label: {
-            card {
-                HStack(alignment: .firstTextBaseline, spacing: RoomTokens.Space.tight) {
-                    metric(memory.value)
-                    caption(memory.caption)
-                    Spacer(minLength: 0)
+            row {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(memory.value).font(RoomTokens.Typography.bodyStrong).monospacedDigit()
+                            .contentTransition(.numericText())
+                        caption(memory.caption)
+                    }
                     if let status = memory.status {
                         HStack(spacing: 4) {
                             if let fill = memory.pocketFill {
                                 RoomPopoverPocket(fill: fill).frame(width: 14, height: 14)
                                     .animation(motion.isFull ? RoomTokens.Motion.standard : nil, value: fill)
                             }
-                            Text(status).font(RoomTokens.Typography.body)
+                            Text(status).font(RoomTokens.Typography.caption)
                         }
                         .foregroundStyle(pressureColor(memory.pressure))
-                        .fixedSize()
                         .animation(motion.isFull ? RoomTokens.Motion.standard : nil, value: memory.pressure)
                     }
+                    if let swap = memory.swapCaption { caption(swap).contentTransition(.numericText()) }
                 }
-                RoomPopoverSparkline(values: insights.memorySamples.values).frame(height: 22)
+                Spacer(minLength: RoomTokens.Space.row)
+                RoomPopoverSparkline(values: insights.memorySamples.values).frame(width: 84, height: 24)
                     .accessibilityHidden(true)
-                if let swap = memory.swapCaption { caption(swap).contentTransition(.numericText()) }
             }
         }
         .buttonStyle(.plain).accessibilityLabel(memory.accessibilityLabel)
         .accessibilityIdentifier("RoomPopoverMemoryCard")
     }
 
-    private func cachesCard(_ caches: RoomPopoverPresentation.Card) -> some View {
-        Button(action: openCaches) {
-            card {
-                HStack(spacing: RoomTokens.Space.row) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        RoomMaskable(caches.title).font(RoomTokens.Typography.bodyStrong).contentTransition(.numericText())
-                        maskedCaption(caches.caption)
-                    }
-                    Spacer(minLength: 0)
-                    if let action = caches.accessory {
-                        Text(action).font(RoomTokens.Typography.body).foregroundStyle(accent.text).fixedSize()
-                    }
-                }
-            }
-        }
-        .buttonStyle(.plain).accessibilityLabel(hide.masksNow ? "Caches, hidden" : caches.accessibilityLabel)
-        .accessibilityIdentifier("RoomPopoverCachesCard")
-    }
-
-    private func roomCard(_ room: RoomPopoverPresentation.Card) -> some View {
+    private func roomRow(_ room: RoomPopoverPresentation.Card, empty: Bool) -> some View {
         Button(action: openPinnedRoom) {
-            card {
-                HStack(spacing: RoomTokens.Space.row) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        RoomMaskable(room.title, kind: isEmptyRoom ? .figure : .name).font(RoomTokens.Typography.bodyStrong).lineLimit(1).truncationMode(.middle)
-                        maskedCaption(room.caption)
-                            .foregroundStyle(isUnreadableRoom ? accent.text : RoomTokens.Ink.secondary)
+            row {
+                VStack(alignment: .leading, spacing: 4) {
+                    if !empty {
+                        RoomMaskable(room.title, kind: .name).font(RoomTokens.Typography.bodyStrong)
+                            .lineLimit(1).truncationMode(.middle)
                     }
-                    Spacer(minLength: 0)
-                    if let accessory = room.accessory {
-                        RoomMaskable(accessory)
-                            .font(isEmptyRoom ? RoomTokens.Typography.body : RoomTokens.Typography.numeric)
-                            .foregroundStyle(isEmptyRoom ? accent.text : RoomTokens.Ink.graphite)
-                            .contentTransition(.numericText()).fixedSize()
-                    }
+                    maskedCaption(room.caption)
+                        .foregroundStyle(isUnreadableRoom ? accent.text : RoomTokens.Ink.secondary)
+                }
+                Spacer(minLength: RoomTokens.Space.row)
+                if let accessory = room.accessory {
+                    RoomMaskable(accessory)
+                        .font(empty ? RoomTokens.Typography.body : RoomTokens.Typography.numeric)
+                        .foregroundStyle(empty ? accent.text : RoomTokens.Ink.graphite)
+                        .contentTransition(.numericText()).fixedSize()
                 }
             }
         }
@@ -163,15 +151,44 @@ struct RoomMenuBarView: View {
         .accessibilityIdentifier("RoomPopoverRoomCard")
     }
 
-    private var isEmptyRoom: Bool { if case .empty = rooms.state { true } else { false } }
+    private var footer: some View {
+        HStack(spacing: RoomTokens.Space.inner) {
+            Button(action: openOverview) {
+                Label {
+                    Text(RoomPopoverPresentation.openRoomTitle)
+                } icon: {
+                    Image(nsImage: RoomPocketMark.image(fill: 0, pointSize: 14)).renderingMode(.template)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("RoomPopoverOpenRoom")
+            Spacer(minLength: 0)
+            footerIcon("gearshape", RoomPopoverPresentation.settingsTitle, "RoomPopoverSettings", openSettings)
+            footerIcon("power", RoomPopoverPresentation.quitTitle, "RoomPopoverQuit") { NSApp.terminate(nil) }
+        }
+        .font(RoomTokens.Typography.body)
+        .foregroundStyle(RoomTokens.Ink.secondary)
+        .padding(.horizontal, 2)
+    }
+
+    private func footerIcon(_ symbol: String, _ title: String, _ identifier: String,
+                            _ perform: @escaping () -> Void) -> some View {
+        Button(action: perform) {
+            Image(systemName: symbol).frame(width: 26, height: 26).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(title)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier(identifier)
+    }
+
     private var isUnreadableRoom: Bool { if case .unavailable = rooms.state { true } else { false } }
 
-    private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: RoomTokens.Space.tight, content: content)
+    private func row<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: RoomTokens.Space.row, content: content)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 11).padding(.horizontal, RoomTokens.Space.inner)
-            .background(RoomTokens.Surface.group, in: RoundedRectangle(cornerRadius: RoomTokens.Radius.card))
-            .contentShape(RoundedRectangle(cornerRadius: RoomTokens.Radius.card))
+            .padding(.vertical, 10).padding(.horizontal, RoomTokens.Space.inner)
+            .contentShape(Rectangle())
     }
 
     private func caption(_ text: String) -> some View {
@@ -181,22 +198,6 @@ struct RoomMenuBarView: View {
 
     private func maskedCaption(_ text: String) -> some View {
         RoomMaskable(text).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
-    }
-
-    private func metric(_ text: String, suffix: String = "", maskable: Bool = false) -> some View {
-        let amount = !suffix.isEmpty && text.hasSuffix(suffix) ? String(text.dropLast(suffix.count)) : text
-        let parts = amount.split(separator: " ", maxSplits: 1).map(String.init)
-        let number = parts.first ?? amount
-        let unit = parts.count == 2 ? " \(parts[1])\(suffix)" : ""
-        return HStack(alignment: .firstTextBaseline, spacing: 0) {
-            Group {
-                if maskable { RoomMaskable(number) } else { Text(number) }
-            }
-            .font(RoomTokens.Typography.figure)
-            .tracking(RoomTokens.Typography.tracking(for: 22))
-            Text(unit).font(RoomTokens.Typography.unit(for: 22))
-        }
-        .monospacedDigit().contentTransition(.numericText()).lineLimit(1).fixedSize()
     }
 
     private func pressureColor(_ pressure: RoomMenuBarPressure) -> Color {
@@ -259,12 +260,20 @@ private struct RoomPopoverSparkline: View {
 
     var body: some View {
         GeometryReader { geometry in
-            Path { path in
-                let points = RoomSparkline.points(values, width: Double(geometry.size.width), height: Double(geometry.size.height))
-                guard let first = points.first else { return }
-                path.move(to: CGPoint(x: CGFloat(first.x), y: CGFloat(first.y)))
-                for point in points.dropFirst() { path.addLine(to: CGPoint(x: CGFloat(point.x), y: CGFloat(point.y))) }
-            }.stroke(accent.text, lineWidth: 1.5)
+            let points = RoomSparkline.points(values, width: Double(geometry.size.width), height: Double(geometry.size.height))
+            if let first = points.first {
+                Path { path in
+                    path.move(to: CGPoint(x: CGFloat(first.x), y: CGFloat(first.y)))
+                    for point in points.dropFirst() { path.addLine(to: CGPoint(x: CGFloat(point.x), y: CGFloat(point.y))) }
+                }.stroke(accent.text, lineWidth: 1.5)
+            } else {
+                // Too few readings for a line: the same planned baseline as the Memory curve holds its place.
+                Path { path in
+                    path.move(to: CGPoint(x: 0, y: geometry.size.height - 1))
+                    path.addLine(to: CGPoint(x: geometry.size.width, y: geometry.size.height - 1))
+                }.stroke(RoomTokens.Surface.line2,
+                         style: StrokeStyle(lineWidth: 1, dash: RoomTokens.OverviewPlan.dashedWall.dash))
+            }
         }
     }
 }

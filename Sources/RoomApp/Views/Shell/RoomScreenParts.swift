@@ -136,6 +136,8 @@ struct RoomEvidenceRow<Icon: View, Trailing: View>: View {
     var nameColumn: CGFloat = RoomTokens.Screen2.listNameColumn
     /// Off where there is no room for both a readable name and an honest bar.
     var showsBar = true
+    /// The name takes its whole column before the bar gets the rest; otherwise the two share the row.
+    var namesFirst = false
     @ViewBuilder var icon: () -> Icon
     @ViewBuilder var trailing: () -> Trailing
 
@@ -157,6 +159,7 @@ struct RoomEvidenceRow<Icon: View, Trailing: View>: View {
                 }
             }
             .frame(maxWidth: showsBar ? nameColumn : .infinity, alignment: .leading)
+            .layoutPriority(namesFirst ? 1 : 0)
             if showsBar {
                 RoomDotBar(bytes: bytes, color: barColor, dimmed: dimmed)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -175,10 +178,10 @@ struct RoomEvidenceRow<Icon: View, Trailing: View>: View {
 extension RoomEvidenceRow where Trailing == EmptyView {
     init(name: String, meta: String? = nil, bytes: Int64, value: String? = nil, masksName: Bool = true,
          barColor: Color = RoomTokens.Ink.secondary, dimmed: Bool = false,
-         nameColumn: CGFloat = RoomTokens.Screen2.listNameColumn, showsBar: Bool = true,
+         nameColumn: CGFloat = RoomTokens.Screen2.listNameColumn, showsBar: Bool = true, namesFirst: Bool = false,
          @ViewBuilder icon: @escaping () -> Icon) {
         self.init(name: name, meta: meta, bytes: bytes, value: value, masksName: masksName, barColor: barColor, dimmed: dimmed,
-                  nameColumn: nameColumn, showsBar: showsBar, icon: icon, trailing: { EmptyView() })
+                  nameColumn: nameColumn, showsBar: showsBar, namesFirst: namesFirst, icon: icon, trailing: { EmptyView() })
     }
 }
 

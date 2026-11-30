@@ -7,8 +7,8 @@ import Testing
 struct RoomOverviewRoutingTests {
     @Test func shortcutsUseSpecOrder() {
         let numbered = RoomDock.items.filter { $0.shortcut != nil }
-        #expect(numbered.map(\.destination) == [.overview, .disk, .clean, .developer, .memory, .history, .settings])
-        #expect(numbered.compactMap(\.shortcut) == Array("1234567"))
+        #expect(numbered.map(\.destination) == [.overview, .disk, .clean, .developer, .memory, .history])
+        #expect(numbered.compactMap(\.shortcut) == Array("123456"))
         #expect(numbered.first?.id == "overview")
         #expect(numbered.first { $0.destination == .clean }?.title == "Caches")
     }
@@ -155,7 +155,7 @@ private final class RoutingFixture {
 
     init(preference: String? = nil, last: String? = nil) throws {
         suite = "RoomOverviewRoutingTests-\(UUID())"
-        defaults = try #require(UserDefaults(suiteName: suite))
+        defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
         defaults.set(preference, forKey: "RoomOpenOn")
         defaults.set(last, forKey: "RoomLastDestination")
         navigation = RoomWindowNavigation(defaults: defaults)
@@ -191,7 +191,7 @@ private final class RoutingFixture {
     }
 
     func remove() {
-        defaults.removePersistentDomain(forName: suite)
+        defaults.removePersistentDomain(forName: roomTestSuite(suite))
         try? FileManager.default.removeItem(at: root)
     }
 }

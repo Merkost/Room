@@ -50,7 +50,7 @@ struct RoomDeveloperDiscoveryTests {
 
         init() throws {
             home = URL(fileURLWithPath: "/private/tmp/" + name, isDirectory: true)
-            defaults = try #require(UserDefaults(suiteName: name))
+            defaults = try #require(UserDefaults(suiteName: roomTestSuite(name)))
             for folder in [".gradle", ".codex", "code/alpha"] {
                 try FileManager.default.createDirectory(at: home.appendingPathComponent(folder), withIntermediateDirectories: true)
             }
@@ -75,7 +75,7 @@ struct RoomDeveloperDiscoveryTests {
         }
 
         func remove() {
-            defaults.removePersistentDomain(forName: name)
+            defaults.removePersistentDomain(forName: roomTestSuite(name))
             try? FileManager.default.removeItem(at: home)
         }
     }

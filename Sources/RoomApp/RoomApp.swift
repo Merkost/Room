@@ -6,7 +6,8 @@ import SwiftUI
 struct RoomApp: App {
     @NSApplicationDelegateAdaptor(RoomApplicationDelegate.self) private var delegate
     @State private var model: RoomViewModel
-    @State private var insights = RoomInsightsModel(volumeHistory: .shared, pressureWriter: .shared, activityCenter: .shared)
+    @State private var insights = RoomInsightsModel(volumeHistory: .shared, pressureWriter: .shared, activityCenter: .shared,
+        mapDescriptions: RoomDescribeModel(library: .shared, automatic: false))
     @State private var navigation = RoomWindowNavigation()
     @State private var memoryActions = MemoryActionsModel()
     @State private var rooms: RoomRoomsModel
@@ -42,7 +43,8 @@ struct RoomApp: App {
         #endif
         let cacheModel = RoomViewModel(engine: fixtureEngine, cachesCheckStore: RoomCachesCheckStore(writer: .shared),
             makeRoomStore: ledger, activityCenter: activity, ignoreStore: RoomIgnoreStore(), mapStore: .shared,
-            descriptions: RoomDescribeModel(writer: .shared))
+            descriptions: RoomDescribeModel(library: .shared, most: RoomDescribeModel.everyFolder),
+            findInstallers: Self.installerFinder(isFixture: fixtureEngine != nil))
         _model = State(initialValue: cacheModel)
         #if ROOM_APP_STORE
         _rooms = State(initialValue: RoomRoomsModel(isWorking: { cacheModel.isWorking }))
@@ -50,6 +52,17 @@ struct RoomApp: App {
         let agentModel = AgentWorkModel()
         _agentWork = State(initialValue: agentModel)
         _rooms = State(initialValue: RoomRoomsModel(isWorking: { cacheModel.isWorking || agentModel.isWorking }))
+        #endif
+    }
+
+    /// Direct only: the App Store edition has no access to Downloads unless a folder is chosen.
+    private static func installerFinder(isFixture: Bool) -> (@Sendable () -> [OldInstaller])? {
+        #if ROOM_APP_STORE
+        return nil
+        #else
+        guard !isFixture, let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        else { return nil }
+        return { OldInstallerFinder.find(in: [downloads], now: Date()) }
         #endif
     }
 

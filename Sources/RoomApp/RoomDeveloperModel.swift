@@ -142,6 +142,12 @@ final class RoomDeveloperModel {
     /// Projects whose build folders are ticked, by project path.
     private(set) var buildSelection: Set<String> = []
     @ObservationIgnored private var buildTask: Task<Void, Never>?
+    /// Large folders no rule covers; nil until the person asks to have them described.
+    private(set) var otherFolders: DeveloperOtherFolders.Result?
+    private(set) var isLookingForOthers = false
+    /// Words about those folders. Nothing it holds can tick a folder or move it.
+    let otherDescriptions: RoomDescribeModel
+    @ObservationIgnored private(set) var otherTask: Task<Void, Never>?
     private(set) var report: DeveloperResourcesReport?
     private(set) var devicesReport: DeveloperResourcesReport?
     private(set) var storageReport: DeveloperResourcesReport?
@@ -177,7 +183,9 @@ final class RoomDeveloperModel {
          activityCenter: RoomActivityCenter? = nil,
          discovery: RoomDeveloperDiscovery? = nil,
          scanner: (@Sendable (DeveloperResourcesRequest, (@Sendable (DeveloperResourcesProgress) -> Void)?) async -> DeveloperResourcesReport)? = nil,
-         activitySampler: (@Sendable () async -> DeveloperActivitySnapshot)? = nil) {
+         activitySampler: (@Sendable () async -> DeveloperActivitySnapshot)? = nil,
+         descriptions: RoomDescribeModel? = nil) {
+        self.otherDescriptions = descriptions ?? RoomDescribeModel(defaults: defaults, automatic: false)
         self.access = access
         self.defaults = defaults
         self.home = home
@@ -321,6 +329,7 @@ final class RoomDeveloperModel {
     private func discardResults() {
         report = nil; devicesReport = nil; storageReport = nil; aiToolsReport = nil; summary = nil
         projectScan = nil; buildSelection = []
+        discardOthers()
     }
 
     var locations: [RoomDeveloperLocation] { manualLocations + automaticLocations }
@@ -389,6 +398,13 @@ final class RoomDeveloperModel {
         aiToolsReport = aiTools
         resourceProgress = "Review complete"
     }
+    /// Screenshot fixture only: holds the one scan with its first part read.
+    func debugScanning() {
+        let scopes: [DeveloperResourcesScope] = [.review, .devices, .toolStorage, .aiTools]
+        scanParts = scopes.enumerated().map { .init(scope: $1, state: $0 == 0 ? .done : $0 == 1 ? .reading : .waiting) }
+        isScanningResources = true
+        resourceProgress = "Reading devices…"
+    }
     #endif
 
     private func remember(_ selected: URL, role: RoomDeveloperFolderRole) {
@@ -441,6 +457,7 @@ final class RoomDeveloperModel {
         activityCenter?.clear(.developer)
         report = nil; devicesReport = nil; storageReport = nil; aiToolsReport = nil; summary = nil; resourceProgress = ""
         projectScan = nil; buildSelection = []
+        discardOthers()
     }
 
     /// Reads every part that has a folder, one after another; each section fills as its part finishes.
@@ -449,6 +466,7 @@ final class RoomDeveloperModel {
         let search = searchableHome
         refreshAutomaticLocations()
         errorMessage = nil
+        discardOthers()
         worktrees?.scan()
         let token = UUID(); generation = token
         scanParts = []
@@ -668,6 +686,77 @@ final class RoomDeveloperModel {
     }
     #endif
 
+    // MARK: Other large folders
+
+    /// Offered once the projects are known, and only where Room searches the home itself.
+    var canDescribeOthers: Bool {
+        searchableHome != nil && discovery?.otherFolders != nil && projectScan != nil && !isScanning
+    }
+
+    /// The person asked: finds the large folders no rule covers and says what they are. It changes nothing that can be
+    /// ticked or moved.
+    func describeOthers() {
+        guard canDescribeOthers, !isLookingForOthers, let home = searchableHome, let find = discovery?.otherFolders
+        else { return }
+        if let found = otherFolders {
+            // Apple Intelligence may have been switched on since the folders were found.
+            otherTask = Task { [weak self] in
+                await self?.otherDescriptions.refreshAvailability()
+                guard let self, !Task.isCancelled, self.otherFolders == found else { return }
+                self.describe(found, home: home)
+            }
+            return
+        }
+        let projects = projectScan?.projects ?? []
+        let skipped = Set(skippedPaths)
+        // Hidden folders the page already measures as a tool's storage are explained there.
+        let known = Set(RoomDeveloperFolderRole.allCases.compactMap { role -> String? in
+            guard role != .project, let path = role.suggestedURL(in: home)?.standardizedFileURL.path else { return nil }
+            let prefix = home.standardizedFileURL.path + "/"
+            return path.hasPrefix(prefix) ? path.dropFirst(prefix.count).split(separator: "/").first.map(String.init) : nil
+        })
+        let close = openScope(containing: home)
+        isLookingForOthers = true
+        let token = generation
+        otherTask = Task { [weak self] in
+            defer { close() }
+            let found = await find(home, projects, known, skipped)
+            guard let self, !Task.isCancelled, self.generation == token else { return }
+            self.isLookingForOthers = false
+            self.otherFolders = found
+            self.describe(found, home: home)
+        }
+    }
+
+    private func describe(_ found: DeveloperOtherFolders.Result, home: URL) {
+        #if ROOM_APP_STORE
+        let scopes = [grant(containing: home)?.url].compactMap { $0 }
+        #else
+        let scopes: [URL] = []
+        #endif
+        otherDescriptions.describe(found.folders.map(RoomLeftItem.init(other:)), scopes: scopes)
+    }
+
+    /// Stop keeps the folders found and what has been said about them.
+    func stopDescribingOthers() {
+        otherTask?.cancel(); otherTask = nil
+        isLookingForOthers = false
+        otherDescriptions.stop()
+    }
+
+    /// The projects those folders were found beside are being read again, or can no longer be read.
+    private func discardOthers() {
+        otherTask?.cancel(); otherTask = nil
+        isLookingForOthers = false
+        otherFolders = nil
+        otherDescriptions.reset()
+    }
+
+    #if DEBUG
+    /// Screenshot fixture only.
+    func debugInstall(otherFolders: DeveloperOtherFolders.Result) { self.otherFolders = otherFolders }
+    #endif
+
     func clearUnreferencedHistory() {
         unreferencedLoad?.cancel()
         unreferencedLoad = nil
@@ -683,6 +772,14 @@ final class RoomDeveloperModel {
         resourceProgress = "Stopping…"
     }
     private func persist() { if let data = try? JSONEncoder().encode(records) { defaults.set(data, forKey: key) } }
+}
+
+extension RoomLeftItem {
+    nonisolated init(other folder: DeveloperOtherFolders.Folder) {
+        self.init(url: folder.url, place: folder.place, name: folder.url.lastPathComponent, bytes: folder.bytes,
+                  files: folder.files, modifiedAt: folder.modifiedAt, reason: nil, isPartial: folder.partial,
+                  tools: folder.tools)
+    }
 }
 
 struct RoomGradleVersionGroup: Identifiable {

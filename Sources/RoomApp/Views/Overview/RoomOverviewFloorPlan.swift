@@ -96,11 +96,13 @@ nonisolated struct RoomOverviewFloorPlan: Equatable, Sendable {
 /// The plan drawn: kind rooms with dots in their data colour, Free as rings. No motion at rest; a change in size
 /// eases on the slow room spring.
 struct RoomOverviewFloorPlanView: View {
-    /// What the unmapped Used room offers instead of standing empty.
+    /// What the unmapped Used room says, and offers, instead of standing empty.
     struct Prompt {
-        let title: String
+        let headline: String
+        let detail: String
+        var title: String? = nil
         var disabled = false
-        let action: () -> Void
+        var action: () -> Void = {}
     }
 
     let plan: RoomOverviewFloorPlan
@@ -151,6 +153,9 @@ struct RoomOverviewFloorPlanView: View {
         return ZStack(alignment: .topLeading) {
             if room.isFree {
                 shape.strokeBorder(RoomTokens.Surface.line, lineWidth: 1)
+            } else if room.fill == .notMapped {
+                // Planned walls, as before a scan: Room has not looked inside.
+                RoomScanOutline(cornerRadius: RoomTokens.Screen2.planRadius, reading: false, done: false)
             } else {
                 shape.fill(RoomTokens.Surface.tile)
             }
@@ -179,18 +184,42 @@ struct RoomOverviewFloorPlanView: View {
             }
             .padding(RoomTokens.Screen2.planPad)
             if room.fill == .notMapped, let prompt {
-                Button(prompt.title, action: prompt.action)
-                    .roomLink(accent)
-                    .disabled(prompt.disabled)
-                    .multilineTextAlignment(.center)
+                promptView(prompt)
                     .padding(RoomTokens.Screen2.planPad)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .clipShape(shape)
-        .accessibilityElement(children: .ignore)
+        // The room reads as one thing, except where it also holds its words and the way to fill it.
+        .accessibilityElement(children: room.fill == .notMapped && prompt != nil ? .contain : .ignore)
         .accessibilityLabel(room.title)
         .accessibilityValue(hide.masksNow ? "size hidden" : RoomFormat.gb(room.bytes))
+    }
+
+    /// Centred in the Used room; a narrow or short room keeps only the way to fill it.
+    private func promptView(_ prompt: Prompt) -> some View {
+        ViewThatFits(in: .vertical) {
+            VStack(spacing: RoomTokens.Space.tight) {
+                Text(prompt.headline).font(RoomTokens.Typography.section).foregroundStyle(RoomTokens.Ink.graphite)
+                Text(prompt.detail)
+                    .font(RoomTokens.Typography.body)
+                    .foregroundStyle(RoomTokens.Ink.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: RoomTokens.Screen2.promptWidth)
+                promptButton(prompt).padding(.top, RoomTokens.Space.tight)
+            }
+            promptButton(prompt)
+        }
+        .multilineTextAlignment(.center)
+    }
+
+    @ViewBuilder private func promptButton(_ prompt: Prompt) -> some View {
+        if let title = prompt.title {
+            Button(title, action: prompt.action)
+                .roomLink(accent)
+                .font(RoomTokens.Typography.bodyStrong)
+                .disabled(prompt.disabled)
+        }
     }
 
     private func kindColor(_ raw: String) -> Color {
