@@ -7,6 +7,7 @@ struct RoomActivityPill: View {
     var stop: (RoomActivityPillState.Tool) -> Void = { _ in }
     var restore: (UUID) -> Void = { _ in }
     var showHistory: () -> Void = {}
+    /// The window's own bar: nothing while idle, and "Working" in place of a path while a scan runs.
     var prefersQuietIdleLabel = false
 
     @Environment(\.roomActivityCenter) private var center
@@ -30,66 +31,82 @@ struct RoomActivityPill: View {
         }
     }
 
+    /// The window's bar has nothing to say while idle: the screens already show what was measured.
+    static func isShown(_ state: RoomActivityPillState, quiet: Bool) -> Bool {
+        guard quiet, case .idle = state else { return true }
+        return false
+    }
+
     var body: some View {
         if let center {
             let state = center.visible
-            let appearance = Mark(state)
-            let text = toolbarLabel(state)
-            Button {
-                expanded.toggle()
-            } label: {
-                HStack(spacing: 7) {
-                    dot(appearance)
-                    RoomChangingLabel(value: text, animates: !hidden) {
-                        Text(text).font(RoomTokens.Screen2.chipFont)
-                            .foregroundStyle(RoomTokens.Ink.secondary)
-                            .lineLimit(1).truncationMode(.middle)
-                            .frame(maxWidth: 200)
-                    }
-                }
-                .padding(.horizontal, RoomTokens.Screen2.chipPadH)
-                .padding(.vertical, RoomTokens.Screen2.chipPadV)
-                .fixedSize(horizontal: true, vertical: false)
-                .background(RoomTokens.Surface.tile, in: Capsule())
-                .contentShape(Capsule())
+            // Always in the bar, so a change from the hidden idle state is still announced.
+            HStack(spacing: 0) {
+                if Self.isShown(state, quiet: prefersQuietIdleLabel) || expanded { chip(center, state) }
             }
-            .buttonStyle(RoomPressStyle())
-            .accessibilityLabel(spoken(state))
-            .accessibilityHint("Shows activity details")
-            .onHover { inside in
-                hovered = inside
-                center.pause(inside || expanded)
-            }
-            .onChange(of: expanded) { _, open in center.pause(open || hovered) }
             .onChange(of: state) { previous, next in
                 if case .scanning = previous, case .scanning = next { return }
                 guard next.priority > 0 else { return }
                 AccessibilityNotification.Announcement(spoken(next)).post()
             }
-            .onDisappear { center.pause(false) }
-            .popover(isPresented: $expanded, arrowEdge: .bottom) {
-                VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
-                    Text("Activity").font(RoomTokens.Typography.section).accessibilityHeading(.h2)
-                    if center.expansion.isEmpty {
-                        Text(label(state)).accessibilityLabel(spoken(state))
-                    } else {
-                        ForEach(Array(center.expansion.enumerated()), id: \.offset) { _, item in
-                            HStack {
-                                Text(label(item)).accessibilityLabel(spoken(item))
-                                Spacer()
-                                action(item)
-                            }
+        }
+    }
+
+    private func chip(_ center: RoomActivityCenter, _ state: RoomActivityPillState) -> some View {
+        let appearance = Mark(state)
+        let text = toolbarLabel(state)
+        return Button {
+            expanded.toggle()
+        } label: {
+            HStack(spacing: 7) {
+                dot(appearance)
+                RoomChangingLabel(value: text, animates: !hidden) {
+                    Text(text).font(RoomTokens.Screen2.chipFont)
+                        .foregroundStyle(RoomTokens.Ink.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                        .frame(maxWidth: 200)
+                }
+            }
+            .padding(.horizontal, RoomTokens.Screen2.chipPadH)
+            .frame(height: Self.height + RoomTokens.Dock.barPadding * 2)
+            .fixedSize(horizontal: true, vertical: false)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(RoomPressStyle())
+        .roomBarSurface(Capsule(), interactive: true)
+        .accessibilityLabel(spoken(state))
+        .accessibilityHint("Shows activity details")
+        .onHover { inside in
+            hovered = inside
+            center.pause(inside || expanded)
+        }
+        .onChange(of: expanded) { _, open in center.pause(open || hovered) }
+        .onDisappear {
+            hovered = false
+            center.pause(false)
+        }
+        .popover(isPresented: $expanded, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
+                Text("Activity").font(RoomTokens.Typography.section).accessibilityHeading(.h2)
+                if center.expansion.isEmpty {
+                    Text(label(state)).accessibilityLabel(spoken(state))
+                } else {
+                    ForEach(Array(center.expansion.enumerated()), id: \.offset) { _, item in
+                        HStack {
+                            Text(label(item)).accessibilityLabel(spoken(item))
+                            Spacer()
+                            action(item)
                         }
                     }
-                    Button("Show History") { expanded = false; showHistory() }
-                        .buttonStyle(.plain)
-                    Button("Close") { expanded = false }
-                        .keyboardShortcut(.cancelAction)
                 }
-                .font(RoomTokens.Typography.caption)
-                .frame(minWidth: 240)
-                .padding(RoomTokens.Space.group)
+                Button("Show History") { expanded = false; showHistory() }
+                    .buttonStyle(.plain)
+                Button("Close") { expanded = false }
+                    .keyboardShortcut(.cancelAction)
             }
+            .font(RoomTokens.Typography.caption)
+            .frame(minWidth: 240)
+            .padding(RoomTokens.Space.group)
         }
     }
 
@@ -175,15 +192,11 @@ struct RoomActivityPill: View {
     }
 
     private func toolbarLabel(_ state: RoomActivityPillState) -> String {
-        if prefersQuietIdleLabel, case .idle(.some) = state { return String(localized: "Up to date") }
         if prefersQuietIdleLabel, case .scanning = state { return String(localized: "Working") }
         return label(state)
     }
 
     private func spoken(_ state: RoomActivityPillState) -> String {
-        if !hidden, prefersQuietIdleLabel, case .idle(.some) = state {
-            return String(localized: "Up to date") + ". " + rawLabel(state)
-        }
         guard hidden else { return rawLabel(state) }
         switch state {
         case .idle: return "Free space hidden"

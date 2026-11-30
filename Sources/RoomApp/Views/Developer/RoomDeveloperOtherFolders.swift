@@ -189,6 +189,7 @@ struct RoomDeveloperOtherSection: View {
             Button(action, action: perform)
                 .roomLink(accent)
                 .font(RoomTokens.Typography.caption.weight(.medium))
+                .accessibilityLabel(action == "Stop" ? "Stop describing" : action)
                 .accessibilityIdentifier(identifier)
         }
     }

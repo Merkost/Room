@@ -1,8 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// The window's navigation: five places with their figures and engine states, then the open screen's next step in a
-/// slot that never moves. History, Settings and Go to sit in the top bar.
+/// The window's navigation, in two floating pieces: five places with their figures and engine states, and beside them
+/// the open screen's next step in a fixed-width slot, so the places never move. History, Settings and Go to sit in the
+/// top bar.
 struct RoomDock: View {
     let navigation: RoomWindowNavigation
     var values = RoomPlaceValue.Input()
@@ -39,16 +40,14 @@ struct RoomDock: View {
     static func canStop(_ place: RoomDestination) -> Bool { [.clean, .developer, .disk].contains(place) }
 
     var body: some View {
-        HStack(spacing: RoomTokens.Dock.itemGap) {
-            ForEach(RoomPlacePlan.dock, id: \.self) { item($0) }
-            Rectangle().fill(RoomTokens.Surface.line)
-                .frame(width: 0.5, height: RoomTokens.Dock.dividerHeight)
-                .padding(.horizontal, RoomTokens.Space.row)
+        HStack(spacing: RoomTokens.Dock.pieceGap) {
+            HStack(spacing: RoomTokens.Dock.itemGap) {
+                ForEach(RoomPlacePlan.dock, id: \.self) { item($0) }
+            }
+            .padding(RoomTokens.Dock.padding)
+            .roomBarSurface(RoundedRectangle(cornerRadius: RoomTokens.Dock.radius, style: .continuous))
             slot
         }
-        .padding(RoomTokens.Dock.padding)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: RoomTokens.Dock.radius, style: .continuous))
-        .shadow(color: RoomTokens.Surface.panelShadow, radius: RoomTokens.Nav.panelShadowRadius, y: RoomTokens.Nav.panelShadowY)
         .fixedSize()
         .focusable()
         .focusEffectDisabled()
@@ -97,11 +96,11 @@ struct RoomDock: View {
         return Button {
             select(place, origin: RoomSelectionOrigin.controlActivation)
         } label: {
-            VStack(spacing: 2) {
+            VStack(spacing: 1) {
                 RoomPlaceTile(glyph: RoomPlacePlan.glyph(place), selected: selected, activity: row)
                 Text(title)
                     .font(selected ? RoomTokens.Dock.titleSelected : RoomTokens.Dock.title)
-                    .foregroundStyle(RoomTokens.Ink.graphite)
+                    .foregroundStyle(selected ? accent.text : RoomTokens.Ink.graphite)
                     .lineLimit(1)
                 figure(place, value: value, row: row)
                     .frame(height: RoomTokens.Dock.figureHeight)
@@ -113,9 +112,9 @@ struct RoomDock: View {
             .offset(y: raised && !selected && motion.isFull ? -RoomTokens.Dock.hoverLift : 0)
             .frame(width: RoomTokens.Dock.itemWidth, height: RoomTokens.Dock.itemHeight)
             .background {
+                // One shape marks the open place; nothing else in the item has a background.
                 if selected {
-                    shape.fill(RoomTokens.Surface.pill)
-                        .overlay(shape.strokeBorder(RoomTokens.Surface.line, lineWidth: 0.5))
+                    shape.fill(accent.wash)
                         .matchedGeometryEffect(id: "dock-selection", in: selection)
                 }
             }
@@ -165,7 +164,9 @@ struct RoomDock: View {
         } else if place == .overview, belowGoal, case .size(let text) = value {
             RoomMaskable(text).font(RoomTokens.Nav.valueUnseen).foregroundStyle(RoomTokens.Status.elevated)
         } else if value == .none {
-            caption("—")
+            Capsule().fill(RoomTokens.Surface.line2)
+                .frame(width: RoomTokens.Dock.noFigure.width, height: RoomTokens.Dock.noFigure.height)
+                .accessibilityHidden(true)
         } else {
             // What can go is the one figure that asks for something, so it carries the accent.
             RoomPlaceValueView(value: value, emphasised: row.unseen || place == .clean && value.isSize)
@@ -216,44 +217,49 @@ struct RoomDock: View {
 
     // MARK: The action slot
 
-    /// Fixed width, so the places never shift as the screen's next step changes.
+    /// Fixed width, so the places never shift as the screen's next step changes. The button fills the slot and makes
+    /// room for the round second action when there is one.
     private var slot: some View {
-        HStack(spacing: RoomTokens.Space.inner) {
-            ZStack {
-                if let side = actions?.side { sideButton(side) }
-            }
-            .frame(width: RoomTokens.Dock.sideSize, height: RoomTokens.Dock.sideSize)
-            ZStack {
-                if let main = actions?.main { mainButton(main) }
-            }
-            .frame(width: RoomTokens.Dock.mainWidth, height: RoomTokens.Dock.itemHeight)
+        let side = actions?.side
+        let width = RoomTokens.Dock.slotWidth
+            - (side == nil ? 0 : RoomTokens.Dock.sideSize + RoomTokens.Dock.sideGap)
+        return HStack(spacing: RoomTokens.Dock.sideGap) {
+            if let side { sideButton(side).transition(.opacity) }
+            if let main = actions?.main { mainButton(main, width: width).transition(.opacity) }
         }
+        .frame(width: RoomTokens.Dock.slotWidth, height: RoomTokens.Dock.actionHeight, alignment: .trailing)
         .animation(motion.animation(RoomTokens.Motion.ui, fallback: RoomTokens.Motion.fade), value: actions)
     }
 
-    @ViewBuilder private func mainButton(_ action: RoomDockAction) -> some View {
+    @ViewBuilder private func mainButton(_ action: RoomDockAction, width: CGFloat) -> some View {
         let button = Button(action: action.perform) {
             HStack(spacing: RoomTokens.Space.inner) {
-                if let symbol = action.symbol { Image(systemName: symbol) }
+                if let symbol = action.symbol { RoomChangingSymbol(name: symbol, color: mainInk(action)) }
                 Text(action.title).contentTransition(.numericText())
-                if let words = action.progress?.words {
-                    Text(verbatim: words).monospacedDigit().foregroundStyle(RoomTokens.Ink.secondary)
-                        .contentTransition(.numericText())
-                }
             }
+            .font(RoomTokens.Dock.mainFont)
             .lineLimit(1)
             .minimumScaleFactor(0.75)
-            .frame(width: RoomTokens.Dock.mainLabelWidth)
+            .frame(width: width - RoomTokens.Dock.mainInset * 2, height: RoomTokens.Dock.actionHeight)
+            // The filled style pads its own label; the quiet one pads here so the whole capsule takes the click.
+            .padding(.horizontal, action.filled ? 0 : RoomTokens.Dock.mainInset)
+            .contentShape(Capsule())
         }
         .disabled(!action.enabled)
         .help(action.hint ?? action.title)
         .accessibilityHint(action.hint ?? "")
+        // Seen as the fill: the screen's supporting line already shows the count.
+        .accessibilityValue(action.progress?.words ?? "")
         .accessibilityIdentifier(action.identifier)
         Group {
             if action.filled {
                 button.roomScreenPrimary(accent) // one-filled: the dock's, the window's only filled button
+                    .shadow(color: RoomTokens.Surface.panelShadow, radius: RoomTokens.Nav.shadowRadius,
+                            y: RoomTokens.Nav.shadowY)
             } else {
-                button.roomQuiet(large: true)
+                button.buttonStyle(RoomPressStyle())
+                    .foregroundStyle(action.enabled ? RoomTokens.Ink.graphite : RoomTokens.Ink.tertiary)
+                    .roomBarSurface(Capsule(), interactive: action.enabled)
             }
         }
         // The button fills as parts are counted; work that is not counted is never drawn as progress.
@@ -273,15 +279,20 @@ struct RoomDock: View {
         .overlay { if focusedAction == .main { Capsule().strokeBorder(RoomTokens.Ink.graphite, lineWidth: 2).padding(-3) } }
     }
 
+    private func mainInk(_ action: RoomDockAction) -> Color {
+        guard action.enabled else { return action.filled ? RoomTokens.Ink.secondary : RoomTokens.Ink.tertiary }
+        return action.filled ? .white : RoomTokens.Ink.graphite
+    }
+
     private func sideButton(_ action: RoomDockAction) -> some View {
         Button(action: action.perform) {
             Image(systemName: action.symbol ?? "arrow.clockwise")
-                .font(RoomTokens.Typography.bodyStrong)
+                .font(RoomTokens.Dock.mainFont)
                 .frame(width: RoomTokens.Dock.sideSize, height: RoomTokens.Dock.sideSize)
-                .background(RoomTokens.Surface.tile, in: Circle())
                 .contentShape(Circle())
         }
         .buttonStyle(RoomPressStyle())
+        .roomBarSurface(Circle(), interactive: action.enabled)
         .focused($focusedAction, equals: .side)
         .overlay { if focusedAction == .side { Circle().strokeBorder(accent.text, lineWidth: 2) } }
         .foregroundStyle(action.enabled ? RoomTokens.Ink.graphite : RoomTokens.Ink.tertiary)

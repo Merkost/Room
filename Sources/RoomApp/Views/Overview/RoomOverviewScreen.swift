@@ -133,8 +133,11 @@ struct RoomOverviewScreen: View {
     /// The Used room, unmapped, holds the way to fill it.
     private var mapPrompt: RoomOverviewFloorPlanView.Prompt? {
         guard insights.homeKinds == nil else { return nil }
-        return .init(title: insights.isScanningDisk ? "Mapping your home folder…" : "Map your home folder to see what fills it",
-                     disabled: insights.isScanningDisk || insights.isChoosingDiskFolder) { insights.scanHome() }
+        if insights.isScanningDisk {
+            return .init(headline: "Mapping your home folder", detail: "Rooms appear when it finishes.")
+        }
+        return .init(headline: "Not looked at yet", detail: "Room draws one room per kind of file once your home folder is mapped.",
+                     title: "Map home folder", disabled: insights.isChoosingDiskFolder) { insights.scanHome() }
     }
 
     private func dockMain(running: Bool) -> RoomDockAction {

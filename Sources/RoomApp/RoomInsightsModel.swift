@@ -17,6 +17,18 @@ final class RoomInsightsModel {
             memorySamples.append(value, at: now.addingTimeInterval(Double(index - values.count) * 20), level: .normal)
         }
     }
+    /// Screenshot fixture only: holds a map part-way, or stopped there.
+    func debugMapping(url: URL, update: DiskScanProgress, stopped: Bool) {
+        diskMap.begin(url: url)
+        diskMap.accept(update)
+        isScanningDisk = !stopped
+        if stopped {
+            diskMap.debugStop()
+            diskReport = DiskMapReport(id: UUID(), url: url, scannedAt: .now, children: [], largestFiles: [],
+                allocatedBytes: update.allocatedBytes, logicalBytes: update.allocatedBytes,
+                fileCount: update.visitedFiles, issues: [], cancelled: true, isPartial: true)
+        }
+    }
     #endif
     private(set) var isScanningMemory = false
     let diskMap = RoomDiskMapModel()

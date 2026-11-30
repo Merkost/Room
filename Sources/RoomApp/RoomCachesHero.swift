@@ -87,7 +87,8 @@ nonisolated struct RoomCachesWords: Equatable, Sendable {
             : "Nothing moves without a review. Everything goes to Trash."
         let ticked = i.selectedBytes > 0 ? "\(RoomFormat.gb(i.selectedBytes)) ticked" : "Nothing ticked"
         if i.scanning {
-            let line = i.toCheck > 0 ? "Checking \(min(i.checked + 1, i.toCheck)) of \(i.toCheck) places" : "Checking caches"
+            // Counts finished places, as the dock tile and Overview do.
+            let line = i.toCheck > 0 ? "\(min(i.checked, i.toCheck)) of \(i.toCheck) places checked" : "Checking caches"
             let headline: RoomHeadline = i.foundBytes > 0
                 ? RoomHeadline(figure: RoomFormat.gb(i.foundBytes), words: "of caches found")
                 : .words("Checking")

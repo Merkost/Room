@@ -123,7 +123,7 @@ struct RoomCachesView: View {
     var body: some View {
         let words = words
         RoomScreenFrame(headline: words.headline, supporting: words.supporting, supportingMasked: true,
-                        note: words.note, scrollsEvidence: true,
+                        note: footerNote(words), scrollsEvidence: true,
                         entersEvidence: !(model.hasReport || model.isScanning || model.isPartialScan)) {
             VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
                 #if ROOM_APP_STORE
@@ -286,7 +286,13 @@ struct RoomCachesView: View {
                         }
                         .font(RoomTokens.Screen2.listMeta).foregroundStyle(RoomTokens.Ink.secondary).lineLimit(1)
                         Spacer(minLength: RoomTokens.Space.group)
-                        Text(checked ? "Nothing to move" : "Not checked").font(RoomTokens.Screen2.listMeta).foregroundStyle(RoomTokens.Ink.tertiary)
+                        // The headline says what happened; a row only marks that it was looked at.
+                        if checked {
+                            Image(systemName: "checkmark")
+                                .font(RoomTokens.Screen2.listMeta)
+                                .foregroundStyle(RoomTokens.Ink.tertiary)
+                                .accessibilityLabel("Nothing to move")
+                        }
                     }
                     .frame(minHeight: RoomTokens.Screen2.listRow)
                     .padding(.horizontal, RoomTokens.Space.row)
@@ -299,9 +305,8 @@ struct RoomCachesView: View {
                         .font(RoomTokens.Typography.body).foregroundStyle(RoomTokens.Ink.secondary)
                         .padding(.top, RoomTokens.Space.row)
                 }
-                if !isStore {
-                    Text(model.isDeepScan ? "Full checks can find more locations. Full Disk Access is optional."
-                                          : "Full Disk Access is optional.")
+                if checked, !isStore {
+                    Text(accessNote)
                         .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.tertiary)
                         .padding(.top, RoomTokens.Space.tight)
                 }
@@ -310,6 +315,17 @@ struct RoomCachesView: View {
     }
 
     private static let readyRows = 7
+
+    private var accessNote: String {
+        model.isDeepScan ? "Full checks can find more locations. Full Disk Access is optional."
+                         : "Full Disk Access is optional."
+    }
+
+    /// Before a check the supporting line already promises what the note would, so the footer holds the access note.
+    private func footerNote(_ words: RoomCachesWords) -> String? {
+        if model.hasReport || model.isScanning || model.isPartialScan { return words.note }
+        return isStore ? nil : accessNote
+    }
 
     @ViewBuilder
     private func locationRow(_ group: RoomCacheLocationGroup) -> some View {

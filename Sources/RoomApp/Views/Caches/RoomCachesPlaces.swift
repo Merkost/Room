@@ -76,7 +76,8 @@ struct RoomCachesPlaces: View {
     }
 
     private func head(_ title: String, bytes: Int64, hint: String, first: Bool) -> some View {
-        RoomCachesHead(title: title, bytes: bytes, hint: hint, first: first)
+        // A hint about ticking would be false while nothing can be ticked.
+        RoomCachesHead(title: title, bytes: bytes, hint: model.canEditSelection ? hint : "", first: first)
     }
 
     private func row(key: String, source: RoomSource?, name: String, note: String, path: String, bytes: Int64) -> some View {

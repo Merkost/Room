@@ -11,8 +11,9 @@ extension EnvironmentValues {
     }
 }
 
-/// The pane: a 34 pt bar with the place's name, its crumb, the status chip and the window's icons, then the screen.
-/// The bar lives in the pane rather than the window toolbar so it lines up with the content column.
+/// The pane: a 34 pt bar with the status chip and the window's controls, then the screen. The bar names no place: the
+/// dock marks it and the screen's headline says what is on it, so the name is for assistive technology only. The bar
+/// lives in the pane rather than the window toolbar so it lines up with the content column.
 struct RoomScreenScaffold<Content: View>: View {
     /// Coordinate space of the detail column, for motion that aims at the toolbar.
     static var space: String { "RoomScreen" }
@@ -48,7 +49,6 @@ struct RoomScreenScaffold<Content: View>: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(.top, RoomTokens.Screen2.paneTop + RoomTokens.Screen2.barHeight)
                 bar
-                    // The title clears the window buttons, which sit in this row now that there is no sidebar.
                     .padding(.leading, max(leading, RoomTokens.Dock.trafficLights + RoomTokens.Space.group))
                     .padding(.trailing, trailing)
                     .padding(.top, RoomTokens.Screen2.paneTop)
@@ -63,17 +63,10 @@ struct RoomScreenScaffold<Content: View>: View {
 
     private var bar: some View {
         HStack(alignment: .center, spacing: RoomTokens.Space.row) {
-            HStack(alignment: .firstTextBaseline, spacing: RoomTokens.Space.row) {
-                Text(title).font(RoomTokens.Screen2.barTitle).foregroundStyle(RoomTokens.Ink.graphite).fixedSize()
-                if let subtitle {
-                    Text(subtitle).font(RoomTokens.Typography.body)
-                        .foregroundStyle(RoomTokens.Ink.secondary)
-                        .lineLimit(1)
-                        .contentTransition(.opacity)
-                }
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
+            Color.clear.frame(width: 1, height: 1)
+                .accessibilityElement()
+                .accessibilityLabel([title, subtitle].compactMap { $0 }.joined(separator: ", "))
+                .accessibilityAddTraits(.isHeader)
             Spacer(minLength: RoomTokens.Space.group)
             if let chip { chip }
         }

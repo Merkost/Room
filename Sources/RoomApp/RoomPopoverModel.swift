@@ -31,7 +31,7 @@ nonisolated enum RoomSparkline {
     static let inset = 2.0
 
     /// Polyline points in a `width` x `height` box, first sample at x = 0 and last at x = width, `inset` above and below.
-    /// Empty below three samples: the card keeps its 22 pt of height and draws nothing.
+    /// Empty below three samples: the card keeps its 22 pt of height and draws a planned baseline.
     static func points(_ values: [Int64], width: Double, height: Double) -> [(x: Double, y: Double)] {
         guard values.count >= minimumSamples, width > 0, height > 2 * inset,
               let low = values.min(), let high = values.max() else { return [] }

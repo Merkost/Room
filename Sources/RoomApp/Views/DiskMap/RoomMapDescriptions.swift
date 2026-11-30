@@ -9,6 +9,12 @@ nonisolated enum RoomMapDescribeCopy {
     static let failed = "Couldn’t describe this"
 
     /// Nil until the map has been read: an unknown count is never shown as none.
+    /// The footer's link into the descriptions. Nil below the map's root, which they cover, and under Hide.
+    static func entry(atRoot: Bool, hidden: Bool, described: Bool) -> String? {
+        guard atRoot, !hidden else { return nil }
+        return described ? "What these are" : "Describe large folders…"
+    }
+
     static func uncovered(_ count: Int?) -> String? {
         guard let count else { return nil }
         return switch count {
@@ -18,18 +24,76 @@ nonisolated enum RoomMapDescribeCopy {
         }
     }
 
-    static func progress(preparing: Bool, describing: Bool, done: Int, total: Int, folders: Int, localItems: Int?) -> String {
+    /// `brief` is the footer's form, which shares its line with the map's own note.
+    static func progress(preparing: Bool, describing: Bool, done: Int, total: Int, folders: Int, localItems: Int?,
+                         brief: Bool = false) -> String {
         if describing { return "Describing \(min(done + 1, total)) of \(total)" }
         if preparing { return "Looking inside \(folders) \(folders == 1 ? "folder" : "folders")" }
         if let localItems {
-            return "Labelling \(localItems) \(localItems == 1 ? "item" : "items") with the local model. This can take minutes."
+            let labelling = "Labelling \(localItems) \(localItems == 1 ? "item" : "items")"
+            return brief ? labelling : "\(labelling) with the local model. This can take minutes."
         }
         return "Reading the map"
     }
 }
 
-/// "What these are", on a map's root: how many large folders are left to explain, the one control that explains them,
-/// and what has been said. Nothing here can be ticked.
+/// The map's way into its descriptions, at the end of its footer line: a link that opens "What these are", and the
+/// counted progress with Stop while a run goes. Neither depends on what is chosen on the map or on its layout.
+struct RoomMapDescribeLink: View {
+    let atRoot: Bool
+    let analysis: StorageAnalysisReport?
+    let status: String?
+    let isAnalyzing: Bool
+    let canAnalyze: Bool
+    let model: RoomDescribeModel
+    var localItems: Int?
+    var masked = false
+    let describe: () -> Void
+    let stop: () -> Void
+
+    @State private var shows = false
+    @State private var height: CGFloat?
+    @Environment(\.roomAccent) private var accent
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: RoomTokens.Space.inner) {
+            if isAnalyzing {
+                Text(RoomMapDescribeCopy.progress(preparing: model.isPreparing, describing: model.isDescribing,
+                    done: model.done, total: model.total, folders: model.items.count, localItems: localItems, brief: true))
+                    .foregroundStyle(RoomTokens.Ink.secondary)
+                    .monospacedDigit()
+                Button("Stop", action: stop)
+                    .roomLink(accent)
+                    .accessibilityLabel("Stop describing")
+                    .accessibilityIdentifier("RoomStopAnalyzeStorage")
+            } else if let entry = RoomMapDescribeCopy.entry(atRoot: atRoot, hidden: masked, described: !model.items.isEmpty) {
+                Button(entry) { shows = true }
+                    .roomLink(accent)
+                    .accessibilityIdentifier("RoomMapDescriptions")
+            }
+        }
+        .font(RoomTokens.Typography.body)
+        .lineLimit(1)
+        .fixedSize()
+        // On the row, not the link: the panel stays open when a run starts and the link gives way to the count.
+        .popover(isPresented: $shows, arrowEdge: .top) {
+            ScrollView {
+                RoomMapWhatTheseAre(analysis: analysis, status: status, isAnalyzing: isAnalyzing, canAnalyze: canAnalyze,
+                    model: model, localItems: localItems, masked: masked, describe: describe, stop: stop)
+                    .padding(RoomTokens.Space.group)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: { height = $0 })
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(width: RoomTokens.Map.describeWidth,
+                   height: min(RoomTokens.Map.describeMaxHeight, height ?? RoomTokens.Map.describeMaxHeight))
+        }
+        .onAppear { model.isOnScreen = true }
+        .onDisappear { model.isOnScreen = false }
+    }
+}
+
+/// "What these are": how many large folders are left to explain, the one control that explains them, and what has been
+/// said. Nothing here can be ticked.
 struct RoomMapWhatTheseAre: View {
     let analysis: StorageAnalysisReport?
     let status: String?

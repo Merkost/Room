@@ -398,6 +398,13 @@ final class RoomDeveloperModel {
         aiToolsReport = aiTools
         resourceProgress = "Review complete"
     }
+    /// Screenshot fixture only: holds the one scan with its first part read.
+    func debugScanning() {
+        let scopes: [DeveloperResourcesScope] = [.review, .devices, .toolStorage, .aiTools]
+        scanParts = scopes.enumerated().map { .init(scope: $1, state: $0 == 0 ? .done : $0 == 1 ? .reading : .waiting) }
+        isScanningResources = true
+        resourceProgress = "Reading devices…"
+    }
     #endif
 
     private func remember(_ selected: URL, role: RoomDeveloperFolderRole) {

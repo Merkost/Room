@@ -318,6 +318,7 @@ struct RoomDescribeCopyTests {
          RoomCachesLeftCopy.source(fromModel: true, described: "1 Jan"),
          RoomCachesLeftCopy.source(fromModel: false, described: nil)]
             + [0, 1, 2].compactMap(RoomMapDescribeCopy.uncovered)
+            + [false, true].compactMap { RoomMapDescribeCopy.entry(atRoot: true, hidden: false, described: $0) }
             + [.ready, .turnedOff, .notReady, .unsupported].flatMap { availability in
                 [RoomDescribeModel.settingHint(availability), RoomCachesLeftCopy.unavailable(availability),
                  RoomInsightsModel.unavailableNote(availability)].compactMap { $0 }
@@ -334,10 +335,19 @@ struct RoomDescribeCopyTests {
         }
     }
 
+    @Test func theMapOffersDescriptionsAtItsRootAndNeverUnderHide() {
+        #expect(RoomMapDescribeCopy.entry(atRoot: true, hidden: false, described: false) == "Describe large folders…")
+        #expect(RoomMapDescribeCopy.entry(atRoot: true, hidden: false, described: true) == "What these are")
+        #expect(RoomMapDescribeCopy.entry(atRoot: false, hidden: false, described: false) == nil)
+        #expect(RoomMapDescribeCopy.entry(atRoot: true, hidden: true, described: true) == nil)
+    }
+
     @Test func progressCountsAndAnUnknownCountIsNeverNone() {
         #expect(RoomMapDescribeCopy.uncovered(nil) == nil)
         #expect(RoomMapDescribeCopy.progress(preparing: false, describing: true, done: 3, total: 12, folders: 12,
                                              localItems: nil) == "Describing 4 of 12")
+        #expect(RoomMapDescribeCopy.progress(preparing: false, describing: false, done: 0, total: 0, folders: 0,
+                                             localItems: 3, brief: true) == "Labelling 3 items")
         #expect(RoomDeveloperOtherCopy.progress(looking: false, preparing: false, done: 12, total: 12, folders: 12)
                 == "Describing 12 of 12")
         #expect(RoomDeveloperOtherCopy.progress(looking: false, preparing: true, done: 0, total: 0, folders: 1)

@@ -102,8 +102,10 @@ struct RoomMemoryView: View {
                 }
                 .pickerStyle(.segmented).labelsHidden().fixedSize()
                 Spacer(minLength: 0)
-                Text(RoomMemoryPage.pressureSentence(window))
-                    .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+                if RoomMemoryPage.hasLine(samples, range: range) {
+                    Text(RoomMemoryPage.pressureSentence(window))
+                        .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+                }
             }
             RoomMemoryCurve(samples: samples, range: range)
                 .frame(height: RoomTokens.Memory2.curveHeight)

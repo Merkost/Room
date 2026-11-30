@@ -982,6 +982,15 @@ final class RoomViewModel {
         apply(result, selectInitially: true)
         selectRecommended()
     }
+    /// Screenshot fixture only: holds a check part-way.
+    func debugScanning(done: Int, total: Int) {
+        report = nil
+        selection = []
+        isScanning = true
+        isPartialScan = true
+        scannedLocationCount = done
+        scanLocationCount = total
+    }
     #endif
 
     func refreshHistory() async {

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The person's own Mac as rings (steps 1 and 3). Geometry is the shared `RoomDotPlan` (the same centres Overview
+/// The person's own Mac as rings (step 1). Geometry is the shared `RoomDotPlan` (the same centres Overview
 /// draws); only `RoomVolumeCapacity` is drawn: free rings and one dashed Not mapped area. No kind, colour or count.
 /// The rings pop in once in a diagonal wave and swell under the pointer, then relax. Nothing moves at rest.
 struct RoomOnboardingPlanView: View {
@@ -8,10 +8,7 @@ struct RoomOnboardingPlanView: View {
     /// The wall's outer size; the plan sits inside it with `RoomOnboardingStage.pad`.
     let size: CGSize
     let hidden: Bool
-    /// Step 3: the Not mapped area is where rooms will appear; it lights while Map my home folder is in play.
-    var highlight = false
 
-    @Environment(\.roomAccent) private var accent
     @Environment(\.roomMotion) private var motion
     @Environment(\.colorSchemeContrast) private var contrast
     @State private var appeared = false
@@ -115,7 +112,6 @@ struct RoomOnboardingPlanView: View {
         let point = Onboarding.usedPoint
         let ink = RoomTokens.Ink.secondary.opacity(contrast == .increased ? 0.8 : Onboarding.usedPointOpacity)
         return ZStack {
-            shape.fill(accent.wash).opacity(highlight ? 1 : 0)
             Canvas { context, size in
                 var grid = Path()
                 for y in stride(from: first.y, through: size.height - step / 3, by: step) {
@@ -126,14 +122,11 @@ struct RoomOnboardingPlanView: View {
                 context.fill(grid, with: .color(ink))
             }
             .clipShape(shape)
-            shape.stroke(highlight ? accent.text : neutralOutline,
-                         style: StrokeStyle(lineWidth: highlight ? 1.5 : Tokens.dashedWall.lineWidth,
-                                            dash: Tokens.dashedWall.dash))
+            shape.stroke(neutralOutline,
+                         style: StrokeStyle(lineWidth: Tokens.dashedWall.lineWidth, dash: Tokens.dashedWall.dash))
         }
         .frame(width: rect.width, height: rect.height)
-        .scaleEffect(highlight && motion.isFull ? 1.006 : 1)
-        .animation(motion.animation(RoomTokens.Motion.bounce), value: highlight)
-        .help(highlight ? RoomOnboardingCopy.hint : RoomOnboardingCopy.notMappedDetail(plan, hidden: hidden, format: RoomFormat.gb))
+        .help(RoomOnboardingCopy.notMappedDetail(plan, hidden: hidden, format: RoomFormat.gb))
         .offset(x: rect.minX, y: rect.minY)
     }
 }

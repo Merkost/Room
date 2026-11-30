@@ -61,6 +61,11 @@ final class RoomDiskMapModel {
         blueprint = RoomBlueprint(earlier: earlier, earlierDate: current?.scannedAt)
     }
 
+    #if DEBUG
+    /// Screenshot fixture only.
+    func debugStop() { blueprint?.stop(at: Date()) }
+    #endif
+
     func accept(_ update: DiskScanProgress) {
         progress = update
         let now = Date()

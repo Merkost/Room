@@ -62,7 +62,11 @@ struct RoomRootView: View {
     @State private var review: RoomReviewKind?
     @State private var reviewByKeyboard = false
     @State private var goToByKeyboard = false
+    #if DEBUG
+    @State private var scanEverything = RoomScanEverything.debugInjected ?? RoomScanEverything()
+    #else
     @State private var scanEverything = RoomScanEverything()
+    #endif
 
     private var commandItems: [RoomCommandBar.Item] {
         RoomCommandBar.items(values: dockValues)
@@ -251,7 +255,12 @@ struct RoomRootView: View {
                 Button("OK", action: dismissAlert)
             }
         } message: { Text(model.operationAlert?.message ?? model.errorMessage ?? "") }
-        .onAppear { scanEverything.sources = RoomScanEverything.sources(cache: model, insights: insights, developer: developer) }
+        .onAppear {
+            #if DEBUG
+            if RoomScanEverything.debugInjected != nil { return }
+            #endif
+            scanEverything.sources = RoomScanEverything.sources(cache: model, insights: insights, developer: developer)
+        }
         .onAppear {
             #if !ROOM_APP_STORE
             developer.worktrees = agentWork
@@ -322,20 +331,20 @@ struct RoomRootView: View {
                               openGoTo: { openGoTo(keyboard: RoomSelectionOrigin.controlActivation == .keyboard) },
                               show: { navigation.select(.screen($0), origin: RoomSelectionOrigin.controlActivation) })
         }
+        // Customise Overview (View menu, ⌥⌘C) opens from the bar now that the toolbar is gone.
+        .popover(isPresented: $showingCustomise, arrowEdge: .bottom) {
+            RoomCustomisePopover(rooms: rooms, capacityBytes: insights.volumeCapacity?.capacityBytes ?? 210_000_000_000,
+                selected: $editingRoom, hidden: hide.masksNow,
+                canChoosePlanStyle: RoomOverviewStyle.isAvailable(homeKinds: insights.homeKinds),
+                hasRecentReceipts: model.makeRoomStore != nil)
+        }
     }
 
-    /// The bar's status chip (mockup `.chip`): "Up to date" or "Working", with its activity popover. Customise Overview
-    /// (View menu, ⌥⌘C) opens from here now that the toolbar is gone.
+    /// The bar's status chip: shown only while there is something to say (work running, access needed, a move to undo).
     private var statusChip: some View {
         RoomActivityPill(stop: stopActivity, restore: restoreActivity,
                          showHistory: { navigation.select(.screen(.history), origin: .controlActivation) },
                          prefersQuietIdleLabel: true)
-            .popover(isPresented: $showingCustomise, arrowEdge: .bottom) {
-                RoomCustomisePopover(rooms: rooms, capacityBytes: insights.volumeCapacity?.capacityBytes ?? 210_000_000_000,
-                    selected: $editingRoom, hidden: hide.masksNow,
-                    canChoosePlanStyle: RoomOverviewStyle.isAvailable(homeKinds: insights.homeKinds),
-                    hasRecentReceipts: model.makeRoomStore != nil)
-            }
     }
 
     /// The welcome's effects (RoomOnboardingFlow). Skip always closes; a choice waits while work is running.

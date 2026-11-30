@@ -57,6 +57,15 @@ struct RoomMemoryCurve: View {
             let inset = RoomTokens.Memory2.nowDot / 2 + RoomTokens.Memory2.nowHalo
             let runs = RoomMemoryPage.runs(samples, range: range,
                                            size: CGSize(width: max(0, size.width - inset), height: size.height))
+            // Fewer than two readings is not a line yet: a planned baseline holds its place.
+            if !runs.contains(where: { $0.count > 1 }) {
+                var baseline = Path()
+                baseline.move(to: CGPoint(x: 0, y: size.height - 1))
+                baseline.addLine(to: CGPoint(x: size.width, y: size.height - 1))
+                context.stroke(baseline, with: .color(RoomTokens.Surface.line2),
+                               style: StrokeStyle(lineWidth: 1, dash: RoomTokens.OverviewPlan.dashedWall.dash))
+                return
+            }
             for points in runs {
                 guard let first = points.first, let last = points.last, points.count > 1 else { continue }
                 // Smoothed through the midpoints, so a busy minute reads as a swell rather than a saw.
@@ -85,6 +94,13 @@ struct RoomMemoryCurve: View {
                          with: .color(accent.text))
         }
         .opacity(hide.masksNow ? 0.35 : 1)
+        .overlay {
+            if !RoomMemoryPage.hasLine(samples, range: range) {
+                Text("The line draws itself as Room takes readings")
+                    .font(RoomTokens.Typography.caption)
+                    .foregroundStyle(RoomTokens.Ink.secondary)
+            }
+        }
         .accessibilityElement()
         .accessibilityLabel("Memory in use, \(range.title)")
         .accessibilityValue(RoomMemoryPage.pressureSentence(RoomMemoryPage.window(samples, range: range)))

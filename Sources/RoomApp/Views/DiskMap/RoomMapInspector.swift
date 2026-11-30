@@ -42,16 +42,10 @@ struct RoomMapInspector: View {
     let showSizes: Bool
     let isScanning: Bool
     let analysis: StorageAnalysisReport?
-    let analysisStatus: String?
-    let isAnalyzing: Bool
-    let canAnalyze: Bool
     let descriptions: RoomDescribeModel
-    var localItems: Int?
     let stepIn: () -> Void
     let map: () -> Void
     let rescan: () -> Void
-    let inspect: () -> Void
-    let stopDescribing: () -> Void
     var inspectCacheSource: (() -> Void)?
 
     var body: some View {
@@ -125,12 +119,7 @@ struct RoomMapInspector: View {
                             }
                         }
                     }
-                    // Hide takes the names away, never the way to stop a run.
-                    if node.relativePath.isEmpty, showSizes || isAnalyzing {
-                        RoomMapWhatTheseAre(analysis: analysis, status: analysisStatus, isAnalyzing: isAnalyzing,
-                            canAnalyze: canAnalyze, model: descriptions, localItems: localItems, masked: !showSizes,
-                            describe: inspect, stop: stopDescribing)
-                    } else if showSizes, let url {
+                    if showSizes, let url, !node.relativePath.isEmpty {
                         RoomMapWhatThisIs(finding: analysis?.findings.first { $0.item.url.path == url.path },
                                           path: url.path, model: descriptions)
                     }
@@ -143,8 +132,6 @@ struct RoomMapInspector: View {
         }
         .background(RoomTokens.Surface.group, in: RoundedRectangle(cornerRadius: RoomTokens.Radius.group))
         .accessibilityIdentifier("RoomDiskMapInspector")
-        .onAppear { descriptions.isOnScreen = true }
-        .onDisappear { descriptions.isOnScreen = false }
     }
 
     private func fact(_ label: String, _ value: String) -> some View {

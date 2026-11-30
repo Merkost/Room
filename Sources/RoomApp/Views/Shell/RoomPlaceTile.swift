@@ -23,8 +23,8 @@ struct RoomPlaceValueView: View {
     }
 }
 
-/// The glyph in its quiet tile. Selected: accent glyph on an accent wash. Working: a room-shaped ring fills round the
-/// glyph. Finished: the glyph gives way to a check (the one bounce). Unseen: a small accent dot on the corner.
+/// A place's glyph. Selected: in the accent (the dock item draws the one background). Working: a room-shaped ring fills
+/// round the glyph. Finished: the glyph gives way to a check (the one bounce). Unseen: a small accent dot on the corner.
 struct RoomPlaceTile: View {
     let glyph: RoomGlyph
     var selected = false
@@ -37,8 +37,6 @@ struct RoomPlaceTile: View {
     var body: some View {
         let ring = RoundedRectangle(cornerRadius: RoomTokens.Nav.ringRadius)
         ZStack {
-            RoundedRectangle(cornerRadius: RoomTokens.Nav.tileRadius)
-                .fill(ringed ? Color.clear : (selected ? accent.wash : RoomTokens.Surface.tile))
             if ringed {
                 ring.inset(by: RoomTokens.Nav.ringInset)
                     .stroke(RoomTokens.Surface.line, lineWidth: RoomTokens.Nav.ringStroke)

@@ -259,12 +259,20 @@ private struct RoomPopoverSparkline: View {
 
     var body: some View {
         GeometryReader { geometry in
-            Path { path in
-                let points = RoomSparkline.points(values, width: Double(geometry.size.width), height: Double(geometry.size.height))
-                guard let first = points.first else { return }
-                path.move(to: CGPoint(x: CGFloat(first.x), y: CGFloat(first.y)))
-                for point in points.dropFirst() { path.addLine(to: CGPoint(x: CGFloat(point.x), y: CGFloat(point.y))) }
-            }.stroke(accent.text, lineWidth: 1.5)
+            let points = RoomSparkline.points(values, width: Double(geometry.size.width), height: Double(geometry.size.height))
+            if let first = points.first {
+                Path { path in
+                    path.move(to: CGPoint(x: CGFloat(first.x), y: CGFloat(first.y)))
+                    for point in points.dropFirst() { path.addLine(to: CGPoint(x: CGFloat(point.x), y: CGFloat(point.y))) }
+                }.stroke(accent.text, lineWidth: 1.5)
+            } else {
+                // Too few readings for a line: the same planned baseline as the Memory curve holds its place.
+                Path { path in
+                    path.move(to: CGPoint(x: 0, y: geometry.size.height - 1))
+                    path.addLine(to: CGPoint(x: geometry.size.width, y: geometry.size.height - 1))
+                }.stroke(RoomTokens.Surface.line2,
+                         style: StrokeStyle(lineWidth: 1, dash: RoomTokens.OverviewPlan.dashedWall.dash))
+            }
         }
     }
 }
