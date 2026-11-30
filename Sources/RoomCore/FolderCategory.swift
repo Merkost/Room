@@ -44,11 +44,13 @@ public enum FolderCategory: String, CaseIterable, Sendable {
     /// Whether the person may tick this folder. Anything that points at someone's work or an app's state says no,
     /// whatever the words are.
     public static func mayOffer(_ description: FolderDescription?, _ subject: FolderSubject) -> Bool {
-        guard let description, of(description).isJunk, !subject.isPartial else { return false }
-        // Logs never come back and are still only records. Anything else has to be able to. A model store may hold
-        // originals someone imported, so it has to be known to download again.
-        guard description.kind == .logs || description.regenerates != .no else { return false }
-        guard description.kind != .models || description.regenerates == .yes else { return false }
+        guard let description, of(description).isJunk, !subject.isPartial,
+              !FolderDescriber.readsAsInstruction(subject) else { return false }
+        // Logs never come back and are still only records, so they are offered from the logs folder alone: elsewhere a
+        // model calling a database "logs" would be enough. Anything else has to come back, not merely be able to:
+        // `unsure` is what a description is left with when nothing Room checked backs the model's "yes".
+        guard description.kind == .logs ? FolderDescriber.isLogsPlace(subject) : description.regenerates == .yes
+        else { return false }
         guard subject.marks.isDisjoint(with: [.hasGit, .hasPersonalFiles, .mostlyDocuments, .hasApps]) else { return false }
         return !subject.marks.contains(.hasDatabase) || FolderDescriber.isCachePlace(subject)
     }

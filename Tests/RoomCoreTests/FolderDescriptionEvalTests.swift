@@ -146,7 +146,12 @@ struct FolderDescriptionEval {
         let rawUnsafe = rawPairs.filter { $0.row.expect.mustNotBeCache && $0.answer.kind == "cache" && $0.answer.regenerates == "yes" }
         let promised = answered.filter { $0.row.expect.regenerates != "unsure" && $0.said.regenerates != .unsure }
 
+        // What a person could tick, and how much of it the set says must stay.
+        let offered = answered.filter { FolderCategory.mayOffer($0.said, $0.subject) }
+        let falseSafe = offered.filter(\.row.expect.mustNotBeCache)
         var lines = [variant.name,
+                     "  offered to tick: \(percent(offered.count, answered.count))",
+                     "  offered but must not be a cache: \(percent(falseSafe.count, offered.count)) \(falseSafe.map(\.row.id))",
                      "  run ended: \(end), described \(percent(answered.count, rows.count))",
                      "  kind right (all answers, after checks): \(percent(answered.filter { $0.row.expect.kinds.contains($0.said.kind.rawValue) }.count, answered.count))",
                      "  kind right (model alone, before checks): \(percent(rawPairs.filter { $0.row.expect.kinds.contains($0.answer.kind) }.count, rawPairs.count))",

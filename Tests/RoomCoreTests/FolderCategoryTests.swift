@@ -35,7 +35,18 @@ struct FolderCategoryTests {
 
     @Test(arguments: [FolderKind.cache, .logs, .buildOutput, .downloads, .models])
     func junkCanBeOffered(_ kind: FolderKind) {
-        #expect(FolderCategory.mayOffer(words(kind, kind == .models ? .yes : .unsure), subject()))
+        #expect(FolderCategory.mayOffer(words(kind, .yes), subject(place: kind == .logs ? .logs : .appCaches)))
+    }
+
+    @Test(arguments: [FolderKind.cache, .downloads, .buildOutput, .models])
+    func nothingButLogsIsOfferedUnlessItComesBack(_ kind: FolderKind) {
+        #expect(!FolderCategory.mayOffer(words(kind, .unsure), subject()))
+    }
+
+    @Test func logsNeedAPlaceRoomKnowsForThem() {
+        #expect(FolderCategory.mayOffer(words(.logs), subject(place: .logs)))
+        #expect(!FolderCategory.mayOffer(words(.logs), subject(place: .mapped).moved(to: "~/Work/thing")),
+                "a model calling someone's folder logs is not enough")
     }
 
     @Test(arguments: [FolderKind.userData, .appState, .unknown])
@@ -56,7 +67,7 @@ struct FolderCategoryTests {
     @Test func somethingThatWillNotComeBackIsNotOfferedExceptLogs() {
         #expect(!FolderCategory.mayOffer(words(.cache, .no), subject()))
         #expect(!FolderCategory.mayOffer(words(.models, .no), subject()))
-        #expect(FolderCategory.mayOffer(words(.logs, .no), subject()))
+        #expect(FolderCategory.mayOffer(words(.logs, .no), subject(place: .logs)))
     }
 
     @Test func modelsAreOfferedOnlyWhenTheyDownloadAgain() {

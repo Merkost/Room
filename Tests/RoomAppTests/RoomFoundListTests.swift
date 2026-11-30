@@ -19,7 +19,8 @@ struct RoomFoundListTests {
                       running: [RoomRunningApp] = [], canMove: Bool = true,
                       movable: (URL) -> Bool = { _ in true }) -> [RoomFoundGroup] {
         RoomFoundList.make(items: items, words: { kinds[$0.name].map(self.words) },
-                           subject: { FolderSubject(name: $0.name, path: "~/Library/Caches/\($0.name)", place: $0.place) },
+                           subject: { FolderSubject(name: $0.name,
+                               path: "~/Library/\(kinds[$0.name] == .logs ? "Logs" : "Caches")/\($0.name)", place: $0.place) },
                            protected: protected, running: running, canMove: canMove, movable: movable)
     }
 
@@ -98,6 +99,25 @@ struct RoomFoundListTests {
         await model.refreshInstallers()
         #expect(model.installers.map(\.name) == ["Tool.dmg"])
         #expect(model.installers.first?.reason?.hasPrefix("Unchanged since ") == true)
+    }
+
+    @Test func overviewCountsOnlyWhatCouldBeTicked() {
+        let installer = RoomLeftItem(url: URL(fileURLWithPath: "/Users/someone/Downloads/Tool.dmg"), place: .mapped,
+                                     name: "Tool.dmg", bytes: 900_000_000, files: 1, reason: nil)
+        let items = [item("blob", gb: 4), item("saved", gb: 3), item("held", gb: 2)]
+        let kinds: [String: FolderKind] = ["blob": .cache, "saved": .appState, "held": .cache]
+        let bytes = RoomFoundList.reviewableBytes(items: items, words: { kinds[$0.name].map(self.words) },
+            subject: { FolderSubject(name: $0.name, path: "~/Library/Caches/\($0.name)", place: $0.place) },
+            installers: [installer], protected: ["/Users/someone/Library/Caches/held"])
+        #expect(bytes == 4_900_000_000, "not app data, not protected")
+        let reachable = RoomFoundList.reviewableBytes(items: items, words: { kinds[$0.name].map(self.words) },
+            subject: { FolderSubject(name: $0.name, path: "~/Library/Caches/\($0.name)", place: $0.place) },
+            installers: [installer], protected: [], movable: { $0.lastPathComponent != "blob" })
+        #expect(reachable == 2_900_000_000, "what the Trash would refuse is not counted")
+        #expect(RoomFoundList.overviewLine(bytes: 4_900_000_000, format: { "\($0 / 100_000_000) GB" }, hidden: false)
+            == "49 GB more to look through in Caches")
+        #expect(RoomFoundList.overviewLine(bytes: 0, format: { "\($0)" }, hidden: false) == nil)
+        #expect(RoomFoundList.overviewLine(bytes: 5, format: { "\($0)" }, hidden: true) == "More to look through in Caches")
     }
 
     @Test func anOpenAppsFolderWaitsInItsGroup() {

@@ -399,7 +399,13 @@ struct RoomRootView: View {
             RoomOverviewScreen(insights: insights,
                                navigate: { navigation.select(.screen($0), origin: .controlActivation) },
                                refresh: insights.refreshDiskCapacity, cacheModel: model,
-                               developerBytes: developer.headline.total, makeRoom: startMakeRoom, scan: scanEverything)
+                               developerBytes: developer.headline.total, makeRoom: startMakeRoom, scan: scanEverything,
+                               folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil,
+                               reviewCaches: { openReview(.caches) },
+                               folderMoved: { receipt in
+                                   if receipt.canRestore { showToast(RoomMadeToastState(receiptID: receipt.id, bytes: receipt.trashedBytes)) }
+                               },
+                               openTrash: model.openTrash)
         case .clean:
             RoomCachesView(model: model, review: { openReview(.caches) },
                 inspect: { sheet = .source($0) }, showHidden: { sheet = .protectedSources },

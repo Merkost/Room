@@ -1,4 +1,5 @@
 import AppKit
+import RoomCore
 import SwiftUI
 
 /// Overview's words, kept pure: the headline, the goal distance and the three next steps.
@@ -58,6 +59,18 @@ struct RoomOverviewScreen: View {
     var developerBytes: Int64? = nil
     var makeRoom: () -> Void = {}
     var scan: RoomScanEverything? = nil
+    var folderTrash: RoomFolderTrashModel? = nil
+    var reviewCaches: () -> Void = {}
+    var folderMoved: (FolderTrashReceipt) -> Void = { _ in }
+    var openTrash: () -> Void = {}
+
+    @State private var space = RoomSpaceModel()
+    @State private var sheet: Sheet?
+
+    private enum Sheet: String, Identifiable {
+        case space, plan
+        var id: String { rawValue }
+    }
 
     @AppStorage(RoomMenuBarSettings.goalBytesKey) private var storedGoal = Int(RoomMenuBarSettings.defaultGoalBytes)
     @AppStorage("RoomGoalEnabled") private var goalEnabled = true
@@ -88,6 +101,59 @@ struct RoomOverviewScreen: View {
     }
 
     private var isScanShowing: Bool { scan?.isPresented == true }
+
+    /// Found but never ticked, so it stays out of Make room's figure and is only pointed to.
+    @ViewBuilder private var lookThrough: some View {
+        let bytes = cacheModel?.lookThroughBytes(movable: { folderTrash?.protection(for: $0) == nil }) ?? 0
+        if cachesChecked, let line = RoomFoundList.overviewLine(bytes: bytes,
+                                                                format: RoomFormat.gb, hidden: hide.masksNow) {
+            Button(line) { navigate(.clean) }
+                .roomLink(accent)
+                .font(RoomTokens.Typography.body.weight(.medium))
+                .accessibilityHint("Nothing there is ticked for you")
+                .accessibilityIdentifier("RoomOverviewLookThrough")
+        }
+    }
+    /// What the last disk-filling notice named, for two days.
+    @ViewBuilder private var grew: some View {
+        #if !ROOM_APP_STORE
+        if let line = RoomGrowth.overviewLine(RoomGrowthScheduler.shared.news, now: Date(), hidden: hide.masksNow,
+                                              format: RoomFormat.gb) {
+            Text(line)
+                .font(RoomTokens.Typography.body.weight(.medium))
+                .foregroundStyle(RoomTokens.Ink.graphite)
+                .accessibilityIdentifier("RoomOverviewGrew")
+        }
+        #endif
+    }
+
+    /// The two questions people come with: what is using the disk, and how to get some of it back.
+    private var questions: some View {
+        HStack(spacing: RoomTokens.Space.group) {
+            Button("Where is my space ›") { sheet = .space }
+                .accessibilityIdentifier("RoomOverviewSpace")
+            if cacheModel != nil {
+                Button("Free up space ›") { sheet = .plan }
+                    .accessibilityIdentifier("RoomOverviewPlan")
+            }
+        }
+        .roomLink(accent)
+        .font(RoomTokens.Typography.body.weight(.medium))
+    }
+
+    @ViewBuilder private func content(_ sheet: Sheet) -> some View {
+        switch sheet {
+        case .space:
+            RoomSpaceSheet(insights: insights, space: space, navigate: navigate, openTrash: openTrash)
+        case .plan:
+            if let cacheModel {
+                RoomFreePlanSheet(model: cacheModel, folderTrash: folderTrash, freeBytes: capacity?.freeBytes ?? 0,
+                    goalBytes: goalEnabled ? RoomMenuBarSettings.clampGoalBytes(Int64(storedGoal)) : nil,
+                    reviewCaches: reviewCaches, openDeveloper: { navigate(.developer) }, folderMoved: folderMoved)
+            }
+        }
+    }
+
     var body: some View {
         let words = words
         let tiles = isScanShowing ? scan?.tiles ?? [] : []
@@ -106,6 +172,9 @@ struct RoomOverviewScreen: View {
                     RoomVolumeMeter(freeBytes: capacity.freeBytes, capacityBytes: capacity.capacityBytes,
                                     couldGoBytes: cachesBytes)
                     RoomOverviewFloorPlanView(plan: plan, prompt: mapPrompt)
+                    grew
+                    questions
+                    lookThrough
                 } else {
                     Button("Read free space again", action: retryCapacity).roomLink(accent)
                 }
@@ -114,6 +183,12 @@ struct RoomOverviewScreen: View {
             EmptyView()
         }
         .roomDock(dockMain(running: running), side: dockSide(running: running))
+        .sheet(item: $sheet) { content($0) }
+        .onChange(of: insights.requestedSpace, initial: true) { _, requested in
+            guard requested else { return }
+            sheet = .space
+            insights.requestedSpace = false
+        }
         .animation(motion.animation(RoomTokens.Motion.page, fallback: RoomTokens.Motion.fade), value: isScanShowing)
         .animation(motion.animation(RoomTokens.Motion.fade), value: running)
         .onAppear { updateCapacityMonitoring() }

@@ -44,8 +44,8 @@ struct RoomCachesPlaces: View {
             if !safe.isEmpty {
                 head("Safe to remove", bytes: safe.reduce(0) { $0 + $1.eligibleBytes }, hint: "ticked for you", first: true)
                 ForEach(Array(safe.enumerated()), id: \.element.id) { index, source in
-                    row(key: source.id, source: source, name: source.name, note: source.subtitle, path: source.path,
-                        bytes: source.eligibleBytes)
+                    row(key: source.id, source: source, name: source.name,
+                        note: note(source.id, \.isEligible, source.subtitle), path: source.path, bytes: source.eligibleBytes)
                         .roomEnter(2 + index)
                         .transition(transition(index))
                 }
@@ -54,7 +54,7 @@ struct RoomCachesPlaces: View {
                 head("Used recently", bytes: model.recentBytes, hint: "tick if you want them gone", first: safe.isEmpty)
                 ForEach(model.recentRows) { item in
                     row(key: item.id, source: model.sources.first { $0.id == item.sourceID }, name: item.name,
-                        note: item.note, path: item.path, bytes: item.bytes)
+                        note: note(item.sourceID, \.isRecent, item.note), path: item.path, bytes: item.bytes)
                 }
             }
             if !model.offeredRows.isEmpty {
@@ -62,7 +62,7 @@ struct RoomCachesPlaces: View {
                      first: safe.isEmpty && model.recentRows.isEmpty)
                 ForEach(model.offeredRows) { item in
                     row(key: item.id, source: model.sources.first { $0.id == item.sourceID }, name: item.name,
-                        note: item.note, path: item.path, bytes: item.bytes)
+                        note: note(item.sourceID, \.isOffered, item.note), path: item.path, bytes: item.bytes)
                 }
             }
             if !model.inUseRows.isEmpty {
@@ -77,6 +77,11 @@ struct RoomCachesPlaces: View {
         .animation(motion.animation(RoomTokens.Motion.ui, fallback: RoomTokens.Motion.fade), value: keys)
         .onKeyPress(.upArrow) { move(-1) }
         .onKeyPress(.downArrow) { move(1) }
+    }
+
+    /// What is lost comes first, so a cut-off line still says it.
+    private func note(_ sourceID: String, _ matches: (Eligibility) -> Bool, _ rest: String) -> String {
+        "\(model.lossLabel(of: sourceID, matches).loss.title) · \(rest)"
     }
 
     private func head(_ title: String, bytes: Int64, hint: String, first: Bool) -> some View {

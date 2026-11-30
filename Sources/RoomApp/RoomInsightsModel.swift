@@ -77,6 +77,8 @@ final class RoomInsightsModel {
     var requestedSettings = false
     var requestedSettingsTab: RoomSettingsTab?
     var requestedWelcome = false
+    /// A disk-filling notice was opened: Overview shows where the space is.
+    var requestedSpace = false
 
     @ObservationIgnored private let readMemory: @MainActor () async -> MemoryReport
     @ObservationIgnored private let waitForMemoryTick: @MainActor () async throws -> Void

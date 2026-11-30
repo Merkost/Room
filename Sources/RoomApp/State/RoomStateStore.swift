@@ -164,7 +164,7 @@ actor RoomStateStore {
     }
 
     func forgetHistory() -> [String] {
-        let history: [RoomStateFile] = [.roomSizes, .volumeSamples, .reports, .weeklyCheck, .pressure, .treeIndex, .developerUnreferenced, .descriptions]
+        let history: [RoomStateFile] = [.roomSizes, .volumeSamples, .reports, .weeklyCheck, .pressure, .treeIndex, .developerUnreferenced, .descriptions, .growth]
         let treeFolder = directory.appendingPathComponent("trees", isDirectory: true)
         let treeNames = (try? disk.names(in: treeFolder)) ?? []
         let trees = treeNames.compactMap { name -> RoomStateFile? in

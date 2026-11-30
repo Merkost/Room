@@ -47,23 +47,7 @@ struct RoomCachesLeft: View {
 
     private var descriptions: RoomDescribeModel { model.descriptions }
 
-    private var groups: [RoomFoundGroup] {
-        // What was moved from here is gone until it is put back.
-        let trashed = folderTrash?.trashedPaths ?? []
-        func present(_ item: RoomLeftItem) -> Bool {
-            !trashed.contains(item.url.standardizedFileURL.path) || FileManager.default.fileExists(atPath: item.url.path)
-        }
-        let items = descriptions.items.filter(present)
-        let running = NSWorkspace.shared.runningApplications.compactMap { app in
-            app.bundleIdentifier.map { RoomRunningApp(bundleID: $0, name: app.localizedName ?? $0) }
-        }
-        return RoomFoundList.make(items: items, words: { descriptions.description(of: $0) },
-                                  subject: { descriptions.subject(of: $0) },
-                                  installers: model.installers.filter(present),
-                                  protected: model.protectedSources.map(\.path), running: running,
-                                  canMove: folderTrash != nil && RoomFolderTrashModel.isAvailable,
-                                  movable: { folderTrash?.protection(for: $0) == nil })
-    }
+    private var groups: [RoomFoundGroup] { model.foundGroups(folderTrash) }
 
     var body: some View {
         let groups = groups
@@ -191,8 +175,9 @@ struct RoomCachesLeft: View {
     }
 
     private func details(_ item: RoomLeftItem) -> some View {
-        RoomFolderDetails(item: item, description: descriptions.description(of: item),
-                          described: descriptions.describedDate(of: item))
+        let said = descriptions.description(of: item)
+        return RoomFolderDetails(item: item, description: said, described: descriptions.describedDate(of: item),
+                                 loss: RoomLossLabel.of(said, descriptions.subject(of: item)))
     }
 
     @ViewBuilder private var footer: some View {
@@ -219,5 +204,26 @@ struct RoomCachesLeft: View {
 
     private func reveal(_ item: RoomLeftItem) {
         NSWorkspace.shared.activateFileViewerSelecting([item.url])
+    }
+}
+
+extension RoomViewModel {
+    /// The folders Caches sorted into groups, as they stand now: used by Caches and by the plan toward a goal.
+    func foundGroups(_ folderTrash: RoomFolderTrashModel?) -> [RoomFoundGroup] {
+        // What was moved from here is gone until it is put back.
+        let trashed = folderTrash?.trashedPaths ?? []
+        func present(_ item: RoomLeftItem) -> Bool {
+            !trashed.contains(item.url.standardizedFileURL.path) || FileManager.default.fileExists(atPath: item.url.path)
+        }
+        let items = descriptions.items.filter(present)
+        let running = NSWorkspace.shared.runningApplications.compactMap { app in
+            app.bundleIdentifier.map { RoomRunningApp(bundleID: $0, name: app.localizedName ?? $0) }
+        }
+        return RoomFoundList.make(items: items, words: { descriptions.description(of: $0) },
+                                  subject: { descriptions.subject(of: $0) },
+                                  installers: installers.filter(present),
+                                  protected: protectedSources.map(\.path), running: running,
+                                  canMove: folderTrash != nil && RoomFolderTrashModel.isAvailable,
+                                  movable: { folderTrash?.protection(for: $0) == nil })
     }
 }
