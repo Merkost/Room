@@ -49,6 +49,8 @@ nonisolated enum RoomMenuBarStackedItem {
         let lines = output.stackedLines ?? []
         let font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
         let fill = pocketFill ?? output.pocketFill
+        let used = output.diskUsed
+        let belowGoal = output.diskBelowGoal
         let image = NSImage(size: geometry.size, flipped: false) { _ in
             NSAppearance.currentDrawing().performAsCurrentDrawingAppearance {
                 // Resolve inside the handler; creating one image must not bind it to
@@ -59,7 +61,10 @@ nonisolated enum RoomMenuBarStackedItem {
                     RoomPocketMark.image(fill: fill, pointSize: 16, tint: markColor).draw(in: pocket)
                 }
                 for (line, frames) in zip(lines, geometry.lines) {
-                    if let symbol = NSImage(systemSymbolName: line.symbolName, accessibilityDescription: nil)?
+                    if line.symbolName == "internaldrive", let used {
+                        RoomDiskGauge.image(used: used, pointSize: frames.symbol.height, belowGoal: belowGoal, ink: ink)
+                            .draw(in: frames.symbol)
+                    } else if let symbol = NSImage(systemSymbolName: line.symbolName, accessibilityDescription: nil)?
                         .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 9, weight: .medium)
                             .applying(.init(paletteColors: [ink]))) {
                         symbol.isTemplate = false
