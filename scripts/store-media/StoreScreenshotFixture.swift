@@ -78,7 +78,7 @@ struct StoreScreenshotEntry {
 struct StoreScreenshotFixture: View {
     private enum Screen: String {
         case overview, diskMap = "disk-map", cachesReview = "caches-review", developer, aiTools = "ai-tools", memory, monitor
-        case caches, history, settings, onboarding
+        case caches, history, onboarding
     }
     /// `--light` captures the light appearance (the nav-v3 mockup frames are light).
     private static var light: Bool { CommandLine.arguments.contains("--light") }
@@ -163,7 +163,6 @@ struct StoreScreenshotFixture: View {
         case .memory: navigation.select(.memory)
         case .caches: navigation.select(.clean)
         case .history: navigation.select(.history)
-        case .settings: navigation.select(.settings)
         case .onboarding: navigation.select(.overview)
         }
         let approvedCaches: [URL]
@@ -326,7 +325,7 @@ struct StoreScreenshotFixture: View {
             caches.scan()
             while caches.isScanning, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(30)) }
             caches.selectRecommended()
-        case .history, .settings, .onboarding:
+        case .history, .onboarding:
             break
         case .memory, .monitor:
             if screen == .monitor {
