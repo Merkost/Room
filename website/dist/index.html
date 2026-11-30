@@ -4,17 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#f2f6f7">
-  <meta name="description" content="Room is a free Mac app that maps your storage, shows what can go, and moves only what you choose to Trash. Coming to the Mac App Store.">
-  <meta property="og:title" content="Room: see what fills your Mac">
-  <meta property="og:description" content="Map your storage, review what would move, and keep a way back. A free Mac app, coming to the Mac App Store.">
+  <meta name="description" content="Room is a free native Mac utility for clearer storage, visual disk exploration, supported cache review, and memory insight. Coming to the Mac App Store.">
+  <meta property="og:title" content="Room — Room to breathe.">
+  <meta property="og:description" content="See your storage. Understand your memory. Choose what stays. A free native Mac utility, coming to the Mac App Store.">
   <meta property="og:type" content="website">
-  <meta property="og:image" content="https://room.merkost.dev/assets/share.jpg">
-  <meta name="twitter:card" content="summary_large_image">
+  <meta property="og:image" content="https://room.merkost.dev/assets/room-icon.png">
   <link rel="canonical" href="https://room.merkost.dev/">
   <meta property="og:url" content="https://room.merkost.dev/">
-  <title>Room: see what fills your Mac</title>
+  <title>Room — Room to breathe.</title>
   <link rel="icon" type="image/svg+xml" href="assets/room-icon.svg">
-  <link rel="preload" as="font" type="font/ttf" href="assets/fonts/Fraunces-Variable.ttf" crossorigin>
   <link rel="stylesheet" href="style.css">
   <script src="site-config.js" defer></script>
   <script src="site.js" defer></script>
@@ -22,148 +20,90 @@
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
   <header class="site-header">
-    <a class="wordmark" href="./" aria-label="Room home"><img src="assets/room-icon.svg" alt="" width="34" height="34"><span>Room</span></a>
-    <nav aria-label="Main navigation">
-      <a class="nav-wide" href="#explore">Disk Map</a>
-      <a class="nav-wide" href="#how">Cleaning</a>
-      <a class="nav-wide" href="#faq">Questions</a>
-      <a href="support/">Support</a>
-      <a href="privacy/">Privacy</a>
-    </nav>
+    <a class="wordmark" href="./" aria-label="Room home"><img src="assets/room-icon.svg" alt="" width="38" height="38"><span>Room</span></a>
+    <nav aria-label="Main navigation"><a href="#explore">Explore</a><a href="support/">Support</a><a href="privacy/">Privacy</a></nav>
   </header>
-
   <main id="main">
-    <section class="hero" aria-labelledby="hero-title">
-      <div class="wrap hero-words">
-        <h1 id="hero-title">See what fills your Mac.</h1>
-        <div class="hero-side">
-          <p class="lead">Room maps your storage, shows what can go, and moves only what you choose to Trash.</p>
-          <div class="hero-actions">
-            <a class="button" href="#explore" data-store-cta>Try the Disk Map</a>
-            <p class="note">Free, with no ads or purchases. <span data-release-status>Coming to the Mac App Store.</span></p>
-          </div>
-        </div>
+    <section class="hero wrap" aria-labelledby="hero-title">
+      <h1 id="hero-title"><span>Room to</span><span>breathe.</span></h1>
+      <div class="hero-bottom">
+        <div class="hero-description"><p>See your storage. Understand your memory.<br> Choose what stays.</p><p class="release-state" data-release-status>Coming to the Mac App Store.</p></div>
+        <div class="hero-actions"><a class="button" href="#explore" data-store-cta>Explore Room <span aria-hidden="true">↗</span></a><span>Free. No ads. No in-app purchases.</span></div>
       </div>
-      <figure class="stage">
-        <picture><source media="(max-width: 600px)" srcset="assets/screens/overview-phone.webp" width="1540" height="1070"><img class="shot hero-shot" src="assets/screens/overview.webp" srcset="assets/screens/overview-1180.webp 1180w, assets/screens/overview.webp 2360w" sizes="(max-width: 1360px) 94vw, 1200px" width="2360" height="1440" fetchpriority="high" alt="Room’s Overview on a sample Mac: 64 GB free of 494 GB, with Developer, Documents, Apps, Media and Archives drawn to scale."></picture>
-      </figure>
     </section>
 
-    <section class="section wrap" id="explore" aria-labelledby="map-title">
-      <div class="section-head" data-rise>
-        <h2 id="map-title">Step inside your disk.</h2>
-        <p class="lead">Every folder is a room, as large as the space it takes. Try it on a sample disk: open a room to see what is in it.</p>
-      </div>
-
-      <div class="diskmap" data-ui data-diskmap data-rise>
-        <picture><source media="(max-width: 600px)" srcset="assets/screens/disk-map-phone.webp" width="1540" height="1100"><img class="diskmap-still" src="assets/screens/disk-map.webp" srcset="assets/screens/disk-map-1180.webp 1180w, assets/screens/disk-map.webp 2360w" sizes="(max-width: 1360px) 94vw, 1320px" width="2360" height="1440" loading="lazy" alt="Room’s Disk Map of a sample home folder: Developer, Library, Movies, Documents, Pictures and Downloads as rooms sized by space."></picture>
-      </div>
-      <p class="caption">A sample disk, drawn in your browser. In the app, Room reads sizes in the folders you choose. Nothing moves from the map without a review.</p>
-    </section>
-
-    <section class="section wrap split" aria-labelledby="space-title">
-      <div class="split-words" data-rise>
-        <h2 id="space-title">Make sense of System Data.</h2>
-        <p class="lead">“Where is my space” lists what is used under names you know, largest first.</p>
-        <p>It keeps what macOS can clear by itself apart, says when your folders were last mapped, and shows what it cannot explain as exactly that.</p>
-      </div>
-      <figure class="split-picture" data-rise>
-        <img class="shot" src="assets/screens/space.webp" width="1120" height="1190" loading="lazy" alt="The Where is my space list on a sample Mac: Xcode and simulators 62 GB, a projects folder 59 GB, Applications 38 GB, app data 31 GB and more.">
-      </figure>
-    </section>
-
-    <section class="how" id="how" aria-labelledby="how-title">
+    <section class="explore-section" id="explore" aria-labelledby="explore-title">
       <div class="wrap">
-        <div class="section-head" data-rise>
-          <h2 id="how-title">Nothing moves unreviewed.</h2>
-          <p class="lead">In the Mac App Store edition, cleanup covers npm downloads older than 30 days that pass a check on your Mac.</p>
-        </div>
-        <div class="story" data-story>
-          <ol class="story-steps">
-            <li data-step="0">
-              <h3>First, look.</h3>
-              <p>A scan only reads. The map, the lists and the sizes change nothing on your disk.</p>
-              <figure><picture><source media="(max-width: 600px)" srcset="assets/screens/disk-map-phone.webp" width="1540" height="1100"><img class="shot" src="assets/screens/disk-map-1180.webp" width="1180" height="720" loading="lazy" alt="The Disk Map on a sample home folder."></picture></figure>
-            </li>
-            <li data-step="1">
-              <h3>Then review.</h3>
-              <p>You see what would move and what it costs, and approve each folder before anything goes to Trash.</p>
-              <figure><img class="shot" src="assets/screens/review.webp" width="824" height="595" loading="lazy" alt="The review sheet: Move 503 MB to Trash, with the verified npm downloads and the folder approval it needs."></figure>
-            </li>
-            <li data-step="2">
-              <h3>Keep a way back.</h3>
-              <p>Each move leaves a receipt. Restore from it until you empty Trash, which is also when the space returns. Room never empties it for you.</p>
-              <figure><picture><source media="(max-width: 600px)" srcset="assets/screens/history-phone.webp" width="1540" height="1000"><img class="shot" src="assets/screens/history-1180.webp" width="1180" height="720" loading="lazy" alt="History on a sample Mac: four npm download receipts, each with a Restore action."></picture></figure>
-            </li>
-          </ol>
-          <div class="story-stage" aria-hidden="true">
-            <img data-state="0" class="shot" src="assets/screens/disk-map-1180.webp" width="1180" height="720" loading="lazy" alt="">
-            <img data-state="1" class="shot tall" src="assets/screens/review.webp" width="824" height="595" loading="lazy" alt="">
-            <img data-state="2" class="shot" src="assets/screens/history-1180.webp" width="1180" height="720" loading="lazy" alt="">
+        <div class="section-intro"><h2 id="explore-title">A clearer view.<br>A considered clean.</h2><p>Room is being prepared as a native Mac app for exploring approved folders, understanding memory, and reviewing supported cache changes.</p></div>
+        <div class="explorer">
+          <div class="explorer-controls" role="tablist" aria-label="Explore Room’s planned features" hidden>
+            <button type="button" role="tab" id="tab-storage" aria-controls="panel-storage" aria-selected="true" tabindex="0" data-explore="storage">Storage</button>
+            <button type="button" role="tab" id="tab-memory" aria-controls="panel-memory" aria-selected="false" tabindex="-1" data-explore="memory">Memory</button>
+            <button type="button" role="tab" id="tab-review" aria-controls="panel-review" aria-selected="false" tabindex="-1" data-explore="review">Review</button>
           </div>
+
+          <div class="explore-panel" id="panel-storage" role="tabpanel" aria-labelledby="tab-storage" data-panel="storage">
+            <div class="storage-art illustration" role="img" aria-label="Conceptual folder map with Media, Builds, Archives and Documents. This illustration has no measured values.">
+              <div class="map-tile media"><span class="tile-symbol" aria-hidden="true">▧</span><span>Media</span></div>
+              <div class="map-tile builds"><span class="tile-symbol" aria-hidden="true">⌘</span><span>Builds</span></div>
+              <div class="map-tile archives"><span class="tile-symbol" aria-hidden="true">▱</span><span>Archives</span></div>
+              <div class="map-tile documents"><span class="tile-symbol" aria-hidden="true">▤</span><span>Documents</span></div>
+            </div>
+            <div class="explorer-caption"><h3>Follow the folders.</h3><p>Visual Disk Map is designed to show allocated space by folder. Explore hidden entries and large files within the access you approve.</p></div>
+          </div>
+
+          <div class="explore-panel" id="panel-memory" role="tabpanel" aria-labelledby="tab-memory" data-panel="memory" hidden>
+            <div class="memory-art illustration" role="img" aria-label="Conceptual memory illustration showing the categories Available, Compressed and Swap, without live readings.">
+              <div class="memory-rings" aria-hidden="true"><span></span><span></span><span></span><svg class="room-mark" viewBox="0 0 64 64" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M23 12H41C48.18 12 52 15.82 52 23V41C52 48.18 48.18 52 41 52H23C15.82 52 12 48.18 12 41V23C12 15.82 15.82 12 23 12ZM24 19H40C43.314 19 45 20.686 45 24V29C45 31.209 43.209 33 41 33H39C35.686 33 33 35.686 33 39V41C33 43.209 31.209 45 29 45H24C20.686 45 19 43.314 19 40V24C19 20.686 20.686 19 24 19Z"/></svg></div>
+              <div class="memory-words"><span>Available</span><span>Compressed</span><span>Swap</span></div>
+            </div>
+            <div class="explorer-caption"><h3>Know your memory.</h3><p>Understand pressure, compression and swap. The Store edition focuses on monitoring and suggestions, while you stay in control of your open apps.</p></div>
+          </div>
+
+          <div class="explore-panel" id="panel-review" role="tabpanel" aria-labelledby="tab-review" data-panel="review" hidden>
+            <div class="review-art illustration" role="img" aria-label="Conceptual sequence: review supported items, move to Trash, and restore when eligible. This is an illustration, not the app interface.">
+              <div class="review-paper"><svg class="room-mark" viewBox="0 0 64 64" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M23 12H41C48.18 12 52 15.82 52 23V41C52 48.18 48.18 52 41 52H23C15.82 52 12 48.18 12 41V23C12 15.82 15.82 12 23 12ZM24 19H40C43.314 19 45 20.686 45 24V29C45 31.209 43.209 33 41 33H39C35.686 33 33 35.686 33 39V41C33 43.209 31.209 45 29 45H24C20.686 45 19 43.314 19 40V24C19 20.686 20.686 19 24 19Z"/></svg><span>Review</span></div>
+              <span class="review-arrow" aria-hidden="true">→</span><div class="review-word">Trash</div><span class="review-arrow" aria-hidden="true">→</span><div class="review-word">Restore</div>
+            </div>
+            <div class="explorer-caption"><h3>Review. Then clear.</h3><p>Eligible cache changes are planned around a clear selection, contextual access and recovery receipts. Held or unsupported items stay in place.</p></div>
+          </div>
+          <p class="illustration-note">Illustrations explain the idea. The Store interface is being finalized.</p>
         </div>
       </div>
     </section>
 
-    <section class="section wrap" aria-labelledby="developer-title">
-      <div class="section-head" data-rise>
-        <h2 id="developer-title">See what your projects keep.</h2>
-        <p class="lead">Build folders, simulators, SDKs and what AI tools leave behind, with their sizes. The Store edition reports them and leaves them in place.</p>
-      </div>
-      <figure data-rise>
-        <picture><source media="(max-width: 600px)" srcset="assets/screens/developer-phone.webp" width="780" height="560"><img class="shot" src="assets/screens/developer.webp" srcset="assets/screens/developer-1180.webp 1180w, assets/screens/developer.webp 2360w" sizes="(max-width: 1360px) 94vw, 1320px" width="2360" height="1440" loading="lazy" alt="Room’s Developer screen on a sample Mac: 243 GB of developer files split into projects, devices, tool storage and AI tools."></picture>
-      </figure>
-    </section>
-
-    <section class="memory" aria-labelledby="memory-title">
-      <div class="wrap">
-        <div class="section-head" data-rise>
-          <h2 id="memory-title">Keep memory in view.</h2>
-          <p class="lead">Pressure over time, compression, swap and what uses the most, in the window or from the menu bar. The Store edition never quits your apps.</p>
-        </div>
-        <div class="memory-pictures">
-          <figure class="memory-window" data-rise>
-            <picture><source media="(max-width: 600px)" srcset="assets/screens/memory-phone.webp" width="1540" height="1040"><img class="shot" src="assets/screens/memory.webp" srcset="assets/screens/memory-1180.webp 1180w, assets/screens/memory.webp 2360w" sizes="(max-width: 900px) 94vw, 960px" width="2360" height="1440" loading="lazy" alt="Room’s Memory screen on sample readings: 9 of 16 GB in use, pressure normal, with a curve and the apps using the most."></picture>
-          </figure>
-          <figure class="memory-popover" data-rise>
-            <img class="shot" src="assets/screens/menu-bar.webp" width="640" height="664" loading="lazy" alt="Room’s menu bar window: 64 GB free of 494 GB, a button to review caches, and memory pressure.">
-          </figure>
-        </div>
+    <section class="memory-section" aria-labelledby="memory-title">
+      <div class="wrap memory-layout">
+        <h2 id="memory-title">Less guesswork.<br>More perspective.</h2>
+        <div class="memory-copy"><p>Large isn’t the same as unnecessary. Hidden isn’t the same as disposable. Room keeps those distinctions visible.</p><div class="capability-list"><p><strong>Measured storage</strong><span>See what a permitted scan finds, with limits and held items kept in view.</span></p><p><strong>Local suggestions</strong><span>Optional on-device Foundation Models analysis when available; rule-based review otherwise.</span></p><p><strong>Native by nature</strong><span>Liquid Glass controls, keyboard shortcuts, and support for your Mac’s motion and transparency preferences.</span></p></div></div>
       </div>
     </section>
 
-    <section class="section wrap care" aria-labelledby="care-title">
-      <h2 id="care-title" data-rise>Large isn’t the same as unnecessary.</h2>
-      <dl class="care-list">
-        <div data-rise><dt>Measured, with its limits</dt><dd>Room shows what a permitted scan found, and says when a result is partial or something is held.</dd></div>
-        <div data-rise><dt>Suggestions stay local</dt><dd>On a Mac with Apple Intelligence ready, an on-device model can suggest what to look at. Rules do it otherwise. A suggestion never moves anything.</dd></div>
-        <div data-rise><dt>At home on macOS</dt><dd>Liquid Glass controls, keyboard shortcuts, and your Mac’s motion and transparency settings.</dd></div>
-      </dl>
+    <section class="care-section wrap" aria-labelledby="care-title">
+      <div class="section-intro"><h2 id="care-title">Your files.<br>Your decision.</h2><p>Access is a choice. Clearing is a choice. A useful storage app should make both easy to understand.</p></div>
+      <div class="care-path"><div class="care-sequence"><article data-care-stage="0"><h3>Choose access.</h3><p>Native folder pickers keep permission requests in context. Coverage depends on the folders and resources macOS permits.</p></article><article data-care-stage="1"><h3>Review the change.</h3><p>Supported cleanup is reviewed before anything moves. Suggestions do not authorize deletion or prove redundancy.</p></article><article data-care-stage="2"><h3>Keep a way back.</h3><p>Eligible changes use Trash and recovery receipts. Disk space is released when Trash is emptied; Room will not empty it for you.</p></article></div>
+      <figure class="care-visual" aria-label="Illustrated review path: choose access, review the selection, and keep recovery available.">
+        <svg class="care-flow" viewBox="0 0 440 340" role="img" aria-labelledby="care-flow-title">
+          <title id="care-flow-title">A change starts with permission</title>
+          <path class="flow-track" d="M73 65V273"/>
+          <g class="flow-node" data-flow-stage="0"><circle cx="73" cy="65" r="22"/><path d="M64 65l6 6 12-13"/><text x="122" y="61">Choose access</text><text class="flow-detail" x="122" y="84">A folder you approve</text></g>
+          <g class="flow-node" data-flow-stage="1"><circle cx="73" cy="169" r="22"/><path d="M63 169h20m-20-6h15m-15 12h11"/><text x="122" y="165">Review the change</text><text class="flow-detail" x="122" y="188">Supported items only</text></g>
+          <g class="flow-node" data-flow-stage="2"><circle cx="73" cy="273" r="22"/><path d="M79 267a9 9 0 1 1-11 1m-1-5v7h7"/><text x="122" y="269">Keep a way back</text><text class="flow-detail" x="122" y="292">Trash and recovery receipts</text></g>
+          <circle class="flow-marker" cx="73" cy="65" r="28"/>
+        </svg>
+        <figcaption>Each change starts with permission.</figcaption>
+      </figure></div>
     </section>
 
-    <section class="section wrap faq" id="faq" aria-labelledby="faq-title">
-      <h2 id="faq-title" data-rise>Questions, answered.</h2>
-      <div class="faq-list">
-        <details name="faq" open><summary>When is it available?</summary><p>Room is being prepared for the Mac App Store. There is no public Store download yet. The release will be free, with no ads or in-app purchases.</p></details>
-        <details name="faq"><summary>What Mac will it need?</summary><p>An Apple silicon Mac running macOS 26 or later. On-device suggestions also depend on Apple Intelligence support and availability.</p></details>
-        <details name="faq"><summary>Does anything leave my Mac?</summary><p>Room has no account, ads or analytics, and scans and suggestions run on your Mac. The <a href="privacy/">privacy page</a> has the details.</p></details>
-        <details name="faq"><summary>Does it scan everything?</summary><p>No. Scans are limited by the access you approve, macOS permissions and inspection limits. Large, hidden or cache-like files are never automatically treated as unnecessary.</p></details>
-        <details name="faq"><summary>When is the space freed?</summary><p>When you empty Trash. Moving something there keeps it recoverable and does not release its space yet.</p></details>
-        <details name="faq"><summary>Will it close my apps?</summary><p>No. The Store edition watches memory and offers guidance, with no control that quits other applications.</p></details>
-      </div>
-      <p class="faq-more"><a href="support/">More help and troubleshooting</a></p>
+    <section class="faq-section wrap" aria-labelledby="faq-title">
+      <h2 id="faq-title">A few clear answers.</h2>
+      <div class="faq-pair"><h3>When is it available?</h3><p>Room is being prepared for the Mac App Store. There is no public Store download yet. The release will be free, with no ads or in-app purchases.</p></div>
+      <div class="faq-pair"><h3>What Mac will it need?</h3><p>The planned first release targets Apple silicon Macs running macOS 26 or later. On-device analysis also depends on Apple Intelligence support and availability.</p></div>
+      <div class="faq-pair"><h3>Will it close my apps?</h3><p>No. The planned Store edition offers memory monitoring and guidance, with no control that quits other applications. It also excludes the direct edition’s external model-runtime integration.</p></div>
+      <div class="faq-pair"><h3>Does it scan everything?</h3><p>No. Scans are limited by approved access, macOS permissions and inspection budgets. Large, hidden or cache-like files are never automatically considered unnecessary.</p></div>
+      <p class="faq-more"><a class="text-link" href="support/">More help and troubleshooting <span aria-hidden="true">↗</span></a></p>
     </section>
   </main>
-
-  <footer class="site-footer">
-    <div class="wrap">
-      <p class="footer-line">Room to breathe.</p>
-      <div class="footer-row">
-        <p class="note" data-release-status>Coming to the Mac App Store.</p>
-        <nav aria-label="Footer"><a href="support/">Support</a><a href="privacy/">Privacy</a><a href="support/#contact">Contact</a></nav>
-        <p class="note">© 2026 Konstantin Merenkov. Screens show sample data.</p>
-      </div>
-    </div>
-  </footer>
+  <footer class="site-footer"><div class="wrap"><div class="footer-top"><p>A little more clarity.<br>A little more room.</p><div><a href="support/">Support</a><a href="privacy/">Privacy</a><a href="support/#contact">Contact</a></div><p class="release-state" data-release-status>Coming to the Mac App Store.</p></div><div class="footer-room" aria-hidden="true">Room</div><div class="footer-legal"><span>© 2026 Konstantin Merenkov</span><span>Made for a calmer Mac.</span></div></div></footer>
 </body>
 </html>
