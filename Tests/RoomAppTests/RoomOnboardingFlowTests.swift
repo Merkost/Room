@@ -205,7 +205,7 @@ struct RoomOnboardingFlowTests {
 
     @Test func onc26_MapContextPerEditionAndPicker() {
         #expect(RoomOnboardingCopy.mapContext(edition: .direct, needsPicker: true)
-                == "Next: macOS asks you to choose your home folder. Pictures and Music stay out. Full Disk Access is optional.")
+                == "Next: macOS asks you to choose your home folder. Pictures and Music stay out.")
         #expect(RoomOnboardingCopy.mapContext(edition: .store, needsPicker: false)
                 == "Room starts mapping right away. Pictures and Music stay out. Room reads sizes, never file contents.")
         #expect(!RoomOnboardingCopy.mapContext(edition: .store, needsPicker: true).contains("Full Disk Access"))

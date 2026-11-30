@@ -280,7 +280,7 @@ nonisolated enum RoomOnboardingCopy {
                                 : T.string("onboarding.v3.map.now", "Room starts mapping right away.")
         let second = edition == .store
             ? T.string("onboarding.v3.map.store", "Pictures and Music stay out. Room reads sizes, never file contents.")
-            : T.string("onboarding.v3.map.direct", "Pictures and Music stay out. Full Disk Access is optional.")
+            : T.string("onboarding.v3.map.direct", "Pictures and Music stay out.")
         return "\(first) \(second)"
     }
 
