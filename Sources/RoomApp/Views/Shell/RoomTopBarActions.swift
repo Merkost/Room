@@ -1,7 +1,7 @@
 import RoomCore
 import SwiftUI
 
-/// The top bar's right end, one capsule: Go to with its shortcut, then History and Settings.
+/// The top bar's right end, one capsule: Go to with its shortcut, History, and the button for the Settings window.
 struct RoomTopBarActions: View {
     let model: RoomViewModel
     let destination: RoomDestination
@@ -9,6 +9,7 @@ struct RoomTopBarActions: View {
     let show: (RoomDestination) -> Void
 
     @Environment(\.roomAccent) private var accent
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         HStack(spacing: RoomTokens.Dock.barPadding) {
@@ -37,18 +38,15 @@ struct RoomTopBarActions: View {
                 .foregroundStyle(destination == .history ? accent.text : RoomTokens.Ink.secondary)
                 .accessibilityAddTraits(destination == .history ? [.isSelected] : [])
                 .accessibilityIdentifier("RoomNavigation-history")
-            Button { show(.settings) } label: {
+            Button { openSettings() } label: {
                 RoomGlyphView(glyph: .settings)
-                    .foregroundStyle(destination == .settings ? accent.text : RoomTokens.Ink.secondary)
+                    .foregroundStyle(RoomTokens.Ink.secondary)
                     .frame(width: RoomTokens.Dock.barIcon, height: RoomTokens.Dock.barIcon)
-                    .background { if destination == .settings { Circle().fill(accent.wash) } }
                     .contentShape(Circle())
             }
-            .buttonStyle(RoomHoverButtonStyle(cornerRadius: RoomTokens.Dock.barIcon / 2,
-                                              showsFeedback: destination != .settings))
-            .help("Settings (⌘7)")
-            .accessibilityLabel(RoomPlacePlan.title(.settings))
-            .accessibilityAddTraits(destination == .settings ? [.isSelected] : [])
+            .buttonStyle(RoomHoverButtonStyle(cornerRadius: RoomTokens.Dock.barIcon / 2))
+            .help("Settings (⌘,)")
+            .accessibilityLabel(RoomPlacePlan.settingsTitle)
             .accessibilityIdentifier("RoomNavigation-settings")
         }
         .padding(RoomTokens.Dock.barPadding)

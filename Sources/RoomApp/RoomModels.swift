@@ -2,8 +2,8 @@ import Foundation
 
 nonisolated enum RoomDestination: String, Hashable, Sendable {
     case overview, clean, memory, disk, developer
-    /// Room 1.2 (nav-v3): History and Settings are places in the window, at the bottom of the sidebar.
-    case history, settings
+    /// History is a place in the window. Settings is the macOS Settings window, not a place.
+    case history
 }
 
 enum RoomCacheScanScope: String, CaseIterable, Identifiable, Sendable {

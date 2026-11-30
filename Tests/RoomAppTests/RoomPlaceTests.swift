@@ -6,7 +6,7 @@ import Testing
 @MainActor
 struct RoomPlaceTests {
     @Test func dockHoldsFivePlaces() {
-        #expect(RoomPlacePlan.places == [.overview, .disk, .clean, .developer, .memory, .history, .settings])
+        #expect(RoomPlacePlan.places == [.overview, .disk, .clean, .developer, .memory, .history], "Settings is a window, not a place")
         #expect(RoomPlacePlan.dock == [.overview, .disk, .clean, .developer, .memory])
     }
 
@@ -14,20 +14,20 @@ struct RoomPlaceTests {
         #expect(RoomPlacePlan.places.filter(RoomDock.canStop) == [.disk, .clean, .developer])
     }
 
-    @Test func commandNumbersRunOneToSeven() {
-        #expect(RoomPlacePlan.places.map(RoomPlacePlan.shortcut) == Array(1...7))
+    @Test func commandNumbersRunOneToSix() {
+        #expect(RoomPlacePlan.places.map(RoomPlacePlan.shortcut) == Array(1...6))
         #expect(RoomPlacePlan.place(forShortcut: 6) == .history)
-        #expect(RoomPlacePlan.place(forShortcut: 7) == .settings)
+        #expect(RoomPlacePlan.place(forShortcut: 7) == nil)
         #expect(RoomPlacePlan.place(forShortcut: 8) == nil)
         #expect(RoomPlacePlan.place(forShortcut: 0) == nil)
-        #expect(RoomDock.items.map(\.shortcut) == ["1", "2", "3", "4", "5", "6", "7"])
+        #expect(RoomDock.items.map(\.shortcut) == ["1", "2", "3", "4", "5", "6"])
     }
 
     @Test func arrowStepsClampAtTheEnds() {
         #expect(RoomPlacePlan.step(from: .overview, by: -1) == .overview)
         #expect(RoomPlacePlan.step(from: .overview, by: 1) == .disk)
         #expect(RoomPlacePlan.step(from: .memory, by: 1) == .history)
-        #expect(RoomPlacePlan.step(from: .settings, by: 1) == .settings)
+        #expect(RoomPlacePlan.step(from: .history, by: 1) == .history)
     }
 
     @Test func everyPlaceHasItsOwnRoomGlyph() {
@@ -62,7 +62,7 @@ struct RoomPlaceTests {
         #expect(RoomPlaceValue.make(.clean, input) == .size("22 GB"), "whole GB")
         #expect(RoomPlaceValue.make(.developer, input) == .size("120 GB"))
         #expect(RoomPlaceValue.make(.history, input) == .words("3 receipts"))
-        #expect(RoomPlaceValue.make(.settings, input) == .none)
+        #expect(RoomDestination(rawValue: "settings") == nil)
 
         input.cachesReclaimableBytes = 0
         #expect(RoomPlaceValue.make(.clean, input) == .words("Clear"))
@@ -109,8 +109,8 @@ struct RoomPlaceTests {
         #expect(navigation.selectionOrigin == .keyboard)
     }
 
-    @Test func historyAndSettingsArePlacesThatRestore() {
+    @Test func historyRestoresAndTheOldSettingsPageDoesNot() {
         #expect(RoomRoute.screen(.history).restorableRaw == "history")
-        #expect(RoomOpenOn.resolve(preference: "last", last: "settings") == .settings)
+        #expect(RoomOpenOn.resolve(preference: "last", last: "settings") == .overview, "the old in-window page opens Overview")
     }
 }

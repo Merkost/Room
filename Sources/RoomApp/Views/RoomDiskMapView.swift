@@ -625,11 +625,6 @@ struct RoomDiskMapView: View {
             .filter { $0.status == .trashed }.map(\.originalPath))
     }
 
-    private static func holdsLibrary(_ node: RoomTreeNode) -> Bool {
-        let ext = (node.name as NSString).pathExtension.lowercased()
-        return FolderTrashEngine.libraryExtensions.contains(ext) || node.children.contains(where: holdsLibrary)
-    }
-
     private func diskRooms(_ level: RoomTreeNode) -> [RoomDiskRoom] {
         let trashed = trashedPaths
         let visible = level.children.filter { child in
@@ -639,13 +634,11 @@ struct RoomDiskMapView: View {
         let limit = RoomDiskRoomsLayout.kept(visible.map(\.allocatedBytes), foldedBytes: level.other?.allocatedBytes ?? 0)
         var rooms = visible.prefix(max(1, limit)).map { child -> RoomDiskRoom in
             let url = model.url(for: child.relativePath)
-            let protection: FolderProtection? = !child.isDirectory ? .notAFolder
-                : child.isPartial ? .unverified
-                : (folderTrash?.protection(for: url) ?? (Self.holdsLibrary(child) ? .containsLibrary : nil))
-            let resolved = folderTrash == nil ? .unverified : protection
+            // Files and folders alike. What is risky about one is said in the review, where it is looked into.
+            let protection: FolderProtection? = if let folderTrash { folderTrash.protection(for: url) } else { .unverified }
             let kind = child.kindBytes.max { $0.value < $1.value }.flatMap { StorageKind(rawValue: $0.key) }
             return RoomDiskRoom(room: .init(path: child.relativePath, name: child.name, bytes: child.allocatedBytes,
-                                            protection: resolved),
+                                            protection: protection),
                                 kind: kind, canStepInside: child.isDirectory && child.canStepInside, isOther: false)
         }
         let folded = visible.dropFirst(max(1, limit)).reduce(Int64(0)) { $0 + $1.allocatedBytes } + (level.other?.allocatedBytes ?? 0)
@@ -777,7 +770,7 @@ struct RoomDiskMapView: View {
         case .moveToTrash(let bytes):
             return RoomDockAction(title: "Move \(RoomCachesVisibility.figure(RoomFormat.gb(bytes), hidden: hidden)) to Trash",
                                   enabled: folderTrash?.canMove == true,
-                                  hint: "Opens a review. These are your own folders, not caches",
+                                  hint: "Opens a review. These are your own files, not caches",
                                   identifier: "RoomDiskMoveToTrash", stamp: selection.ticked.joined(separator: "|")) {
                 openFolderReview(tickedRooms)
             }
@@ -816,8 +809,8 @@ struct RoomDiskMapView: View {
                 selection.toggle(room.room)
             }
         } else {
-            protectionNote = chosen.count == 1 ? "Room could not check this folder, so it stays"
-                                               : "Room could not check these folders, so they stay"
+            protectionNote = chosen.count == 1 ? "Room could not check this, so it stays"
+                                               : "Room could not check these, so they stay"
         }
     }
 

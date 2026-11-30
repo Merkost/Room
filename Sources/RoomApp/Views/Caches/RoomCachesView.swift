@@ -70,6 +70,8 @@ struct RoomCachesView: View {
     /// Heavy agent worktrees (already over the threshold), or nil. Never cleaned here.
     var agentWorktreeBytes: Int64? = nil
     var reviewWorktrees: (() -> Void)? = nil
+    var folderTrash: RoomFolderTrashModel? = nil
+    var folderMoved: (FolderTrashReceipt) -> Void = { _ in }
 
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomMotion) private var motion
@@ -135,7 +137,8 @@ struct RoomCachesView: View {
                 }
                 if model.hasReport || model.isScanning || model.isPartialScan {
                     RoomCachesPlaces(model: model, inspect: inspect,
-                                     neverSuggest: model.ignoreStore != nil ? { neverSuggest($0) } : nil)
+                                     neverSuggest: model.ignoreStore != nil ? { neverSuggest($0) } : nil,
+                                     folderTrash: folderTrash, folderMoved: folderMoved)
                         .opacity(model.isAfterRestore ? 0.6 : 1)
                     if allClear { startingPlaces(checked: true) }
                 } else {

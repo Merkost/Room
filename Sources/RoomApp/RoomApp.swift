@@ -43,7 +43,8 @@ struct RoomApp: App {
         #endif
         let cacheModel = RoomViewModel(engine: fixtureEngine, cachesCheckStore: RoomCachesCheckStore(writer: .shared),
             makeRoomStore: ledger, activityCenter: activity, ignoreStore: RoomIgnoreStore(), mapStore: .shared,
-            descriptions: RoomDescribeModel(library: .shared))
+            descriptions: RoomDescribeModel(library: .shared, most: RoomDescribeModel.everyFolder),
+            findInstallers: Self.installerFinder(isFixture: fixtureEngine != nil))
         _model = State(initialValue: cacheModel)
         #if ROOM_APP_STORE
         _rooms = State(initialValue: RoomRoomsModel(isWorking: { cacheModel.isWorking }))
@@ -51,6 +52,17 @@ struct RoomApp: App {
         let agentModel = AgentWorkModel()
         _agentWork = State(initialValue: agentModel)
         _rooms = State(initialValue: RoomRoomsModel(isWorking: { cacheModel.isWorking || agentModel.isWorking }))
+        #endif
+    }
+
+    /// Direct only: the App Store edition has no access to Downloads unless a folder is chosen.
+    private static func installerFinder(isFixture: Bool) -> (@Sendable () -> [OldInstaller])? {
+        #if ROOM_APP_STORE
+        return nil
+        #else
+        guard !isFixture, let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        else { return nil }
+        return { OldInstallerFinder.find(in: [downloads], now: Date()) }
         #endif
     }
 

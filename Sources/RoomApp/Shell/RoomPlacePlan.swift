@@ -1,13 +1,13 @@
 import Foundation
 
-/// Room's places in order, with their glyphs and ⌘ numbers. Five stand in the dock; History and Settings sit in the
-/// top bar.
+/// Room's places in order, with their glyphs and ⌘ numbers. Five stand in the dock; History sits in the top bar, beside
+/// the button for the Settings window.
 nonisolated enum RoomPlacePlan {
-    static let places: [RoomDestination] = [.overview, .disk, .clean, .developer, .memory, .history, .settings]
+    static let places: [RoomDestination] = [.overview, .disk, .clean, .developer, .memory, .history]
 
     static let dock: [RoomDestination] = [.overview, .disk, .clean, .developer, .memory]
 
-    /// ⌘1 … ⌘7, in this order.
+    /// ⌘1 … ⌘6, in this order.
     static func shortcut(_ place: RoomDestination) -> Int { (places.firstIndex(of: place) ?? 0) + 1 }
 
     static func place(forShortcut number: Int) -> RoomDestination? {
@@ -22,7 +22,6 @@ nonisolated enum RoomPlacePlan {
         case .developer: .developer
         case .memory: .memory
         case .history: .history
-        case .settings: .settings
         }
     }
 
@@ -34,9 +33,11 @@ nonisolated enum RoomPlacePlan {
         case .developer: String(localized: "menu.developer", defaultValue: "Developer", bundle: RoomCopy.bundle)
         case .memory: String(localized: "menu.memory", defaultValue: "Memory", bundle: RoomCopy.bundle)
         case .history: String(localized: "menu.history", defaultValue: "History", bundle: RoomCopy.bundle)
-        case .settings: String(localized: "menu.settingsScreen", defaultValue: "Settings", bundle: RoomCopy.bundle)
         }
     }
+
+    /// The name of the Settings window's button and search entry.
+    static var settingsTitle: String { String(localized: "menu.settingsScreen", defaultValue: "Settings", bundle: RoomCopy.bundle) }
 
     /// The next place for ← / →, clamped at the ends.
     static func step(from place: RoomDestination, by offset: Int) -> RoomDestination {
@@ -87,8 +88,6 @@ nonisolated enum RoomPlaceValue: Equatable, Sendable {
             return .words(input.receipts == 1
                 ? String(localized: "nav.value.receipt", defaultValue: "1 receipt", bundle: RoomCopy.bundle)
                 : String(localized: "nav.value.receipts", defaultValue: "\(input.receipts) receipts", bundle: RoomCopy.bundle))
-        case .settings:
-            return .none
         }
     }
 }
@@ -114,7 +113,7 @@ nonisolated enum RoomPlacePeek {
         case .memory:
             guard let used = input.memoryUsedBytes, used > 0 else { return "Open to read memory" }
             return "\(RoomFormat.memory(used)) of memory in use"
-        case .history, .settings:
+        case .history:
             return RoomPlacePlan.title(place)
         }
     }

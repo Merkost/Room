@@ -2,7 +2,8 @@ import Foundation
 
 /// Go to (⌘K): places, Developer rooms and actions in one list. Pure, so filtering and the highlight are tested.
 nonisolated struct RoomCommandBar: Equatable, Sendable {
-    enum Action: String, CaseIterable, Sendable { case checkCaches, makeRoom, scanProjects, hideSizes }
+    // Settings first, so it is among what shows before anything is typed.
+    enum Action: String, CaseIterable, Sendable { case settings, checkCaches, makeRoom, scanProjects, hideSizes }
 
     enum Target: Equatable, Hashable, Sendable {
         case place(RoomDestination)
@@ -30,6 +31,7 @@ nonisolated struct RoomCommandBar: Equatable, Sendable {
         }
         items += Action.allCases.map { action in
             switch action {
+            case .settings: Item(target: .action(action), title: RoomPlacePlan.settingsTitle, glyph: .settings, value: .words("Window"))
             case .checkCaches: Item(target: .action(action), title: "Check caches", glyph: .caches, value: .words("Action"))
             case .makeRoom: Item(target: .action(action), title: "Make room", glyph: .overview, value: .words("Action"))
             case .scanProjects: Item(target: .action(action), title: "Scan Developer", glyph: .developer, value: .words("Action"))
@@ -39,7 +41,7 @@ nonisolated struct RoomCommandBar: Equatable, Sendable {
         return items
     }
 
-    /// Empty query: the seven places. Typed: up to eight titles containing the text, case- and accent-insensitive.
+    /// Empty query: the six places and Settings. Typed: up to eight titles containing the text, case- and accent-insensitive.
     func results(in items: [Item]) -> [Item] {
         let text = query.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty else { return Array(items.prefix(Self.firstLook)) }

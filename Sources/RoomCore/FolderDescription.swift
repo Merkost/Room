@@ -1,7 +1,7 @@
 import Foundation
 
-/// What a folder holds, as far as Room can tell. A description only explains a folder Room leaves alone: nothing here
-/// reaches cleanup eligibility, the selection or the review.
+/// What a folder holds, as far as Room can tell. A description never reaches a cache check's eligibility or its
+/// selection. `FolderCategory` is the one place it lets a person, never Room, tick a folder.
 public enum FolderKind: String, Codable, Sendable, CaseIterable {
     case cache, logs, downloads, buildOutput, models, userData, appState, unknown
 }

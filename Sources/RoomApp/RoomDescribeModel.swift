@@ -20,6 +20,8 @@ nonisolated struct RoomLeftItem: Identifiable, Equatable, Sendable {
     var isPartial = false
     /// The tools of the project around the folder, or the language of one the finder doesn't know.
     var tools: [String] = []
+    /// Whether a place Room lists on its own sits inside it.
+    var holdsOtherPlaces = false
 }
 
 /// Saved answers, so a second check asks the model nothing. Keys and fingerprints are hashes: no path is written.
@@ -104,11 +106,13 @@ nonisolated struct RoomDescriber: Sendable {
     }
 }
 
-/// What one screen says about the folders it leaves alone. It only ever produces words: nothing here can tick, move or
-/// change the eligibility of anything. Caches describes by itself once the setting is on; every other screen asks first.
+/// What one screen says about the folders it has no rule for. It only ever produces words: nothing here ticks, moves or
+/// changes the eligibility of anything. Caches alone lets a person tick from them, through `RoomFoundList`. Caches describes by itself once the setting is on; every other screen asks first.
 @Observable @MainActor
 final class RoomDescribeModel {
     static let settingKey = RoomDescriptionLibrary.settingKey
+    /// Caches sorts every folder it leaves; the other screens ask about the largest few.
+    static let everyFolder = 240
 
     enum RowState: Equatable { case plain, waiting, describing, failed }
 
@@ -133,10 +137,14 @@ final class RoomDescribeModel {
     /// Set by the screen while it shows, so describing keeps its place behind everything the person is doing.
     @ObservationIgnored var isOnScreen = false
     @ObservationIgnored private let automatic: Bool
+    /// The most folders this screen looks inside and asks about, largest first.
+    @ObservationIgnored private let most: Int
     @ObservationIgnored private let describer: RoomDescriber
     @ObservationIgnored private let calm: @Sendable () -> Bool
     @ObservationIgnored private let lowPower: @Sendable () -> Bool
     @ObservationIgnored private var runIsAutomatic = false
+    /// Folders are still being looked into, some of them already shown.
+    private var isLooking = false
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private(set) var preparing: Task<Void, Never>?
     @ObservationIgnored private(set) var running: Task<Void, Never>?
@@ -150,7 +158,8 @@ final class RoomDescribeModel {
                  && [.nominal, .fair].contains(ProcessInfo.processInfo.thermalState)
          },
          lowPower: @escaping @Sendable () -> Bool = { ProcessInfo.processInfo.isLowPowerModeEnabled },
-         library: RoomDescriptionLibrary? = nil, automatic: Bool = true) {
+         library: RoomDescriptionLibrary? = nil, automatic: Bool = true, most: Int = FolderEvidence.maximumSubjects) {
+        self.most = most
         #if ROOM_APP_STORE
         let home = RoomStoreEnvironment.userHome
         #else
@@ -188,7 +197,7 @@ final class RoomDescribeModel {
 
     /// The folders the next run would ask about.
     var undescribed: Int {
-        items.prefix(FolderEvidence.maximumSubjects).filter { subjects[$0.id] != nil && answers[$0.id] == nil }.count
+        isLooking ? 0 : items.prefix(most).filter { subjects[$0.id] != nil && answers[$0.id] == nil }.count
     }
 
     var hasModelWords: Bool { items.contains { answers[$0.id]?.fromModel == true } }
@@ -207,6 +216,9 @@ final class RoomDescribeModel {
         Dictionary(items.compactMap { item in words(at: item.id).map { (item.id, $0) } },
                    uniquingKeysWith: { first, _ in first })
     }
+
+    /// What Room saw inside the folder, once it has looked.
+    func subject(of item: RoomLeftItem) -> FolderSubject? { subjects[item.id] }
 
     func describedDate(of item: RoomLeftItem) -> Date? {
         answers[item.id]?.fromModel == true ? describedAt[item.id] : nil
@@ -250,6 +262,7 @@ final class RoomDescribeModel {
         generation += 1
         preparing?.cancel()
         preparing = nil
+        isLooking = false
         items = []
         subjects = [:]
         answers = [:]
@@ -270,6 +283,7 @@ final class RoomDescribeModel {
             generation += 1
             preparing?.cancel()
             isPreparing = false
+            isLooking = false
             items = []
         }
         running?.cancel()
@@ -310,7 +324,7 @@ final class RoomDescribeModel {
         generation += 1
         items = sorted
         let current = generation
-        let requests = sorted.prefix(FolderEvidence.maximumSubjects).map {
+        let requests = sorted.prefix(most).map {
             FolderEvidence.Request(url: $0.url, place: $0.place, bytes: $0.bytes, files: $0.files,
                                    modifiedAt: $0.modifiedAt, tools: $0.tools)
         }
@@ -318,21 +332,24 @@ final class RoomDescribeModel {
         guard !requests.isEmpty else { preparing = nil; return }
         isPreparing = requested
         note = requested ? nil : note
+        isLooking = true
         preparing = Task { [weak self, describer, library] in
             let held = scopes.filter { $0.startAccessingSecurityScopedResource() }
-            let found = await describer.evidence(requests)
-            held.forEach { $0.stopAccessingSecurityScopedResource() }
-            let availability = await describer.availability()
-            await library.load()
+            defer { held.forEach { $0.stopAccessingSecurityScopedResource() } }
+            // A walk has a time budget of its own, so many folders are looked into a few at a time, and each lot is
+            // shown as it arrives.
+            for start in stride(from: 0, to: requests.count, by: FolderEvidence.maximumSubjects) {
+                let chunk = Array(requests[start..<min(start + FolderEvidence.maximumSubjects, requests.count)])
+                let found = await describer.evidence(chunk)
+                let availability = await describer.availability()
+                await library.load()
+                guard let self, !Task.isCancelled, self.generation == current else { return }
+                self.availability = availability
+                self.take(found, first: start == 0)
+            }
             guard let self, !Task.isCancelled, self.generation == current else { return }
-            self.availability = availability
-            self.subjects = Dictionary(found.map { url, subject in
-                var subject = subject
-                subject.id = url.path
-                return (url.path, subject)
-            }, uniquingKeysWith: { first, _ in first })
-            self.restoreAnswers()
             self.isPreparing = false
+            self.isLooking = false
             if requested {
                 self.askAgain()
                 self.start(automatic: false)
@@ -342,18 +359,32 @@ final class RoomDescribeModel {
         }
     }
 
+    /// Adds what was seen inside some folders, with any answers already saved for them.
+    private func take(_ found: [URL: FolderSubject], first: Bool) {
+        if first {
+            subjects = [:]
+            answers = [:]
+            describedAt = [:]
+        }
+        let arrived = Dictionary(found.map { url, subject in
+            var subject = subject
+            subject.id = url.path
+            return (url.path, subject)
+        }, uniquingKeysWith: { first, _ in first })
+        subjects.merge(arrived) { _, new in new }
+        restoreAnswers(for: arrived)
+    }
+
     /// An explicit request asks again about whatever the model hasn't answered, including what failed before.
     private func askAgain() {
         failed = []
         for item in items where answers[item.id]?.fromModel != true { answers[item.id] = nil }
     }
 
-    private func restoreAnswers() {
-        answers = [:]
-        describedAt = [:]
+    private func restoreAnswers(for arrived: [String: FolderSubject]) {
         // With the setting off, Caches says nothing a model said.
         guard !automatic || isOn else { return }
-        for (path, subject) in subjects {
+        for (path, subject) in arrived {
             guard let entry = library.saved(for: subject) else { continue }
             if let description = entry.description {
                 answers[path] = description
@@ -366,7 +397,7 @@ final class RoomDescribeModel {
 
     private func start(automatic startedByRoom: Bool) {
         guard !isDescribing, availability == .ready else { return }
-        let asked = items.prefix(FolderEvidence.maximumSubjects).compactMap { item -> (String, FolderSubject)? in
+        let asked = items.prefix(most).compactMap { item -> (String, FolderSubject)? in
             guard let subject = subjects[item.id], answers[item.id] == nil, !failed.contains(item.id) else { return nil }
             return (item.id, subject)
         }
@@ -382,8 +413,16 @@ final class RoomDescribeModel {
             await self?.receive(outcome, for: subject, generation: current)
         }
         let priority: TaskPriority = isOnScreen || !startedByRoom ? .utility : .background
+        let calm = calm
         running = Task(priority: priority) { [weak self, describer] in
-            let end = await describer.describe(asked.map(\.1), report)
+            // One run of the model covers a screenful and has its own time limit, so a long list takes several.
+            var end = FolderDescribeEnd.finished
+            for start in stride(from: 0, to: asked.count, by: FolderEvidence.maximumSubjects) {
+                if Task.isCancelled || (startedByRoom && !calm()) { break }
+                let chunk = asked[start..<min(start + FolderEvidence.maximumSubjects, asked.count)]
+                end = await describer.describe(chunk.map(\.1), report)
+                guard end == .finished else { break }
+            }
             guard let self, !Task.isCancelled, self.generation == current else { return }
             self.finish(end)
         }

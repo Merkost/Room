@@ -88,6 +88,8 @@ private struct RoomGeneralSettingsView: View {
     @AppStorage("RoomOpenOn") private var openOn = RoomOpenOn.last.rawValue
     @AppStorage("RoomMotionEnabled") private var motionEnabled = true
     @AppStorage(RoomMenuBarSettings.goalBytesKey) private var storedGoal = Int(RoomMenuBarSettings.defaultGoalBytes)
+    @AppStorage(RoomMenuBarSettings.goalEnabledKey) private var goalEnabled = true
+    private let hideControl = RoomHideControl.shared
     @State private var loginItem = RoomLoginItemModel()
     @Environment(\.controlActiveState) private var controlActiveState
     @Environment(\.roomMotion) private var motion
@@ -116,7 +118,9 @@ private struct RoomGeneralSettingsView: View {
                 .fixedSize(horizontal: true, vertical: false)
             }
 
-            RoomSettingsFormRow("Free-space goal", hint: "Below it, the Overview and the menu-bar icon turn amber.") {
+            RoomSettingsFormRow("Free-space goal", hint: "Below it, Overview turns amber and the menu-bar ring shows a dot.") {
+                RoomSettingsSwitch(title: "Warn me below the goal", isOn: $goalEnabled)
+                    .accessibilityIdentifier("RoomSettingsGoalEnabled")
                 Stepper(onIncrement: incrementGoal, onDecrement: decrementGoal) {
                     Text("Keep \(Text("\(goalBytes / 1_000_000_000)").bold()) GB free")
                         .monospacedDigit()
@@ -124,7 +128,14 @@ private struct RoomGeneralSettingsView: View {
                         .animation(motion.animation(RoomTokens.Motion.standard, fallback: nil), value: goalBytes)
                 }
                 .fixedSize(horizontal: true, vertical: false)
+                .disabled(!goalEnabled)
                 .accessibilityIdentifier("RoomSettingsFreeSpaceGoal")
+            }
+
+            RoomSettingsFormRow("Privacy", hint: "For screen sharing.") {
+                RoomSettingsSwitch(title: "Hide sizes and names", isOn: Binding(
+                    get: { hideControl.state.isOn }, set: { if $0 != hideControl.state.isOn { hideControl.toggle() } }))
+                    .accessibilityIdentifier("RoomSettingsHide")
             }
 
             RoomSettingsFormRow("Motion", hint: "Follows Reduce Motion in System Settings.") {

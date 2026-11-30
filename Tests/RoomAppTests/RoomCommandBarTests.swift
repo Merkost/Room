@@ -10,6 +10,13 @@ struct RoomCommandBarTests {
         return RoomCommandBar.items(values: values)
     }
 
+    @Test func settingsIsStillFoundAndOpensTheWindow() {
+        var bar = RoomCommandBar()
+        bar.type("sett")
+        let items = RoomCommandBar.items(values: .init())
+        #expect(bar.results(in: items).map(\.target) == [.action(.settings)])
+    }
+
     @Test func emptyQueryShowsTheSevenPlaces() {
         let results = RoomCommandBar().results(in: items)
         #expect(results.map(\.title) == ["Overview", "Disk Map", "Caches", "Developer", "Memory", "History", "Settings"])

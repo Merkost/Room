@@ -51,7 +51,7 @@ struct RoomRootView: View {
 
     private var destination: RoomDestination { navigation.destination }
     /// Screens drawn with `RoomScreenFrame` (headline, evidence, footer) manage their own scrolling.
-    static let framedDestinations: Set<RoomDestination> = [.overview, .clean, .memory, .developer, .disk, .history, .settings]
+    static let framedDestinations: Set<RoomDestination> = [.overview, .clean, .memory, .developer, .disk, .history]
     @State private var rowActivity = RoomPlaceActivity()
     /// Make room: the bytes the review chose (for "Moving 7 of 22 GB") and the toast after it lands.
     @State private var makeRoomTotal: Int64 = 0
@@ -161,7 +161,6 @@ struct RoomRootView: View {
             RoomScreenActions(destination: .memory, canRescan: true, isScanning: insights.isScanningMemory,
                               rescan: insights.scanMemory)
         case .history: RoomScreenActions(destination: .history)
-        case .settings: RoomScreenActions(destination: .settings)
         }
     }
 
@@ -405,7 +404,11 @@ struct RoomRootView: View {
             RoomCachesView(model: model, review: { openReview(.caches) },
                 inspect: { sheet = .source($0) }, showHidden: { sheet = .protectedSources },
                 restore: restoreFromCaches,
-                agentWorktreeBytes: heavyAgentWorktreeBytes, reviewWorktrees: reviewAgentWorktrees)
+                agentWorktreeBytes: heavyAgentWorktreeBytes, reviewWorktrees: reviewAgentWorktrees,
+                folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil,
+                folderMoved: { receipt in
+                    if receipt.canRestore { showToast(RoomMadeToastState(receiptID: receipt.id, bytes: receipt.trashedBytes)) }
+                })
                 .roomPanelArrival(enabled: navigation.selectionOrigin == .pointer, from: RoomTokens.Space.tight)
         case .memory:
             RoomMemoryView(insights: insights, memoryActions: memoryActions)
@@ -436,8 +439,6 @@ struct RoomRootView: View {
             #endif
         case .history:
             RoomHistoryScreen(model: model, restore: restoreReceipt, extraActivity: folderTrash.activity)
-        case .settings:
-            RoomSettingsScreen(openAllSettings: { openSettings() })
         }
     }
 
@@ -581,6 +582,8 @@ struct RoomRootView: View {
         }
         switch item.target {
         case .place(let place): go(place)
+        case .action(.settings):
+            openSettings()
         case .action(.checkCaches):
             go(.clean)
             if model.canScan, !model.isScanning { model.scan() }

@@ -1,3 +1,4 @@
+import RoomCore
 import SwiftUI
 
 /// Caches' evidence: everything found, grouped by what you can do with it. Safe places are ticked for you,
@@ -7,6 +8,8 @@ struct RoomCachesPlaces: View {
     let model: RoomViewModel
     let inspect: (RoomSource) -> Void
     var neverSuggest: ((RoomSource) -> Void)?
+    var folderTrash: RoomFolderTrashModel? = nil
+    var folderMoved: (FolderTrashReceipt) -> Void = { _ in }
 
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomMotion) private var motion
@@ -68,7 +71,8 @@ struct RoomCachesPlaces: View {
                 ForEach(model.inUseRows) { waitingRow($0) }
             }
             RoomCachesLeft(model: model, first: safe.isEmpty && model.recentRows.isEmpty
-                           && model.offeredRows.isEmpty && model.inUseRows.isEmpty)
+                           && model.offeredRows.isEmpty && model.inUseRows.isEmpty,
+                           folderTrash: folderTrash, moved: folderMoved)
         }
         .animation(motion.animation(RoomTokens.Motion.ui, fallback: RoomTokens.Motion.fade), value: keys)
         .onKeyPress(.upArrow) { move(-1) }

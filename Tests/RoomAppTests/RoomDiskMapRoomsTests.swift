@@ -55,7 +55,10 @@ struct RoomDiskMapRoomsTests {
         #expect(RoomFolderTrashModel.isAvailable)
         #expect(model.protection(for: URL(fileURLWithPath: "/Users/someone/Movies/Old renders")) == nil)
         #expect(model.protection(for: URL(fileURLWithPath: "/Users/someone/Movies")) == .standardFolder)
-        #expect(model.protection(for: URL(fileURLWithPath: "/Users/someone/Library")) == .library)
+        #expect(model.protection(for: URL(fileURLWithPath: "/Users/someone/Library")) == .standardFolder)
+        #expect(model.protection(for: URL(fileURLWithPath: "/Users/someone/Library/Caches/com.example")) == nil)
+        #expect(model.protection(for: URL(fileURLWithPath: "/Users/someone/.gradle")) == nil)
+        #expect(model.protection(for: URL(fileURLWithPath: "/Users/someone/Downloads/setup.dmg")) == nil)
         #endif
         #expect(model.protection(for: nil) == .unverified, "a room Room cannot locate is not movable")
     }
@@ -81,11 +84,44 @@ struct RoomDiskMapRoomsTests {
         #expect(review.bytes == 88_000_000_000)
         let receipt = try #require(await model.move(review))
         #expect(model.owns(receipt.id))
-        #expect(model.activity.first?.title == "1 folder from Disk Map")
+        #expect(model.activity.first?.title == "1 item from Disk Map")
         #expect(model.activity.first?.details.first?.source == "diskMap")
         #expect(model.lastMovedID == receipt.id)
         await model.restore(receipt.id)
         #expect(FileManager.default.fileExists(atPath: movies.path))
+        #endif
+    }
+
+    @Test func aReviewSaysWhatIsRiskyAndMovesOnlyOnceItIsAccepted() async throws {
+        #if !ROOM_APP_STORE
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("FolderWarn-\(UUID().uuidString)").resolvingSymlinksInPath()
+        let home = base.appendingPathComponent("home", isDirectory: true)
+        let trash = base.appendingPathComponent("trash", isDirectory: true)
+        let cache = home.appendingPathComponent("Library/Caches/com.example.app", isDirectory: true)
+        let installer = home.appendingPathComponent("Downloads/setup.dmg")
+        for url in [cache, installer.deletingLastPathComponent(), trash] {
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        }
+        try Data(repeating: 1, count: 8).write(to: installer)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let model = RoomFolderTrashModel(home: home, directory: base.appendingPathComponent("receipts")) { source in
+            let destination = trash.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.moveItem(at: source, to: destination)
+            return destination
+        }
+        let review = try #require(model.review([(url: cache, name: "com.example.app", bytes: 5_000),
+                                                (url: installer, name: "setup.dmg", bytes: 8)]))
+        #expect(review.requests.count == 2, "a single file can be reviewed")
+        let cautions = await model.cautions(for: review)
+        #expect(cautions == [[.library], []])
+        #expect(!RoomFolderReviewSheet.canMove(cautions: nil, accepted: true), "still checking")
+        #expect(!RoomFolderReviewSheet.canMove(cautions: cautions, accepted: false))
+        #expect(RoomFolderReviewSheet.canMove(cautions: cautions, accepted: true))
+        #expect(RoomFolderReviewSheet.canMove(cautions: [[], []], accepted: false), "nothing risky, nothing to accept")
+
+        let receipt = try #require(await model.move(review.accepting(cautions)))
+        #expect(receipt.movedCount == 2)
+        #expect(model.activity.first?.title == "2 items from Disk Map")
         #endif
     }
 
@@ -95,7 +131,7 @@ struct RoomDiskMapRoomsTests {
         }
         let receipt = FolderTrashReceipt(id: UUID(), date: Date(), items: [item(.trashed, 10), item(.failed, 90)])
         #expect(receipt.movedBytes == 10 && receipt.movedCount == 1)
-        #expect(RoomFolderTrashModel.summary(receipt) == "1 folder did not move. It is where it was.")
+        #expect(RoomFolderTrashModel.summary(receipt) == "1 item did not move. It is where it was.")
         let nothing = FolderTrashReceipt(id: UUID(), date: Date(), items: [item(.failed, 90)])
         #expect(nothing.movedCount == 0 && !nothing.canRestore)
         let partial = FolderTrashReceipt(id: UUID(), date: Date(), items: [item(.restored, 10), item(.trashed, 5)])

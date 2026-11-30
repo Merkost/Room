@@ -207,6 +207,66 @@ struct RoomCachesOfferedTests {
 }
 #endif
 
+@MainActor
+struct RoomDescribeEveryFolderTests {
+    private func names(_ count: Int) -> [String] { (0..<count).map { "folder-\(String(format: "%02d", $0))" } }
+
+    @Test func cachesSortsEveryFolderTwentyFourAtATime() async throws {
+        let world = try DescribeWorld()
+        defer { world.remove() }
+        let model = world.model(most: 100)
+        model.describe(world.items(names(60)))
+        await model.settle()
+        #expect(world.calls.value.map(\.count) == [24, 24, 12])
+        #expect(model.done == 60 && model.total == 60 && model.undescribed == 0)
+    }
+
+    @Test func theFirstFoldersAreShownWhileTheRestAreStillLookedInto() async throws {
+        let world = try DescribeWorld()
+        defer { world.remove() }
+        let calls = Calls()
+        let describer = RoomDescriber(availability: { .ready }, describe: { _, _ in .finished }, evidence: { requests in
+            calls.add(requests.map(\.url.lastPathComponent))
+            if calls.value.count > 1 { try? await Task.sleep(for: .seconds(30)) }
+            return Dictionary(uniqueKeysWithValues: requests.map {
+                ($0.url, FolderSubject(name: $0.url.lastPathComponent, path: "~/" + $0.url.lastPathComponent, place: $0.place))
+            })
+        })
+        let model = RoomDescribeModel(describer: describer, defaults: world.defaults, writer: world.writer, system: "test",
+                                      automatic: false, most: 100)
+        let items = world.items(names(30))
+        model.update(items)
+        var waited = 0
+        while model.subject(of: model.items[0]) == nil, waited < 200 {
+            try await Task.sleep(for: .milliseconds(10))
+            waited += 1
+        }
+        #expect(model.subject(of: model.items[0]) != nil, "shown before the second lot is in")
+        #expect(model.undescribed == 0, "nothing is offered until everything has been looked into")
+        model.stop()
+        model.reset()
+    }
+
+    @Test func otherScreensStillStopAtTwentyFour() async throws {
+        let world = try DescribeWorld()
+        defer { world.remove() }
+        let model = world.model()
+        model.describe(world.items(names(60)))
+        await model.settle()
+        #expect(world.calls.value.map(\.count) == [24])
+    }
+
+    @Test func aBusyModelEndsTheRunAndLeavesTheRestToAsk() async throws {
+        let world = try DescribeWorld()
+        defer { world.remove() }
+        let model = world.model(most: 100, busyFrom: 2)
+        model.describe(world.items(names(60)))
+        await model.settle()
+        #expect(world.calls.value.count == 2, "no third try after busy")
+        #expect(model.done == 24 && model.undescribed == 36 && model.note != nil && !model.isDescribing)
+    }
+}
+
 private final class Calls: Sendable {
     private let state = Mutex<[[String]]>([])
     var value: [[String]] { state.withLock { $0 } }
@@ -237,7 +297,7 @@ private final class Calls: Sendable {
     }
 
     func model(availability: FolderModelAvailability = .ready, calm: Bool = true, waits: Bool = false,
-               fails: Bool = false, shortPath: String? = nil) -> RoomDescribeModel {
+               fails: Bool = false, shortPath: String? = nil, most: Int? = nil, busyFrom: Int? = nil) -> RoomDescribeModel {
         let calls = calls
         let describer = RoomDescriber(
             availability: { availability },
@@ -247,6 +307,7 @@ private final class Calls: Sendable {
                     try? await Task.sleep(for: .seconds(30))
                     return .cancelled
                 }
+                if let busyFrom, calls.value.count >= busyFrom { return .busy }
                 for subject in subjects {
                     await progress(subject, fails ? .failed : .described(FolderDescription(
                         owner: "Maker", kind: .cache, certainty: .possibly, fromModel: true)))
@@ -260,7 +321,8 @@ private final class Calls: Sendable {
                         files: request.files))
                 })
             })
-        return RoomDescribeModel(describer: describer, defaults: defaults, writer: writer, system: "test", calm: { calm })
+        return RoomDescribeModel(describer: describer, defaults: defaults, writer: writer, system: "test", calm: { calm },
+                                 most: most ?? FolderEvidence.maximumSubjects)
     }
 
     func remove() {
