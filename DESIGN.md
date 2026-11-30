@@ -4,7 +4,7 @@ Room is a native macOS utility used in short, deliberate sessions: inspect stora
 
 ## Identity and materials
 
-The approved identity is C4, the soft pocket. `Resources/RoomMark.svg` is the canonical geometry. Keep its compound path, even-odd fill, proportions, and upright orientation intact. The app icon uses white on graphite `#222527`.
+The approved identity is C4, the soft pocket. `Resources/RoomMark.svg` is the canonical geometry. Keep its compound path, even-odd fill, proportions, and upright orientation intact. The app icon is `Resources/Room.icon` (Icon Composer, flat: no glass, specular or shadow): the white mark on graphite `#222527` with its room filled in developer cyan `#61C9D5`, on the macOS grid. `scripts/make-icon.zsh` regenerates the fallback `Room.icns` and `Room-1024.png` from it.
 
 Use native Liquid Glass for navigation, buttons, menus, and transient surfaces. The working canvas uses semantic macOS window and control surfaces. Avoid decorative glows, nested glass enclosures, and ornamental cards around individual metrics. System appearance, Reduce Motion, and Reduce Transparency remain authoritative.
 
