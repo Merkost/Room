@@ -587,11 +587,12 @@ struct RoomDiskMapView: View {
                         emptyMap(level)
                         readout(visible, hint: false)
                     } else if layout == .map {
-                        RoomDiskRoomsView(rooms: diskRooms(level), picked: shownPick(level), selection: selection,
+                        RoomDiskRoomsView(level: level.relativePath,
+                                          transition: RoomDiskZoom.transition(inward: zoomInward, anchor: zoomAnchor,
+                                                                              motion: motion),
+                                          rooms: diskRooms(level), picked: shownPick(level), selection: selection,
                                           ticksAvailable: ticksAvailable, pick: { model.select($0); protectionNote = nil },
                                           toggle: toggleTick, stepInside: { stepInside($0, from: $1) })
-                            .id(level.relativePath)
-                            .transition(RoomDiskZoom.transition(inward: zoomInward, anchor: zoomAnchor, motion: motion))
                             // The map takes the room the window has (no dead band under it at any height).
                             .frame(minHeight: RoomTokens.Screen2.mapMinHeight, maxHeight: .infinity)
                             .layoutPriority(1)

@@ -186,11 +186,11 @@ final class AgentWorkModel {
         reviewKey = "restore:\(receipt.id.uuidString)"
     }
 
-    func allow(_ expected: URL) async {
+    func allow(_ expected: URL, hidden: Bool = false) async {
         guard !isWorking, panel == nil, reviewLocations.contains(where: { $0.path == expected.path }) else { return }
         isWorking = true
         defer { isWorking = false }
-        let selected = await chooseWritableFolder(expected)
+        let selected = await chooseWritableFolder(expected, hidden: hidden)
         guard let selected else { return }
         guard Self.samePhysicalDirectory(selected, expected) else {
             errorMessage = "Choose the exact folder shown in this review. Nothing has moved."
@@ -242,12 +242,12 @@ final class AgentWorkModel {
         reviewKey = nil
     }
 
-    private func chooseWritableFolder(_ expected: URL) async -> URL? {
+    private func chooseWritableFolder(_ expected: URL, hidden: Bool) async -> URL? {
         await withCheckedContinuation { continuation in
             let chooser = NSOpenPanel()
             panel = chooser
             chooser.title = "Allow this worktree operation"
-            chooser.message = "Choose exactly \(expected.path). This is temporary write access for the reviewed operation. Allowing access does not move files."
+            chooser.message = RoomAgentWorkWords.grantMessage(path: expected.path, hidden: hidden)
             chooser.prompt = "Allow This Folder"
             configure(chooser)
             chooser.directoryURL = expected

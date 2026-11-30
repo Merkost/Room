@@ -2,6 +2,66 @@
 import RoomCore
 import SwiftUI
 
+/// Worktree words under Hide. Names, branches, paths, commits, PIDs and free-form messages are replaced;
+/// what a risk is, and what stays for recovery, is still said.
+nonisolated enum RoomAgentWorkWords {
+    static func name(_ name: String, hidden: Bool) -> String { hidden ? "Name hidden" : name }
+
+    static func path(_ path: String, hidden: Bool) -> String { hidden ? "Location hidden" : path }
+
+    static func branch(_ branch: String?, head: String?, hidden: Bool) -> String {
+        guard let branch else { return head == nil ? "Branch unavailable" : "Detached HEAD" }
+        return hidden ? "Branch hidden" : branch
+    }
+
+    static func head(_ head: String, hidden: Bool) -> String { hidden ? "HEAD hidden" : "HEAD \(head)" }
+
+    static func process(name: String?, pid: Int32, hidden: Bool) -> String {
+        hidden ? "Process · PID hidden" : "\(name ?? "Process") · PID \(pid)"
+    }
+
+    static func rowLabel(title: String, size: String, processes: Int, hidden: Bool) -> String {
+        let linked = "\(processes) linked \(processes == 1 ? "process" : "processes")"
+        return hidden ? "Inspect worktree, name hidden, size hidden, \(linked)"
+            : "Inspect worktree \(title), \(size), \(linked)"
+    }
+
+    static func restoreLabel(_ name: String, hidden: Bool) -> String {
+        hidden ? "Restore worktree, name hidden" : "Restore \(name)"
+    }
+
+    /// A scan note can quote a file name.
+    static func issue(_ message: String, hidden: Bool) -> String {
+        hidden ? "Room could not check this safely. Turn Hide off to read why." : message
+    }
+
+    /// A receipt's detail can be a system error that quotes a file name.
+    static func receiptDetail(_ detail: String, status: AgentWorkReceiptStatus, hidden: Bool) -> String {
+        guard hidden else { return detail }
+        return switch status {
+        case .pending: "The operation is not finished. Its recovery record is kept."
+        case .trashed: "In Trash. The branch and locked Git entry remain for recovery. Restore with Room."
+        case .restored: "The worktree is at its original location."
+        case .failed: "The operation failed. Turn Hide off to read why."
+        case .needsAttention: "Recovery needs attention. Keep the Git lock and turn Hide off to read what to do."
+        }
+    }
+
+    static func statusMessage(_ message: String, hidden: Bool) -> String {
+        hidden ? "Worktree status changed. Turn Hide off to read it." : message
+    }
+
+    static func errorMessage(_ message: String, hidden: Bool) -> String {
+        hidden ? "Room could not finish that. Keep the worktree and turn Hide off to read why." : message
+    }
+
+    /// The folder panel asking for temporary write access.
+    static func grantMessage(path: String, hidden: Bool) -> String {
+        let choose = hidden ? "Choose the folder this panel opens in." : "Choose exactly \(path)."
+        return "\(choose) This is temporary write access for the reviewed operation. Allowing access does not move files."
+    }
+}
+
 struct RoomAgentWorkView: View {
     @Bindable var model: AgentWorkModel
     let memoryReport: MemoryReport?
@@ -11,6 +71,8 @@ struct RoomAgentWorkView: View {
     @State private var query = ""
     @State private var owner: AgentWorkOwner?
     @State private var reviewStatus = ReviewStatus.all
+    @Environment(\.roomHide) private var hide
+    private var hidden: Bool { hide.masksNow }
 
     private enum ReviewStatus: String, CaseIterable {
         case all = "All", ready = "Ready", held = "Held"
@@ -48,10 +110,10 @@ struct RoomAgentWorkView: View {
                     if let progress = model.progress {
                         Text("\(progress.inspectedCount) inspected")
                             .fixedSize()
-                        Text(progress.currentPath)
+                        Text(RoomAgentWorkWords.path(progress.currentPath, hidden: hidden))
                             .lineLimit(1).truncationMode(.middle)
                             .frame(maxWidth: .infinity, alignment: .trailing)
-                            .help(progress.currentPath)
+                            .help(RoomAgentWorkWords.path(progress.currentPath, hidden: hidden))
                     } else {
                         Text("Reading local worktree metadata…")
                     }
@@ -102,11 +164,11 @@ struct RoomAgentWorkView: View {
                         VStack(alignment: .leading, spacing: 12) {
                             ForEach(Array(report.issues.prefix(20))) { issue in
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text(issue.message).font(.system(size: 13))
-                                    Text(issue.url.path)
+                                    Text(RoomAgentWorkWords.issue(issue.message, hidden: hidden)).font(.system(size: 13))
+                                    Text(RoomAgentWorkWords.path(issue.url.path, hidden: hidden))
                                         .font(.system(size: 12)).foregroundStyle(.secondary)
                                         .lineLimit(2).truncationMode(.middle)
-                                        .help(issue.url.path)
+                                        .help(RoomAgentWorkWords.path(issue.url.path, hidden: hidden))
                                 }
                             }
                             if report.issues.count > 20 {
@@ -146,10 +208,13 @@ struct RoomAgentWorkView: View {
         }
     }
 
-    private var worktreeSearch: some View {
-        TextField("Find a worktree", text: $query)
-            .textFieldStyle(.roundedBorder)
-            .frame(minWidth: 120, idealWidth: 220, maxWidth: 280)
+    /// Not offered under Hide: the typed words are a name, and matches would confirm one.
+    @ViewBuilder private var worktreeSearch: some View {
+        if !hidden {
+            TextField("Find a worktree", text: $query)
+                .textFieldStyle(.roundedBorder)
+                .frame(minWidth: 120, idealWidth: 220, maxWidth: 280)
+        }
     }
 
     private var worktreePickers: some View {
@@ -172,11 +237,11 @@ struct RoomAgentWorkView: View {
     }
 
     private func matching(_ items: [AgentWorkItem]) -> [AgentWorkItem] {
-        let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let search = hidden ? "" : query.trimmingCharacters(in: .whitespacesAndNewlines)
         return items.filter { item in
             guard owner == nil || owner == item.owner else { return false }
             if !search.isEmpty {
-                guard [item.title, item.url.path, branchTitle(item)].contains(where: {
+                guard [item.title, item.url.path, branchTitle(item, hidden: false)].contains(where: {
                     $0.localizedCaseInsensitiveContains(search)
                 }) else { return false }
             }
@@ -193,12 +258,12 @@ struct RoomAgentWorkView: View {
                 ForEach(Array(model.receipts.prefix(showingAllHistory ? .max : 10))) { receipt in
                     HStack(alignment: .top, spacing: 16) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(receipt.originalURL.lastPathComponent)
+                            RoomMaskable(receipt.originalURL.lastPathComponent, kind: .name)
                                 .font(.system(size: 13, weight: .medium))
                                 .lineLimit(1).truncationMode(.middle)
                             Text(receiptStatus(receipt.status))
                                 .font(.system(size: 12)).foregroundStyle(.secondary)
-                            Text(receipt.detail)
+                            Text(RoomAgentWorkWords.receiptDetail(receipt.detail, status: receipt.status, hidden: hidden))
                                 .font(.system(size: 12)).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -207,7 +272,8 @@ struct RoomAgentWorkView: View {
                             Button("Restore") { sheet = .restore(receipt) }
                                 .buttonStyle(.glass).tint(nil)
                                 .disabled(model.isWorking || model.isScanning)
-                                .accessibilityLabel("Restore \(receipt.originalURL.lastPathComponent)")
+                                .accessibilityLabel(RoomAgentWorkWords.restoreLabel(receipt.originalURL.lastPathComponent,
+                                                                                    hidden: hidden))
                         }
                     }
                 }
@@ -243,6 +309,7 @@ private struct AgentWorkRow: View {
     let inspect: () -> Void
     let verify: () -> Void
     let review: () -> Void
+    @Environment(\.roomHide) private var hide
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -252,16 +319,16 @@ private struct AgentWorkRow: View {
                         .font(.system(size: 20)).foregroundStyle(.secondary)
                         .frame(width: 25)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(item.title).font(.system(size: 14, weight: .medium))
+                        RoomMaskable(item.title, kind: .name).font(.system(size: 14, weight: .medium))
                             .foregroundStyle(.primary)
                             .lineLimit(1).truncationMode(.middle)
-                        Text("\(ownerTitle(item.owner)) · \(branchTitle(item))")
+                        Text("\(ownerTitle(item.owner)) · \(branchTitle(item, hidden: hide.masksNow))")
                             .font(.system(size: 12)).foregroundStyle(.secondary)
                             .lineLimit(1).truncationMode(.middle)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     VStack(alignment: .trailing, spacing: 4) {
-                        Text("\(item.isPartial ? "≥ " : "")\(RoomFormat.gb(item.allocatedBytes))")
+                        RoomMaskable("\(item.isPartial ? "≥ " : "")\(RoomFormat.gb(item.allocatedBytes))")
                             .font(.system(size: 14, weight: .medium)).monospacedDigit()
                         Text("\(item.processIDs.count) linked \(item.processIDs.count == 1 ? "PID" : "PIDs")")
                             .font(.system(size: 12)).foregroundStyle(.secondary)
@@ -273,8 +340,9 @@ private struct AgentWorkRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(item.url.path)
-            .accessibilityLabel("Inspect worktree \(item.title), \(RoomFormat.gb(item.allocatedBytes)), \(item.processIDs.count) linked \(item.processIDs.count == 1 ? "process" : "processes")")
+            .help(RoomAgentWorkWords.path(item.url.path, hidden: hide.masksNow))
+            .accessibilityLabel(RoomAgentWorkWords.rowLabel(title: item.title, size: RoomFormat.gb(item.allocatedBytes),
+                                                            processes: item.processIDs.count, hidden: hide.masksNow))
 
             HStack(spacing: 10) {
                 if verifying { ProgressView().controlSize(.mini) }
@@ -315,6 +383,7 @@ private struct AgentWorkDetailSheet: View {
     let memoryReport: MemoryReport?
     let review: (AgentWorkItem) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.roomHide) private var hide
 
     private var item: AgentWorkItem { model.items.first { $0.id == initialItem.id } ?? initialItem }
     private var associations: [AgentWorkProcessAssociation] {
@@ -323,9 +392,10 @@ private struct AgentWorkDetailSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            RoomSheetHeading(title: item.title, subtitle: "\(ownerTitle(item.owner)) · \(branchTitle(item))")
+            RoomSheetHeading(title: RoomAgentWorkWords.name(item.title, hidden: hide.masksNow),
+                             subtitle: "\(ownerTitle(item.owner)) · \(branchTitle(item, hidden: hide.masksNow))")
             HStack(alignment: .firstTextBaseline, spacing: 18) {
-                Text("\(item.isPartial ? "≥ " : "")\(RoomFormat.gb(item.allocatedBytes))")
+                RoomMaskable("\(item.isPartial ? "≥ " : "")\(RoomFormat.gb(item.allocatedBytes))")
                     .font(RoomType.figure(34))
                 Text("allocated on disk").font(.system(size: 12)).foregroundStyle(.secondary)
                 Spacer()
@@ -342,7 +412,7 @@ private struct AgentWorkDetailSheet: View {
                             if let url = item.repositoryURL { AgentWorkPath(label: "Repository", url: url) }
                             if let url = item.gitAdminURL { AgentWorkPath(label: "Git metadata", url: url) }
                             if let head = item.head {
-                                Text("HEAD \(head)").font(.system(size: 12)).textSelection(.enabled)
+                                Text(RoomAgentWorkWords.head(head, hidden: hide.masksNow)).font(.system(size: 12)).textSelection(.enabled)
                             }
                             Text("\(item.changedCount) changed · \(item.untrackedCount) untracked · \(item.ignoredCount) ignored")
                                 .font(.system(size: 12)).foregroundStyle(.secondary)
@@ -434,7 +504,7 @@ private struct AgentWorkDetailSheet: View {
                 ForEach(Array(Set(item.processIDs)).sorted(), id: \.self) { pid in
                     let association = associations.first { $0.processID == pid }
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("\(association?.processName ?? "Process") · PID \(pid)")
+                        Text(RoomAgentWorkWords.process(name: association?.processName, pid: pid, hidden: hide.masksNow))
                             .font(.system(size: 13, weight: .medium))
                         Text(association?.detail ?? "Association details unavailable.")
                             .font(.system(size: 12)).foregroundStyle(.secondary)
@@ -454,6 +524,7 @@ private struct AgentWorkCleanupSheet: View {
     @Bindable var model: AgentWorkModel
     let item: AgentWorkItem
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.roomHide) private var hide
     @State private var confirmsFinished = false
     @State private var prepared = false
     @State private var needsRecheck = false
@@ -464,9 +535,10 @@ private struct AgentWorkCleanupSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            RoomSheetHeading(title: "Review one worktree.", subtitle: item.title)
+            RoomSheetHeading(title: "Review one worktree.",
+                             subtitle: RoomAgentWorkWords.name(item.title, hidden: hide.masksNow))
             HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text(RoomFormat.gb(item.allocatedBytes)).font(RoomType.figure(34))
+                RoomMaskable(RoomFormat.gb(item.allocatedBytes)).font(RoomType.figure(34))
                 Text("to move to Trash").font(.system(size: 12)).foregroundStyle(.secondary)
             }
             ScrollView {
@@ -545,6 +617,7 @@ private struct AgentWorkRestoreSheet: View {
     @Bindable var model: AgentWorkModel
     let receipt: AgentWorkReceipt
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.roomHide) private var hide
     @State private var prepared = false
     @State private var needsRecheck = false
 
@@ -554,7 +627,8 @@ private struct AgentWorkRestoreSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            RoomSheetHeading(title: "Restore this worktree.", subtitle: receipt.originalURL.lastPathComponent)
+            RoomSheetHeading(title: "Restore this worktree.",
+                             subtitle: RoomAgentWorkWords.name(receipt.originalURL.lastPathComponent, hidden: hide.masksNow))
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     AgentWorkPath(label: "Restore to", url: receipt.originalURL)
@@ -619,6 +693,7 @@ private struct AgentWorkRestoreSheet: View {
 private struct AgentWorkPermissions: View {
     @Bindable var model: AgentWorkModel
     let restoring: Bool
+    @Environment(\.roomHide) private var hide
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -637,7 +712,7 @@ private struct AgentWorkPermissions: View {
                             .fixedSize()
                     } else {
                         Button(isGitMetadata ? "Allow Git metadata" : restoring ? "Allow destination parent" : "Allow checkout") {
-                            Task { await model.allow(url) }
+                            Task { await model.allow(url, hidden: hide.masksNow) }
                         }
                         .buttonStyle(.glass).tint(nil)
                         .disabled(model.isWorking)
@@ -652,15 +727,16 @@ private struct AgentWorkPermissions: View {
 private struct AgentWorkPath: View {
     let label: String
     let url: URL
+    @Environment(\.roomHide) private var hide
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-            Text(url.path)
+            Text(RoomAgentWorkWords.path(url.path, hidden: hide.masksNow))
                 .font(.system(size: 12))
                 .lineLimit(2).truncationMode(.middle)
                 .textSelection(.enabled)
-                .help(url.path)
+                .help(RoomAgentWorkWords.path(url.path, hidden: hide.masksNow))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -668,15 +744,17 @@ private struct AgentWorkPath: View {
 
 private struct AgentWorkFeedback: View {
     @Bindable var model: AgentWorkModel
+    @Environment(\.roomHide) private var hide
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let message = model.statusMessage, !message.isEmpty {
-                Text(message).font(.system(size: 13)).foregroundStyle(.secondary)
+                Text(RoomAgentWorkWords.statusMessage(message, hidden: hide.masksNow))
+                    .font(.system(size: 13)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let message = model.errorMessage, !message.isEmpty {
-                Label(message, systemImage: "exclamationmark.circle")
+                Label(RoomAgentWorkWords.errorMessage(message, hidden: hide.masksNow), systemImage: "exclamationmark.circle")
                     .font(.system(size: 13)).foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -706,8 +784,8 @@ private func ownerSymbol(_ owner: AgentWorkOwner) -> String {
     switch owner { case .codex: "terminal"; case .claude: "sparkles"; case .project: "folder" }
 }
 
-private func branchTitle(_ item: AgentWorkItem) -> String {
-    item.branch ?? (item.head == nil ? "Branch unavailable" : "Detached HEAD")
+private func branchTitle(_ item: AgentWorkItem, hidden: Bool) -> String {
+    RoomAgentWorkWords.branch(item.branch, head: item.head, hidden: hidden)
 }
 
 private func isLocalProof(_ verification: AgentWorkPushVerification) -> Bool {
