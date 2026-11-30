@@ -5,7 +5,14 @@ import Testing
 
 @Suite("Native Room menu") @MainActor
 struct RoomMainMenuTests {
-    @Test func realMenuContainsBuiltCommands() async throws {
+    /// The test launches the app and needs it frontmost, which a locked screen never allows.
+    nonisolated private static var screenIsUsable: Bool {
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        return session != nil && session?["CGSSessionScreenIsLocked"] as? Bool != true
+    }
+
+    @Test(.enabled(if: RoomMainMenuTests.screenIsUsable, "The screen is locked, so the app can't become active."))
+    func realMenuContainsBuiltCommands() async throws {
         let files = FileManager.default
         let fixture = files.temporaryDirectory.appendingPathComponent("RoomMainMenuTests-\(UUID())")
         defer { try? files.removeItem(at: fixture) }

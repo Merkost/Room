@@ -16,7 +16,7 @@ struct ToolHandoffTests {
     /// A preview is run without thinking, so it must only look.
     @Test func previewsOnlyLook() {
         for preview in ToolHandoff.all.compactMap(\.preview) {
-            #expect(["--dry-run", " list ", " ls", " df", " path"].contains { preview.contains($0) }, "\(preview)")
+            #expect(["--dry-run", " list ", " ls", " df"].contains { preview.contains($0) }, "\(preview)")
         }
     }
 

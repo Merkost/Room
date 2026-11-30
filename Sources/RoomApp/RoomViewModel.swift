@@ -138,6 +138,8 @@ final class RoomViewModel {
 
     var isDeepScan: Bool { scanScope == .full }
     var clearableBytes: Int64 { sources.reduce(0) { $0 + $1.eligibleBytes } }
+    /// What Make room would tick: what can be cleared, less what the person put back.
+    var suggestedBytes: Int64 { sources.filter { !putBack.contains($0.id) }.reduce(0) { $0 + $1.eligibleBytes } }
     private(set) var recentRows: [RoomCacheRow] = []
     private(set) var offeredRows: [RoomCacheRow] = []
     private(set) var inUseRows: [RoomCacheRow] = []

@@ -54,7 +54,7 @@ struct RoomCachesPlaces: View {
                 head("Safe to remove", bytes: safe.reduce(0) { $0 + $1.eligibleBytes }, hint: "ticked for you", first: true)
                 ForEach(Array(safe.enumerated()), id: \.element.id) { index, source in
                     row(key: source.id, source: source, name: source.name,
-                        note: note(source.id, \.isEligible, model.putBack.contains(source.id)
+                        note: note(source.id, \.isEligible, model.putBack.contains(source.id) && !model.selection.contains(source.id)
                             ? "Not ticked: you put this back before" : source.subtitle),
                         path: source.path, bytes: source.eligibleBytes)
                         .roomEnter(2 + index)
@@ -107,7 +107,7 @@ struct RoomCachesPlaces: View {
             model.toggleSelection(id: key)
         } label: {
             RoomEvidenceRow(name: name, meta: note, bytes: bytes, barColor: accent.text,
-                            dimmed: !on, nameColumn: RoomTokens.Screen2.listNameColumnWide) {
+                            dimmed: !on, nameColumn: RoomTokens.Screen2.listNameColumnLoss) {
                 HStack(spacing: RoomTokens.Space.row) {
                     RoomTick(on: on, partial: partial)
                     RoomThingIcon(path: path, name: name, fallback: .box)
@@ -136,7 +136,7 @@ struct RoomCachesPlaces: View {
     /// Not a button: there is nothing to tick until its app is closed.
     private func waitingRow(_ item: RoomCacheRow) -> some View {
         RoomEvidenceRow(name: item.name, meta: hide.masksNow ? "Details hidden" : item.note, bytes: item.bytes, dimmed: true,
-                        nameColumn: RoomTokens.Screen2.listNameColumnWide) {
+                        nameColumn: RoomTokens.Screen2.listNameColumnLoss) {
             HStack(spacing: RoomTokens.Space.row) {
                 Circle()
                     .strokeBorder(RoomTokens.Ink.tertiary, style: StrokeStyle(lineWidth: 1.5, dash: [2.5, 2.5]))

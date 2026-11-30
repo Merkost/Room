@@ -86,7 +86,7 @@ struct RoomOverviewScreen: View {
 
     private var capacity: RoomVolumeCapacity? { insights.volumeCapacity }
     private var cachesChecked: Bool { cacheModel?.hasReport == true }
-    private var cachesBytes: Int64 { cachesChecked ? (cacheModel?.clearableBytes ?? 0) : 0 }
+    private var cachesBytes: Int64 { cachesChecked ? (cacheModel?.suggestedBytes ?? 0) : 0 }
     private var makeRoomBytes: Int64 {
         guard cachesBytes > 0, let model = cacheModel else { return 0 }
         return model.selectedBytes > 0 ? model.selectedBytes : cachesBytes

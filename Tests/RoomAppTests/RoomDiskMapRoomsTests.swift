@@ -55,6 +55,43 @@ struct RoomDiskMapRoomsTests {
         #expect(anchor.x < 0.25 && abs(anchor.y - 0.5) < 0.01, "stepping into the first room zooms from its centre")
     }
 
+    @Test func arrowsMoveToTheRoomThatWayAndStopAtTheEdges() {
+        // Columns [[0], [1, 2], [3, 4], [5, 6]].
+        let bytes: [Int64] = [120, 96, 88, 74, 30, 14, 8].map { $0 * 1_000_000_000 }
+        let frames = RoomDiskRoomsLayout.frames(bytes, in: CGSize(width: 800, height: 300), gap: 6,
+                                                minimum: CGSize(width: 96, height: 34))
+        func move(_ index: Int, _ direction: RoomDiskRoomsLayout.Direction) -> Int {
+            RoomDiskRoomsLayout.neighbour(of: index, in: frames, toward: direction)
+        }
+        #expect(move(0, .right) == 1, "the next column, not one further on")
+        #expect(move(1, .down) == 2 && move(2, .up) == 1)
+        #expect(move(1, .left) == 0 && move(2, .left) == 0)
+        #expect(move(1, .right) == 3)
+        #expect(move(2, .right) == 4, "the room level with this one")
+        #expect(move(6, .left) == 4)
+        #expect(move(0, .left) == 0 && move(0, .up) == 0 && move(0, .down) == 0)
+        #expect(move(2, .down) == 2, "down never jumps to another column")
+        #expect(move(5, .right) == 5)
+    }
+
+    @Test func arrowsReachEveryRoom() {
+        for count in 1...RoomDiskRoomsLayout.maxRooms {
+            let bytes = (0..<count).map { Int64(count - $0) * 1_000_000_000 }
+            let frames = RoomDiskRoomsLayout.frames(bytes, in: CGSize(width: 880, height: 300), gap: 6,
+                                                    minimum: RoomDiskRoomsLayout.minimumTile)
+            var reached: Set<Int> = [0]
+            var queue = [0]
+            while let index = queue.popLast() {
+                for direction in RoomDiskRoomsLayout.Direction.allCases {
+                    let next = RoomDiskRoomsLayout.neighbour(of: index, in: frames, toward: direction)
+                    if reached.insert(next).inserted { queue.append(next) }
+                }
+            }
+            #expect(reached == Set(0..<count), "\(count) rooms")
+        }
+        #expect(RoomDiskRoomsLayout.neighbour(of: 3, in: [], toward: .right) == 3)
+    }
+
     @Test func protectionsComeFromTheEngineAndStoreHasNoTicks() {
         let model = RoomFolderTrashModel(home: URL(fileURLWithPath: "/Users/someone", isDirectory: true),
                                          directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))

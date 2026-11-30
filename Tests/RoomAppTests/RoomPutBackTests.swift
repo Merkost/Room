@@ -41,6 +41,7 @@ import Testing
         #expect(model.putBack == [source.id])
         #expect(model.selection.isEmpty, "listed, not ticked")
         #expect(model.sources.first?.eligibleBytes ?? 0 > 0)
+        #expect(model.suggestedBytes == 0 && model.clearableBytes > 0, "Overview offers only what Room would tick")
         model.selectRecommended()
         #expect(model.selection.isEmpty)
         #expect(RoomViewModel.putBack(await engine.history(), now: Date().addingTimeInterval(91 * 86_400)).isEmpty,

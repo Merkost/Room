@@ -133,6 +133,8 @@ extension RoomTokens {
         static let listValue = Font.system(size: 13, weight: .semibold).monospacedDigit()
         static let listNameColumn: CGFloat = 250
         static let listNameColumnWide: CGFloat = 330
+        /// Caches says what is lost before what a place holds, so its rows need the longer column.
+        static let listNameColumnLoss: CGFloat = 480
         static let icon: CGFloat = 26
         static let iconSmall: CGFloat = 22
         static let iconRadius: CGFloat = 7.5

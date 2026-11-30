@@ -21,8 +21,20 @@ final class RoomHandoffModel {
 
     init(home: URL = FileManager.default.homeDirectoryForCurrentUser) { self.home = home }
 
+    #if DEBUG
+    @ObservationIgnored private var isSample = false
+    /// Screenshot fixture only: fixed rows that nothing reads over.
+    func show(sample: [RoomHandoffRow]) {
+        isSample = true
+        rows = Self.ordered(sample)
+    }
+    #endif
+
     func refresh() async {
         guard !isReading else { return }
+        #if DEBUG
+        if isSample { return }
+        #endif
         isReading = true
         defer { isReading = false }
         let found = ToolHandoff.all.compactMap { tool in tool.location(home: home).map { (tool, $0) } }
@@ -98,7 +110,7 @@ struct RoomToolHandoffSheet: View {
             }
             Group {
                 Text(row.tool.removes)
-                Text("You lose: " + row.tool.loses)
+                Text(row.tool.loses).foregroundStyle(RoomTokens.Ink.graphite)
             }
             .font(RoomTokens.Typography.caption)
             .foregroundStyle(RoomTokens.Ink.secondary)
@@ -106,7 +118,8 @@ struct RoomToolHandoffSheet: View {
             if let preview = row.tool.preview { command(preview, label: "Look first", id: row.id + ".preview") }
             command(row.tool.command, label: "Then", id: row.id)
             if let docs = row.tool.docs {
-                Link("\(row.tool.title) documentation", destination: docs).font(RoomTokens.Typography.caption)
+                Link("\(row.tool.title) documentation", destination: docs)
+                    .font(RoomTokens.Typography.caption).tint(accent.text).foregroundStyle(accent.text)
             }
         }
         .padding(.vertical, RoomTokens.Space.row)

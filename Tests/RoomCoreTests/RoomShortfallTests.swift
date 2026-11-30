@@ -16,6 +16,14 @@ struct RoomShortfallTests {
         #expect(RoomShortfall.missing(entry(stage: .partlyEmptied, gone: 6_000_000_000, gain: 0)) == 6_000_000_000)
     }
 
+    @Test func spaceThatCameBackDuringALongEmptyingIsNotCalledMissing() {
+        var slow = entry(stage: .emptiedNoGain, gone: 20_000_000_000, gain: 0)
+        slow.lastFree = 50_000_000_000 + 19_000_000_000
+        #expect(RoomShortfall.missing(slow) == nil)
+        slow.lastFree = 50_000_000_000 + 5_000_000_000
+        #expect(RoomShortfall.missing(slow) == 15_000_000_000)
+    }
+
     @Test func smallOrUnwatchedGapsAreNotExplained() {
         #expect(RoomShortfall.missing(entry(stage: .emptied, gone: 20_000_000_000, gain: 17_000_000_000)) == nil, "within a fifth")
         #expect(RoomShortfall.missing(entry(stage: .emptied, gone: 900_000_000, gain: 0)) == nil, "too small to see")
