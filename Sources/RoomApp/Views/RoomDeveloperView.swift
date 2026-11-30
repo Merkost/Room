@@ -128,12 +128,6 @@ struct RoomDeveloperView: View {
                             composition(page)
                         }
                         columns(page)
-                        #if !ROOM_APP_STORE
-                        Button("Tools that clean themselves ›") { showingHandoffs = true }
-                            .roomLink(accent)
-                            .font(RoomTokens.Typography.caption.weight(.medium))
-                            .accessibilityLabel("Tools that clean themselves")
-                        #endif
                     }
                     .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
                     .animation(motion.animation(RoomTokens.Motion.ui, fallback: RoomTokens.Motion.fade), value: model.isScanning)
@@ -251,6 +245,15 @@ struct RoomDeveloperView: View {
                     .foregroundStyle(RoomTokens.Ink.secondary)
                     .accessibilityElement(children: .combine)
                 }
+                // Beside the shares, where it is seen without scrolling.
+                #if !ROOM_APP_STORE
+                Button("Tools that clean themselves ›") { showingHandoffs = true }
+                    .roomLink(accent)
+                    .font(RoomTokens.Typography.caption.weight(.medium))
+                    // The legend's own line height, so the link sits level with it.
+                    .frame(height: 15)
+                    .accessibilityLabel("Tools that clean themselves")
+                #endif
             }
         }
     }

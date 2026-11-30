@@ -78,7 +78,7 @@ struct StoreScreenshotEntry {
 struct StoreScreenshotFixture: View {
     private enum Screen: String {
         case overview, diskMap = "disk-map", cachesReview = "caches-review", developer, aiTools = "ai-tools", memory, monitor
-        case caches, history, onboarding, space, plan
+        case caches, history, onboarding, space, plan, tools
     }
     /// `--light` captures the light appearance (the nav-v3 mockup frames are light).
     private static var light: Bool { CommandLine.arguments.contains("--light") }
@@ -163,7 +163,7 @@ struct StoreScreenshotFixture: View {
         case .memory: navigation.select(.memory)
         case .caches: navigation.select(.clean)
         case .history: navigation.select(.history)
-        case .onboarding, .space, .plan: navigation.select(.overview)
+        case .onboarding, .space, .plan, .tools: navigation.select(.overview)
         }
         let approvedCaches: [URL]
         if screen == .cachesReview || screen == .caches {
@@ -223,6 +223,7 @@ struct StoreScreenshotFixture: View {
         if screen == .monitor { return CGSize(width: 340, height: 440) }
         if screen == .space { return CGSize(width: 560, height: 680) }
         if screen == .plan { return CGSize(width: 560, height: 660) }
+        if screen == .tools { return CGSize(width: 560, height: 620) }
         if screen == .onboarding { return CGSize(width: RoomTokens.Onboarding.width, height: RoomTokens.Onboarding.height) }
         if let raw = Self.option("--size"), case let parts = raw.split(separator: "x").compactMap({ Double($0) }), parts.count == 2 {
             return CGSize(width: parts[0], height: parts[1])
@@ -271,6 +272,12 @@ struct StoreScreenshotFixture: View {
             RoomSpaceSheet(insights: insights, space: Self.sampleSpace(), navigate: { _ in }, openTrash: {})
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(RoomTokens.Surface.canvas)
+        } else if screen == .tools {
+            #if !ROOM_APP_STORE
+            RoomToolHandoffSheet(model: Self.sampleTools())
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(RoomTokens.Surface.canvas)
+            #endif
         } else if screen == .plan {
             RoomFreePlanSheet(model: caches, freeBytes: 64_000_000_000, goalBytes: 94_000_000_000,
                               reviewCaches: {}, openDeveloper: {})
@@ -336,7 +343,7 @@ struct StoreScreenshotFixture: View {
             caches.scan()
             while caches.isScanning, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(30)) }
             caches.selectRecommended()
-        case .history, .onboarding, .space, .plan:
+        case .history, .onboarding, .space, .plan, .tools:
             break
         case .memory, .monitor:
             if screen == .monitor {
@@ -493,6 +500,18 @@ struct StoreScreenshotFixture: View {
 
     /// Mockup home: seven rooms and their insides.
     /// A home folder that leaves room on the sample disk for macOS, apps and what Room can't explain.
+    #if !ROOM_APP_STORE
+    @MainActor private static func sampleTools() -> RoomHandoffModel {
+        let model = RoomHandoffModel(home: URL(fileURLWithPath: "/nonexistent"))
+        let sizes: [String: Int64] = ["simulators": 18_400_000_000, "homebrew": 6_100_000_000, "uv": 3_800_000_000,
+                                      "huggingface": 12_700_000_000]
+        model.show(sample: ToolHandoff.all.compactMap { tool in
+            sizes[tool.id].map { RoomHandoffRow(tool: tool, bytes: $0) } ?? (tool.id == "docker" ? RoomHandoffRow(tool: tool) : nil)
+        })
+        return model
+    }
+    #endif
+
     private static func spaceHomeMap() -> RoomStoredTree {
         func folder(_ name: String, path: String, _ parts: [(String, Double)]) -> RoomTreeNode {
             directory(name, path: path, children: parts.map {

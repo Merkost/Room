@@ -69,9 +69,9 @@ struct RoomHistoryScreen: View {
             VStack(alignment: .leading, spacing: 0) {
                 if presentation.receipts == 0 { RoomReceiptSkeleton() }
                 if presentation.restorable > 0 {
-                    // Apple: items removed this way are deleted for good, which ends Restore.
-                    Text("Nothing is freed until Trash is emptied. Finder can do it for items after 30 days "
-                        + "(Finder > Settings > Advanced); after that they can’t be restored.")
+                    // Finder's setting deletes for good; the note below already says Restore ends when Trash is emptied.
+                    Text("Nothing is freed until Trash is emptied. Finder can do that by itself after 30 days: "
+                        + "Finder > Settings > Advanced.")
                         .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.bottom, RoomTokens.Space.inner)

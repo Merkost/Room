@@ -15,7 +15,7 @@ bundle="${1:A}/Room Screenshot Fixture.app"
 state_dir="${2:A}"
 scene=$3
 case "$scene" in
-    overview|disk-map|caches|caches-review|developer|memory|history|monitor|ai-tools|onboarding|space|plan) ;;
+    overview|disk-map|caches|caches-review|developer|memory|history|monitor|ai-tools|onboarding|space|plan|tools) ;;
     *) print -u2 "Unknown fixture scene: $scene"; exit 2 ;;
 esac
 if [[ ! -x "$bundle/Contents/MacOS/StoreScreenshotFixture" ]]; then
