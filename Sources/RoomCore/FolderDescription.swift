@@ -277,7 +277,8 @@ public enum FolderDescriber {
     /// sent, and "Likely" needs a fact Room checked itself to agree.
     public static func checked(_ answer: FolderModelAnswer, for subject: FolderSubject) -> FolderDescription {
         let rules = byRules(subject)
-        guard !rules.marksDocuments else { return rules }
+        // A name that talks to the model may have steered every word of the answer, so none of it is kept.
+        guard !rules.marksDocuments, !readsAsInstruction(subject) else { return rules }
         // Someone's own project is never called anything else. The model may only add its sentence.
         if subject.place == .unknownProject {
             var hint = rules
