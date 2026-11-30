@@ -119,6 +119,8 @@ nonisolated struct RoomActivity: Identifiable, Sendable {
     let restoredCount: Int
     let errorCount: Int
     let canRestore: Bool
+    /// Said under the receipt when something moved that Room can't put back.
+    var stranded: String?
     let title: String
     let details: [RoomActivityItem]
 }

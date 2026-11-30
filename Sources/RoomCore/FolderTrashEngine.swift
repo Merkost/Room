@@ -333,7 +333,7 @@ public actor FolderTrashEngine {
 
     /// Puts trashed folders back when the Trash item is still the same folder and nothing has taken its place.
     public func restore(receiptID: UUID) -> FolderTrashReceipt? {
-        guard var receipt = recent[receiptID] ?? load(receiptID) else { return nil }
+        guard var receipt = recent[receiptID] ?? load(receiptID).map(Self.interrupted) else { return nil }
         for index in receipt.items.indices where receipt.items[index].status == .trashed {
             let item = receipt.items[index]
             guard let trashPath = item.trashPath else { continue }

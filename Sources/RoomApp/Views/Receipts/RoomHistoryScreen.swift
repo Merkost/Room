@@ -71,7 +71,7 @@ struct RoomHistoryScreen: View {
                     RoomGroupLabel(text: month.start.formatted(.dateTime.month(.wide)))
                     ForEach(month.receiptIDs, id: \.self) { id in
                         if let receipt = activity.first(where: { $0.id == id }) {
-                            row(receipt).roomEnter(2 + (activity.firstIndex { $0.id == id } ?? 0))
+                            explained(receipt).roomEnter(2 + (activity.firstIndex { $0.id == id } ?? 0))
                         }
                     }
                 }
@@ -82,6 +82,16 @@ struct RoomHistoryScreen: View {
         .roomDock(RoomDockAction(title: "Open Trash", symbol: "trash", filled: false, identifier: "RoomHistoryOpenTrash",
                                  perform: model.openTrash))
         .task { await model.refreshHistory() }
+    }
+
+    private func explained(_ receipt: RoomActivity) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            row(receipt)
+            if let stranded = receipt.stranded {
+                Text(stranded).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+                    .padding(.bottom, RoomTokens.Space.inner)
+            }
+        }
     }
 
     /// Restore sits at the end of the row; a receipt that cannot come back says why in the quiet ink.
@@ -96,12 +106,17 @@ struct RoomHistoryScreen: View {
                             .disabled(model.isScanning || model.isWorking)
                             .accessibilityLabel(hide.masksNow ? "Restore receipt" : "Restore \(receipt.title)")
                     } else {
-                        Text(receipt.restoredCount > 0 ? "Restored" : "In Trash").foregroundStyle(RoomTokens.Ink.tertiary)
+                        Text(Self.settledWord(receipt)).foregroundStyle(RoomTokens.Ink.tertiary)
                     }
                 }
                 .font(RoomTokens.Typography.bodyStrong)
                 .frame(minWidth: 64, alignment: .trailing)
             }
+    }
+
+    /// "Restored" only when nothing it moved is left behind.
+    static func settledWord(_ receipt: RoomActivity) -> String {
+        receipt.restoredCount > 0 && receipt.stranded == nil ? "Restored" : "In Trash"
     }
 
     static func when(_ date: Date) -> String {
