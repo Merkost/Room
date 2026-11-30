@@ -79,6 +79,7 @@ private struct RoomGeneralSettingsView: View {
     let isWorking: () -> Bool
     #if !ROOM_APP_STORE
     private let weeklyCheck = RoomWeeklyCheckScheduler.shared
+    private let growth = RoomGrowthScheduler.shared
     #endif
     @State private var isForgettingHistory = false
     @State private var hasDamagedHistory = false
@@ -176,6 +177,7 @@ private struct RoomGeneralSettingsView: View {
 
             #if !ROOM_APP_STORE
             weeklyCheckRow
+            growthRow
             #endif
             RoomSettingsFormRow("History", hint: String(localized: "settings.general.forget.help",
                     defaultValue: "Receipts stay so Restore keeps working.", bundle: RoomCopy.bundle)) {
@@ -248,6 +250,22 @@ private struct RoomGeneralSettingsView: View {
     }
     #endif
 
+    #if !ROOM_APP_STORE
+    private var growthRow: some View {
+        RoomSettingsFormRow("Disk alerts", hint: "Looks at free space every hour while Room is open, and measures "
+            + "developer and app folders about once a day. It never moves anything.") {
+            VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
+                RoomSettingsSwitch(title: "Tell me when the disk is filling, and what grew", isOn: Binding(
+                    get: { growth.enabled || growth.permissionPending },
+                    set: { growth.setEnabled($0) }))
+                    .disabled(growth.permissionPending)
+                    .accessibilityIdentifier("RoomGrowthAlerts")
+                if growth.permissionDenied { hint("Notifications are off in System Settings.") }
+            }
+        }
+    }
+    #endif
+
     private func suspendHistory(_ value: Bool) {
         insights.volumeHistory.suspendHistory(value)
         model.cachesCheckStore.suspendHistory(value)
@@ -269,6 +287,9 @@ private struct RoomGeneralSettingsView: View {
                 insights.volumeHistory.clearInMemory()
                 model.cachesCheckStore.clearInMemory()
                 model.descriptions.forget()
+                #if !ROOM_APP_STORE
+                growth.forget()
+                #endif
                 rooms.clearSizeHistory()
                 NotificationCenter.default.post(name: .roomSavedHistoryForgotten, object: nil)
                 suspendHistory(false)

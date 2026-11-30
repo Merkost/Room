@@ -8,6 +8,8 @@ struct RoomFolderDetails: View {
     let description: FolderDescription?
     /// When the model said it, or nil.
     let described: Date?
+    /// What would be lost with the folder, or nil where Room has no folder to judge it by.
+    var loss: RoomLossLabel? = nil
 
     @Environment(\.roomHide) private var hide
 
@@ -23,6 +25,10 @@ struct RoomFolderDetails: View {
                     if let explanation = description.explanation {
                         Text(explanation).foregroundStyle(RoomTokens.Ink.secondary)
                     }
+                }
+                if let loss {
+                    Text("If it goes").fontWeight(.semibold).accessibilityAddTraits(.isHeader)
+                    Text(loss.line)
                 }
                 Text(Self.facts(item, now: Date())).foregroundStyle(RoomTokens.Ink.secondary)
                 Text(Self.path(item.url)).font(RoomTokens.Typography.caption.monospaced())

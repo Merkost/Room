@@ -78,7 +78,7 @@ struct StoreScreenshotEntry {
 struct StoreScreenshotFixture: View {
     private enum Screen: String {
         case overview, diskMap = "disk-map", cachesReview = "caches-review", developer, aiTools = "ai-tools", memory, monitor
-        case caches, history, onboarding
+        case caches, history, onboarding, space, plan
     }
     /// `--light` captures the light appearance (the nav-v3 mockup frames are light).
     private static var light: Bool { CommandLine.arguments.contains("--light") }
@@ -163,7 +163,7 @@ struct StoreScreenshotFixture: View {
         case .memory: navigation.select(.memory)
         case .caches: navigation.select(.clean)
         case .history: navigation.select(.history)
-        case .onboarding: navigation.select(.overview)
+        case .onboarding, .space, .plan: navigation.select(.overview)
         }
         let approvedCaches: [URL]
         if screen == .cachesReview || screen == .caches {
@@ -221,6 +221,8 @@ struct StoreScreenshotFixture: View {
 
     var windowSize: CGSize {
         if screen == .monitor { return CGSize(width: 340, height: 440) }
+        if screen == .space { return CGSize(width: 560, height: 680) }
+        if screen == .plan { return CGSize(width: 560, height: 660) }
         if screen == .onboarding { return CGSize(width: RoomTokens.Onboarding.width, height: RoomTokens.Onboarding.height) }
         if let raw = Self.option("--size"), case let parts = raw.split(separator: "x").compactMap({ Double($0) }), parts.count == 2 {
             return CGSize(width: parts[0], height: parts[1])
@@ -265,6 +267,15 @@ struct StoreScreenshotFixture: View {
             .toolbar {
                 ToolbarItem(placement: .principal) { RoomActivityPill() }.sharedBackgroundVisibility(.hidden)
             }
+        } else if screen == .space {
+            RoomSpaceSheet(insights: insights, space: Self.sampleSpace(), navigate: { _ in }, openTrash: {})
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(RoomTokens.Surface.canvas)
+        } else if screen == .plan {
+            RoomFreePlanSheet(model: caches, freeBytes: 64_000_000_000, goalBytes: 94_000_000_000,
+                              reviewCaches: {}, openDeveloper: {})
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(RoomTokens.Surface.canvas)
         } else {
             #if ROOM_APP_STORE
             RoomRootView(model: caches, insights: insights, memoryActions: memoryActions, rooms: rooms, navigation: navigation)
@@ -325,7 +336,7 @@ struct StoreScreenshotFixture: View {
             caches.scan()
             while caches.isScanning, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(30)) }
             caches.selectRecommended()
-        case .history, .onboarding:
+        case .history, .onboarding, .space, .plan:
             break
         case .memory, .monitor:
             if screen == .monitor {
@@ -383,7 +394,7 @@ struct StoreScreenshotFixture: View {
         // Hide persists in the fixture's defaults: set it to exactly what this scene asks for.
         if CommandLine.arguments.contains("--hide") != RoomHideControl.shared.state.isOn { RoomHideControl.shared.toggle() }
         activity.setIdle(freeBytes: 64_000_000_000)
-        let map = Self.homeMap()
+        let map = screen == .space ? Self.spaceHomeMap() : Self.homeMap()
         if let approvalID {
             await treeStore.setApprovals([approvalID: workspace])
             await treeStore.record(map, location: RoomTreeLocation(approvalID: approvalID, relativePath: ""), isHome: true)
@@ -426,15 +437,29 @@ struct StoreScreenshotFixture: View {
 
     private static func gb(_ value: Double) -> Int64 { Int64(value * 1e9) }
 
+    /// Made-up volume and folder sizes that fit the sample disk of 494 GB with 64 GB free.
+    private static func sampleSpace() -> RoomSpaceModel {
+        let reading = RoomSpaceReading(
+            volumes: VolumeSpace(system: gb(14), preboot: gb(11), recovery: gb(2), vm: gb(3), data: gb(400)),
+            places: [SpacePlace(id: "applications", title: "Applications", note: "Apps in the Applications folder.",
+                                bytes: gb(38), isSystemData: false),
+                     SpacePlace(id: "assets", title: "macOS downloads",
+                                note: "Voices, dictionaries and language models macOS fetched.", bytes: gb(21), atLeast: true),
+                     SpacePlace(id: "temporary", title: "Temporary files",
+                                note: "macOS clears these itself, often after a restart.", bytes: gb(9), atLeast: true)],
+            snapshots: 4, importantFree: gb(91))
+        return RoomSpaceModel { publish in await publish(reading) }
+    }
+
     /// Mockup `CA`: six places that can go, 22 GB, and 8 GB kept safe in three places.
     private static func richCaches(home: URL) -> ScanReport {
         let places: [(String, String, String, Double, String)] = [
-            ("demo-xcode", "Xcode DerivedData", "builds again on next run", 9, "Library/Developer/Xcode/DerivedData"),
-            ("demo-npm", "npm cache", "downloads again", 4, ".npm/_cacache"),
-            ("demo-gradle", "Gradle caches", "downloads again", 3, ".gradle/caches"),
-            ("demo-homebrew", "Homebrew downloads", "installers", 2, "Library/Caches/Homebrew"),
-            ("demo-browsers", "Browser caches", "4 browsers", 2, "Library/Caches/Browsers"),
-            ("demo-simulator", "Simulator caches", "rebuilds", 2, "Library/Developer/CoreSimulator/Caches")]
+            ("xcode-derived", "Xcode DerivedData", "builds again on next run", 9, "Library/Developer/Xcode/DerivedData"),
+            ("npm", "npm cache", "downloads again", 4, ".npm/_cacache"),
+            ("gradle", "Gradle caches", "downloads again", 3, ".gradle/caches"),
+            ("homebrew", "Homebrew downloads", "installers", 2, "Library/Caches/Homebrew"),
+            ("chrome", "Browser caches", "4 browsers", 2, "Library/Caches/Browsers"),
+            ("simulator-caches", "Simulator caches", "rebuilds", 2, "Library/Developer/CoreSimulator/Caches")]
         let old = Date().addingTimeInterval(-40 * 86_400)
         let groups = places.map { id, title, subtitle, size, path in
             let root = home.appendingPathComponent(path, isDirectory: true)
@@ -448,8 +473,8 @@ struct StoreScreenshotFixture: View {
         }
         // One group used this week and one whose app is open, so all three sections show.
         let waiting: [(String, String, String, Double, String, Eligibility)] = [
-            ("demo-yarn", "Yarn cache", "downloads again", 3, "Library/Caches/Yarn", .recent("Used within the last 7 days.")),
-            ("demo-jetbrains", "JetBrains caches", "rebuilds", 2, "Library/Caches/JetBrains", .inUse("Android Studio is running."))]
+            ("yarn", "Yarn cache", "downloads again", 3, "Library/Caches/Yarn", .recent("Used within the last 7 days.")),
+            ("jetbrains-sample", "JetBrains caches", "rebuilds", 2, "Library/Caches/JetBrains", .inUse("Android Studio is running."))]
         let later = waiting.map { id, title, subtitle, size, path, eligibility in
             let root = home.appendingPathComponent(path, isDirectory: true)
             try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -467,6 +492,25 @@ struct StoreScreenshotFixture: View {
     }
 
     /// Mockup home: seven rooms and their insides.
+    /// A home folder that leaves room on the sample disk for macOS, apps and what Room can't explain.
+    private static func spaceHomeMap() -> RoomStoredTree {
+        func folder(_ name: String, path: String, _ parts: [(String, Double)]) -> RoomTreeNode {
+            directory(name, path: path, children: parts.map {
+                leaf($0.0, path: path + "/" + $0.0, size: Int64($0.1), kind: .developer, directory: true)
+            })
+        }
+        var map = homeMap()
+        map.tree = directory("Home", path: "", children: [
+            folder("Documents", path: "Documents", [("Work", 12), ("Scans", 6)]),
+            folder("Downloads", path: "Downloads", [("Installers", 9), ("Archives", 5)]),
+            folder("Movies", path: "Movies", [("Final Cut", 30)]),
+            folder("Studio Projects", path: "Studio Projects", [("suby", 38), ("room", 21)]),
+            folder(".gradle", path: ".gradle", [("caches", 27)]),
+            folder(".Trash", path: ".Trash", [("old", 4)]),
+            folder("Library", path: "Library", [("Developer", 62), ("Application Support", 31), ("Caches", 18), ("Mail", 3)])])
+        return map
+    }
+
     private static func homeMap() -> RoomStoredTree {
         func room(_ name: String, _ kind: StorageKind, _ parts: [(String, Double)], extra: [String: Double] = [:]) -> RoomTreeNode {
             let kids = parts.map { leaf($0.0, path: name + "/" + $0.0, size: Int64($0.1), kind: kind, directory: true) }

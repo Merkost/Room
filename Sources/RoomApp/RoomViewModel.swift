@@ -969,6 +969,26 @@ final class RoomViewModel {
         }
     }
 
+    /// What would be lost with a source's items of one sort: the costliest of the rules that matched any of them.
+    func lossLabel(of sourceID: String, _ matches: (Eligibility) -> Bool) -> RoomLossLabel {
+        (sourceGroups[sourceID] ?? []).filter { $0.entries.contains { matches($0.eligibility) } }
+            .map { RoomLossLabel.ofRule($0.id) }
+            .max { $0.loss < $1.loss } ?? RoomLossLabel(loss: .unknown)
+    }
+
+    /// What the last check left for the person to look through. Direct only: the App Store edition offers no tick.
+    func lookThroughBytes(movable: (URL) -> Bool) -> Int64 {
+        #if ROOM_APP_STORE
+        return 0
+        #else
+        // What was moved since the check is gone from disk, so it no longer counts.
+        let present: (RoomLeftItem) -> Bool = { FileManager.default.fileExists(atPath: $0.url.path) }
+        return RoomFoundList.reviewableBytes(items: descriptions.items.filter(present),
+            words: { self.descriptions.description(of: $0) }, subject: { self.descriptions.subject(of: $0) },
+            installers: installers.filter(present), protected: protectedSources.map(\.path), movable: movable)
+        #endif
+    }
+
     /// Looks for old installers again. The folder walk runs off the main thread.
     func refreshInstallers() async {
         guard let findInstallers else { return }

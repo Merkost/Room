@@ -122,6 +122,11 @@ struct RoomApp: App {
                         navigation.select(.clean)
                         openMainWindow()
                     })
+                    RoomGrowthScheduler.shared.configure {
+                        navigation.select(.overview)
+                        insights.requestedSpace = true
+                        openMainWindow()
+                    }
                     #endif
                     delegate.configureMonitor(insights: insights, cacheModel: model, rooms: rooms, enabled: menuBarEnabled, openRoom: {
                         openWindow(id: "room")
@@ -272,6 +277,7 @@ final class RoomApplicationDelegate: NSObject, NSApplicationDelegate {
         #if !ROOM_APP_STORE
         agentWork?.shutdown()
         RoomWeeklyCheckScheduler.shared.stop()
+        RoomGrowthScheduler.shared.stop()
         #endif
         StorageAIEngine.shutdownOwnedWorkers()
         statusMonitor?.setEnabled(false)
