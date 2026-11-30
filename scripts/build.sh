@@ -27,7 +27,12 @@ for asset in Fraunces-Variable.ttf OFL-Fraunces.txt; do
     cp "$resources/$asset" "$staged_app/Contents/Resources/"
 done
 cp "$source_dir/Resources/Info.plist" "$staged_app/Contents/Info.plist"
-if [[ -f "$source_dir/Resources/Room.icns" ]]; then
+# The Icon Composer document gives macOS 26 its layered icon with dark, tinted and clear appearances.
+if xcrun --find actool >/dev/null 2>&1; then
+    xcrun actool "$source_dir/Resources/Room.icon" --compile "$staged_app/Contents/Resources" --platform macosx \
+        --minimum-deployment-target 26.0 --app-icon Room --target-device mac \
+        --output-partial-info-plist "$task_bundle_stage/icon-info.plist" >/dev/null
+else
     cp "$source_dir/Resources/Room.icns" "$staged_app/Contents/Resources/Room.icns"
 fi
 xattr -cr "$staged_app"

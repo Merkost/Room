@@ -25,7 +25,10 @@ fi
 
 mkdir -p "$state_dir"
 run_dir="$(mktemp -d "$state_dir/fixture.XXXXXX")"
-open -g -n -a "$bundle" --env "ROOM_MAIN_MENU_TEST_OUTPUT=$run_dir/menu-probe.json" --args "${@:3}"
+# A window being captured has to be the active one, or macOS greys its controls; otherwise stay in the background.
+background=(-g)
+[[ " ${*:3} " == *" --capture "* ]] && background=()
+open $background -n -a "$bundle" --env "ROOM_MAIN_MENU_TEST_OUTPUT=$run_dir/menu-probe.json" --args "${@:3}"
 for (( attempt = 0; attempt < 100; attempt++ )); do
     if [[ -s "$run_dir/pid" ]]; then
         cat "$run_dir/pid"

@@ -254,6 +254,10 @@ enum RoomTokens {
         /// Step 3's rows: one filled (Map my home folder), two quiet.
         static let rowHeight: CGFloat = 92
         static let rowGap: CGFloat = 12
+        /// Direct edition: the rows give up a little height so the Full Disk Access ask fits under them.
+        static let rowHeightWithAsk: CGFloat = 82
+        static let rowGapWithAsk: CGFloat = 8
+        static let fullDiskHeight: CGFloat = 50
         static let rowInset: CGFloat = 18
         static let rowIcon: CGFloat = 44
         static let rowIconRadius: CGFloat = 12
@@ -415,9 +419,12 @@ enum RoomTokens {
         /// The "What these are" panel; it takes less height when it has less to say.
         static let describeWidth: CGFloat = 320
         static let describeMaxHeight: CGFloat = 360
-        /// The planned map shown before there is one.
+        /// The start map shown before there is one.
+        /// The start map's "choose a folder" plus, and the fill of a room nobody can press.
+        static let startPlus = Font.system(size: 28, weight: .light)
+        static let plannedFill: Double = 0.045
         static let planMinHeight: CGFloat = 180
-        static let planMaxHeight: CGFloat = 320
+        static let planMaxHeight: CGFloat = 360
         static let readoutHeight: CGFloat = 28
         static let largestRowHeight: CGFloat = 23
         static let kindBarHeight: CGFloat = 12

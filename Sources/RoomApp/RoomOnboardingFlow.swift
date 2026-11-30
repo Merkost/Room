@@ -280,9 +280,16 @@ nonisolated enum RoomOnboardingCopy {
                                 : T.string("onboarding.v3.map.now", "Room starts mapping right away.")
         let second = edition == .store
             ? T.string("onboarding.v3.map.store", "Pictures and Music stay out. Room reads sizes, never file contents.")
-            : T.string("onboarding.v3.map.direct", "Pictures and Music stay out. Full Disk Access is optional.")
+            : T.string("onboarding.v3.map.direct", "Pictures and Music stay out.")
         return "\(first) \(second)"
     }
+
+    static var fullDiskTitle: String { T.string("onboarding.v3.fda.title", "Full Disk Access") }
+    static var fullDiskDetail: String {
+        T.string("onboarding.v3.fda.detail", "Optional. Lets Room size Mail, Messages and other protected folders.")
+    }
+    static var fullDiskGranted: String { T.string("onboarding.v3.fda.granted", "On. Protected folders are sized too.") }
+    static var fullDiskAllow: String { T.string("onboarding.v3.fda.allow", "Allow…") }
 
     static func cachesTitle(edition: RoomOnboardingEdition) -> String {
         edition == .store ? T.string("onboarding.v3.caches.store", "Check caches…") : T.string("onboarding.v3.caches", "Check caches")
@@ -390,7 +397,7 @@ nonisolated enum RoomOnboardingCopy {
 nonisolated enum RoomOnboardingCopyLint {
     /// "Put" (the Put back button) and "Caches" (the screen) are names in the example rail and the VoiceOver hints.
     static let properNouns: Set<String> = ["Room", "Mac", "macOS", "Trash", "History", "Overview", "Pictures", "Music",
-                                           "Full", "Disk", "Access", "TB", "GB", "Xcode", "DerivedData", "Put", "Caches"]
+                                           "Full", "Disk", "Access", "TB", "GB", "Xcode", "DerivedData", "Put", "Caches", "Mail", "Messages"]
     static func violations(_ s: String) -> [String] {
         var v: [String] = []
         if s.contains("!") { v.append("exclamation") }

@@ -477,17 +477,17 @@ struct RoomDiskMapView: View {
         if let pending = model.pendingFolder {
             startScreen(title: "This folder has no map yet",
                         message: hidden ? "Map this folder to see what takes up space." :
-                            "Map “\(pending.lastPathComponent)” to see what takes up space.")
+                            "Map “\(pending.lastPathComponent)” to see what takes up space.",
+                        pending: pending)
         } else {
             startScreen(title: "See what’s taking up space",
-                        message: "Map a folder, including its hidden files. Your files stay in place.")
+                        message: "Pick a room to map it. Room reads sizes only, so nothing moves.")
         }
     }
 
-    /// The empty screen speaks like the others: serif headline, one supporting line, then one body of evidence (the
-    /// folders Room may already read, or the shape of the map to come) and the other places to start. The main button
-    /// is the dock's.
-    private func startScreen(title: String, message: String) -> some View {
+    /// The empty screen speaks like the others: serif headline, one supporting line, then one body of evidence (a map
+    /// of the places that can be mapped) and the quiet links. The dock keeps its own button.
+    private func startScreen(title: String, message: String, pending: URL? = nil) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             RoomHeadlineView(headline: .words(title), compact: false)
                 .padding(.top, RoomTokens.Screen2.headlineTop)
@@ -496,68 +496,70 @@ struct RoomDiskMapView: View {
                 .foregroundStyle(RoomTokens.Ink.secondary)
                 .padding(.top, RoomTokens.Screen2.supportingGap)
                 .fixedSize(horizontal: false, vertical: true)
-            if insights.accessFolders.isEmpty {
-                RoomDiskMapPlan()
-                    .frame(minHeight: RoomTokens.Map.planMinHeight, maxHeight: RoomTokens.Map.planMaxHeight)
-                    .padding(.top, RoomTokens.Screen2.evidenceGap)
-            } else {
-                approvedFolders
-                    .padding(.top, RoomTokens.Space.group)
-            }
+            RoomDiskStartMap(places: startPlaces(pending: pending))
+                .disabled(!insights.canChooseDiskLocation)
+                .frame(minHeight: RoomTokens.Map.planMinHeight, maxHeight: RoomTokens.Map.planMaxHeight)
+                .padding(.top, RoomTokens.Screen2.evidenceGap)
             startChoices
                 .padding(.top, RoomTokens.Space.group)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private var approvedFolders: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            RoomGroupLabel(text: "Folders Room may read")
-            // The links below stay with the list; only a long list scrolls.
-            ViewThatFits(in: .vertical) {
-                approvedFolderRows
-                ScrollView { approvedFolderRows }
-            }
-            .frame(maxWidth: RoomTokens.Space.measure)
-        }
-        .accessibilityIdentifier("RoomDiskApprovedFolders")
+    /// Folders the person already allowed that have no room of their own on the start map.
+    private var startFolders: [RoomAccessFolder] {
+        #if ROOM_APP_STORE
+        insights.accessFolders
+        #else
+        insights.accessFolders.filter { !RoomDiskMapWords.isHome($0.url) && $0.url.path != "/Applications" }
+        #endif
     }
 
-    private var approvedFolderRows: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(insights.accessFolders) { folder in
-                Button {
-                    insights.openDiskMap(rootURL: folder.url)
-                } label: {
-                    HStack(spacing: RoomTokens.Space.row) {
-                        Image(systemName: "folder").foregroundStyle(RoomTokens.Ink.secondary)
-                        Text(hidden ? "Folder" : folder.name).font(RoomTokens.Screen2.listName)
-                            .foregroundStyle(RoomTokens.Ink.graphite).lineLimit(1)
-                        Spacer(minLength: 0)
-                        Text(verbatim: "›").foregroundStyle(RoomTokens.Ink.tertiary)
-                    }
-                    .padding(.horizontal, RoomTokens.Space.row)
-                    .frame(minHeight: RoomTokens.Screen2.listRow)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(RoomHoverButtonStyle(cornerRadius: RoomTokens.Radius.row))
-                .disabled(!insights.canChooseDiskLocation)
-            }
+    /// Places that are on the start map whatever has been allowed.
+    private var fixedStartPlaces: Int {
+        #if ROOM_APP_STORE
+        1
+        #else
+        3
+        #endif
+    }
+
+    private func startPlaces(pending: URL?) -> [RoomStartPlace] {
+        var places: [RoomStartPlace] = []
+        if let pending {
+            places.append(RoomStartPlace(id: "pending", title: hidden ? "This folder" : pending.lastPathComponent,
+                note: "The folder you picked", glyph: .target, tint: accent.text, kind: .documents) { insights.scanDisk(url: pending) })
         }
+        #if !ROOM_APP_STORE
+        places.append(RoomStartPlace(id: "home", title: "Home folder", note: "Everything of yours, hidden files too",
+            glyph: .layers, tint: RoomTokens.Kind.developer.mark, kind: .developer, action: insights.scanHome))
+        places.append(RoomStartPlace(id: "applications", title: "Applications", note: "What your apps take",
+            glyph: .grid, tint: RoomTokens.Kind.apps.mark, kind: .apps, action: insights.mapApplications))
+        #endif
+        let fixed = fixedStartPlaces + (pending == nil ? 0 : 1)
+        places += startFolders.prefix(RoomDiskStartLayout.shown(folders: startFolders.count, fixed: fixed)).map { folder in
+            RoomStartPlace(id: folder.id, title: hidden ? "Folder" : folder.name, note: "A folder you allowed",
+                glyph: .doc, tint: RoomTokens.Kind.documents.mark, kind: .documents) { insights.openDiskMap(rootURL: folder.url) }
+        }
+        places.append(RoomStartPlace(id: "choose", title: "Choose a folder…", note: "Any folder or disk you pick",
+            glyph: .folder, tint: accent.text, action: insights.chooseDiskFolder))
+        return Array(places.prefix(RoomDiskStartLayout.maxPlaces))
     }
 
     /// The other places to start, as quiet links.
     private var startChoices: some View {
         HStack(spacing: RoomTokens.Space.group) {
+            if startFolders.count > RoomDiskStartLayout.shown(folders: startFolders.count, fixed: fixedStartPlaces) {
+                Menu("All folders") { approvedFolderButtons }
+                    .roomDropdown()
+                    .fixedSize()
+                    .disabled(!insights.canChooseDiskLocation)
+            }
             #if !ROOM_APP_STORE
-            Button("Map Home Folder", action: insights.scanHome)
-                .roomLink(accent)
-                .disabled(!insights.canChooseDiskLocation)
-            Button("Map Applications", action: insights.mapApplications)
-                .roomLink(accent)
-                .disabled(!insights.canChooseDiskLocation)
-            Button("Full Disk Access…", action: insights.openPrivacySettings)
-                .roomLink(accent)
+            if RoomFullDiskAccess.status() != .granted {
+                Button("Full Disk Access…", action: insights.openPrivacySettings)
+                    .roomLink(accent)
+            }
             #endif
             Button("Manage Folder Access…") {
                 insights.requestedSettingsTab = .folders

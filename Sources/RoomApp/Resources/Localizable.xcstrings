@@ -1036,6 +1036,50 @@
         }
       }
     },
+    "onboarding.v3.fda.allow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow…"
+          }
+        }
+      }
+    },
+    "onboarding.v3.fda.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Optional. Lets Room size Mail, Messages and other protected folders."
+          }
+        }
+      }
+    },
+    "onboarding.v3.fda.granted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On. Protected folders are sized too."
+          }
+        }
+      }
+    },
+    "onboarding.v3.fda.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full Disk Access"
+          }
+        }
+      }
+    },
     "onboarding.v3.map": {
       "extractionState": "manual",
       "localizations": {
@@ -1086,7 +1130,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pictures and Music stay out. Full Disk Access is optional."
+            "value": "Pictures and Music stay out."
           }
         }
       }

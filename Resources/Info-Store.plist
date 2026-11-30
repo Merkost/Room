@@ -8,6 +8,8 @@
 	<string>Room</string>
 	<key>CFBundleIconFile</key>
 	<string>Room.icns</string>
+	<key>CFBundleIconName</key>
+	<string>Room</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.merkost.room</string>
 	<key>CFBundleName</key>
@@ -17,7 +19,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>1.2.0</string>
 	<key>CFBundleVersion</key>
-	<string>7</string>
+	<string>8</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSApplicationCategoryType</key>

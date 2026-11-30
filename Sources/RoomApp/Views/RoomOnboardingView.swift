@@ -61,6 +61,10 @@ struct RoomOnboardingView: View {
         .background { arrowKeys }
         .onAppear {
             if let debugStep { state.step = debugStep }
+            else if UserDefaults.standard.bool(forKey: Self.resumeKey) {
+                UserDefaults.standard.removeObject(forKey: Self.resumeKey)
+                state.step = .firstStep
+            }
             Task { @MainActor in numberIn = true }
         }
         .onChange(of: state.step) { _, step in
@@ -135,8 +139,7 @@ struct RoomOnboardingView: View {
                                           trash: { send(.demoTrash) },
                                           putBack: { send(.demoPutBack) })
                 case .firstStep:
-                    RoomOnboardingChoiceRows(needsPicker: needsPicker, edition: edition, enabled: choicesEnabled,
-                                             focus: $focus) { send(.choose($0)) }
+                    firstStep
                 }
             }
             .id(state.step)
@@ -144,6 +147,23 @@ struct RoomOnboardingView: View {
         }
         .frame(width: RoomOnboardingStage.width, height: RoomOnboardingStage.height)
     }
+
+    /// Step 3: the three choices; the direct edition asks, optionally, for Full Disk Access under them.
+    @ViewBuilder private var firstStep: some View {
+        #if ROOM_APP_STORE
+        RoomOnboardingChoiceRows(needsPicker: needsPicker, edition: edition, enabled: choicesEnabled,
+                                 focus: $focus) { send(.choose($0)) }
+        #else
+        VStack(spacing: Onboarding.rowGapWithAsk) {
+            RoomOnboardingChoiceRows(needsPicker: needsPicker, edition: edition, enabled: choicesEnabled,
+                                     focus: $focus, compact: true) { send(.choose($0)) }
+            RoomOnboardingFullDiskRow { UserDefaults.standard.set(true, forKey: Self.resumeKey) }
+        }
+        #endif
+    }
+
+    /// Set when the person leaves for System Settings: macOS reopens Room, which then returns to the last step.
+    static let resumeKey = "RoomOnboardingResumeLastStep"
 
     /// Step 1: the two measured figures over the plan of this Mac. Without a plan there are no figures either.
     @ViewBuilder private var yourMac: some View {
