@@ -69,7 +69,7 @@ nonisolated struct RoomDescriptionCache: Codable, Equatable, Sendable {
         let types = subject.types.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.prefix(3).map(\.key)
         return hash([subject.identity, subject.listing.joined(separator: "/"), types.sorted().joined(separator: ","),
                      subject.marks.map(\.rawValue).sorted().joined(separator: ","),
-                     subject.ownerCandidates.joined(separator: ","), "prompt1", "checks2", system])
+                     subject.ownerCandidates.joined(separator: ","), "prompt1", "checks3", system])
     }
 }
 

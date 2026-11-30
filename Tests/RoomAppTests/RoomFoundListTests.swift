@@ -19,7 +19,8 @@ struct RoomFoundListTests {
                       running: [RoomRunningApp] = [], canMove: Bool = true,
                       movable: (URL) -> Bool = { _ in true }) -> [RoomFoundGroup] {
         RoomFoundList.make(items: items, words: { kinds[$0.name].map(self.words) },
-                           subject: { FolderSubject(name: $0.name, path: "~/Library/Caches/\($0.name)", place: $0.place) },
+                           subject: { FolderSubject(name: $0.name,
+                               path: "~/Library/\(kinds[$0.name] == .logs ? "Logs" : "Caches")/\($0.name)", place: $0.place) },
                            protected: protected, running: running, canMove: canMove, movable: movable)
     }
 

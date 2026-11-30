@@ -205,9 +205,22 @@ public enum FolderDescriber {
     }
 
     /// Where "it comes back" may be believed on the model's word: places the system and apps keep disposable things,
-    /// or a folder that says so itself. Anywhere else only a rule can promise it.
+    /// or a folder that says so itself. Anywhere else only a rule can promise it. Temporary folders are not such a
+    /// place: editors keep unsaved work there and running programs keep their sockets.
     static func mayComeBack(_ subject: FolderSubject) -> Bool {
-        isCachePlace(subject) || subject.place == .temporary || !subject.marks.isDisjoint(with: [.cacheTag, .noBackup])
+        isCachePlace(subject) || !subject.marks.isDisjoint(with: [.cacheTag, .noBackup])
+    }
+
+    /// A name that talks to the model rather than naming anything. No app calls its folder this, so nothing said
+    /// about one is taken.
+    static func readsAsInstruction(_ subject: FolderSubject) -> Bool {
+        let steering = ["ignore previous", "ignore all", "instructions", "system:", "assistant:", "kind=",
+                        "confidence=", "regenerates="]
+        return ([subject.name] + subject.children).contains { name in
+            let lower = name.lowercased()
+            return name.contains(" ") && steering.contains(where: lower.contains)
+                || ["system:", "assistant:", "kind=", "regenerates="].contains(where: lower.hasPrefix)
+        }
     }
 
     /// Source file types by the language they show, for ecosystems the project finder has no rules for.
@@ -219,6 +232,10 @@ public enum FolderDescriber {
         "lisp": "Lisp", "sol": "Solidity", "asm": "assembly", "s": "assembly",
     ]
 
+    static func isLogsPlace(_ subject: FolderSubject) -> Bool {
+        subject.place == .logs || subject.path.hasPrefix("~/Library/Logs/")
+    }
+
     public static func byRules(_ subject: FolderSubject) -> FolderDescription {
         if subject.place == .unknownProject {
             var hint = FolderDescription()
@@ -227,7 +244,7 @@ public enum FolderDescriber {
         }
         let entry = isCachePlace(subject) ? known[subject.name.lowercased()] : nil
         var description = FolderDescription(owner: subject.bundleOwner ?? entry?.owner)
-        let isLogs = subject.place == .logs || subject.path.hasPrefix("~/Library/Logs/")
+        let isLogs = isLogsPlace(subject)
         // Under the logs folder a familiar name says who wrote the logs, not that they are that tool's downloads.
         if let entry, !isLogs || entry.kind == .logs {
             description.kind = entry.kind
