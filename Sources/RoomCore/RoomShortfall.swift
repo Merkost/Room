@@ -9,8 +9,16 @@ package nonisolated enum RoomShortfall {
     package static func missing(_ entry: RoomMakeRoomEntry) -> Int64? {
         guard [.emptied, .emptiedNoGain, .partlyEmptied].contains(entry.stage),
               entry.freeAtMove != nil, !entry.attributionUncertain else { return nil }
-        let missing = entry.goneBytes - entry.observedGain
+        // Emptying can outlast a check, and the ledger only credits the check where the item first reads as gone.
+        // The whole rise since the move is the generous reading, so the gap is never overstated.
+        let rise = zip(entry.lastFree, entry.freeAtMove).map { $0 - $1 } ?? 0
+        let missing = entry.goneBytes - max(entry.observedGain, rise)
         return missing >= max(smallest, entry.goneBytes / 5) ? missing : nil
+    }
+
+    private static func zip(_ first: Int64?, _ second: Int64?) -> (Int64, Int64)? {
+        guard let first, let second else { return nil }
+        return (first, second)
     }
 
     package static func headline(missing: Int64, format: (Int64) -> String) -> String {

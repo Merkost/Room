@@ -131,7 +131,7 @@ struct RoomRootView: View {
     /// What Make room would give back: the cache moves a completed check found eligible.
     private var couldGoBytes: Int64 {
         guard model.hasReport else { return 0 }
-        return max(0, model.clearableBytes - (isMakingRoom ? makeRoomMoved : 0))
+        return max(0, model.suggestedBytes - (isMakingRoom ? makeRoomMoved : 0))
     }
     private var colorScheme: ColorScheme? {
         switch appearance { case "light": .light; case "dark": .dark; default: nil }
@@ -552,7 +552,8 @@ struct RoomRootView: View {
     private func startMakeRoom() {
         guard !model.isScanning, !model.isWorking, model.hasReport else { return }
         if !model.canReviewCleanup { model.selectRecommended() }
-        if model.canReviewCleanup { openReview(.caches) }
+        // Nothing to tick for them (all of it was put back before): Caches is where it can be ticked by hand.
+        if model.canReviewCleanup { openReview(.caches) } else { navigation.select(.clean) }
     }
 
     private func restoreFromCaches(_ record: RoomActivity) {

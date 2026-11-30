@@ -54,7 +54,7 @@ struct RoomCachesPlaces: View {
                 head("Safe to remove", bytes: safe.reduce(0) { $0 + $1.eligibleBytes }, hint: "ticked for you", first: true)
                 ForEach(Array(safe.enumerated()), id: \.element.id) { index, source in
                     row(key: source.id, source: source, name: source.name,
-                        note: note(source.id, \.isEligible, model.putBack.contains(source.id)
+                        note: note(source.id, \.isEligible, model.putBack.contains(source.id) && !model.selection.contains(source.id)
                             ? "Not ticked: you put this back before" : source.subtitle),
                         path: source.path, bytes: source.eligibleBytes)
                         .roomEnter(2 + index)

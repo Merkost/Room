@@ -37,7 +37,7 @@ public struct ToolHandoff: Identifiable, Equatable, Sendable {
             removes: "Cache entries and centralized environments that nothing uses.",
             loses: "Downloads and builds are made again when needed.", docs: URL(string: "https://docs.astral.sh/uv/concepts/cache/")),
         ToolHandoff(id: "pnpm", title: "pnpm store", folders: ["Library/pnpm/store", ".pnpm-store"],
-            preview: "pnpm store path", command: "pnpm store prune",
+            preview: nil, command: "pnpm store prune",
             removes: "Packages no project on this Mac uses.",
             loses: "Removed packages are downloaded again by the next install that needs them.", docs: URL(string: "https://pnpm.io/cli/store")),
         ToolHandoff(id: "go", title: "Go modules", folders: ["go/pkg/mod"],
