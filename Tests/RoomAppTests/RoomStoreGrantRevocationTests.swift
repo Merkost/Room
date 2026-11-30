@@ -16,8 +16,8 @@ struct RoomStoreGrantRevocationTests {
         let contents = Data(repeating: 0x72, count: 8_192)
         try contents.write(to: item)
         try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-30 * 86_400)], ofItemAtPath: item.path)
-        let defaults = try #require(UserDefaults(suiteName: root.lastPathComponent))
-        defer { defaults.removePersistentDomain(forName: root.lastPathComponent) }
+        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(root.lastPathComponent)))
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(root.lastPathComponent)) }
         let access = RoomFileAccess(defaults: defaults)
         _ = try access.remember(cache)
         let id = try #require(access.folders.first?.id)

@@ -100,6 +100,9 @@ final class RoomStatusMonitor: NSObject, NSPopoverDelegate {
         isEnabled = enabled
         observationGeneration = UUID()
         if enabled {
+            #if !ROOM_APP_STORE
+            RoomStatusItemPlacement.seed(name: "RoomMemoryMonitor")
+            #endif
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
             item.autosaveName = "RoomMemoryMonitor"
             item.isVisible = true
@@ -195,6 +198,8 @@ final class RoomStatusMonitor: NSObject, NSPopoverDelegate {
             _ = insights.memoryReport?.id
             _ = insights.diskCapacityBytes
             _ = insights.diskAvailableBytes
+            // Toggling or peeking redraws the item at once.
+            _ = RoomHideControl.shared.state
             updateButton()
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
@@ -214,7 +219,7 @@ final class RoomStatusMonitor: NSObject, NSPopoverDelegate {
 #endif
         // The pure presentation invokes these formatters synchronously here on MainActor.
         let format = RoomMenuBarFormat.live
-        let output = RoomMenuBarPresentation.make(input, format: format)
+        let output = RoomMenuBarPresentation.make(input, format: format).hiding(RoomHideControl.shared.state)
         let motionAllowed = allowsMotion
         guard output != lastOutput || input.value != lastValueMode || motionAllowed != lastMotionAllowed else { return }
 
@@ -295,6 +300,10 @@ final class RoomStatusMonitor: NSObject, NSPopoverDelegate {
             button.image = pocketImage(fill: output.pocketFill, tint: output.tint)
             displayedPocketFill = output.pocketFill
         case .symbol:
+            if output.symbolName == "internaldrive", let used = output.diskUsed {
+                button.image = RoomDiskGauge.image(used: used, belowGoal: output.diskBelowGoal)
+                return
+            }
             var image = NSImage(systemSymbolName: output.symbolName, accessibilityDescription: "Room")
             if let color = tintColor(output.tint) {
                 var resolved = color

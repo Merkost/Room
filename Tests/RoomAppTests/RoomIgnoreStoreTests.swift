@@ -11,6 +11,14 @@ import Testing
         #expect(!RoomIgnoreFilter.isIgnored(rootPath: "/tmp/caches", rules: [rule]))
     }
 
+    @Test func aRuleInsideAnItemKeepsTheWholeItem() {
+        let rule = RoomIgnoreRule(id: UUID(), path: "/tmp/cache/DerivedData/App/Build", accessFolderID: nil, addedAt: Date())
+        #expect(RoomIgnoreFilter.keeps(path: "/tmp/cache/DerivedData/App", rules: [rule]), "an item moves whole")
+        #expect(RoomIgnoreFilter.keeps(path: "/tmp/cache/DerivedData/App/Build/x", rules: [rule]))
+        #expect(!RoomIgnoreFilter.keeps(path: "/tmp/cache/DerivedData/Ap", rules: [rule]))
+        #expect(!RoomIgnoreFilter.keeps(path: "/tmp/cache/DerivedData/Other", rules: [rule]))
+    }
+
     #if !ROOM_APP_STORE
     @Test func familyKeepsNonIgnoredGroupsAndUndoRestoresSelectedBytes() async throws {
         let root = URL(fileURLWithPath: "/private/tmp", isDirectory: true)
@@ -31,8 +39,8 @@ import Testing
         let engine = CacheEngine(configuration: .init(roots: roots, homeDirectory: root),
             activityDirectory: root.appendingPathComponent("activity"), processProvider: { [] })
         let suite = root.lastPathComponent
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(suite)) }
         let check = RoomCachesCheckStore(defaults: defaults)
         let model = RoomViewModel(engine: engine, cachesCheckStore: check, ignoreStore: store)
         model.scan()

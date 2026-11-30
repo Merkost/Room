@@ -4,12 +4,12 @@ import SwiftUI
 /// rings. Pure, so the numbers and order are tested.
 nonisolated struct RoomOverviewFloorPlan: Equatable, Sendable {
     struct Room: Equatable, Sendable, Identifiable {
-        enum Fill: Equatable, Sendable { case kind(String), notMapped, free }
+        enum Fill: Equatable, Sendable { case kind(String), other, notMapped, free }
         let fill: Fill
         let title: String
         let bytes: Int64
         var id: String {
-            switch fill { case .kind(let raw): raw; case .notMapped: "not-mapped"; case .free: "free" }
+            switch fill { case .kind(let raw): raw; case .other: "other"; case .notMapped: "not-mapped"; case .free: "free" }
         }
         var isFree: Bool { fill == .free }
     }
@@ -29,7 +29,7 @@ nonisolated struct RoomOverviewFloorPlan: Equatable, Sendable {
                 rooms.append(Room(fill: .kind(kind.raw), title: title(kind.raw), bytes: kind.bytes))
             }
             let rest = sorted.dropFirst(maxKinds).reduce(Int64(0)) { $0 + $1.bytes }
-            if rest > 0 { rooms.append(Room(fill: .kind("system"), title: "Other", bytes: rest)) }
+            if rest > 0 { rooms.append(Room(fill: .other, title: "Other", bytes: rest)) }
             if capacityBytes > 0, Double(notMappedBytes) / Double(capacityBytes) >= 0.05 {
                 rooms.append(Room(fill: .notMapped, title: "Not mapped", bytes: notMappedBytes))
             }
@@ -65,31 +65,28 @@ nonisolated struct RoomOverviewFloorPlan: Equatable, Sendable {
         }
     }
 
-    /// Widths for a row of rooms: proportional to bytes, Free boosted so it reads, nobody under `minimum`.
-    static func widths(_ rooms: [Room], total width: CGFloat, gap: CGFloat, minimum: CGFloat, freeBoostGB: Double) -> [CGFloat] {
+    /// Widths for a row of rooms: proportional to bytes, Free boosted so it reads, nobody under `minimum`. With Hide on
+    /// every room is as wide as the next, since a width would say how big it is.
+    static func widths(_ rooms: [Room], total width: CGFloat, gap: CGFloat, minimum: CGFloat, freeBoostGB: Double,
+                       hidden: Bool = false) -> [CGFloat] {
         guard !rooms.isEmpty else { return [] }
         let usable = max(0, width - gap * CGFloat(rooms.count - 1))
+        if hidden { return Array(repeating: usable / CGFloat(rooms.count), count: rooms.count) }
         let weights = rooms.map { max(0.5, Double($0.bytes) / 1e9 + ($0.isFree ? freeBoostGB : 0)) }
         var widths = Array(repeating: minimum, count: rooms.count)
-        var flexible = Set(rooms.indices)
+        var flexible = Array(rooms.indices)
         var remaining = usable
-        // Give each room its share; rooms that fall under the minimum keep the minimum and leave the pool.
+        // Give each room its share; rooms that fall under the minimum keep the minimum and leave the pool. Every pass
+        // judges all rooms against the same pool, so the widths never depend on the order they are looked at.
         while !flexible.isEmpty {
             let pool = flexible.reduce(0) { $0 + weights[$1] }
-            var changed = false
-            for index in flexible {
-                let share = remaining * CGFloat(weights[index] / pool)
-                if share < minimum {
-                    widths[index] = minimum
-                    remaining -= minimum
-                    flexible.remove(index)
-                    changed = true
-                }
-            }
-            if !changed {
+            let short = flexible.filter { remaining * CGFloat(weights[$0] / pool) < minimum }
+            if short.isEmpty {
                 for index in flexible { widths[index] = remaining * CGFloat(weights[index] / pool) }
                 break
             }
+            remaining -= minimum * CGFloat(short.count)
+            flexible.removeAll(where: short.contains)
         }
         return widths
     }
@@ -102,8 +99,17 @@ nonisolated struct RoomOverviewFloorPlan: Equatable, Sendable {
 /// The plan drawn: kind rooms with dots in their data colour, Free as rings. No motion at rest; a change in size
 /// eases on the slow room spring.
 struct RoomOverviewFloorPlanView: View {
+    /// What the unmapped Used room says, and offers, instead of standing empty.
+    struct Prompt {
+        let headline: String
+        let detail: String
+        var title: String? = nil
+        var disabled = false
+        var action: () -> Void = {}
+    }
+
     let plan: RoomOverviewFloorPlan
-    var hover: (RoomOverviewFloorPlan.Room?) -> Void = { _ in }
+    var prompt: Prompt?
 
     @Environment(\.roomMotion) private var motion
     @Environment(\.roomAccent) private var accent
@@ -115,26 +121,34 @@ struct RoomOverviewFloorPlanView: View {
         GeometryReader { geometry in
             let widths = RoomOverviewFloorPlan.widths(plan.rooms, total: geometry.size.width, gap: RoomTokens.Screen2.planGap,
                                                       minimum: RoomTokens.Screen2.planMinFreeWidth,
-                                                      freeBoostGB: RoomTokens.Screen2.planFreeBoost)
+                                                      freeBoostGB: RoomTokens.Screen2.planFreeBoost, hidden: hide.masksNow)
             HStack(spacing: RoomTokens.Screen2.planGap) {
                 ForEach(Array(plan.rooms.enumerated()), id: \.element.id) { index, room in
                     roomView(room)
                         .frame(width: widths.indices.contains(index) ? widths[index] : 0)
-                        .opacity(hovered == nil || hovered == room.id ? 1 : 0.45)
-                        .onHover { inside in
-                            hovered = inside ? room.id : (hovered == room.id ? nil : hovered)
-                            hover(inside ? room : nil)
+                        // Pointing at a room tints that room and nothing else, so the page never shifts or flashes.
+                        .overlay {
+                            RoundedRectangle(cornerRadius: RoomTokens.Screen2.planRadius)
+                                .fill(RoomTokens.Surface.hover)
+                                .opacity(hovered == room.id ? 1 : 0)
+                                .allowsHitTesting(false)
                         }
+                        .onHover { inside in hovered = inside ? room.id : (hovered == room.id ? nil : hovered) }
+                        .help(share(room))
                 }
             }
             .animation(motion.animation(RoomTokens.Motion.room, fallback: nil), value: widths)
-            .animation(motion.animation(RoomTokens.Motion.quick, fallback: nil), value: hovered)
         }
         // At least the mockup's 226 pt; a taller window gives the plan the extra room instead of an empty band.
-        .frame(minHeight: RoomTokens.Screen2.planHeight, maxHeight: RoomTokens.Screen2.planMaxHeight)
+        .frame(minHeight: RoomTokens.Screen2.planHeight, maxHeight: .infinity)
         .layoutPriority(1)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Floor plan of this Mac")
+    }
+
+    private func share(_ room: RoomOverviewFloorPlan.Room) -> String {
+        let name = room.isFree ? "Free space" : room.title
+        return hide.masksNow ? name : "\(name) is \(plan.percent(of: room))% of this Mac"
     }
 
     private func roomView(_ room: RoomOverviewFloorPlan.Room) -> some View {
@@ -142,6 +156,9 @@ struct RoomOverviewFloorPlanView: View {
         return ZStack(alignment: .topLeading) {
             if room.isFree {
                 shape.strokeBorder(RoomTokens.Surface.line, lineWidth: 1)
+            } else if room.fill == .notMapped {
+                // Planned walls, as before a scan: Room has not looked inside.
+                RoomScanOutline(cornerRadius: RoomTokens.Screen2.planRadius, reading: false, done: false)
             } else {
                 shape.fill(RoomTokens.Surface.tile)
             }
@@ -154,6 +171,8 @@ struct RoomOverviewFloorPlanView: View {
                     if case .kind(let raw) = room.fill {
                         RoomGlyphView(glyph: RoomOverviewFloorPlan.glyph(raw), size: 14, weight: 1.5)
                             .foregroundStyle(kindColor(raw))
+                    } else if room.fill == .other {
+                        RoomGlyphView(glyph: .box, size: 14, weight: 1.5).foregroundStyle(RoomTokens.Ink.secondary)
                     }
                     Text(room.title)
                         .font(RoomTokens.Typography.bodyStrong)
@@ -167,11 +186,43 @@ struct RoomOverviewFloorPlanView: View {
                     .lineLimit(1)
             }
             .padding(RoomTokens.Screen2.planPad)
+            if room.fill == .notMapped, let prompt {
+                promptView(prompt)
+                    .padding(RoomTokens.Screen2.planPad)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
         .clipShape(shape)
-        .accessibilityElement(children: .ignore)
+        // The room reads as one thing, except where it also holds its words and the way to fill it.
+        .accessibilityElement(children: room.fill == .notMapped && prompt != nil ? .contain : .ignore)
         .accessibilityLabel(room.title)
         .accessibilityValue(hide.masksNow ? "size hidden" : RoomFormat.gb(room.bytes))
+    }
+
+    /// Centred in the Used room; a narrow or short room keeps only the way to fill it.
+    private func promptView(_ prompt: Prompt) -> some View {
+        ViewThatFits(in: .vertical) {
+            VStack(spacing: RoomTokens.Space.tight) {
+                Text(prompt.headline).font(RoomTokens.Typography.section).foregroundStyle(RoomTokens.Ink.graphite)
+                Text(prompt.detail)
+                    .font(RoomTokens.Typography.body)
+                    .foregroundStyle(RoomTokens.Ink.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: RoomTokens.Screen2.promptWidth)
+                promptButton(prompt).padding(.top, RoomTokens.Space.tight)
+            }
+            promptButton(prompt)
+        }
+        .multilineTextAlignment(.center)
+    }
+
+    @ViewBuilder private func promptButton(_ prompt: Prompt) -> some View {
+        if let title = prompt.title {
+            Button(title, action: prompt.action)
+                .roomLink(accent)
+                .font(RoomTokens.Typography.bodyStrong)
+                .disabled(prompt.disabled)
+        }
     }
 
     private func kindColor(_ raw: String) -> Color {
@@ -181,8 +232,7 @@ struct RoomOverviewFloorPlanView: View {
     private func dotColor(_ room: RoomOverviewFloorPlan.Room) -> Color {
         switch room.fill {
         case .kind(let raw): kindColor(raw)
-        case .notMapped: RoomTokens.Ink.tertiary
-        case .free: RoomTokens.Ink.tertiary
+        case .other, .notMapped, .free: RoomTokens.Ink.tertiary
         }
     }
 }

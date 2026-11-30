@@ -161,7 +161,7 @@ struct RoomCachesCheckStoreTests {
     let engine: CacheEngine
 
     init(moveFails: Bool = false) throws {
-        defaults = try #require(UserDefaults(suiteName: suite))
+        defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
         directory = URL(fileURLWithPath: "/private/tmp/" + suite, isDirectory: true)   // the path the existing view model tests use; /var aliases are not scanned
         let cache = directory.appendingPathComponent("cache", isDirectory: true)
         try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
@@ -190,7 +190,7 @@ struct RoomCachesCheckStoreTests {
     }
 
     func remove() {
-        defaults.removePersistentDomain(forName: suite)
+        defaults.removePersistentDomain(forName: roomTestSuite(suite))
         try? FileManager.default.removeItem(at: directory)
     }
 }

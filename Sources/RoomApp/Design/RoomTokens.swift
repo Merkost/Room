@@ -143,6 +143,12 @@ enum RoomTokens {
     }
 
     // MARK: Spacing (pt). Calm is the default density; Compact is v2's spacing.
+    /// Dropdowns and expand rows share one height and one chevron column.
+    enum Control {
+        static let height: CGFloat = 30
+        static let chevronColumn: CGFloat = 10
+    }
+
     enum Space {
         static let tight: CGFloat = 6
         static let row: CGFloat = RoomDS.Space.row
@@ -173,6 +179,7 @@ enum RoomTokens {
     enum Radius {
         static let budgetOverrun: CGFloat = 1
         static let budgetFill: CGFloat = 2
+        static let scanSegment: CGFloat = 3
         static let tile: CGFloat = RoomDS.Radius.tile
         static let field: CGFloat = RoomDS.Radius.field
         static let row: CGFloat = RoomDS.Radius.row
@@ -189,26 +196,29 @@ enum RoomTokens {
         static let width: CGFloat = RoomDS.Layout.onboardingSheet.width
         static let height: CGFloat = RoomDS.Layout.onboardingSheet.height
         static let maxHeight: CGFloat = 600
-        static let top: CGFloat = 40
+        static let top: CGFloat = 32
         static let side: CGFloat = 40
-        static let bottom: CGFloat = 24
+        static let bottom: CGFloat = 22
         static let pipsHeight: CGFloat = 12
         static let titleToLine: CGFloat = 6
-        static let headerHeight: CGFloat = 92
-        static let headerToStage: CGFloat = 24
+        static let headerHeight: CGFloat = 76
+        static let headerToStage: CGFloat = 18
         static let footerHeight: CGFloat = 34
         static let linkGap: CGFloat = 20
         /// Progress pips: the current one stretches into a capsule.
         static let pip: CGFloat = 6
         static let pipCurrent: CGFloat = 22
         static let pipGap: CGFloat = 6
-        /// Display face (Fraunces) for the title and the one big number; SF for everything else.
+        /// Display face (Fraunces) for the title and step 1's two figures; SF for everything else.
         static let title = RoomDS.TypeRole.displayXl.font
         static let titleTracking: CGFloat = RoomDS.TypeRole.displayXl.spec.tracking
         static let line = RoomDS.TypeRole.lead.font
-        static let bigNumber = Font.custom(RoomDS.displayFamilyName, fixedSize: 76).weight(.semibold)
-        static let bigNumberTracking: CGFloat = -1.6
-        static let bigUnit = Font.system(size: 15, weight: .medium)
+        /// Step 1, above the plan: free space leads, used space follows at half the size.
+        static let freeFigure = Font.custom(RoomDS.displayFamilyName, fixedSize: 40).weight(.semibold)
+        static let freeFigureTracking: CGFloat = -0.8
+        static let freeUnit = Font.system(size: 15, weight: .medium)
+        static let usedFigure = Font.custom(RoomDS.displayFamilyName, fixedSize: 22).weight(.medium)
+        static let usedNote = Font.system(size: 13, weight: .regular)
         static let numberPopFrom: CGFloat = 0.82
         static let numberDelay: TimeInterval = 0.18
         /// Rings: centres from the shared RoomDotPlan, drawn larger than Overview's so the scene reads at a glance.
@@ -223,23 +233,42 @@ enum RoomTokens {
         /// Used space Room has not looked inside: quiet points on the ring lattice, never a guess.
         static let usedPoint: CGFloat = 1.4
         static let usedPointOpacity: Double = 0.4
-        /// The step 2 example: three rooms of filled dots, a Trash, a Put back link.
+        /// The step 2 example: three named rooms of filled dots, a Trash with Put back, and the three beats below.
         static let exampleDot: CGFloat = 3.4
         static let examplePitch: CGFloat = 14
+        static let exampleInset: CGFloat = 10
+        static let exampleName = Font.system(size: 12, weight: .semibold)
+        static let chipHeight: CGFloat = 22
         static let trashSize: CGFloat = 104
+        static let trashStack: CGFloat = 180
         static let trashGlyph = Font.system(size: 34, weight: .regular)
         static let trashLanded: CGFloat = 0.16
         static let roomLift: CGFloat = 1.04
         static let nudge: CGFloat = 8
         static let nudgeDelay: Duration = .milliseconds(1100)
-        static let chipGlyph = Font.system(size: 10, weight: .semibold)
-        /// Step 3 tiles: one filled (Map my home folder), two quiet.
-        static let tileHeight: CGFloat = 140
-        static let tileGap: CGFloat = 16
-        static let tileGlyph = Font.system(size: 30, weight: .regular)
-        static let tileHover: CGFloat = 1.035
-        static let tilePress: CGFloat = 0.95
-        static let stageToTiles: CGFloat = 20
+        static let beatMark: CGFloat = 18
+        static let beatHeight: CGFloat = 28
+        static let beatLink: CGFloat = 18
+        static let beatFont = Font.system(size: 12.5, weight: .medium)
+        static let beatNumber = Font.system(size: 11, weight: .semibold).monospacedDigit()
+        /// Step 3's rows: one filled (Map my home folder), two quiet.
+        static let rowHeight: CGFloat = 92
+        static let rowGap: CGFloat = 12
+        /// Direct edition: the rows give up a little height so the Full Disk Access ask fits under them.
+        static let rowHeightWithAsk: CGFloat = 82
+        static let rowGapWithAsk: CGFloat = 8
+        static let fullDiskHeight: CGFloat = 50
+        static let rowInset: CGFloat = 18
+        static let rowIcon: CGFloat = 44
+        static let rowIconRadius: CGFloat = 12
+        static let rowIconOpacity: Double = 0.18
+        static let rowGlyph = Font.system(size: 20, weight: .regular)
+        static let rowTitle = Font.system(size: 15, weight: .semibold)
+        static let rowDetail = Font.system(size: 12.5, weight: .regular)
+        static let rowTitleGap: CGFloat = 4
+        static let rowArrowOpacity: Double = 0.45
+        static let rowHover: CGFloat = 1.008
+        static let rowPress: CGFloat = 0.985
         /// The finishing mark: pops, then the sheet closes.
         static let markSize: CGFloat = 72
         static let markHold: Duration = .milliseconds(420)
@@ -352,19 +381,50 @@ enum RoomTokens {
         static let tileInk2 = Color.room(RoomDS.Product.tileInk2, name: "room.tile.ink2")
     }
 
+    /// The scan buttons and the scan animation.
+    enum Scan {
+        static let buttonHeight: CGFloat = 44
+        static let buttonMinWidth: CGFloat = 150
+        static let heroHeight: CGFloat = 60
+        static let heroMinWidth: CGFloat = 240
+        static let heroFont = Font.system(size: 17, weight: .semibold)
+        static let boardMinHeight: CGFloat = 300
+        static let stripHeight: CGFloat = 58
+        static let segmentHeight: CGFloat = 10
+        static let maxSegments = 24
+        /// A finished room's dots step back so the figure leads.
+        static let restingDots = 0.45
+        /// How long finished rooms stay before the page shows the result. A dwell time, not motion.
+        static let settle: TimeInterval = 1.6
+    }
+
     enum Developer {
-        static let rowMinHeight: CGFloat = 44
-        static let breakdownHeight: CGFloat = 8
-        static let breakdownGap: CGFloat = 2
-        static let breakdownSteps: [Double] = [1, 0.72, 0.5, 0.34, 0.22]
+        /// A row's name column: its tick, icon, name and quiet line.
+        static let nameColumnMin: CGFloat = 190
+        static let nameColumnMax: CGFloat = 280
+        /// What a row keeps beside the name for its bar and size.
+        static let besideName: CGFloat = 190
+        /// Narrower than this, two columns have no room for bars beside readable names.
+        static let barsBreak: CGFloat = 840
         static let actionSize: CGFloat = 28
+        /// The planned rooms shown before the first scan.
+        static let previewMinWidth: CGFloat = 156
+        static let previewHeight: CGFloat = 116
     }
 
     enum Map {
         static let inspectorWidth: CGFloat = 260
         static let inspectorBreakpoint: CGFloat = 688
-        static let minimumHeight: CGFloat = 360
         static let controlsHeight: CGFloat = 36
+        /// The "What these are" panel; it takes less height when it has less to say.
+        static let describeWidth: CGFloat = 320
+        static let describeMaxHeight: CGFloat = 360
+        /// The start map shown before there is one.
+        /// The start map's "choose a folder" plus, and the fill of a room nobody can press.
+        static let startPlus = Font.system(size: 28, weight: .light)
+        static let plannedFill: Double = 0.045
+        static let planMinHeight: CGFloat = 180
+        static let planMaxHeight: CGFloat = 360
         static let readoutHeight: CGFloat = 28
         static let largestRowHeight: CGFloat = 23
         static let kindBarHeight: CGFloat = 12
@@ -511,14 +571,16 @@ private struct RoomPressFeedback: ViewModifier {
 
 private struct RoomScreenPrimaryStyle: ButtonStyle {
     let accent: RoomTokens.Accent
+    var hero = false
     @Environment(\.isEnabled) private var enabled
     @State private var hovering = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(RoomTokens.Typography.bodyStrong)
-            .padding(.horizontal, RoomTokens.Space.group + 2)
-            .frame(minWidth: RoomTokens.Screen2.ctaMinWidth, minHeight: RoomTokens.Overview.actionHeight)
+            .font(hero ? RoomTokens.Scan.heroFont : RoomTokens.Typography.bodyStrong)
+            .padding(.horizontal, hero ? RoomTokens.Space.breath1 : RoomTokens.Space.group + 2)
+            .frame(minWidth: hero ? RoomTokens.Scan.heroMinWidth : RoomTokens.Scan.buttonMinWidth,
+                   minHeight: hero ? RoomTokens.Scan.heroHeight : RoomTokens.Scan.buttonHeight)
             .foregroundStyle(enabled ? Color.white : RoomTokens.Ink.secondary)
             .background(enabled ? accent.fill : RoomTokens.Surface.track, in: Capsule())
             .brightness(hovering && enabled ? 0.05 : 0)
@@ -529,13 +591,15 @@ private struct RoomScreenPrimaryStyle: ButtonStyle {
 }
 
 private struct RoomQuietStyle: ButtonStyle {
+    var hero = false
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(RoomTokens.Typography.bodyStrong)
             .padding(.horizontal, RoomTokens.Space.group)
-            .frame(minHeight: RoomTokens.Overview.actionHeight)
+            .frame(minWidth: hero ? RoomTokens.Scan.buttonMinWidth : nil,
+                   minHeight: hero ? RoomTokens.Scan.buttonHeight : RoomTokens.Overview.actionHeight)
             .foregroundStyle(enabled ? RoomTokens.Ink.graphite : RoomTokens.Ink.tertiary)
             .background(RoomTokens.Surface.tile, in: Capsule())
             .contentShape(Capsule())
@@ -548,11 +612,12 @@ extension View {
     func roomPrimary(_ accent: RoomTokens.Accent) -> some View {
         buttonStyle(.glassProminent).tint(accent.fill).controlSize(.large)
     }
-    func roomScreenPrimary(_ accent: RoomTokens.Accent) -> some View {
-        buttonStyle(RoomScreenPrimaryStyle(accent: accent))
+    /// `hero`: the large centre-stage form a scan button takes before a screen has anything to show.
+    func roomScreenPrimary(_ accent: RoomTokens.Accent, hero: Bool = false) -> some View {
+        buttonStyle(RoomScreenPrimaryStyle(accent: accent, hero: hero))
     }
     /// The quiet pill beside a filled button (mockup `.quiet`: Cancel in a review).
-    func roomQuiet() -> some View { buttonStyle(RoomQuietStyle()) }
+    func roomQuiet(large: Bool = false) -> some View { buttonStyle(RoomQuietStyle(hero: large)) }
     /// Secondary actions: ordinary, untinted glass. The scene root tints everything with the accent, and tinted glass
     /// reads as a second filled button, so secondary buttons drop the tint (one filled button per screen).
     func roomSecondary(_ size: ControlSize = .large) -> some View { buttonStyle(.glass).tint(nil).controlSize(size) }
@@ -578,6 +643,6 @@ extension EnvironmentValues {
 struct RoomAccentRoot: ViewModifier {
     @AppStorage("RoomAccent") private var accent = RoomTokens.Accent.teal
     func body(content: Content) -> some View {
-        content.environment(\.roomAccent, accent).tint(accent.fill)
+        content.environment(\.roomAccent, accent).tint(accent.fill).disclosureGroupStyle(RoomDisclosureStyle())
     }
 }

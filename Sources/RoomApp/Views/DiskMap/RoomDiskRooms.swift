@@ -82,6 +82,30 @@ nonisolated enum RoomDiskRoomsLayout {
         guard size.width > 0, size.height > 0 else { return .center }
         return UnitPoint(x: frame.midX / size.width, y: frame.midY / size.height)
     }
+
+    nonisolated enum Direction: CaseIterable, Sendable { case left, right, up, down }
+
+    /// Where an arrow key takes the focus ring: the nearest room that way which shares some of this room's side, and
+    /// among equally near ones the one whose middle is closest. At an edge of the map it stays where it is.
+    static func neighbour(of index: Int, in frames: [CGRect], toward direction: Direction) -> Int {
+        guard frames.indices.contains(index) else { return index }
+        let from = frames[index]
+        let horizontal = direction == .left || direction == .right
+        let candidates = frames.indices.compactMap { i -> (index: Int, distance: CGFloat, offset: CGFloat)? in
+            let to = frames[i]
+            let distance: CGFloat = switch direction {
+            case .left: from.minX - to.maxX
+            case .right: to.minX - from.maxX
+            case .up: from.minY - to.maxY
+            case .down: to.minY - from.maxY
+            }
+            let shared = horizontal ? min(from.maxY, to.maxY) - max(from.minY, to.minY)
+                : min(from.maxX, to.maxX) - max(from.minX, to.minX)
+            guard i != index, distance > -0.5, shared > 0.5 else { return nil }
+            return (i, distance, abs(horizontal ? to.midY - from.midY : to.midX - from.midX))
+        }
+        return candidates.min { ($0.distance, $0.offset) < ($1.distance, $1.offset) }?.index ?? index
+    }
 }
 
 /// One room on the map, as the view needs it.
@@ -95,7 +119,12 @@ struct RoomDiskRoom: Identifiable, Equatable {
 
 /// The Disk Map evidence: rooms for the current level. Click to look, click again (or Step inside) to go one level in;
 /// a tick on each room, or ⌘-click, selects several. Protected rooms have no tick.
+/// With the keyboard: Tab to the map, arrows move between rooms (looking at each), Return steps inside, Space ticks.
+/// While rooms are ticked, Return does what a click does and ticks, so a step never drops the ticks.
 struct RoomDiskRoomsView: View {
+    /// The level on screen. Only the rooms take its identity and its transition, so keyboard focus survives a step.
+    let level: String
+    let transition: AnyTransition
     let rooms: [RoomDiskRoom]
     let picked: String?
     let selection: RoomMapSelection
@@ -107,12 +136,40 @@ struct RoomDiskRoomsView: View {
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomHide) private var hide
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.roomMotion) private var motion
     @State private var hovered: String?
+    /// Presses on rooms that stay: each one shakes its room once.
+    @State private var refusals: [String: Int] = [:]
+    @FocusState private var focused: Bool
+    /// The room the keys act on; until one is chosen, the room being looked at.
+    @State private var cursor: String?
+    /// The ring is for the keyboard: a click can focus the map too, and shows none.
+    @State private var showsRing = false
+    @State private var size = CGSize.zero
 
     var body: some View {
+        ZStack {
+            map
+                .id(level)
+                .transition(transition)
+        }
+        .onGeometryChange(for: CGSize.self, of: { $0.size }, action: { size = $0 })
+        .focusable()
+        // The ring is drawn on the room itself.
+        .focusEffectDisabled()
+        .focused($focused)
+        .onChange(of: focused) { _, now in showsRing = now && RoomSelectionOrigin.controlActivation == .keyboard }
+        .onChange(of: level) { _, _ in
+            cursor = nil
+            hovered = nil
+        }
+        .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .return, .space], phases: [.down, .repeat],
+                    action: { key($0) })
+    }
+
+    private var map: some View {
         GeometryReader { geometry in
-            let frames = RoomDiskRoomsLayout.frames(rooms.map(\.room.bytes), in: geometry.size,
-                                                    gap: RoomTokens.Screen2.planGap, minimum: RoomDiskRoomsLayout.minimumTile)
+            let frames = roomFrames(in: geometry.size)
             let total = max(1, rooms.reduce(Int64(0)) { $0 + $1.room.bytes })
             ZStack(alignment: .topLeading) {
                 ForEach(Array(rooms.enumerated()), id: \.element.id) { index, room in
@@ -129,11 +186,62 @@ struct RoomDiskRoomsView: View {
         .accessibilityLabel("Rooms in this folder")
     }
 
+    private func roomFrames(in size: CGSize) -> [CGRect] {
+        RoomDiskRoomsLayout.frames(rooms.map(\.room.bytes), in: size,
+                                   gap: RoomTokens.Screen2.planGap, minimum: RoomDiskRoomsLayout.minimumTile)
+    }
+
+    private var cursorID: String? {
+        [cursor, picked].compactMap { $0 }.first { id in rooms.contains { $0.id == id } } ?? rooms.first?.id
+    }
+
+    /// Arrows, Return and Space without modifiers; anything held with them stays with the menus (⌘↑ among them).
+    private func key(_ keyPress: KeyPress) -> KeyPress.Result {
+        guard keyPress.modifiers.isDisjoint(with: [.command, .option, .control, .shift]),
+              let index = rooms.firstIndex(where: { $0.id == cursorID }) else { return .ignored }
+        let room = rooms[index]
+        let frames = roomFrames(in: size)
+        let direction: RoomDiskRoomsLayout.Direction
+        switch keyPress.key {
+        case .leftArrow: direction = .left
+        case .rightArrow: direction = .right
+        case .upArrow: direction = .up
+        case .downArrow: direction = .down
+        case .space:
+            guard ticksAvailable else { return .ignored }
+            showsRing = true
+            cursor = room.id
+            if keyPress.phase == .down { press(room) }
+            return .handled
+        case .return:
+            showsRing = true
+            cursor = room.id
+            guard keyPress.phase == .down else { return .handled }
+            if ticksAvailable && !selection.isEmpty {
+                press(room)
+            } else if room.canStepInside {
+                stepInside(room.id, frames.indices.contains(index)
+                           ? RoomDiskRoomsLayout.anchor(of: frames[index], in: size) : .center)
+            } else {
+                pick(room.id)
+            }
+            return .handled
+        default:
+            return .ignored
+        }
+        let next = rooms[RoomDiskRoomsLayout.neighbour(of: index, in: frames, toward: direction)].id
+        showsRing = true
+        cursor = next
+        if next != room.id { pick(next) }
+        return .handled
+    }
+
     private func tile(_ room: RoomDiskRoom, index: Int, small: Bool, anchor: UnitPoint) -> some View {
         let isPicked = picked == room.id && selection.isEmpty
         let isTicked = selection.contains(room.id)
+        let atKeyboard = focused && showsRing && cursorID == room.id
         let showsTick = ticksAvailable && room.room.protection == nil && !room.isOther
-            && (hovered == room.id || !selection.isEmpty || isTicked)
+            && (hovered == room.id || atKeyboard || !selection.isEmpty || isTicked)
         let shape = RoundedRectangle(cornerRadius: RoomTokens.Screen2.mapTileRadius)
         let ink = max(4, 20 - Double(index) * 2.6) / 100
         return ZStack(alignment: .topLeading) {
@@ -144,20 +252,69 @@ struct RoomDiskRoomsView: View {
                 shape.strokeBorder(RoomTokens.Ink.secondary, lineWidth: contrast == .increased ? 2 : 1.5)
             }
             label(room, small: small)
+                // The corner holds the tick or the lock, so a name never runs under it.
+                .padding(.trailing, ticksAvailable && !room.isOther ? RoomTokens.Control.height - 8 : 0)
                 .padding(.horizontal, RoomTokens.Space.row)
                 .padding(.vertical, small ? 0 : 10)
                 .frame(maxHeight: small ? .infinity : nil, alignment: .leading)
+            // A room Room will not move says so where its tick would be; pressing it puts the reason under the map.
+            if ticksAvailable, let protection = room.room.protection, !room.isOther,
+               hovered == room.id || atKeyboard || !selection.isEmpty {
+                let reason = protection.sentence(name: hide.masksNow ? "this folder" : room.room.name)
+                Button { press(room) } label: {
+                    Image(systemName: "lock.fill")
+                        .font(RoomTokens.Typography.roomGlyph)
+                        .foregroundStyle(RoomTokens.Ink.tertiary)
+                        .frame(width: RoomTokens.Control.height, height: RoomTokens.Control.height)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                // Space on the map does this, so Tab does not stop on it.
+                .focusable(false)
+                .help(reason)
+                .modifier(RoomTileCorner())
+                .accessibilityLabel("\(spokenName(room)) stays. \(reason)")
+            }
             if showsTick {
-                Button { toggle(room) } label: { RoomTick(on: isTicked) }
+                Button {
+                    cursor = room.id
+                    showsRing = false
+                    toggle(room)
+                } label: {
+                    RoomTick(on: isTicked)
+                        .frame(width: RoomTokens.Control.height, height: RoomTokens.Control.height)
+                        .contentShape(Rectangle())
+                }
                     .buttonStyle(.plain)
-                    .padding(8)
-                    .frame(maxWidth: .infinity, maxHeight: small ? .infinity : nil,
-                           alignment: small ? .trailing : .topTrailing)
+                    .focusable(false)
+                    .modifier(RoomTileCorner())
                     .accessibilityLabel(isTicked ? "Untick \(spokenName(room))" : "Tick \(spokenName(room))")
             }
         }
         .clipShape(shape)
         .contentShape(shape)
+        // Outside the room, so it never reads as the tick's own border.
+        .overlay {
+            if atKeyboard {
+                let outset = RoomTokens.OverviewPlan.focusOffset + RoomTokens.OverviewPlan.focusWall
+                RoundedRectangle(cornerRadius: RoomTokens.Screen2.mapTileRadius + outset)
+                    .strokeBorder(accent.text, lineWidth: RoomTokens.OverviewPlan.focusWall)
+                    .padding(-outset)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        // A refused tick: one short shake. Reduce Motion keeps just the reason under the map.
+        .keyframeAnimator(initialValue: CGFloat.zero, trigger: refusals[room.id] ?? 0) { tile, x in
+            tile.offset(x: motion.isFull ? x : 0)
+        } keyframes: { _ in
+            KeyframeTrack {
+                LinearKeyframe(-6, duration: 0.08)
+                LinearKeyframe(5, duration: 0.1)
+                LinearKeyframe(-2, duration: 0.08)
+                LinearKeyframe(0, duration: 0.07)
+            }
+        }
         .onHover { inside in hovered = inside ? room.id : (hovered == room.id ? nil : hovered) }
         .onTapGesture(count: 2) { if room.canStepInside { stepInside(room.id, anchor) } }
         .onTapGesture { tap(room, anchor: anchor) }
@@ -166,6 +323,7 @@ struct RoomDiskRoomsView: View {
         .accessibilityValue(hide.masksNow ? "size hidden" : RoomFormat.gb(room.room.bytes))
         .accessibilityAddTraits(isTicked || isPicked ? [.isButton, .isSelected] : [.isButton])
         .accessibilityAction { tap(room, anchor: anchor) }
+        .help(room.room.protection.map { room.isOther ? "" : $0.sentence(name: hide.masksNow ? "this folder" : room.room.name) } ?? "")
         .accessibilityActions {
             if room.canStepInside { Button("Step inside") { stepInside(room.id, anchor) } }
             if ticksAvailable, room.room.protection == nil, !room.isOther {
@@ -174,10 +332,17 @@ struct RoomDiskRoomsView: View {
         }
     }
 
+    private func press(_ room: RoomDiskRoom) {
+        if room.room.protection != nil { refusals[room.id, default: 0] += 1 }
+        toggle(room)
+    }
+
     private func tap(_ room: RoomDiskRoom, anchor: UnitPoint) {
+        cursor = room.id
+        showsRing = false
         let command = NSEvent.modifierFlags.contains(.command)
         if ticksAvailable && (command || !selection.isEmpty) {
-            toggle(room)
+            press(room)
         } else if picked == room.id, room.canStepInside {
             stepInside(room.id, anchor)
         } else {
@@ -212,6 +377,13 @@ struct RoomDiskRoomsView: View {
         } else {
             VStack(alignment: .leading, spacing: 2) { name; size }
         }
+    }
+}
+
+/// Where a room's tick, or the lock that stands in for it, sits: its top-right corner, whatever the room's size.
+private struct RoomTileCorner: ViewModifier {
+    func body(content: Content) -> some View {
+        content.padding(2).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
     }
 }
 

@@ -20,6 +20,9 @@ nonisolated struct RoomPopoverPresentation: Equatable, Sendable {
         let pressure: RoomMenuBarPressure
         let swapCaption: String?
         let accessibilityLabel: String
+
+        /// With Hide on, VoiceOver gets no figure.
+        func spoken(hidden: Bool) -> String { hidden ? "Memory, hidden. Open Memory." : accessibilityLabel }
     }
 
     nonisolated struct Card: Equatable, Sendable {
@@ -29,30 +32,35 @@ nonisolated struct RoomPopoverPresentation: Equatable, Sendable {
         let accessibilityLabel: String
     }
 
-    static let title = "Room"
+    /// The popup's one next step. It opens Caches and starts nothing.
+    nonisolated struct Action: Equatable, Sendable {
+        let title: String
+        let caption: String
+        let accessibilityLabel: String
+    }
+
     static let settingsTitle = "Settings"
     static let openRoomTitle = "Open Room"
     static let quitTitle = "Quit"
 
     let disk: Disk
+    let action: Action
     let memory: Memory
-    let caches: Card?
     let room: Card
+    /// Nothing is pinned yet, so the folder row is only the offer.
+    let roomIsEmpty: Bool
 
-    /// In the frozen string-audit order, including the gear's label and tooltip once.
+    /// What the popup says, in the order it is read: free space, the next step, memory, the folder, the footer.
     var strings: [String] {
-        var strings = [Self.title, Self.settingsTitle, disk.value, disk.caption]
+        var strings = [disk.value, disk.caption]
         if let goal = disk.goalCaption { strings.append(goal) }
-        strings += [memory.value, memory.caption]
+        strings += [action.title, action.caption, memory.value, memory.caption]
         if let status = memory.status { strings.append(status) }
         if let swap = memory.swapCaption { strings.append(swap) }
-        if let caches {
-            strings += [caches.title, caches.caption]
-            if let accessory = caches.accessory { strings.append(accessory) }
-        }
-        strings += [room.title, room.caption]
+        if !roomIsEmpty { strings.append(room.title) }
+        strings.append(room.caption)
         if let accessory = room.accessory { strings.append(accessory) }
-        return strings + [Self.openRoomTitle, Self.quitTitle]
+        return strings + [Self.openRoomTitle, Self.settingsTitle, Self.quitTitle]
     }
 
     static func make(input: RoomMenuBarInput, diskCapacityBytes: Int64,
@@ -61,19 +69,36 @@ nonisolated struct RoomPopoverPresentation: Equatable, Sendable {
                      now: Date = Date(), calendar: Calendar = .current,
                      format: RoomMenuBarFormat, formatSize: (Int64) -> String) -> Self {
         Self(disk: disk(input: input, capacity: diskCapacityBytes, format: format.disk),
+             action: action(caches, now: now, calendar: calendar, format: formatSize),
              memory: memory(input: input, swapBytes: swapBytes, showSwap: showSwap, format: format.memory),
-             caches: caches.map { check in
-                 let title = check.title(format: formatSize)
-                 let caption = check.caption(now: now, calendar: calendar)
-                 return Card(title: title, caption: caption, accessory: "Open Caches",
-                             accessibilityLabel: "\(spoken(title)), \(lowercasingFirst(caption)). Open Caches.")
-             },
-             room: roomCard(room, now: now, calendar: calendar, format: formatSize))
+             room: roomCard(room, now: now, calendar: calendar, format: formatSize),
+             roomIsEmpty: { if case .empty = room { true } else { false } }())
+    }
+
+    private static func action(_ check: RoomCachesCheck?, now: Date, calendar: Calendar,
+                               format: (Int64) -> String) -> Action {
+        let title: String, caption: String
+        if let check, check.bytes > 0 {
+            title = "Review \(check.partial ? "≥ " : "")\(format(check.bytes)) of caches"
+            caption = check.caption(now: now, calendar: calendar)
+        } else if let check {
+            title = "Open Caches"
+            caption = "Nothing to clear · \(lowercasingFirst(check.caption(now: now, calendar: calendar)))"
+        } else {
+            title = "Find space to free"
+            caption = "Caches not checked yet"
+        }
+        let spokenTitle = title.replacingOccurrences(of: "≥ ", with: "at least ")
+        return Action(title: title, caption: caption,
+                      accessibilityLabel: "\(spoken(spokenTitle)), \(lowercasingFirst(caption)). Opens Caches.")
     }
 
     private static func disk(input: RoomMenuBarInput, capacity: Int64, format: (Int64) -> String) -> Disk {
         let hasGoal = input.goalBytes > 0
-        let goalCaption = hasGoal ? "Goal: keep \(format(input.goalBytes)) free" : nil
+        let short = input.diskFreeBytes.map { input.goalBytes - max(0, $0) } ?? 0
+        let goalCaption: String? = !hasGoal ? nil
+            : short > 0 ? "\(format(short)) under your \(format(input.goalBytes)) goal"
+            : "Goal: keep \(format(input.goalBytes)) free"
         guard capacity > 0, let measuredFree = input.diskFreeBytes else {
             return Disk(value: "—", caption: "Free space unavailable", goalCaption: goalCaption,
                         usedFraction: nil, goalFraction: nil, belowGoal: false,
@@ -116,7 +141,7 @@ nonisolated struct RoomPopoverPresentation: Equatable, Sendable {
                                  format: (Int64) -> String) -> Card {
         switch state {
         case .empty:
-            return Card(title: "Pin a folder", caption: "See how much it grows each week", accessory: "Pin a Folder…",
+            return Card(title: "Pin a folder", caption: "Track a folder’s size by week", accessory: "Pin a Folder…",
                         accessibilityLabel: "Pin a folder. See how much it grows each week.")
         case let .measuring(room):
             return measuring(room)

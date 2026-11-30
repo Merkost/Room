@@ -19,10 +19,9 @@ struct RoomRootView: View {
     @Environment(\.openSettings) private var openSettings
     @Environment(\.roomMotion) private var motion
     #if DEBUG
-    @State private var developer = RoomDeveloperModel.debugFixture()
-        ?? RoomDeveloperModel(unreferencedStore: .init(writer: .shared), activityCenter: .shared)
+    @State private var developer = RoomDeveloperModel.debugFixture() ?? RoomRootView.developerModel()
     #else
-    @State private var developer = RoomDeveloperModel(unreferencedStore: .init(writer: .shared), activityCenter: .shared)
+    @State private var developer = RoomRootView.developerModel()
     #endif
     @State private var sheet: RoomSheet?
     @State private var showingCustomise = false
@@ -30,6 +29,11 @@ struct RoomRootView: View {
     @State private var savedViews = RoomSavedViewsStore()
     @State private var openedSavedView: RoomSavedViewDisplay?
     @State private var savedViewRetry = UUID()
+
+    private static func developerModel() -> RoomDeveloperModel {
+        RoomDeveloperModel(unreferencedStore: .init(writer: .shared), activityCenter: .shared, discovery: .standard,
+                           descriptions: RoomDescribeModel(library: .shared, automatic: false))
+    }
 
     private struct SavedViewRequest: Equatable {
         let route: RoomRoute
@@ -47,10 +51,8 @@ struct RoomRootView: View {
 
     private var destination: RoomDestination { navigation.destination }
     /// Screens drawn with `RoomScreenFrame` (headline, evidence, footer) manage their own scrolling.
-    static let framedDestinations: Set<RoomDestination> = [.overview, .clean, .memory, .developer, .disk, .history, .settings]
-    /// Memory's sidebar sparkline only takes new samples while Memory is open, so the column never moves at idle.
-    @State private var sidebarMemory: [Int64] = []
-    @State private var rowActivity = RoomSidebarActivity()
+    static let framedDestinations: Set<RoomDestination> = [.overview, .clean, .memory, .developer, .disk, .history]
+    @State private var rowActivity = RoomPlaceActivity()
     /// Make room: the bytes the review chose (for "Moving 7 of 22 GB") and the toast after it lands.
     @State private var makeRoomTotal: Int64 = 0
     @State private var madeToast: RoomMadeToastState?
@@ -60,9 +62,14 @@ struct RoomRootView: View {
     @State private var review: RoomReviewKind?
     @State private var reviewByKeyboard = false
     @State private var goToByKeyboard = false
+    #if DEBUG
+    @State private var scanEverything = RoomScanEverything.debugInjected ?? RoomScanEverything()
+    #else
+    @State private var scanEverything = RoomScanEverything()
+    #endif
 
     private var commandItems: [RoomCommandBar.Item] {
-        RoomCommandBar.items(values: sidebarValues, developerRooms: RoomDeveloperSection.allCases.map(\.rawValue))
+        RoomCommandBar.items(values: dockValues)
     }
 
     /// Every receipt: cache moves and, in Direct, folders moved from the Disk Map.
@@ -80,12 +87,13 @@ struct RoomRootView: View {
          .clean: RoomRowSignals.caches(isScanning: model.isScanning, checked: model.scannedLocationCount,
                                        of: model.scanLocationCount, clearableBytes: model.clearableBytes,
                                        unreadable: model.scanIssues.count),
-         .developer: RoomRowSignals.developer(isScanning: developer.isScanning, progress: developer.progress,
+         .developer: RoomRowSignals.developer(isScanning: developer.isScanning,
+                                              progress: RoomDeveloperWords.progress(developer.progress, hidden: hide.masksNow),
                                               totalBytes: developer.headline.total,
                                               projects: developer.report?.projects.count ?? 0,
                                               error: developer.errorMessage),
          .disk: RoomRowSignals.diskMap(isScanning: insights.isScanningDisk,
-                                       mapped: insights.diskProgress?.completedTopLevel.count ?? 0,
+                                       mapped: insights.diskMap.blueprint?.measuredCount ?? 0,
                                        of: insights.diskProgress?.topLevelTotal)]
     }
 
@@ -99,36 +107,31 @@ struct RoomRootView: View {
         rowActivity.stop(place)
     }
 
-    private func selectDeveloperSection(_ section: RoomDeveloperSection) {
-        var transaction = Transaction(animation: nil)
-        transaction.disablesAnimations = RoomSelectionOrigin.controlActivation == .keyboard
-        withTransaction(transaction) { developer.section = section }
-    }
-
-    private var sidebarValues: RoomSidebarValue.Input {
-        RoomSidebarValue.Input(freeBytes: insights.volumeCapacity?.freeBytes,
-                               mappedFolders: insights.diskMap.current?.tree.children.count,
+    private var dockValues: RoomPlaceValue.Input {
+        RoomPlaceValue.Input(freeBytes: insights.volumeCapacity?.freeBytes,
+                               capacityBytes: insights.volumeCapacity?.capacityBytes,
+                               mappedBytes: insights.diskMap.current?.tree.allocatedBytes,
                                cachesChecked: model.hasReport && !model.isScanning,
                                cachesReclaimableBytes: model.clearableBytes,
                                developerBytes: developerHeadlineBytes,
-                               memorySamples: sidebarMemory,
+                               memoryUsedBytes: insights.memoryReport?.usedBytes,
                                receipts: allActivity.count)
     }
 
-    /// The Developer row shows the figure the Developer screen's headline shows for the room it opens on.
+    /// The Developer row shows the figure the Developer screen's headline shows.
     private var developerHeadlineBytes: Int64 {
         #if ROOM_APP_STORE
-        developer.headlineBytes(for: developer.section)
+        developer.headline.total
         #else
-        developer.headlineBytes(for: developer.section,
-                                worktreesBytes: agentWork.report?.items.reduce(Int64(0)) { $0 + $1.allocatedBytes } ?? 0)
+        RoomDeveloperPresentation.sum([developer.headline.total,
+            agentWork.report?.items.reduce(Int64(0)) { $0 + $1.allocatedBytes } ?? 0])
         #endif
     }
 
     /// What Make room would give back: the cache moves a completed check found eligible.
     private var couldGoBytes: Int64 {
         guard model.hasReport else { return 0 }
-        return max(0, model.clearableBytes - (isMakingRoom ? makeRoomMoved : 0))
+        return max(0, model.suggestedBytes - (isMakingRoom ? makeRoomMoved : 0))
     }
     private var colorScheme: ColorScheme? {
         switch appearance { case "light": .light; case "dark": .dark; default: nil }
@@ -159,7 +162,6 @@ struct RoomRootView: View {
             RoomScreenActions(destination: .memory, canRescan: true, isScanning: insights.isScanningMemory,
                               rescan: insights.scanMemory)
         case .history: RoomScreenActions(destination: .history)
-        case .settings: RoomScreenActions(destination: .settings)
         }
     }
 
@@ -181,18 +183,19 @@ struct RoomRootView: View {
     }
 
     var body: some View {
-        RoomShellView(navigation: navigation, rooms: rooms, insights: insights, selectRoom: openPinnedRoom,
-                      savedViews: savedViews, selectSavedView: openSavedView,
-                      sidebarValues: sidebarValues, couldGoBytes: couldGoBytes,
-                      rowActivity: rowActivity.rows, stopPlace: stopPlace,
-                      developerSection: developer.section,
-                      selectDeveloperSection: selectDeveloperSection,
+        RoomShellView(navigation: navigation, insights: insights, dockValues: dockValues,
+                      activity: rowActivity.rows, stopPlace: stopPlace,
                       openGoTo: { openGoTo(keyboard: $0) }) {
-            RoomScreenScaffold(title: screenActions.title, subtitle: screenSubtitle,
-                               scrolls: !Self.framedDestinations.contains(destination), chip: AnyView(statusChip)) {
+            RoomScreenScaffold(title: screenActions.title, subtitle: nil,
+                               scrolls: !Self.framedDestinations.contains(destination), chip: AnyView(topBar)) {
                 screenContent
                     .environment(\.roomEnter, RoomEnterContext(animated: navigation.selectionOrigin == .pointer,
                                                                 at: navigation.changedAt))
+            }
+            .overlay {
+                if let madeToast, !madeToast.restored {
+                    RoomReceiptDots().id(madeToast.receiptID)
+                }
             }
             .overlay(alignment: .bottom) {
                 if let madeToast {
@@ -238,7 +241,6 @@ struct RoomRootView: View {
                     .modifier(RoomAccentRoot())
                     .preferredColorScheme(colorScheme)
             case .protectedSources: RoomWhatStaysSheet(model: model)
-            case .scanIssues: RoomScanIssuesSheet(issues: model.scanIssues)
             #if ROOM_APP_STORE
             case .restore(let record): RoomStoreRestoreSheet(model: model, record: record)
             #endif
@@ -253,7 +255,18 @@ struct RoomRootView: View {
                 Button("OK", action: dismissAlert)
             }
         } message: { Text(model.operationAlert?.message ?? model.errorMessage ?? "") }
-        .onAppear { if navigation.needsWelcome { sheet = .welcome } }
+        .onAppear {
+            #if DEBUG
+            if RoomScanEverything.debugInjected != nil { return }
+            #endif
+            scanEverything.sources = RoomScanEverything.sources(cache: model, insights: insights, developer: developer)
+        }
+        .onAppear {
+            #if !ROOM_APP_STORE
+            developer.worktrees = agentWork
+            #endif
+            if navigation.needsWelcome { sheet = .welcome }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .roomSavedHistoryForgotten)) { _ in
             developer.clearUnreferencedHistory()
         }
@@ -311,18 +324,27 @@ struct RoomRootView: View {
         }
     }
 
-    /// The bar's status chip (mockup `.chip`): "Up to date" or "Working", with its activity popover. Customise Overview
-    /// (View menu, ⌥⌘C) opens from here now that the toolbar is gone.
+    private var topBar: some View {
+        HStack(spacing: RoomTokens.Space.row) {
+            statusChip
+            RoomTopBarActions(model: model, destination: destination,
+                              openGoTo: { openGoTo(keyboard: RoomSelectionOrigin.controlActivation == .keyboard) },
+                              show: { navigation.select(.screen($0), origin: RoomSelectionOrigin.controlActivation) })
+        }
+        // Customise Overview (View menu, ⌥⌘C) opens from the bar now that the toolbar is gone.
+        .popover(isPresented: $showingCustomise, arrowEdge: .bottom) {
+            RoomCustomisePopover(rooms: rooms, capacityBytes: insights.volumeCapacity?.capacityBytes ?? 210_000_000_000,
+                selected: $editingRoom, hidden: hide.masksNow,
+                canChoosePlanStyle: RoomOverviewStyle.isAvailable(homeKinds: insights.homeKinds),
+                hasRecentReceipts: model.makeRoomStore != nil)
+        }
+    }
+
+    /// The bar's status chip: shown only while there is something to say (work running, access needed, a move to undo).
     private var statusChip: some View {
         RoomActivityPill(stop: stopActivity, restore: restoreActivity,
                          showHistory: { navigation.select(.screen(.history), origin: .controlActivation) },
                          prefersQuietIdleLabel: true)
-            .popover(isPresented: $showingCustomise, arrowEdge: .bottom) {
-                RoomCustomisePopover(rooms: rooms, capacityBytes: insights.volumeCapacity?.capacityBytes ?? 210_000_000_000,
-                    selected: $editingRoom, hidden: hide.masksNow,
-                    canChoosePlanStyle: RoomOverviewStyle.isAvailable(homeKinds: insights.homeKinds),
-                    hasRecentReceipts: model.makeRoomStore != nil)
-            }
     }
 
     /// The welcome's effects (RoomOnboardingFlow). Skip always closes; a choice waits while work is running.
@@ -363,15 +385,6 @@ struct RoomRootView: View {
         return String(localized: "menu.disk.compareDate", defaultValue: "Compare with \(day)")
     }
 
-    private var screenSubtitle: String? {
-        switch destination {
-        case .overview: nil
-        case .disk: nil
-        case .developer: developer.section.rawValue   // the mockup's crumb: Developer › Rooms
-        case .clean, .memory, .history, .settings: nil
-        }
-    }
-
     private func openPinnedRoom(_ id: UUID) {
         guard insights.canChooseDiskLocation else { return }
         guard rooms.url(for: id) != nil else {
@@ -387,35 +400,52 @@ struct RoomRootView: View {
             RoomOverviewScreen(insights: insights,
                                navigate: { navigation.select(.screen($0), origin: .controlActivation) },
                                refresh: insights.refreshDiskCapacity, cacheModel: model,
-                               developerBytes: developer.headline.total, makeRoom: startMakeRoom)
+                               developerBytes: developer.headline.total, makeRoom: startMakeRoom, scan: scanEverything,
+                               folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil,
+                               reviewCaches: { openReview(.caches) },
+                               folderMoved: { receipt in
+                                   if receipt.canRestore { showToast(RoomMadeToastState(receiptID: receipt.id, bytes: receipt.trashedBytes)) }
+                               },
+                               openTrash: model.openTrash)
         case .clean:
             RoomCachesView(model: model, review: { openReview(.caches) },
-                inspect: { sheet = .source($0) }, showKept: { sheet = .protectedSources },
-                showScanNotes: { sheet = .scanIssues }, restore: restoreFromCaches,
-                agentWorktreeBytes: heavyAgentWorktreeBytes, reviewWorktrees: reviewAgentWorktrees)
-                .roomPanelArrival(enabled: navigation.selectionOrigin == .pointer, from: RoomTokens.Space.tight)
-        case .memory:
-            RoomMemoryView(insights: insights, memoryActions: memoryActions)
-        case .disk:
-            RoomDiskMapView(insights: insights, rooms: rooms, savedViews: savedViews,
-                savedViewDisplay: savedViewDisplay, openSavedView: openSavedView,
-                canInspectCacheSource: { cacheSource(for: $0) != nil },
-                inspectCacheSource: inspectCacheSource, cleanupAction: mapCleanupAction,
-                activateCleanup: activateMapCleanup,
+                inspect: { sheet = .source($0) }, showHidden: { sheet = .protectedSources },
+                restore: restoreFromCaches,
+                agentWorktreeBytes: heavyAgentWorktreeBytes, reviewWorktrees: reviewAgentWorktrees,
                 folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil,
                 folderMoved: { receipt in
                     if receipt.canRestore { showToast(RoomMadeToastState(receiptID: receipt.id, bytes: receipt.trashedBytes)) }
                 })
+                .roomPanelArrival(enabled: navigation.selectionOrigin == .pointer, from: RoomTokens.Space.tight)
+        case .memory:
+            RoomMemoryView(insights: insights, memoryActions: memoryActions)
+        case .disk:
+            // One column: the scaffold would lay two sibling views on top of each other.
+            VStack(spacing: 0) {
+                RoomPinnedChips(navigation: navigation, rooms: rooms, canOpenRooms: insights.canChooseDiskLocation,
+                                openRoom: openPinnedRoom, savedViews: savedViews, openSavedView: openSavedView)
+                RoomDiskMapView(insights: insights, rooms: rooms, savedViews: savedViews,
+                    savedViewDisplay: savedViewDisplay, openSavedView: openSavedView,
+                    canInspectCacheSource: { cacheSource(for: $0) != nil },
+                    inspectCacheSource: inspectCacheSource, cleanupAction: mapCleanupAction,
+                    activateCleanup: activateMapCleanup,
+                    folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil,
+                    folderMoved: { receipt in
+                        if receipt.canRestore { showToast(RoomMadeToastState(receiptID: receipt.id, bytes: receipt.trashedBytes)) }
+                    })
+            }
         case .developer:
             #if ROOM_APP_STORE
             RoomDeveloperView(model: developer)
             #else
-            RoomDeveloperView(model: developer, agentWork: agentWork, memoryReport: insights.memoryReport)
+            RoomDeveloperView(model: developer, agentWork: agentWork, memoryReport: insights.memoryReport,
+                              folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil,
+                              folderMoved: { receipt in
+                                  if receipt.canRestore { showToast(RoomMadeToastState(receiptID: receipt.id, bytes: receipt.trashedBytes)) }
+                              })
             #endif
         case .history:
             RoomHistoryScreen(model: model, restore: restoreReceipt, extraActivity: folderTrash.activity)
-        case .settings:
-            RoomSettingsScreen(openAllSettings: { openSettings() })
         }
     }
 
@@ -434,7 +464,7 @@ struct RoomRootView: View {
         nil
         #else
         {
-            developer.section = .worktrees
+            developer.showingWorktrees = true
             navigation.select(.screen(.developer), origin: .controlActivation)
         }
         #endif
@@ -506,9 +536,6 @@ struct RoomRootView: View {
             .onChange(of: rowSignals, initial: true) { _, signals in
             rowActivity.update(signals, open: navigation.route.highlightedScreen)
         }
-            .onChange(of: insights.memorySamples.values, initial: true) { _, values in
-            if destination == .memory || sidebarMemory.isEmpty { sidebarMemory = values }
-        }
     }
 
     private func openReview(_ kind: RoomReviewKind) {
@@ -525,7 +552,8 @@ struct RoomRootView: View {
     private func startMakeRoom() {
         guard !model.isScanning, !model.isWorking, model.hasReport else { return }
         if !model.canReviewCleanup { model.selectRecommended() }
-        if model.canReviewCleanup { openReview(.caches) }
+        // Nothing to tick for them (all of it was put back before): Caches is where it can be ticked by hand.
+        if model.canReviewCleanup { openReview(.caches) } else { navigation.select(.clean) }
     }
 
     private func restoreFromCaches(_ record: RoomActivity) {
@@ -555,16 +583,15 @@ struct RoomRootView: View {
             if keyboard {
                 navigation.select(.screen(place), origin: origin)
             } else {
-                withAnimation(RoomSidebar.selectionAnimation(origin: origin, motion: motion)) {
+                withAnimation(RoomDock.selectionAnimation(origin: origin, motion: motion)) {
                     navigation.select(.screen(place), origin: origin)
                 }
             }
         }
         switch item.target {
         case .place(let place): go(place)
-        case .developerRoom(let name):
-            go(.developer)
-            if let section = RoomDeveloperSection(rawValue: name) { developer.section = section }
+        case .action(.settings):
+            openSettings()
         case .action(.checkCaches):
             go(.clean)
             if model.canScan, !model.isScanning { model.scan() }
@@ -674,7 +701,7 @@ private struct RoomMapCleanupContext {
 }
 
 private enum RoomSheet: Identifiable {
-    case review, source(RoomSource), welcome, protectedSources, scanIssues
+    case review, source(RoomSource), welcome, protectedSources
     case mapCleanup(RoomMapCleanupContext)
     #if ROOM_APP_STORE
     case restore(RoomActivity)
@@ -686,7 +713,6 @@ private enum RoomSheet: Identifiable {
         case .source(let source): "source-\(source.id)"
         case .welcome: "welcome"
         case .protectedSources: "protected"
-        case .scanIssues: "issues"
         #if ROOM_APP_STORE
         case .restore(let record): "restore-\(record.id)"
         #endif

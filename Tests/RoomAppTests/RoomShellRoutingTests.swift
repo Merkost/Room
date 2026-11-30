@@ -21,8 +21,8 @@ struct RoomShellRoutingTests {
 
     @Test func backAndForwardRoundTrip() throws {
         let suite = "RoomShellRouting-\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(suite)) }
         let navigation = RoomWindowNavigation(defaults: defaults)
         navigation.select(.clean)
         navigation.select(.screen(.disk), origin: .keyboard)
@@ -53,25 +53,6 @@ struct RoomShellRoutingTests {
         #expect(history.current == .screen(.disk))
         #expect(history.back == [.screen(.overview)])
         #expect(history.forward.isEmpty)
-    }
-}
-
-struct RoomSidebarLayoutTests {
-    @Test func autoIconsBelow900() {
-        #expect(RoomSidebarLayout.mode(windowWidth: 899, userPrefersIcons: false) == .iconsOnly)
-        #expect(RoomSidebarLayout.mode(windowWidth: 900, userPrefersIcons: false) == .labelled)
-        #expect(RoomSidebarLayout.mode(windowWidth: 1000, userPrefersIcons: true) == .iconsOnly)
-    }
-
-    @Test func iconColumnDoesNotMove() {
-        #expect(RoomSidebarLayout.iconLeading == 16)
-        #expect(RoomSidebarLayout.width(.labelled) == 256)
-        #expect(RoomSidebarLayout.width(.iconsOnly) == 62)
-    }
-
-    @Test func shortcutHintsOnlyLabelled() {
-        #expect(RoomSidebarLayout.showsShortcutHints(.labelled))
-        #expect(!RoomSidebarLayout.showsShortcutHints(.iconsOnly))
     }
 }
 

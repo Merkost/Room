@@ -464,28 +464,6 @@
         }
       }
     },
-    "menu.sidebarLabels.hide": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hide Sidebar Labels"
-          }
-        }
-      }
-    },
-    "menu.sidebarLabels.show": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show Sidebar Labels"
-          }
-        }
-      }
-    },
     "menu.stop": {
       "extractionState": "manual",
       "localizations": {
@@ -904,6 +882,83 @@
         }
       }
     },
+    "onboarding.v3.example.trash": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trash"
+          }
+        }
+      }
+    },
+    "onboarding.v3.example.room.builds": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Old builds"
+          }
+        }
+      }
+    },
+    "onboarding.v3.example.room.downloads": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloads"
+          }
+        }
+      }
+    },
+    "onboarding.v3.example.room.caches": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App caches"
+          }
+        }
+      }
+    },
+    "onboarding.v3.example.beat.review": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review first"
+          }
+        }
+      }
+    },
+    "onboarding.v3.example.beat.trash": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Goes to Trash"
+          }
+        }
+      }
+    },
+    "onboarding.v3.example.beat.putBack": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Put it back"
+          }
+        }
+      }
+    },
     "onboarding.v3.exampleOnly": {
       "extractionState": "manual",
       "localizations": {
@@ -937,13 +992,90 @@
         }
       }
     },
-    "onboarding.v3.hint": {
+    "onboarding.v3.step1.used": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Rooms appear here as Room maps your home folder"
+            "value": "used, not looked at yet"
+          }
+        }
+      }
+    },
+    "onboarding.v3.caches.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finds caches that rebuild themselves. You review first."
+          }
+        }
+      }
+    },
+    "onboarding.v3.caches.detail.store": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a folder. Room finds its caches. You review first."
+          }
+        }
+      }
+    },
+    "onboarding.v3.menuBar.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Free space and memory pressure in the menu bar."
+          }
+        }
+      }
+    },
+    "onboarding.v3.fda.allow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow…"
+          }
+        }
+      }
+    },
+    "onboarding.v3.fda.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Optional. Lets Room size Mail, Messages and other protected folders."
+          }
+        }
+      }
+    },
+    "onboarding.v3.fda.granted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On. Protected folders are sized too."
+          }
+        }
+      }
+    },
+    "onboarding.v3.fda.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full Disk Access"
           }
         }
       }
@@ -998,7 +1130,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pictures and Music stay out. Full Disk Access is optional."
+            "value": "Pictures and Music stay out."
           }
         }
       }

@@ -2,6 +2,12 @@ import Foundation
 
 public enum Eligibility: Codable, Equatable, Sendable {
     case eligible
+    /// Used within the cache's own age rule. Never chosen for the person; moves only when ticked by hand.
+    case recent(String)
+    /// Room offers it and never ticks it: an installed app's cache folder that has sat unchanged. The person decides each time.
+    case offered(String)
+    /// Its app is running, or Room cannot tell. Stays until a check finds the app closed.
+    case inUse(String)
     case blocked(String)
 
     public var isEligible: Bool {
@@ -9,9 +15,29 @@ public enum Eligibility: Codable, Equatable, Sendable {
         return false
     }
 
+    public var isRecent: Bool {
+        if case .recent = self { return true }
+        return false
+    }
+
+    public var isOffered: Bool {
+        if case .offered = self { return true }
+        return false
+    }
+
+    public var isInUse: Bool {
+        if case .inUse = self { return true }
+        return false
+    }
+
+    /// May be ticked: `eligible` is ticked for the person; `recent` and `offered` are theirs to tick.
+    public var isSelectable: Bool { isEligible || isRecent || isOffered }
+
     public var reason: String? {
-        if case .blocked(let reason) = self { return reason }
-        return nil
+        switch self {
+        case .eligible: nil
+        case .recent(let reason), .offered(let reason), .inUse(let reason), .blocked(let reason): reason
+        }
     }
 }
 
@@ -23,6 +49,11 @@ public struct CacheEntry: Identifiable, Codable, Equatable, Sendable {
     public let modifiedAt: Date
     public let eligibility: Eligibility
     public let fileCount: Int
+    /// Whether the item is a folder; nil where it was not recorded.
+    public var isDirectory: Bool? = nil
+    /// Whether a place Room lists on its own sits inside this item. Its size may leave that place out, so the item is
+    /// never offered as a whole.
+    public var holdsOtherPlaces: Bool? = nil
 }
 
 public struct CacheGroup: Identifiable, Codable, Equatable, Sendable {
@@ -40,6 +71,7 @@ public struct CacheGroup: Identifiable, Codable, Equatable, Sendable {
     public var totalBytes: Int64 { entries.reduce(0) { $0 + $1.byteCount } }
     public var eligibleBytes: Int64 { entries.filter(\.eligibility.isEligible).reduce(0) { $0 + $1.byteCount } }
     public var eligibleEntries: [CacheEntry] { entries.filter(\.eligibility.isEligible) }
+    public var recentEntries: [CacheEntry] { entries.filter(\.eligibility.isRecent) }
 }
 
 public struct ProtectedData: Identifiable, Codable, Equatable, Sendable {
@@ -216,6 +248,8 @@ public struct RestoreReport: Codable, Equatable, Sendable {
 public enum CacheScope: Sendable {
     case children
     case singleFile
+    /// The folder is the cleanup unit itself, all of it or none of it.
+    case folderItself
 }
 
 public enum CacheCleanupPolicy: Sendable {
@@ -257,13 +291,19 @@ public struct CacheRoot: Sendable {
     public let excludedChildNameRules: [CacheChildNameRule]
     public let inspectionNodeLimit: Int
     public let inspectionTimeLimit: TimeInterval
+    /// Chromium's SingletonLock: while it points at a live process, the app that owns this cache is open.
+    public let runningLock: URL?
+    /// An installed app's own cache folder: never ticked for the person, never offered while anything in it is recent,
+    /// and never offered when it holds documents or a project.
+    public let isAppCache: Bool
 
     public init(id: String, title: String, subtitle: String, symbol: String, category: String,
                 url: URL, consequence: String, minimumAge: TimeInterval = 7 * 86_400,
                 guardedProcesses: [String] = [], scope: CacheScope = .children,
                 cleanupPolicy: CacheCleanupPolicy = .allowed, candidateDepth: Int = 1,
                 excludedURLs: [URL] = [], childNameRule: CacheChildNameRule? = nil, excludedChildNameRules: [CacheChildNameRule] = [], inspectionNodeLimit: Int = 25_000,
-                inspectionTimeLimit: TimeInterval = 2, contentValidation: CacheContentValidation? = nil) {
+                inspectionTimeLimit: TimeInterval = 2, contentValidation: CacheContentValidation? = nil,
+                runningLock: URL? = nil, isAppCache: Bool = false) {
         self.id = id
         self.title = title
         self.subtitle = subtitle
@@ -282,6 +322,8 @@ public struct CacheRoot: Sendable {
         self.excludedChildNameRules = excludedChildNameRules
         self.inspectionNodeLimit = max(1, inspectionNodeLimit)
         self.inspectionTimeLimit = max(0, inspectionTimeLimit)
+        self.runningLock = runningLock?.roomLexicallyNormalized
+        self.isAppCache = isAppCache
     }
 }
 
@@ -291,7 +333,7 @@ extension CacheRoot {
     func allowsKnownLocation(_ url: URL) -> Bool {
         guard case .allowed = cleanupPolicy else { return false }
         if contentValidation == .npmSHA512 { return NPMContentPolicy.expectedDigest(originalURL: url, root: self) != nil }
-        if scope == .singleFile { return url.path == self.url.path }
+        if scope != .children { return url.path == self.url.path }
         let prefix = self.url.path + "/"
         if let childNameRule {
             guard url.path.hasPrefix(prefix), let first = url.path.dropFirst(prefix.count).split(separator: "/").first else { return false }

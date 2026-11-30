@@ -1,4 +1,5 @@
 import Foundation
+import RoomCore
 import Testing
 @testable import RoomApp
 
@@ -6,12 +7,12 @@ import Testing
 struct RoomInsightsAccessTests {
     @Test func persistedAncestorApprovalCoversDescendantScanAndRescanWithoutAnotherPicker() async throws {
         let suite = "RoomInsightsAccess-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(suiteName: roomTestSuite(suite))!
         let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(suite, isDirectory: true)
         let child = root.appendingPathComponent(".hidden/nested", isDirectory: true)
         try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
         try Data(repeating: 0x43, count: 4096).write(to: child.appendingPathComponent("fixture.bin"))
-        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(suite)); try? FileManager.default.removeItem(at: root) }
         let access = RoomFileAccess(defaults: defaults)
         _ = try access.remember(root)
         let persisted = RoomFileAccess(defaults: defaults)
@@ -41,8 +42,8 @@ struct RoomInsightsAccessTests {
 
     @Test func cancellingRememberedHomeApprovalDoesNotInventAHomeGrantOrStartAScan() async throws {
         let suite = "RoomHomeAccess-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = UserDefaults(suiteName: roomTestSuite(suite))!
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(suite)) }
         let access = RoomFileAccess(defaults: defaults)
         let picks = DiskPickerCalls()
         let insights = RoomInsightsModel(access: access, folderPicker: { title, message, _, _ in
@@ -61,8 +62,8 @@ struct RoomInsightsAccessTests {
 
     @Test func cancellingTheHomeScopeConfirmationDoesNotRememberOrScanIt() async throws {
         let suite = "RoomHomeConsent-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(suite)) }
         #if ROOM_APP_STORE
         let home = try #require(RoomStoreEnvironment.userHome)
         #else
@@ -89,14 +90,14 @@ struct RoomInsightsAccessTests {
 
     @Test func openingAnUnmappedApprovalWaitsForExplicitMapAndAllowsRescan() async throws {
         let suite = "RoomOpenMap-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
         let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent(suite, isDirectory: true)
         let folder = root.appendingPathComponent("Samples", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data([0x43]).write(to: folder.appendingPathComponent("sample.bin"))
         defer {
-            defaults.removePersistentDomain(forName: suite)
+            defaults.removePersistentDomain(forName: roomTestSuite(suite))
             try? FileManager.default.removeItem(at: root)
         }
         let access = RoomFileAccess(defaults: defaults)
@@ -142,13 +143,13 @@ struct RoomInsightsAccessTests {
 
     @Test func mapYourMacShowsDiskMapWhenThePickerApprovesAnotherFolder() async throws {
         let suite = "RoomMapYourMac-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
         let directory = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(suite)
         let folder = directory.appendingPathComponent("Example", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data(repeating: 0x43, count: 4096).write(to: folder.appendingPathComponent("test-data.bin"))
         defer {
-            defaults.removePersistentDomain(forName: suite)
+            defaults.removePersistentDomain(forName: roomTestSuite(suite))
             try? FileManager.default.removeItem(at: directory)
         }
         let calls = DiskPickerCalls()
@@ -190,10 +191,10 @@ struct RoomOnboardingMapHomeTests {
         let home = try home
         for confirmed in [false, true] {
             let suite = "RoomOnboardingMapHome-\(UUID().uuidString)"
-            let defaults = try #require(UserDefaults(suiteName: suite))
+            let defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
             let state = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
             defer {
-                defaults.removePersistentDomain(forName: suite)
+                defaults.removePersistentDomain(forName: roomTestSuite(suite))
                 try? FileManager.default.removeItem(at: state)
             }
             let confirms = DiskPickerCalls()
@@ -218,8 +219,8 @@ struct RoomOnboardingMapHomeTests {
 
     @Test func cancelledPickerStartsNothing() async throws {
         let suite = "RoomOnboardingMapHomeCancel-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(suite)) }
         let access = RoomFileAccess(defaults: defaults)
         let picks = DiskPickerCalls()
         let insights = RoomInsightsModel(access: access, folderPicker: { title, _, _, initial in
@@ -233,6 +234,109 @@ struct RoomOnboardingMapHomeTests {
         #expect(picks.title == (try home).path)
         #expect(access.folders.isEmpty && !insights.isScanningDisk && insights.diskReport == nil)
         #expect(insights.requestedDestination == nil)
+    }
+}
+
+@Suite("Rescanning part of the home map") @MainActor
+struct RoomHomeRescanTests {
+    @Test func aStoppedHomeRescanKeepsTheSavedCompleteMap() async throws {
+        let fixture = try HomeMapFixture()
+        defer { fixture.remove() }
+        let insights = fixture.model()
+        try await fixture.mapHome(insights)
+        let complete = try #require(insights.homeTree)
+        #expect(!complete.cancelled)
+
+        insights.scanHome(confirmed: true)
+        insights.cancelDiskScan()
+        #expect(await RoomTestWait.until(timeout: .seconds(10)) { !insights.isScanningDisk })
+        #expect(insights.diskMap.current?.cancelled == true, "Disk Map shows what the stopped walk measured")
+        #expect(insights.homeTree == complete)
+        await insights.refreshHomeMap()
+        #expect(insights.homeTree == complete)
+        await insights.treeStore.flush()
+
+        // The same after a relaunch, before anything has read the saved map.
+        let relaunched = fixture.model()
+        relaunched.scanHome(confirmed: true)
+        relaunched.cancelDiskScan()
+        #expect(await RoomTestWait.until(timeout: .seconds(10)) { !relaunched.isScanningDisk })
+        #expect(relaunched.homeTree?.cancelled == false)
+        #expect(relaunched.homeTree?.tree.fileCount == 1)
+        await relaunched.treeStore.flush()
+    }
+
+    @Test func rescanningAFolderKeepsTheMapOnScreenAndSavesItsNewSizes() async throws {
+        let fixture = try HomeMapFixture()
+        defer { fixture.remove() }
+        let insights = fixture.model()
+        try await fixture.mapHome(insights)
+        let first = try #require(insights.homeTree)
+        try Data(repeating: 0x43, count: 8192).write(to: fixture.projects.appendingPathComponent("second.bin"))
+
+        insights.rescanMappedFolder("Projects")
+        #expect(insights.isScanningDisk)
+        #expect(insights.diskMap.blueprint?.phase == nil, "the folder's progress must not be drawn as the whole map")
+        #expect(insights.diskMap.current == first)
+        #expect(await RoomTestWait.until(timeout: .seconds(10)) { !insights.isScanningDisk })
+
+        #expect(insights.diskMap.blueprint?.phase == nil)
+        #expect(insights.diskProgress == nil)
+        #expect(insights.diskMap.current?.tree.fileCount == 2)
+        #expect(insights.homeTree?.tree.fileCount == 2)
+        #expect(insights.homeTree?.scannedAt == first.scannedAt)
+        await insights.treeStore.flush()
+
+        let reopened = RoomTreeStore(state: RoomStateStore(directory: fixture.state))
+        #expect(await reopened.home()?.tree.fileCount == 2)
+        #expect(await reopened.previous(rootID: first.rootID) == nil)
+    }
+}
+
+@MainActor
+private struct HomeMapFixture {
+    let directory: URL
+    let home: URL
+    let projects: URL
+    let state: URL
+    private let access: RoomFileAccess
+    private let suite: String
+    private let defaults: UserDefaults
+
+    init() throws {
+        suite = "RoomHomeRescan-\(UUID())"
+        defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
+        directory = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent(suite, isDirectory: true)
+        let folder = directory.appendingPathComponent("Home", isDirectory: true)
+        state = directory.appendingPathComponent("State", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("Projects"), withIntermediateDirectories: true)
+        try Data(repeating: 0x43, count: 4096).write(to: folder.appendingPathComponent("Projects/first.bin"))
+        access = RoomFileAccess(defaults: defaults)
+        home = try access.remember(folder)
+        projects = home.appendingPathComponent("Projects", isDirectory: true)
+    }
+
+    func model() -> RoomInsightsModel {
+        RoomInsightsModel(access: access, treeStore: RoomTreeStore(state: RoomStateStore(directory: state)),
+            folderPicker: { _, _, _, _ in
+                Issue.record("A previously approved test folder must not need another approval.")
+                return nil
+            },
+            capacityReader: { nil },
+            diskFallbackConfiguration: { _, root in CacheConfiguration(roots: [], homeDirectory: root) },
+            homeDirectory: home)
+    }
+
+    func mapHome(_ insights: RoomInsightsModel) async throws {
+        insights.scanHome(confirmed: true)
+        #expect(await RoomTestWait.until(timeout: .seconds(10)) { !insights.isScanningDisk })
+        await insights.treeStore.flush()
+    }
+
+    func remove() {
+        defaults.removePersistentDomain(forName: roomTestSuite(suite))
+        try? FileManager.default.removeItem(at: directory)
     }
 }
 

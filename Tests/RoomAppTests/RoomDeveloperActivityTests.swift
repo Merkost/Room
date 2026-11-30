@@ -11,10 +11,10 @@ struct RoomDeveloperActivityTests {
         let suite = "Room-DeveloperActivity-" + UUID().uuidString
         let root = URL(fileURLWithPath: "/private/tmp/" + suite, isDirectory: true)
         let device = root.appendingPathComponent("Pixel.avd", isDirectory: true)
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(suiteName: roomTestSuite(suite))!
         try FileManager.default.createDirectory(at: device, withIntermediateDirectories: true)
         try Data("target=android-35\n".utf8).write(to: device.appendingPathComponent("config.ini"))
-        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(suite)); try? FileManager.default.removeItem(at: root) }
         let access = RoomFileAccess(defaults: defaults)
         _ = try access.remember(root)
         let folder = try #require(access.folders.first)
@@ -25,7 +25,6 @@ struct RoomDeveloperActivityTests {
             activitySampler: {
             calls.withLock { $0 += 1 }; return evidence
         })
-        model.section = .devices
         model.attach(role: .android, to: folder.id)
         model.scan()
         for _ in 0..<1000 where model.isScanning { try await Task.sleep(for: .milliseconds(5)) }
@@ -40,9 +39,9 @@ struct RoomDeveloperActivityTests {
     func stopDuringObservation() async throws {
         let suite = "Room-DeveloperStop-" + UUID().uuidString
         let root = URL(fileURLWithPath: "/private/tmp/" + suite, isDirectory: true)
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(suiteName: roomTestSuite(suite))!
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
-        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(suite)); try? FileManager.default.removeItem(at: root) }
         let access = RoomFileAccess(defaults: defaults)
         _ = try access.remember(root)
         let folder = try #require(access.folders.first)
@@ -54,7 +53,6 @@ struct RoomDeveloperActivityTests {
             return DeveloperResourcesReport(id: UUID(), scannedAt: Date(), androidDevices: [], gradleResources: [],
                 projectWrappers: [], issues: [], cancelled: false, isPartial: false)
         }, activitySampler: { await gate.sample() })
-        model.section = .devices
         model.attach(role: .android, to: folder.id)
         model.scan()
         for _ in 0..<1000 { if await gate.started { break }; await Task.yield() }

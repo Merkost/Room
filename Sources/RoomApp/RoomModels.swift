@@ -2,8 +2,8 @@ import Foundation
 
 nonisolated enum RoomDestination: String, Hashable, Sendable {
     case overview, clean, memory, disk, developer
-    /// Room 1.2 (nav-v3): History and Settings are places in the window, at the bottom of the sidebar.
-    case history, settings
+    /// History is a place in the window. Settings is the macOS Settings window, not a place.
+    case history
 }
 
 enum RoomCacheScanScope: String, CaseIterable, Identifiable, Sendable {
@@ -58,7 +58,49 @@ struct RoomSource: Identifiable, Sendable {
     let isInspectionOnly: Bool
     /// Explicit impacts for eligible cleanup units, separate from mixed notes.
     var cleanupConsequences: [String] = []
+    /// What moving this source's recently used items costs.
+    var recentConsequences: [String] = []
+    /// What moving an installed app's cache costs; offered, never ticked.
+    var offeredConsequences: [String] = []
     var isAvailable: Bool { eligibleBytes > 0 && selectableCount > 0 }
+}
+
+/// A place on Caches that is not ticked for you: used recently (tickable) or open right now (not yet).
+struct RoomCacheRow: Identifiable, Sendable, Equatable {
+    /// A selection key for recent rows, so a place's old and recent parts are ticked separately.
+    let id: String
+    let sourceID: String
+    let name: String
+    let path: String
+    let note: String
+    let bytes: Int64
+
+    static func recentKey(_ sourceID: String) -> String { "recent:" + sourceID }
+    static func isRecentKey(_ key: String) -> Bool { key.hasPrefix("recent:") }
+    static func offeredKey(_ sourceID: String) -> String { "offered:" + sourceID }
+    static func isOfferedKey(_ key: String) -> Bool { key.hasPrefix("offered:") }
+    /// Rows Room never ticks, whatever was ticked last time or by "choose recommended".
+    static func isHandPicked(_ key: String) -> Bool { isRecentKey(key) || isOfferedKey(key) }
+
+    static func unchangedNote(newest: Date, now: Date) -> String {
+        let days = max(0, Int(now.timeIntervalSince(newest) / 86_400))
+        if days >= 730 { return "unchanged for \(days / 365) years" }
+        if days >= 60 { return "unchanged for \(days / 30) months" }
+        return "unchanged for \(days) days"
+    }
+
+    static func recentNote(newest: Date, now: Date) -> String {
+        switch max(0, Int(now.timeIntervalSince(newest) / 86_400)) {
+        case 0: "used today"
+        case 1: "used yesterday"
+        case let days: "used \(days) days ago"
+        }
+    }
+
+    /// The engine's first sentence: "Xcode is running".
+    static func inUseNote(_ reason: String) -> String {
+        String(reason.prefix { $0 != "." })
+    }
 }
 
 struct RoomProtectedSource: Identifiable, Sendable {
@@ -77,6 +119,8 @@ nonisolated struct RoomActivity: Identifiable, Sendable {
     let restoredCount: Int
     let errorCount: Int
     let canRestore: Bool
+    /// Said under the receipt when something moved that Room can't put back.
+    var stranded: String?
     let title: String
     let details: [RoomActivityItem]
 }

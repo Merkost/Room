@@ -20,6 +20,25 @@ nonisolated struct RoomDiskMapWords: Equatable, Sendable {
         return RoomDiskMapWords(headline: headline, supporting: supporting)
     }
 
+    /// While a map is made, or after it was stopped: the one counter on the screen. A nil `name` means Home.
+    static func mapping(name: String?, stopped: Bool, measured: Int, total: Int?, files: Int, bytes: Int64,
+                        hidden: Bool) -> RoomDiskMapWords {
+        let headline: RoomHeadline = if stopped {
+            .words("Mapping stopped")
+        } else if let name {
+            RoomHeadline(figure: "Mapping", words: name, masksFigure: false, masksWords: true)
+        } else {
+            .words("Mapping your home")
+        }
+        let folders = total.map { "\(measured) of \($0) folders" }
+        let counted = "\(files.formatted()) files"
+        let parts: [String?] = stopped
+            ? [folders.map { "\($0) measured" }, hidden ? nil : "\(RoomFormat.gb(bytes)) so far"]
+            : [folders, hidden ? nil : counted, hidden ? nil : "\(RoomFormat.gb(bytes)) so far"]
+        let line = parts.compactMap { $0 }.joined(separator: " · ")
+        return RoomDiskMapWords(headline: headline, supporting: line.isEmpty ? "Reading folders" : line)
+    }
+
     static func when(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
         if calendar.isDate(date, inSameDayAs: now) { return "today" }
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0

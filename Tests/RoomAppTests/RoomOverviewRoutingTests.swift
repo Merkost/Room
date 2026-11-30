@@ -6,9 +6,9 @@ import Testing
 @Suite("Overview routing") @MainActor
 struct RoomOverviewRoutingTests {
     @Test func shortcutsUseSpecOrder() {
-        let numbered = RoomSidebar.items.filter { $0.shortcut != nil }
-        #expect(numbered.map(\.destination) == [.overview, .disk, .clean, .developer, .memory, .history, .settings])
-        #expect(numbered.compactMap(\.shortcut) == Array("1234567"))
+        let numbered = RoomDock.items.filter { $0.shortcut != nil }
+        #expect(numbered.map(\.destination) == [.overview, .disk, .clean, .developer, .memory, .history])
+        #expect(numbered.compactMap(\.shortcut) == Array("123456"))
         #expect(numbered.first?.id == "overview")
         #expect(numbered.first { $0.destination == .clean }?.title == "Caches")
     }
@@ -119,20 +119,25 @@ struct RoomOverviewRoutingTests {
         try await fixture.expectIdle()
     }
 
-    @Test func overviewCheckCachesNavigatesAndStartsOneReadOnlyCheck() async throws {
+    @Test func overviewScanEverythingStartsOneReadOnlyCheckAndStaysOnOverview() async throws {
         let fixture = try RoutingFixture()
         defer { fixture.remove() }
+        let scan = RoomScanEverything()
+        let cache = fixture.cache
+        scan.sources = [.caches: .init(unavailable: { nil }, start: cache.scan, stop: cache.cancelScan,
+                                       read: { _ in .init(running: cache.isScanning, finished: cache.hasReport) })]
         let view = RoomOverviewScreen(insights: fixture.insights, navigate: fixture.navigation.select,
-                                    refresh: fixture.insights.refreshDiskCapacity, cacheModel: fixture.cache)
+                                    refresh: fixture.insights.refreshDiskCapacity, cacheModel: cache, scan: scan)
 
-        view.openCaches()
-        view.openCaches()
+        view.scanEverything()
+        view.scanEverything()
 
-        #expect(fixture.navigation.destination == .clean)
-        #expect(fixture.cache.isScanning)
-        #expect(!fixture.cache.isWorking && !fixture.cache.canReviewCleanup)
-        #expect(await RoomTestWait.until(timeout: .seconds(10)) { !fixture.cache.isScanning })
-        #expect(fixture.cache.lastScanned != nil)
+        #expect(fixture.navigation.destination == .overview)
+        #expect(scan.isRunning)
+        #expect(!cache.isWorking && !cache.canReviewCleanup)
+        #expect(await RoomTestWait.until(timeout: .seconds(10)) { !cache.isScanning })
+        #expect(cache.lastScanned != nil)
+        #expect(scan.tiles.map(\.state) == [.done])
     }
 }
 
@@ -150,7 +155,7 @@ private final class RoutingFixture {
 
     init(preference: String? = nil, last: String? = nil) throws {
         suite = "RoomOverviewRoutingTests-\(UUID())"
-        defaults = try #require(UserDefaults(suiteName: suite))
+        defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
         defaults.set(preference, forKey: "RoomOpenOn")
         defaults.set(last, forKey: "RoomLastDestination")
         navigation = RoomWindowNavigation(defaults: defaults)
@@ -186,7 +191,7 @@ private final class RoutingFixture {
     }
 
     func remove() {
-        defaults.removePersistentDomain(forName: suite)
+        defaults.removePersistentDomain(forName: roomTestSuite(suite))
         try? FileManager.default.removeItem(at: root)
     }
 }

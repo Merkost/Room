@@ -1,0 +1,332 @@
+import Foundation
+import Synchronization
+import Testing
+@testable import RoomApp
+@testable import RoomCore
+
+@Suite("Folders Room leaves", .serialized) @MainActor
+struct RoomDescribeModelTests {
+    @Test func nothingIsAskedUntilThePersonAsks() async throws {
+        let world = try DescribeWorld()
+        defer { world.remove() }
+        let model = world.model()
+        model.update(world.items(["small", "large"]))
+        await model.preparing?.value
+
+        #expect(!model.isOn && !model.isDescribing && world.calls.value.isEmpty)
+        #expect(model.items.map(\.name) == ["large", "small"], "largest first")
+        #expect(model.availability == .ready && model.undescribed == 2)
+        let item = try #require(model.items.first)
+        #expect(model.description(of: item)?.line == FolderDescription.unknownLine)
+        #expect(model.description(of: item)?.fromModel == false)
+    }
+
+    @Test func askingDescribesCountsAndRemembers() async throws {
+        let world = try DescribeWorld()
+        defer { world.remove() }
+        let model = world.model()
+        model.update(world.items(["large", "small"]))
+        await model.preparing?.value
+        model.describe()
+        await model.running?.value
+
+        #expect(model.isOn && !model.isDescribing && model.done == 2 && model.total == 2)
+        #expect(model.undescribed == 0 && model.hasModelWords)
+        let item = try #require(model.items.first)
+        #expect(model.description(of: item)?.line == "Possibly Maker’s cache")
+        #expect(model.describedDate(of: item) != nil)
+        await world.writer.flush(deadline: .seconds(5))
+
+        let second = world.model()
+        second.update(world.items(["large", "small"]))
+        await second.preparing?.value
+        #expect(second.undescribed == 0 && second.hasModelWords)
+        #expect(world.calls.value.count == 1, "the second check asked nothing")
+    }
+
+    @Test func noPathReachesTheSavedFile() async throws {
+        let world = try DescribeWorld()
+        defer { world.remove() }
+        let model = world.model()
+        model.update(world.items(["large"]))
+        await model.preparing?.value
+        model.describe()
+        await model.running?.value
+        await world.writer.flush(deadline: .seconds(5))
+
+        let file = world.state.appendingPathComponent("descriptions.json")
+        let saved = try String(decoding: Data(contentsOf: file), as: UTF8.self)
+        #expect(!saved.contains("large") && !saved.contains(world.base.lastPathComponent))
+
+        model.setOn(false)
+        for _ in 0..<200 where FileManager.default.fileExists(atPath: file.path) { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!FileManager.default.fileExists(atPath: file.path), "turning it off forgets the answers")
+        let item = try #require(model.items.first)
+        #expect(model.description(of: item)?.fromModel == false)
+    }
+
+    @Test func onceOnTheNextCheckDescribesByItselfUnlessTheMacIsBusy() async throws {
+        let world = try DescribeWorld()
+        defer { world.remove() }
+        world.defaults.set(true, forKey: RoomDescribeModel.settingKey)
+        let busy = world.model(calm: false)
+        busy.update(world.items(["large"]))
+        await busy.preparing?.value
+        #expect(!busy.isDescribing && world.calls.value.isEmpty && busy.undescribed == 1)
+
+        let calm = world.model()
+        calm.update(world.items(["large"]))
+        await calm.preparing?.value
+        await calm.running?.value
+        #expect(world.calls.value == [["large"]] && calm.undescribed == 0)
+        calm.update(world.items(["large"]))
+        await calm.preparing?.value
+        #expect(world.calls.value.count == 1, "the same folders again change nothing")
+    }
+
+    @Test func stoppingKeepsWhatIsDoneAndAnUnavailableModelIsNeverAsked() async throws {
+        let world = try DescribeWorld()
+        defer { world.remove() }
+        let model = world.model(waits: true)
+        model.update(world.items(["large"]))
+        await model.preparing?.value
+        model.describe()
+        #expect(model.isDescribing && model.state(of: model.items[0]) == .describing)
+        let running = model.running
+        model.stop()
+        await running?.value
+        #expect(!model.isDescribing && model.undescribed == 1 && model.note == nil)
+
+        let off = world.model(availability: .turnedOff)
+        off.update(world.items(["small"]))
+        await off.preparing?.value
+        off.describe()
+        #expect(!off.isDescribing && off.availability == .turnedOff)
+        #expect(RoomCachesLeftCopy.unavailable(.turnedOff)?.contains("Apple Intelligence") == true)
+        #expect(RoomCachesLeftCopy.unavailable(.unsupported) == nil && RoomCachesLeftCopy.unavailable(.ready) == nil)
+    }
+
+    @Test func aFailedFolderIsMarkedAndOfferedAgain() async throws {
+        let world = try DescribeWorld()
+        defer { world.remove() }
+        let model = world.model(fails: true)
+        model.update(world.items(["large"]))
+        await model.preparing?.value
+        model.describe()
+        await model.running?.value
+        #expect(model.state(of: model.items[0]) == .failed && model.undescribed == 1)
+        #expect(model.description(of: model.items[0])?.fromModel == false)
+    }
+
+    @Test func foldersWhoseShortPathsMatchKeepTheirOwnAnswers() async throws {
+        let world = try DescribeWorld()
+        defer { world.remove() }
+        let model = world.model(shortPath: "…/com.example.app")
+        model.update(["temporary", "cache"].map { parent in
+            RoomLeftItem(url: world.base.appendingPathComponent(parent + "/com.example.app", isDirectory: true), place: .temporary,
+                         name: "com.example.app", bytes: parent == "cache" ? 60_000_000 : 90_000_000, files: 4,
+                         modifiedAt: Date(), reason: "No rule")
+        })
+        await model.preparing?.value
+        model.describe()
+        await model.running?.value
+        #expect(model.undescribed == 0 && model.items.allSatisfy { model.description(of: $0)?.fromModel == true })
+    }
+
+    @Test func onlyLargeBlockedFoldersInPlacesRoomReadsAreLeft() {
+        let now = Date()
+        func entry(_ name: String, _ bytes: Int64, _ eligibility: Eligibility) -> CacheEntry {
+            CacheEntry(id: UUID(), url: URL(fileURLWithPath: "/private/tmp/\(name)", isDirectory: true), name: name,
+                       byteCount: bytes, modifiedAt: now, eligibility: eligibility, fileCount: 3)
+        }
+        func group(_ id: String, _ title: String, _ entries: [CacheEntry]) -> CacheGroup {
+            CacheGroup(id: id, title: title, subtitle: "", symbol: "folder", category: "developer",
+                       rootURL: URL(fileURLWithPath: "/private/tmp", isDirectory: true), consequence: "", entries: entries, issues: [])
+        }
+        let hidden = entry("hidden", 80_000_000, .blocked("No rule"))
+        var file = entry("one-large-file", 90_000_000, .blocked("No rule"))
+        file.isDirectory = false
+        var single = CacheEntry(id: UUID(), url: URL(fileURLWithPath: "/private/tmp/single", isDirectory: false), name: "single",
+                                byteCount: 80_000_000, modifiedAt: now, eligibility: .blocked("No rule"), fileCount: 1)
+        single.isDirectory = true
+        let groups = [
+            group("discovered-app-caches", "Other app caches", [
+                entry("big", 90_000_000, .blocked("No rule")), entry("tiny", 1_000_000, .blocked("No rule")),
+                entry("recent", 90_000_000, .recent("Used")), entry("ticked", 90_000_000, .eligible), hidden, file, single]),
+            group("appcache:com.example.app", "Example", [entry("com.example.app", 60_000_000, .blocked("Changed today"))]),
+            group("npm", "npm", [entry("npm", 500_000_000, .blocked("Held"))]),
+        ]
+        let left = RoomViewModel.leftItems(in: groups, excluding: [hidden.id])
+        #expect(left.map(\.name) == ["big", "single", "Example"], "a folder holding one file counts, a large file doesn't")
+        #expect(left.map(\.reason) == ["No rule", "No rule", "Changed today"])
+    }
+}
+
+#if !ROOM_APP_STORE
+@Suite("Installed apps’ caches on Caches", .serialized) @MainActor
+struct RoomCachesOfferedTests {
+    @Test func theyAreListedUntickedAndMoveOnlyWhenTicked() async throws {
+        let world = try DescribeWorld()
+        defer { world.remove() }
+        let folder = world.base.appendingPathComponent("Library/Caches/com.spotify.client", isDirectory: true)
+        let file = folder.appendingPathComponent("blob")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(repeating: 7, count: 11_000_000).write(to: file)
+        let date = Date(timeIntervalSinceNow: -40 * 86_400)
+        for url in [file, folder] { try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path) }
+        let trash = world.base.appendingPathComponent("trash", isDirectory: true)
+        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+        let configuration = CacheConfiguration.addingSmartSources(to: .init(roots: [], homeDirectory: world.base),
+            installedApps: ["Spotify"], appBundles: [InstalledApp(name: "Spotify", bundleID: "com.spotify.client")])
+        let engine = CacheEngine(configuration: configuration, activityDirectory: world.base.appendingPathComponent("activity"),
+            processProvider: { [] }, fixtureTrashDirectory: trash, trashProvider: { original in
+                let destination = trash.appendingPathComponent(UUID().uuidString)
+                try FileManager.default.moveItem(at: original, to: destination)
+                return destination
+            })
+        let model = RoomViewModel(engine: engine, cachesCheckStore: RoomCachesCheckStore(defaults: world.defaults),
+                                  descriptions: world.model())
+        model.scan()
+        for _ in 0..<500 where model.isScanning { try await Task.sleep(for: .milliseconds(10)) }
+
+        let row = try #require(model.offeredRows.first)
+        #expect(row.name == "Spotify" && row.note == "unchanged for 40 days")
+        #expect(model.recentRows.isEmpty && model.clearableBytes == 0 && model.foundBytes == row.bytes)
+        #expect(model.selection.isEmpty, "never ticked for you")
+        model.selectRecommended()
+        #expect(model.selection.isEmpty)
+
+        model.toggleSelection(id: row.id)
+        #expect(model.selectedBytes == row.bytes)
+        #expect(model.cleanupRows.first { $0.id == row.id }?.consequence.hasPrefix(
+            "An installed app’s cache. You ticked it yourself.") == true)
+        await model.cleanSelected()
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+        #expect(model.offeredRows.isEmpty && model.foundBytes == 0)
+    }
+}
+#endif
+
+@MainActor
+struct RoomDescribeEveryFolderTests {
+    private func names(_ count: Int) -> [String] { (0..<count).map { "folder-\(String(format: "%02d", $0))" } }
+
+    @Test func cachesSortsEveryFolderTwentyFourAtATime() async throws {
+        let world = try DescribeWorld()
+        defer { world.remove() }
+        let model = world.model(most: 100)
+        model.describe(world.items(names(60)))
+        await model.settle()
+        #expect(world.calls.value.map(\.count) == [24, 24, 12])
+        #expect(model.done == 60 && model.total == 60 && model.undescribed == 0)
+    }
+
+    @Test func theFirstFoldersAreShownWhileTheRestAreStillLookedInto() async throws {
+        let world = try DescribeWorld()
+        defer { world.remove() }
+        let calls = Calls()
+        let describer = RoomDescriber(availability: { .ready }, describe: { _, _ in .finished }, evidence: { requests in
+            calls.add(requests.map(\.url.lastPathComponent))
+            if calls.value.count > 1 { try? await Task.sleep(for: .seconds(30)) }
+            return Dictionary(uniqueKeysWithValues: requests.map {
+                ($0.url, FolderSubject(name: $0.url.lastPathComponent, path: "~/" + $0.url.lastPathComponent, place: $0.place))
+            })
+        })
+        let model = RoomDescribeModel(describer: describer, defaults: world.defaults, writer: world.writer, system: "test",
+                                      automatic: false, most: 100)
+        let items = world.items(names(30))
+        model.update(items)
+        var waited = 0
+        while model.subject(of: model.items[0]) == nil, waited < 200 {
+            try await Task.sleep(for: .milliseconds(10))
+            waited += 1
+        }
+        #expect(model.subject(of: model.items[0]) != nil, "shown before the second lot is in")
+        #expect(model.undescribed == 0, "nothing is offered until everything has been looked into")
+        model.stop()
+        model.reset()
+    }
+
+    @Test func otherScreensStillStopAtTwentyFour() async throws {
+        let world = try DescribeWorld()
+        defer { world.remove() }
+        let model = world.model()
+        model.describe(world.items(names(60)))
+        await model.settle()
+        #expect(world.calls.value.map(\.count) == [24])
+    }
+
+    @Test func aBusyModelEndsTheRunAndLeavesTheRestToAsk() async throws {
+        let world = try DescribeWorld()
+        defer { world.remove() }
+        let model = world.model(most: 100, busyFrom: 2)
+        model.describe(world.items(names(60)))
+        await model.settle()
+        #expect(world.calls.value.count == 2, "no third try after busy")
+        #expect(model.done == 24 && model.undescribed == 36 && model.note != nil && !model.isDescribing)
+    }
+}
+
+private final class Calls: Sendable {
+    private let state = Mutex<[[String]]>([])
+    var value: [[String]] { state.withLock { $0 } }
+    func add(_ names: [String]) { state.withLock { $0.append(names) } }
+}
+
+@MainActor private struct DescribeWorld {
+    let base: URL
+    let state: URL
+    let defaults: UserDefaults
+    let writer: RoomStateWriter
+    let calls = Calls()
+
+    init() throws {
+        base = URL(fileURLWithPath: "/private/tmp/RoomDescribe-\(UUID().uuidString)", isDirectory: true)
+        state = base.appendingPathComponent("State", isDirectory: true)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defaults = try #require(UserDefaults(suiteName: roomTestSuite(base.lastPathComponent)))
+        writer = RoomStateWriter(store: RoomStateStore(directory: state), debounce: .milliseconds(1))
+    }
+
+    func items(_ names: [String]) -> [RoomLeftItem] {
+        names.map { name in
+            RoomLeftItem(url: base.appendingPathComponent(name, isDirectory: true), place: .appCaches, name: name,
+                         bytes: name == "large" ? 200_000_000 : 60_000_000, files: 4,
+                         modifiedAt: Date(timeIntervalSinceNow: -86_400), reason: "No rule")
+        }
+    }
+
+    func model(availability: FolderModelAvailability = .ready, calm: Bool = true, waits: Bool = false,
+               fails: Bool = false, shortPath: String? = nil, most: Int? = nil, busyFrom: Int? = nil) -> RoomDescribeModel {
+        let calls = calls
+        let describer = RoomDescriber(
+            availability: { availability },
+            describe: { subjects, progress in
+                calls.add(subjects.map(\.name))
+                if waits {
+                    try? await Task.sleep(for: .seconds(30))
+                    return .cancelled
+                }
+                if let busyFrom, calls.value.count >= busyFrom { return .busy }
+                for subject in subjects {
+                    await progress(subject, fails ? .failed : .described(FolderDescription(
+                        owner: "Maker", kind: .cache, certainty: .possibly, fromModel: true)))
+                }
+                return .finished
+            },
+            evidence: { requests in
+                Dictionary(uniqueKeysWithValues: requests.map { request in
+                    (request.url, FolderSubject(name: request.url.lastPathComponent,
+                        path: shortPath ?? "~/" + request.url.lastPathComponent, place: request.place, bytes: request.bytes,
+                        files: request.files))
+                })
+            })
+        return RoomDescribeModel(describer: describer, defaults: defaults, writer: writer, system: "test", calm: { calm },
+                                 most: most ?? FolderEvidence.maximumSubjects)
+    }
+
+    func remove() {
+        UserDefaults(suiteName: roomTestSuite(base.lastPathComponent))?.removePersistentDomain(forName: roomTestSuite(base.lastPathComponent))
+        try? FileManager.default.removeItem(at: base)
+    }
+}

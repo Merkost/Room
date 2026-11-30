@@ -9,6 +9,7 @@ final class RoomWeeklyCheckScheduler {
     static let shared = RoomWeeklyCheckScheduler()
     static let enabledKey = "RoomWeeklyCheckEnabled"
     static let thresholdKey = "RoomWeeklyThresholdGB"
+    static let notificationID = "room.weekly-caches"
 
     private(set) var enabled: Bool
     private(set) var permissionDenied = false
@@ -27,7 +28,6 @@ final class RoomWeeklyCheckScheduler {
     @ObservationIgnored private var authorizationTask: Task<Void, Never>?
     @ObservationIgnored private var running = false
     @ObservationIgnored private var didConfigure = false
-    @ObservationIgnored private let routing = RoomWeeklyNotificationRouter()
 
     init(defaults: UserDefaults = .standard, writer: RoomStateWriter = .shared,
          requestPermission: @escaping () async -> Bool = {
@@ -44,7 +44,7 @@ final class RoomWeeklyCheckScheduler {
 
     func configure(source: @escaping () async -> RoomWeeklyCheckRecord?, openCaches: @escaping () -> Void) {
         self.source = source
-        routing.openCaches = openCaches
+        RoomNotificationRouter.shared.handlers[Self.notificationID] = openCaches
         guard !didConfigure else { return }
         didConfigure = true
         guard enabled else { return }
@@ -90,7 +90,7 @@ final class RoomWeeklyCheckScheduler {
         permissionDenied = !granted
         defaults.set(granted, forKey: Self.enabledKey)
         if granted {
-            UNUserNotificationCenter.current().delegate = routing
+            RoomNotificationRouter.shared.install()
             schedule()
         } else {
             stop()
@@ -135,28 +135,11 @@ final class RoomWeeklyCheckScheduler {
         let content = UNMutableNotificationContent()
         content.title = Self.title(growth: growth, hideSizes: defaults.bool(forKey: RoomHideControl.preferenceKey))
         content.body = String(localized: "weekly.body", defaultValue: "Review in Room.", bundle: RoomCopy.bundle)
-        let request = UNNotificationRequest(identifier: RoomWeeklyNotificationRouter.identifier, content: content, trigger: nil)
+        let request = UNNotificationRequest(identifier: Self.notificationID, content: content, trigger: nil)
         do { try await UNUserNotificationCenter.current().add(request) }
         catch {
             RoomStateStore.logger.error("Could not post weekly check: \(error.localizedDescription, privacy: .private)")
         }
-    }
-}
-
-@MainActor private final class RoomWeeklyNotificationRouter: NSObject, UNUserNotificationCenterDelegate {
-    nonisolated static let identifier = "room.weekly-caches"
-    var openCaches: () -> Void = {}
-
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
-                                               didReceive response: UNNotificationResponse) async {
-        guard response.notification.request.identifier == Self.identifier,
-              response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
-        await MainActor.run { openCaches() }
-    }
-
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
-                                               willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .list]
     }
 }
 #endif

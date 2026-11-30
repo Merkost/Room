@@ -79,6 +79,7 @@ private struct RoomGeneralSettingsView: View {
     let isWorking: () -> Bool
     #if !ROOM_APP_STORE
     private let weeklyCheck = RoomWeeklyCheckScheduler.shared
+    private let growth = RoomGrowthScheduler.shared
     #endif
     @State private var isForgettingHistory = false
     @State private var hasDamagedHistory = false
@@ -88,6 +89,8 @@ private struct RoomGeneralSettingsView: View {
     @AppStorage("RoomOpenOn") private var openOn = RoomOpenOn.last.rawValue
     @AppStorage("RoomMotionEnabled") private var motionEnabled = true
     @AppStorage(RoomMenuBarSettings.goalBytesKey) private var storedGoal = Int(RoomMenuBarSettings.defaultGoalBytes)
+    @AppStorage(RoomMenuBarSettings.goalEnabledKey) private var goalEnabled = true
+    private let hideControl = RoomHideControl.shared
     @State private var loginItem = RoomLoginItemModel()
     @Environment(\.controlActiveState) private var controlActiveState
     @Environment(\.roomMotion) private var motion
@@ -116,7 +119,9 @@ private struct RoomGeneralSettingsView: View {
                 .fixedSize(horizontal: true, vertical: false)
             }
 
-            RoomSettingsFormRow("Free-space goal", hint: "Below it, the Overview and the menu-bar icon turn amber.") {
+            RoomSettingsFormRow("Free-space goal", hint: "Below it, Overview turns amber and the menu-bar ring shows a dot.") {
+                RoomSettingsSwitch(title: "Warn me below the goal", isOn: $goalEnabled)
+                    .accessibilityIdentifier("RoomSettingsGoalEnabled")
                 Stepper(onIncrement: incrementGoal, onDecrement: decrementGoal) {
                     Text("Keep \(Text("\(goalBytes / 1_000_000_000)").bold()) GB free")
                         .monospacedDigit()
@@ -124,7 +129,14 @@ private struct RoomGeneralSettingsView: View {
                         .animation(motion.animation(RoomTokens.Motion.standard, fallback: nil), value: goalBytes)
                 }
                 .fixedSize(horizontal: true, vertical: false)
+                .disabled(!goalEnabled)
                 .accessibilityIdentifier("RoomSettingsFreeSpaceGoal")
+            }
+
+            RoomSettingsFormRow("Privacy", hint: "For screen sharing.") {
+                RoomSettingsSwitch(title: "Hide sizes and names", isOn: Binding(
+                    get: { hideControl.state.isOn }, set: { if $0 != hideControl.state.isOn { hideControl.toggle() } }))
+                    .accessibilityIdentifier("RoomSettingsHide")
             }
 
             RoomSettingsFormRow("Motion", hint: "Follows Reduce Motion in System Settings.") {
@@ -132,6 +144,13 @@ private struct RoomGeneralSettingsView: View {
                 RoomSettingsSwitch(title: "Gentle motion", isOn: reduceMotion ? .constant(false) : $motionEnabled)
                     .disabled(reduceMotion)
                     .accessibilityHint("Follows Reduce Motion in System Settings.")
+            }
+
+            RoomSettingsFormRow("Caches", hint: RoomDescribeModel.settingHint(model.descriptions.availability)) {
+                RoomSettingsSwitch(title: "Describe unknown folders", isOn: Binding(
+                    get: { model.descriptions.isOn }, set: { model.descriptions.setOn($0) }))
+                    .disabled(model.descriptions.availability != .ready && !model.descriptions.isOn)
+                    .accessibilityIdentifier("RoomSettingsDescribeFolders")
             }
 
             RoomSettingsFormRow("Developer") {
@@ -158,6 +177,7 @@ private struct RoomGeneralSettingsView: View {
 
             #if !ROOM_APP_STORE
             weeklyCheckRow
+            growthRow
             #endif
             RoomSettingsFormRow("History", hint: String(localized: "settings.general.forget.help",
                     defaultValue: "Receipts stay so Restore keeps working.", bundle: RoomCopy.bundle)) {
@@ -191,6 +211,7 @@ private struct RoomGeneralSettingsView: View {
         .padding(.top, 18).padding(.bottom, 18).padding(.horizontal, 40)
         .fixedSize(horizontal: false, vertical: true)
         .onAppear { loginItem.refreshStatus() }
+        .task { await model.descriptions.refreshAvailability() }
         .task {
             await insights.volumeHistory.waitForLoad()
             await model.cachesCheckStore.waitForLoad()
@@ -198,7 +219,10 @@ private struct RoomGeneralSettingsView: View {
         }
         .onDisappear { confirmation.finish(forgetID) }
         .onChange(of: controlActiveState) { _, state in
-            if state == .key { loginItem.refreshStatus() }
+            if state == .key {
+                loginItem.refreshStatus()
+                Task { await model.descriptions.refreshAvailability() }
+            }
         }
     }
 
@@ -226,6 +250,22 @@ private struct RoomGeneralSettingsView: View {
     }
     #endif
 
+    #if !ROOM_APP_STORE
+    private var growthRow: some View {
+        RoomSettingsFormRow("Disk alerts", hint: "Looks at free space every hour while Room is open, and measures "
+            + "developer and app folders about once a day. It never moves anything.") {
+            VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
+                RoomSettingsSwitch(title: "Tell me when the disk is filling, and what grew", isOn: Binding(
+                    get: { growth.enabled || growth.permissionPending },
+                    set: { growth.setEnabled($0) }))
+                    .disabled(growth.permissionPending)
+                    .accessibilityIdentifier("RoomGrowthAlerts")
+                if growth.permissionDenied { hint("Notifications are off in System Settings.") }
+            }
+        }
+    }
+    #endif
+
     private func suspendHistory(_ value: Bool) {
         insights.volumeHistory.suspendHistory(value)
         model.cachesCheckStore.suspendHistory(value)
@@ -246,6 +286,10 @@ private struct RoomGeneralSettingsView: View {
                 insights.clearPressureHistory()
                 insights.volumeHistory.clearInMemory()
                 model.cachesCheckStore.clearInMemory()
+                model.descriptions.forget()
+                #if !ROOM_APP_STORE
+                growth.forget()
+                #endif
                 rooms.clearSizeHistory()
                 NotificationCenter.default.post(name: .roomSavedHistoryForgotten, object: nil)
                 suspendHistory(false)

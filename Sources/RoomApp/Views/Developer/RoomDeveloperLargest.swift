@@ -1,7 +1,7 @@
 import RoomCore
-import SwiftUI
+import Foundation
 
-/// One row of a Developer room's evidence: the largest things in it (mockup `DEV`).
+/// One row of a Developer section: the largest things in it.
 nonisolated struct RoomDeveloperLargestRow: Identifiable, Equatable, Sendable {
     let id: String
     let name: String
@@ -10,31 +10,57 @@ nonisolated struct RoomDeveloperLargestRow: Identifiable, Equatable, Sendable {
     let path: String?
     var project = false
     var glyph: RoomGlyph = .folder
+    /// Build folders in it that can be ticked and moved to Trash.
+    var buildBytes: Int64 = 0
+    /// Sizes are lower bounds.
+    var partial = false
+    /// The quiet line is a name (a worktree's branch), so Hide masks its letters too.
+    var metaIsName = false
+
+    var metaMask: RoomMaskKind { metaIsName ? .name : .figure }
 }
 
-/// The rows each Developer room leads with, largest first (FEATURES: "Largest items with dots").
-enum RoomDeveloperLargest {
-    static let limit = 5
-
-    static func projects(_ summary: RoomDevSummary?) -> [RoomDeveloperLargestRow] {
-        guard let summary else { return [] }
-        return summary.rows.filter { $0.totalBytes > 0 }.sorted { $0.totalBytes > $1.totalBytes }.map { row in
-            let builds = row.segments.filter { $0.kind == .derivedData }.reduce(Int64(0)) { $0 + $1.bytes }
-            let meta = builds > 0 ? "builds \(RoomFormat.gb(builds))" : (row.kindLine.isEmpty ? nil : row.kindLine)
-            return RoomDeveloperLargestRow(id: row.project.root, name: row.project.name, meta: meta, bytes: row.totalBytes,
-                                           path: row.project.root, project: true, glyph: .term)
-        }
+/// What Developer may show and say about a project while Hide is on.
+nonisolated enum RoomDeveloperWords {
+    /// VoiceOver's label for a tickable project: its name, folders and quiet line, none of them with Hide on.
+    static func rowLabel(name: String, summary: String, meta: String?, hidden: Bool) -> String {
+        hidden ? "Project, name hidden" : "\(name), \(summary), \(meta ?? "")"
     }
 
-    static func toolchains(_ report: DeveloperResourcesReport?) -> [RoomDeveloperLargestRow] {
-        guard let report else { return [] }
-        let groups = Dictionary(grouping: report.toolchains, by: \.kind)
-        return groups.map { kind, items in
-            let count = Set(items.map(\.version)).count
-            return RoomDeveloperLargestRow(id: kind.rawValue, name: kind.title,
-                                           meta: count == 1 ? "1 version" : "\(count) versions",
-                                           bytes: items.reduce(0) { $0 + $1.bytes }, path: nil, glyph: .layers)
-        }.sorted { $0.bytes > $1.bytes }
+    /// The running scan's line, which names the project being measured.
+    static func progress(_ progress: String, hidden: Bool) -> String {
+        hidden && progress.hasPrefix("Measuring ") ? "Measuring build folders…" : progress
+    }
+}
+
+/// The rows each Developer section leads with, largest first.
+enum RoomDeveloperLargest {
+    /// Every project found, of any kind: its build folders, plus what Gradle and Xcode keep for it elsewhere.
+    /// Projects Room suggests clearing lead, so nothing ticked hides behind "N more"; ticking never reorders the list.
+    static func projects(_ summary: RoomDevSummary?, scan: DeveloperProjectScan? = nil, now: Date = Date()) -> [RoomDeveloperLargestRow] {
+        let suggested = RoomDeveloperBuildFolders.suggested(scan, now: now)
+        var rows: [String: RoomDeveloperLargestRow] = [:]
+        for row in summary?.rows ?? [] where row.totalBytes > 0 {
+            let builds = row.segments.filter { $0.kind == .derivedData }.reduce(Int64(0)) { $0 + $1.bytes }
+            let meta = builds > 0 ? "builds \(RoomFormat.gb(builds))" : (row.kindLine.isEmpty ? nil : row.kindLine)
+            let path = URL(fileURLWithPath: row.project.root).standardizedFileURL.path
+            rows[path] = RoomDeveloperLargestRow(id: path, name: row.project.name, meta: meta, bytes: row.totalBytes,
+                                                 path: row.project.root, project: true, glyph: .term)
+        }
+        for project in scan?.projects ?? [] where project.buildBytes > 0 {
+            let path = project.url.standardizedFileURL.path
+            let elsewhere = rows[path]?.bytes ?? 0
+            rows[path] = RoomDeveloperLargestRow(id: project.id, name: project.name,
+                                                 meta: RoomDeveloperBuildFolders.meta(project, now: now, alsoElsewhere: elsewhere > 0),
+                                                 bytes: RoomDeveloperPresentation.sum([project.buildBytes, elsewhere]),
+                                                 path: project.url.path, project: true, glyph: .term,
+                                                 buildBytes: project.buildBytes, partial: project.partial)
+        }
+        return rows.values.sorted { left, right in
+            let (a, b) = (suggested.contains(left.id), suggested.contains(right.id))
+            if a != b { return a }
+            return left.bytes == right.bytes ? left.id < right.id : left.bytes > right.bytes
+        }
     }
 
     static func devices(_ report: DeveloperResourcesReport?) -> [RoomDeveloperLargestRow] {
@@ -75,7 +101,7 @@ enum RoomDeveloperLargest {
         guard let report else { return [] }
         return report.items.map {
             RoomDeveloperLargestRow(id: $0.id, name: $0.title, meta: $0.branch, bytes: $0.allocatedBytes,
-                                    path: $0.url.path, glyph: .branch)
+                                    path: $0.url.path, glyph: .branch, metaIsName: true)
         }.sorted { $0.bytes > $1.bytes }
     }
     #endif
@@ -83,12 +109,16 @@ enum RoomDeveloperLargest {
     static func title(_ tool: DeveloperAITool) -> String {
         switch tool {
         case .codex: "Codex"
-        case .claudeCode: "Claude"
+        case .claudeCode: "Claude Code"
         case .chatGPT: "ChatGPT"
         case .cursor: "Cursor"
         case .gemini: "Gemini CLI"
         case .copilot: "GitHub Copilot CLI"
-        case .ollama: "Local models"
+        case .ollama: "Ollama"
+        case .claudeApp: "Claude app"
+        case .codexApp: "Codex app"
+        case .lmStudio: "LM Studio"
+        case .huggingFace: "Hugging Face"
         }
     }
 
@@ -98,30 +128,5 @@ enum RoomDeveloperLargest {
         let parts = last.split(separator: "-")
         guard let os = parts.first else { return identifier }
         return "\(os) \(parts.dropFirst().joined(separator: "."))"
-    }
-}
-
-/// The room's largest things as evidence rows, with a designed empty line when the room has nothing yet.
-struct RoomDeveloperLargestList: View {
-    let rows: [RoomDeveloperLargestRow]
-    let empty: String
-    @Environment(\.roomMotion) private var motion
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            if rows.isEmpty {
-                RoomEmptyLine(glyph: .developer, text: empty)
-            } else {
-                ForEach(Array(rows.prefix(RoomDeveloperLargest.limit).enumerated()), id: \.element.id) { index, row in
-                    RoomEvidenceRow(name: row.name, meta: row.meta, bytes: row.bytes) {
-                        RoomThingIcon(path: row.path, name: row.name, fallback: row.glyph, project: row.project)
-                    }
-                    .padding(.horizontal, RoomTokens.Space.row)
-                    .roomRowHover()
-                    .padding(.horizontal, -RoomTokens.Space.row)
-                    .roomEnter(2 + index)
-                }
-            }
-        }
     }
 }

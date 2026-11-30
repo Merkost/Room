@@ -64,7 +64,7 @@ struct RoomPopoverActionTests {
 
     init() throws {
         suite = "RoomPopoverActionTests-\(UUID().uuidString)"
-        defaults = try #require(UserDefaults(suiteName: suite))
+        defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
         root = URL(fileURLWithPath: "/private/tmp/\(suite)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let access = RoomFileAccess(defaults: defaults)
@@ -76,7 +76,7 @@ struct RoomPopoverActionTests {
     }
 
     func remove() {
-        defaults.removePersistentDomain(forName: suite)
+        defaults.removePersistentDomain(forName: roomTestSuite(suite))
         try? FileManager.default.removeItem(at: root)
     }
 }

@@ -102,7 +102,7 @@ nonisolated struct RoomRowActivity: Equatable, Sendable {
 
 /// The rows' states for the window, with the 4 s settle timers. Fed by `RoomRootView` from the engines.
 @Observable @MainActor
-final class RoomSidebarActivity {
+final class RoomPlaceActivity {
     private(set) var rows: [RoomDestination: RoomRowActivity] = [:]
     @ObservationIgnored private var settles: [RoomDestination: Task<Void, Never>] = [:]
     @ObservationIgnored private let settleDelay: Duration
@@ -178,14 +178,14 @@ nonisolated enum RoomRowSignals {
             doneSentence: "Folder mapped")
     }
 
-    /// Make room: "Moving 7 of 22 GB", then "Made 22 GB".
+    /// Make room: "Moving 7 of 22 GB", then "Moved 22 GB to Trash".
     static func makeRoom(isMoving: Bool, movedBytes: Int64, totalBytes: Int64, madeBytes: Int64?, failed: Int) -> RoomRowSignal {
         let totalGB = max(1, Int((Double(totalBytes) / 1e9).rounded()))
         let movedGB = min(totalGB, Int((Double(movedBytes) / 1e9).rounded()))
         return RoomRowSignal(
             working: isMoving, done: movedGB, of: totalGB,
             sentence: "Moving \(movedGB) of \(RoomFormat.gb(totalBytes))",
-            doneSentence: "Made \(RoomFormat.gb(madeBytes ?? totalBytes))",
+            doneSentence: "Moved \(RoomFormat.gb(madeBytes ?? totalBytes)) to Trash",
             failure: failed > 0 ? (failed == 1 ? "1 item could not move" : "\(failed) items could not move") : nil)
     }
 }

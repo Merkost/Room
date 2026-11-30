@@ -1,60 +1,58 @@
-<p align="center"><img src="Resources/Room-1024.png" width="96" alt="Room app icon"></p>
+<p align="center"><img src="Resources/Room-1024.png" width="112" alt="Room app icon"></p>
 
 <h1 align="center">Room</h1>
 
-<p align="center"><strong>See what fills your Mac.</strong></p>
-<p align="center"><a href="https://room.merkost.dev/">Website</a> · <a href="https://room.merkost.dev/support/">Support</a> · <a href="https://room.merkost.dev/privacy/">Privacy</a></p>
+<p align="center"><strong>See what fills your Mac, and decide what stays.</strong><br>A native disk space analyzer and memory monitor for macOS.</p>
 
-Room is a native Mac app for mapping storage, reviewing cache moves, and watching memory. It runs locally and requires no account. Built by Merkost.
+<p align="center"><a href="https://apps.apple.com/app/id6825292305"><img src="docs/media/mac-app-store-badge.svg" height="40" alt="Download on the Mac App Store"></a></p>
 
-## What Room does
+<p align="center"><a href="https://room.merkost.com/">Website</a> · <a href="https://room.merkost.com/guides/">Guides</a> · <a href="https://room.merkost.com/support/">Support</a> · <a href="https://room.merkost.com/privacy/">Privacy</a></p>
 
-- **Overview** shows free space, a timeline for your Mac’s storage, and folders you’ve pinned.
-- **Disk Map** turns selected folders into a visual map. Find large files, compare scans, save views, and review clearable caches in the selected item.
-- **Caches** shows what’s taking up space and lets you review eligible moves. Room keeps a receipt for each move so you can restore unchanged items when their original locations are available.
-- **Developer** shows virtual devices, SDK and build storage, and tool versions referenced by projects. AI Tools shows local caches, session storage, models, and worktrees by tool.
-- **Memory** shows pressure, RAM use, compression, and swap. The menu bar can show memory or free space.
+![Room's Overview on a sample Mac: free space, a goal, and what each kind of file takes](docs/media/overview.jpg)
+
+Room reads sizes, draws them so you can follow the space to the folder, and moves nothing without a review. It runs on your Mac, needs no account, and has no ads or analytics.
+
+## What it does
+
+- **Overview** shows free space against your goal. *Where is my space* lists what is used under names you know, including what macOS calls System Data, and says what it cannot explain. *Free up space* lists what could go, cheapest to lose first.
+- **Disk Map** turns folders into rooms sized by what they hold. Step inside, find large and hidden files, compare scans, save views, and move around with the keyboard.
+- **Caches** lists what it found by what you can do with it, and says what removing each one would cost.
+- **Developer** sizes project build folders, simulators, Android images, Gradle storage and what AI tools keep, on one screen.
+- **Memory** shows pressure over time, compression, swap, and what uses the most.
+- **History** keeps a receipt for every move, so unchanged items can be put back until you empty Trash.
+- **Menu bar** shows free space or memory.
+
+On a Mac with Apple Intelligence ready, an on-device model can describe large folders. It sees names, sizes, dates and file types, never file contents, and it can never make something removable on its own say.
+
+| | |
+| --- | --- |
+| ![The Disk Map on a sample home folder](docs/media/large-files.jpg) | ![The Developer screen on a sample Mac](docs/media/developer.jpg) |
+
+Screenshots show made-up sample data.
 
 ## Editions
 
-| | Mac App Store | Direct |
+The App Store edition is sandboxed. The direct edition, built from this repository, can do more because it is not.
+
+| | Mac App Store | Direct (build from source) |
 | --- | --- | --- |
-| Cache moves | Eligible npm downloads older than 30 days that pass local verification. Moving them requires approval for each exact folder. | A broader cache catalog with eligibility checks and a review before moving files. |
-| Memory | Monitoring and suggestions. | Monitoring, suggestions, and a review for quitting selected apps normally. |
-| Storage suggestions | Local rules and optional Apple on-device analysis. | Local rules, Apple on-device analysis, or a separately installed local model runtime. |
-| Worktrees | — | Review eligible finished worktrees before moving them to Trash. |
+| What can move to Trash | npm downloads older than 30 days that pass a local SHA-512 check, after you approve each folder. | A wider cache catalog, project build folders, and files or folders you tick on the Disk Map, each after a review. |
+| Developer | Reports sizes and leaves everything in place. | Also moves ticked build folders, reviews finished Git worktrees, and shows commands for tools that clean themselves (Room never runs them). |
+| Memory | Monitoring and suggestions. | Also a review for quitting selected apps normally. |
+| Alerts | None. | Optional notice when the disk is filling. |
+| Access | Folders you choose. | Your home folder; Full Disk Access is optional. |
 
-Room moves eligible files to Trash. They still use disk space there until you empty it. Recovery checks the item and its original location before restoring it.
+## How Room keeps your files safe
 
-## Developer storage
-
-| Choose this folder | Room can measure |
-| --- | --- |
-| Gradle User Home, usually `~/.gradle` | `daemon/` logs and registries, plus toolchain JDKs in `jdks/`. [Gradle directory layout](https://docs.gradle.org/current/userguide/directory_layout.html) |
-| Android SDK, usually `~/Library/Android/sdk` | Emulator OS images in `system-images/`. [Android emulator directories](https://developer.android.com/studio/run/emulator-commandline#directories) |
-| `~/Library/Developer/CoreSimulator/Devices` | Simulator devices and their app data. |
-| Simulator runtime folder, approved under **Developer → Storage** | Allocated storage for supported Simulator runtime bundles and backing disk images, including Xcode `.exportedBundle` images. Manage installed runtimes in Xcode. [Xcode components](https://developer.apple.com/documentation/xcode/downloading-and-installing-additional-xcode-components) |
-
-Room measures disk space used by these folders. These sizes are for inspection in Developer.
-
-### AI tool storage
-
-Open **Developer → AI Tools → Choose Tool Folder**. Pick the tool’s actual data folder if you use a custom location.
-
-| Tool | Where to look | Room reports |
-| --- | --- | --- |
-| Codex | `~/.codex` or `CODEX_HOME` | Cache, logs, sessions, runtime packages, and worktree files and builds. [Codex source](https://github.com/openai/codex/blob/main/codex-rs/cli/src/main.rs) |
-| Claude | `~/.claude`, `CLAUDE_CONFIG_DIR`, or the desktop app’s profile folder | Recognised caches, diagnostics, session and file history, downloads, and worktree files and builds. [Claude Code settings](https://code.claude.com/docs/en/settings) |
-| ChatGPT and Cursor | The app’s local cache or profile folder | Recognised app, code, and graphics caches. Available folders vary by app version. |
-| Gemini CLI | `~/.gemini` | Session and checkpoint storage. The `tmp/` folder can include resumable work. [Gemini CLI sessions](https://geminicli.com/docs/cli/session-management/) |
-| GitHub Copilot CLI | `~/.copilot` or `COPILOT_HOME` | Logs, session and command history, and the session index. [Copilot CLI folders](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference) |
-| Ollama | `~/.ollama`, or a separately chosen tool folder | Local models and logs in the approved folder. [Ollama FAQ](https://docs.ollama.com/faq) |
-
-AI Tools reads file sizes and leaves every item in place. It skips links and ignores credentials and settings.
+- Scanning only reads.
+- Nothing moves without a review that names what will move and what it costs.
+- Everything moves to Trash. Room never deletes permanently and never empties Trash, so space returns when you empty it.
+- Items are checked again immediately before they move, and anything newly risky is refused.
+- Restore checks the item and its original location first, and never overwrites.
 
 ## Build and test
 
-You’ll need an Apple silicon Mac running macOS 26 or later, and Xcode with Swift 6.2 or later.
+You need an Apple silicon Mac with macOS 26 or later and Xcode with Swift 6.2 or later.
 
 ```sh
 git clone https://github.com/Merkost/Room.git
@@ -62,27 +60,45 @@ cd Room
 swift build
 ```
 
-Build a local app bundle for either edition from the repository root.
+Build a local, ad hoc signed app bundle:
 
 ```sh
-./scripts/build.sh "$PWD/.build/Room.app"
-./scripts/build-store.sh "$PWD/.build/Room Store.app"
+./scripts/build.sh "$PWD/.build/Room.app"               # direct edition
+./scripts/build-store.sh "$PWD/.build/Room Store.app"   # sandboxed Store preview
 ```
 
-The second command builds a locally signed sandbox preview. Distribution uses the [Mac App Store archive workflow](scripts/STORE-ARCHIVE.md).
+macOS ties permissions such as Full Disk Access to the signature, so expect to grant them again after a new local build. Store distribution uses the [archive workflow](scripts/STORE-ARCHIVE.md).
+
+Run the tests for both editions:
 
 ```sh
-swift test
-ROOM_EDITION=store swift test --scratch-path .build/store-tests
+swift test --no-parallel
+ROOM_EDITION=store swift test --no-parallel --scratch-path .build/store-tests
 ```
 
-## Project links
+A few tests open real windows or use the real Trash, and need an unlocked screen.
 
-- [Architecture](docs/ARCHITECTURE.md) covers the SwiftUI and AppKit interface, file access, scanning, and recovery.
-- [Design](DESIGN.md) describes the interface and its interaction rules.
-- [Release notes](docs/RELEASE.md) record past builds and verification.
-- [GitHub issues](https://github.com/Merkost/Room/issues) is the place to report bugs or propose improvements.
+## Project layout
+
+| Path | What is there |
+| --- | --- |
+| `Sources/RoomCore` | Scanning, measuring, the move and restore engines. No UI. |
+| `Sources/RoomApp` | The SwiftUI and AppKit app. |
+| `Tests` | Tests for both targets. |
+| `scripts` | Builds, the Store archive, the design check and Store media. |
+| `Resources` | Icon, property lists and entitlements. |
+
+`#if ROOM_APP_STORE` separates the editions. After adding or removing a source file, run `./scripts/generate-store-project.sh`.
+
+- [Design](DESIGN.md): the interface and its rules.
+- [Architecture](docs/ARCHITECTURE.md): file access, scanning and recovery.
+- [App Store listing and screenshots](docs/APP_STORE.md): listing text and how to capture the screenshots.
+- [Release notes](docs/RELEASE.md): past builds and what was verified.
+
+## Feedback
+
+Report bugs and ideas in [GitHub issues](https://github.com/Merkost/Room/issues). Please remove private file names and paths from screenshots.
 
 ## License
 
-A project license is pending.
+A project license is pending. Built by Merkost.

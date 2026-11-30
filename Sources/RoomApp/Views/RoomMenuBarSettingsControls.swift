@@ -14,8 +14,10 @@ struct RoomMenuBarSettingsControls: View {
     @AppStorage(RoomMenuBarSettings.tintOnlyWhenNeededKey) private var tintOnlyWhenNeeded = true
     @AppStorage(RoomMenuBarSettings.showSwapKey) private var showSwap = RoomMenuBarSettings.showSwapDefault
     @AppStorage(RoomMenuBarSettings.goalBytesKey) private var storedGoal = Int(RoomMenuBarSettings.defaultGoalBytes)
+    @AppStorage(RoomMenuBarSettings.goalEnabledKey) private var goalEnabled = true
     @Environment(\.roomMotion) private var motion
     @Environment(\.roomAccent) private var accent
+    @Environment(\.roomHide) private var hide
 
     private var input: RoomMenuBarInput {
         var input = RoomMenuBarSettings.makeInput(defaults: .standard, memoryReport: nil,
@@ -24,7 +26,7 @@ struct RoomMenuBarSettingsControls: View {
         input.layout = RoomMenuBarLayoutMode(rawValue: storedLayout) ?? .inline
         input.icon = RoomMenuBarIconMode(rawValue: storedIcon) ?? .symbol
         input.tintOnlyWhenNeeded = tintOnlyWhenNeeded
-        input.goalBytes = RoomMenuBarSettings.clampGoalBytes(Int64(storedGoal))
+        input.goalBytes = goalEnabled ? RoomMenuBarSettings.clampGoalBytes(Int64(storedGoal)) : 0
         return input
     }
 
@@ -144,7 +146,10 @@ struct RoomMenuBarSettingsControls: View {
                         Picker("Room in the popover", selection: Binding(get: { rooms.popoverRoom?.id }, set: { id in
                             if let id { rooms.move(id: id, to: 0) }
                         })) {
-                            ForEach(rooms.visibleRooms) { room in Text(room.name).tag(Optional(room.id)) }
+                            ForEach(Array(rooms.visibleRooms.enumerated()), id: \.element.id) { index, room in
+                                Text(RoomFolderAccessWords.pickerName(room.name, index: index, hidden: hide.masksNow))
+                                    .tag(Optional(room.id))
+                            }
                         }.labelsHidden().fixedSize()
                     }
                     Button("Pin a Folder…") {

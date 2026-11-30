@@ -6,8 +6,8 @@ import Testing
 struct RoomAccessRecoveryTests {
     @Test func staleApprovalRenewsOnlyItsOriginalFolderAndKeepsItsIdentity() throws {
         let suite = "RoomAccessRecovery-\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(suite)) }
         let stale = Data("stale".utf8)
         let original = URL(filePath: "/private/tmp/Room Original")
         let different = URL(filePath: "/private/tmp/Room Different")

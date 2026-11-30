@@ -3,7 +3,7 @@ set -euo pipefail
 
 if [[ ${1:-} == --help ]]; then
     print 'Usage: zsh scripts/store-media/launch-fixture.zsh <build-directory> <state-directory> <scene> [--interactive] [--light]'
-    print 'Scenes: overview, disk-map, caches, caches-review, developer, memory, history, settings, monitor, ai-tools'
+    print 'Scenes: overview, disk-map, caches, caches-review, developer, memory, history, monitor, ai-tools, onboarding, space, plan'
     exit 0
 fi
 if [[ $# -lt 3 ]]; then
@@ -15,7 +15,7 @@ bundle="${1:A}/Room Screenshot Fixture.app"
 state_dir="${2:A}"
 scene=$3
 case "$scene" in
-    overview|disk-map|caches|caches-review|developer|memory|history|settings|monitor|ai-tools) ;;
+    overview|disk-map|caches|caches-review|developer|memory|history|monitor|ai-tools|onboarding|space|plan|tools) ;;
     *) print -u2 "Unknown fixture scene: $scene"; exit 2 ;;
 esac
 if [[ ! -x "$bundle/Contents/MacOS/StoreScreenshotFixture" ]]; then
@@ -25,7 +25,10 @@ fi
 
 mkdir -p "$state_dir"
 run_dir="$(mktemp -d "$state_dir/fixture.XXXXXX")"
-open -g -n -a "$bundle" --env "ROOM_MAIN_MENU_TEST_OUTPUT=$run_dir/menu-probe.json" --args "${@:3}"
+# A window being captured has to be the active one, or macOS greys its controls; otherwise stay in the background.
+background=(-g)
+[[ " ${*:3} " == *" --capture "* ]] && background=()
+open $background -n -a "$bundle" --env "ROOM_MAIN_MENU_TEST_OUTPUT=$run_dir/menu-probe.json" --args "${@:3}"
 for (( attempt = 0; attempt < 100; attempt++ )); do
     if [[ -s "$run_dir/pid" ]]; then
         cat "$run_dir/pid"

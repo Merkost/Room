@@ -6,7 +6,8 @@ import SwiftUI
 struct RoomApp: App {
     @NSApplicationDelegateAdaptor(RoomApplicationDelegate.self) private var delegate
     @State private var model: RoomViewModel
-    @State private var insights = RoomInsightsModel(volumeHistory: .shared, pressureWriter: .shared, activityCenter: .shared)
+    @State private var insights = RoomInsightsModel(volumeHistory: .shared, pressureWriter: .shared, activityCenter: .shared,
+        mapDescriptions: RoomDescribeModel(library: .shared, automatic: false))
     @State private var navigation = RoomWindowNavigation()
     @State private var memoryActions = MemoryActionsModel()
     @State private var rooms: RoomRoomsModel
@@ -41,7 +42,9 @@ struct RoomApp: App {
         let fixtureEngine: CacheEngine? = nil
         #endif
         let cacheModel = RoomViewModel(engine: fixtureEngine, cachesCheckStore: RoomCachesCheckStore(writer: .shared),
-            makeRoomStore: ledger, activityCenter: activity, ignoreStore: RoomIgnoreStore(), mapStore: .shared)
+            makeRoomStore: ledger, activityCenter: activity, ignoreStore: RoomIgnoreStore(), mapStore: .shared,
+            descriptions: RoomDescribeModel(library: .shared, most: RoomDescribeModel.everyFolder),
+            findInstallers: Self.installerFinder(isFixture: fixtureEngine != nil))
         _model = State(initialValue: cacheModel)
         #if ROOM_APP_STORE
         _rooms = State(initialValue: RoomRoomsModel(isWorking: { cacheModel.isWorking }))
@@ -49,6 +52,17 @@ struct RoomApp: App {
         let agentModel = AgentWorkModel()
         _agentWork = State(initialValue: agentModel)
         _rooms = State(initialValue: RoomRoomsModel(isWorking: { cacheModel.isWorking || agentModel.isWorking }))
+        #endif
+    }
+
+    /// Direct only: the App Store edition has no access to Downloads unless a folder is chosen.
+    private static func installerFinder(isFixture: Bool) -> (@Sendable () -> [OldInstaller])? {
+        #if ROOM_APP_STORE
+        return nil
+        #else
+        guard !isFixture, let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        else { return nil }
+        return { OldInstallerFinder.find(in: [downloads], now: Date()) }
         #endif
     }
 
@@ -94,6 +108,9 @@ struct RoomApp: App {
                 .modifier(RoomMotionRoot())
                 .modifier(RoomAccentRoot())
                 .modifier(RoomHideRoot())
+                #if ROOM_APP_STORE
+                .modifier(RoomReviewAskRoot(movedReceiptID: model.movedReceiptID, movedBytes: model.movedReceipt?.bytes ?? 0))
+                #endif
                 .background(RoomWindowConfigurator())
                 .onAppear {
                     delegate.model = model
@@ -108,6 +125,11 @@ struct RoomApp: App {
                         navigation.select(.clean)
                         openMainWindow()
                     })
+                    RoomGrowthScheduler.shared.configure {
+                        navigation.select(.overview)
+                        insights.requestedSpace = true
+                        openMainWindow()
+                    }
                     #endif
                     delegate.configureMonitor(insights: insights, cacheModel: model, rooms: rooms, enabled: menuBarEnabled, openRoom: {
                         openWindow(id: "room")
@@ -258,6 +280,7 @@ final class RoomApplicationDelegate: NSObject, NSApplicationDelegate {
         #if !ROOM_APP_STORE
         agentWork?.shutdown()
         RoomWeeklyCheckScheduler.shared.stop()
+        RoomGrowthScheduler.shared.stop()
         #endif
         StorageAIEngine.shutdownOwnedWorkers()
         statusMonitor?.setEnabled(false)

@@ -135,6 +135,34 @@ public enum StorageAnalyzer {
             summary: "Metadata-based review of large items. Categories and age never establish that a file is unnecessary; cleanup eligibility is checked separately.")
     }
 
+    /// The findings worth describing: large folders Room's rules leave open, largest first.
+    public static func describable(_ report: StorageAnalysisReport,
+                                   limit: Int = FolderEvidence.maximumSubjects) -> [StorageFinding] {
+        Array(report.findings.filter {
+            $0.disposition == .review && $0.item.isDirectory && $0.item.allocatedBytes >= FolderEvidence.smallestSubject
+        }.sorted {
+            $0.item.allocatedBytes == $1.item.allocatedBytes ? $0.id < $1.id : $0.item.allocatedBytes > $1.item.allocatedBytes
+        }.prefix(limit))
+    }
+
+    /// Folds descriptions into a report, keyed by path. A description can only add protection to a finding that was
+    /// left open. It never makes anything removable or a cache, and never changes a category.
+    public static func protecting(_ report: StorageAnalysisReport,
+                                  with descriptions: [String: FolderDescription]) -> StorageAnalysisReport {
+        var usedModel = false
+        let findings = report.findings.map { finding -> StorageFinding in
+            guard finding.disposition == .review, let description = descriptions[finding.item.url.path],
+                  description.suggestsProtection else { return finding }
+            if description.fromModel { usedModel = true }
+            return StorageFinding(id: finding.id, item: finding.item, category: finding.category, disposition: .protected,
+                reason: "This may hold your work or an app’s saved data. Keep it protected.",
+                source: description.fromModel ? .onDevice : .ruleBased)
+        }
+        guard findings != report.findings else { return report }
+        return StorageAnalysisReport(id: UUID(), scanID: report.scanID, generatedAt: Date(), findings: findings,
+            source: usedModel ? .onDevice : report.source, availability: report.availability, summary: report.summary)
+    }
+
     static func finding(for item: DiskMapItem, configuration: CacheConfiguration) -> StorageFinding {
         let disposition: StorageDisposition
         let reason: String

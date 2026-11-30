@@ -1,9 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// The first-run welcome: three nearly wordless scenes (Meet your Mac, You say what moves, Pick your first step).
+/// The first-run welcome: three short scenes (Meet your Mac, You say what moves, Pick your first step), each a centred
+/// title with one line, one scene of the same size and a footer that never moves.
 /// Every input goes through `RoomOnboardingFlow.reduce`; effects leave through `onFinish`.
-/// A fixed 680 x 540 layout with no scroll view: pips, a display title with one short line, the scene, the footer.
+/// A fixed 680 x 540 layout with no scroll view.
 struct RoomOnboardingView: View {
     let capacity: RoomVolumeCapacity?
     let isWorking: Bool
@@ -11,12 +12,13 @@ struct RoomOnboardingView: View {
     let needsPicker: Bool
     /// Returns false when the root refused the effects (work started meanwhile); the sheet then stays usable.
     let onFinish: ([RoomOnboardingEffect]) -> Bool
+    /// Screenshot fixture only: the step to open on.
+    var debugStep: RoomOnboardingStep? = nil
 
     @Environment(\.roomMotion) private var motion
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomHide) private var hide
     @State private var state = RoomOnboardingState()
-    @State private var hoveredTile: RoomOnboardingChoice?
     @State private var numberIn = false
     @State private var finishing = false
     /// +1 going forward, -1 going back: the scene slides in from that side.
@@ -34,8 +36,6 @@ struct RoomOnboardingView: View {
     }
     private var hidden: Bool { hide.masksNow }
     private var choicesEnabled: Bool { RoomOnboardingFlow.choicesEnabled(isWorking: isWorking) }
-    /// The dashed Not mapped area lights while Map my home folder (the default action) is the tile in play.
-    private var mapInPlay: Bool { hoveredTile == .mapHome || (hoveredTile == nil && focus != .checkCaches && focus != .menuBar) }
 
     var body: some View {
         ZStack {
@@ -60,6 +60,11 @@ struct RoomOnboardingView: View {
         .foregroundStyle(RoomTokens.Ink.graphite)
         .background { arrowKeys }
         .onAppear {
+            if let debugStep { state.step = debugStep }
+            else if UserDefaults.standard.bool(forKey: Self.resumeKey) {
+                UserDefaults.standard.removeObject(forKey: Self.resumeKey)
+                state.step = .firstStep
+            }
             Task { @MainActor in numberIn = true }
         }
         .onChange(of: state.step) { _, step in
@@ -88,61 +93,31 @@ struct RoomOnboardingView: View {
         .accessibilityLabel(RoomOnboardingCopy.stepNumber(state.step))
     }
 
-    // MARK: Header: title, one line, and on step 1 the one big number
+    // MARK: Header: a centred title and one line
 
     private var header: some View {
-        ZStack(alignment: .bottomLeading) {
-            HStack(alignment: .lastTextBaseline, spacing: RoomTokens.Space.group) {
-                VStack(alignment: .leading, spacing: Onboarding.titleToLine) {
-                    Text(RoomOnboardingCopy.title(state.step))
-                        .font(Onboarding.title)
-                        .tracking(Onboarding.titleTracking)
-                        .accessibilityAddTraits(.isHeader)
-                        .accessibilityHeading(.h1)
-                    Text(lineText)
-                        .font(Onboarding.line)
-                        .foregroundStyle(RoomTokens.Ink.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                if state.step == .yourMac, planState.measured != nil {
-                    bigNumber
-                }
+        ZStack(alignment: .bottom) {
+            VStack(spacing: Onboarding.titleToLine) {
+                Text(RoomOnboardingCopy.title(state.step))
+                    .font(Onboarding.title)
+                    .tracking(Onboarding.titleTracking)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityHeading(.h1)
+                Text(lineText)
+                    .font(Onboarding.line)
+                    .foregroundStyle(RoomTokens.Ink.secondary)
+                    .lineLimit(1)
             }
+            .frame(maxWidth: .infinity)
             .id(state.step)
             .transition(sceneTransition)
         }
-        .frame(height: Onboarding.headerHeight, alignment: .bottomLeading)
+        .frame(height: Onboarding.headerHeight, alignment: .bottom)
     }
 
     private var lineText: String {
         if state.step == .firstStep, !choicesEnabled { return RoomOnboardingCopy.busy }
         return RoomOnboardingCopy.line(state.step, plan: planState)
-    }
-
-    /// The free space in the display face; it pops in once, after the first rings. Hide masks every digit.
-    private var bigNumber: some View {
-        let formatted = RoomFormat.gb(planState.measured?.free ?? 0, hero: true)
-        let shown = hidden ? RoomPure.mask(formatted, first: Int.max, lettersToo: false) : formatted
-        let parts = shown.split(separator: " ", maxSplits: 1).map(String.init)
-        let figure = parts.first ?? shown
-        let unit = parts.count > 1 ? parts[1] : ""
-        return VStack(alignment: .trailing, spacing: 0) {
-            Text(verbatim: figure)
-                .font(Onboarding.bigNumber)
-                .tracking(Onboarding.bigNumberTracking)
-                .monospacedDigit()
-            Text(verbatim: RoomOnboardingCopy.freeUnit(unit))
-                .font(Onboarding.bigUnit)
-                .foregroundStyle(RoomTokens.Ink.secondary)
-        }
-        .lineLimit(1)
-        .fixedSize()
-        .scaleEffect(numberIn || !motion.isFull ? 1 : Onboarding.numberPopFrom, anchor: .bottomTrailing)
-        .opacity(numberIn ? 1 : 0)
-        .animation(motion.isFull ? RoomTokens.Motion.pop.delay(Onboarding.numberDelay) : RoomTokens.Motion.fade, value: numberIn)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(RoomOnboardingCopy.lead(.yourMac, plan: planState, hidden: hidden, format: RoomFormat.gb).strong ?? "")
     }
 
     // MARK: Stage
@@ -154,50 +129,99 @@ struct RoomOnboardingView: View {
     }
 
     private var stage: some View {
-        ZStack(alignment: .topLeading) {
+        ZStack {
             Group {
                 switch state.step {
                 case .yourMac:
-                    plan(height: RoomOnboardingStage.introWallHeight, highlight: false)
+                    yourMac
                 case .yourSay:
                     RoomOnboardingExample(beat: state.beat,
                                           trash: { send(.demoTrash) },
                                           putBack: { send(.demoPutBack) })
-                        .frame(width: RoomOnboardingStage.width, height: RoomOnboardingStage.introWallHeight)
                 case .firstStep:
-                    VStack(spacing: Onboarding.stageToTiles) {
-                        plan(height: RoomOnboardingStage.chooseWallHeight, highlight: mapInPlay)
-                        RoomOnboardingTiles(needsPicker: needsPicker, edition: edition, enabled: choicesEnabled,
-                                            focus: $focus, hovered: $hoveredTile) { send(.choose($0)) }
-                    }
+                    firstStep
                 }
             }
             .id(state.step)
             .transition(sceneTransition)
         }
-        .frame(width: RoomOnboardingStage.width, height: RoomOnboardingStage.introWallHeight, alignment: .topLeading)
+        .frame(width: RoomOnboardingStage.width, height: RoomOnboardingStage.height)
     }
 
-    @ViewBuilder private func plan(height: CGFloat, highlight: Bool) -> some View {
-        let size = CGSize(width: RoomOnboardingStage.width, height: height)
-        Group {
-            switch planState {
-            case .drawn(let plan):
-                RoomOnboardingPlanView(plan: plan, size: size, hidden: hidden, highlight: highlight)
-            case .tooLarge, .unreadable:
-                RoomOnboardingPlanUnavailable(size: size)
-            }
+    /// Step 3: the three choices; the direct edition asks, optionally, for Full Disk Access under them.
+    @ViewBuilder private var firstStep: some View {
+        #if ROOM_APP_STORE
+        RoomOnboardingChoiceRows(needsPicker: needsPicker, edition: edition, enabled: choicesEnabled,
+                                 focus: $focus) { send(.choose($0)) }
+        #else
+        VStack(spacing: Onboarding.rowGapWithAsk) {
+            RoomOnboardingChoiceRows(needsPicker: needsPicker, edition: edition, enabled: choicesEnabled,
+                                     focus: $focus, compact: true) { send(.choose($0)) }
+            RoomOnboardingFullDiskRow { UserDefaults.standard.set(true, forKey: Self.resumeKey) }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(planAccessibility)
-        .accessibilityAddTraits(.isImage)
-        .accessibilityIdentifier("RoomOnboardingPlan")
+        #endif
+    }
+
+    /// Set when the person leaves for System Settings: macOS reopens Room, which then returns to the last step.
+    static let resumeKey = "RoomOnboardingResumeLastStep"
+
+    /// Step 1: the two measured figures over the plan of this Mac. Without a plan there are no figures either.
+    @ViewBuilder private var yourMac: some View {
+        switch planState {
+        case .drawn(let plan):
+            VStack(spacing: RoomOnboardingStage.figuresGap) {
+                figures(plan)
+                RoomOnboardingPlanView(plan: plan,
+                                       size: CGSize(width: RoomOnboardingStage.width, height: RoomOnboardingStage.planHeight),
+                                       hidden: hidden)
+                    .modifier(RoomOnboardingPlanSpoken(label: planAccessibility))
+            }
+        case .tooLarge, .unreadable:
+            RoomOnboardingPlanUnavailable(size: CGSize(width: RoomOnboardingStage.width, height: RoomOnboardingStage.height))
+                .modifier(RoomOnboardingPlanSpoken(label: planAccessibility))
+        }
     }
 
     private var planAccessibility: String {
-        let plan = RoomOnboardingCopy.planAccessibility(planState, hidden: hidden, format: RoomFormat.gb)
-        guard state.step == .firstStep, case .drawn = planState else { return plan }
-        return "\(plan) \(RoomOnboardingCopy.hint)."
+        RoomOnboardingCopy.planAccessibility(planState, hidden: hidden, format: RoomFormat.gb)
+    }
+
+    /// Free space leads in the display face and pops in once, after the first rings; used space follows, smaller.
+    /// Hide masks every digit.
+    private func figures(_ plan: RoomOverviewPlanInput) -> some View {
+        let free = masked(RoomFormat.gb(plan.freeBytes)).split(separator: " ", maxSplits: 1).map(String.init)
+        return HStack(alignment: .lastTextBaseline, spacing: RoomTokens.Space.group) {
+            HStack(alignment: .lastTextBaseline, spacing: RoomTokens.Space.tight) {
+                Text(verbatim: free.first ?? "")
+                    .font(Onboarding.freeFigure)
+                    .tracking(Onboarding.freeFigureTracking)
+                    .monospacedDigit()
+                Text(verbatim: RoomOnboardingCopy.freeUnit(free.count > 1 ? free[1] : ""))
+                    .font(Onboarding.freeUnit)
+                    .foregroundStyle(RoomTokens.Ink.secondary)
+            }
+            .scaleEffect(numberIn || !motion.isFull ? 1 : Onboarding.numberPopFrom, anchor: .bottomLeading)
+            .opacity(numberIn ? 1 : 0)
+            .animation(motion.isFull ? RoomTokens.Motion.pop.delay(Onboarding.numberDelay) : RoomTokens.Motion.fade,
+                       value: numberIn)
+            Spacer(minLength: 0)
+            HStack(alignment: .lastTextBaseline, spacing: RoomTokens.Space.tight) {
+                Text(verbatim: masked(RoomFormat.gb(plan.notMappedBytes)))
+                    .font(Onboarding.usedFigure)
+                    .monospacedDigit()
+                Text(verbatim: RoomOnboardingCopy.usedNote)
+                    .font(Onboarding.usedNote)
+                    .foregroundStyle(RoomTokens.Ink.secondary)
+            }
+        }
+        .lineLimit(1)
+        .frame(width: RoomOnboardingStage.width, height: RoomOnboardingStage.figuresHeight, alignment: .bottom)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(RoomOnboardingCopy.lead(.yourMac, plan: planState, hidden: hidden, format: RoomFormat.gb).strong ?? "")
+    }
+
+    private func masked(_ figure: String) -> String {
+        hidden ? RoomPure.mask(figure, first: Int.max, lettersToo: false) : figure
     }
 
     // MARK: Footer
@@ -237,7 +261,7 @@ struct RoomOnboardingView: View {
                     }
                     .labelStyle(RoomTrailingIconLabelStyle())
                 }
-                .roomScreenPrimary(accent) // one-filled: exclusive with the Map tile (Continue shows only on steps 1 and 2)
+                .roomScreenPrimary(accent) // one-filled: exclusive with the Map row (Continue shows only on steps 1 and 2)
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier("RoomOnboardingContinue")
             }
@@ -292,6 +316,19 @@ struct RoomOnboardingView: View {
                 withAnimation(RoomTokens.Motion.standard) { finishing = false }
             }
         }
+    }
+}
+
+/// The plan reads as one picture.
+private struct RoomOnboardingPlanSpoken: ViewModifier {
+    let label: String
+
+    func body(content: Content) -> some View {
+        content
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+            .accessibilityAddTraits(.isImage)
+            .accessibilityIdentifier("RoomOnboardingPlan")
     }
 }
 

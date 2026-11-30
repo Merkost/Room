@@ -1,49 +1,116 @@
+import RoomCore
 import SwiftUI
 
-/// Caches' evidence (nav-v3): one row per place that can go, with a tick, its real icon, counted dots in the accent and
-/// the size. Unticking a place recounts the button. A quiet line says what Room keeps safe.
+/// A place's quiet line and VoiceOver label. With Hide on only what would be lost is left: the rest can name an app.
+nonisolated enum RoomCachesPlaceWords {
+    static func note(loss: String, rest: String, hidden: Bool) -> String { hidden ? loss : "\(loss) · \(rest)" }
+
+    static func label(_ name: String, note: String, hidden: Bool) -> String {
+        hidden ? "Place, name hidden, \(note)" : "\(name), \(note)"
+    }
+}
+
+/// Caches' evidence: everything found, grouped by what you can do with it. Safe places are ticked for you,
+/// recently used ones and installed apps' caches are yours to tick, places whose app is open wait until it is
+/// closed, and the folders Room leaves alone come last.
 struct RoomCachesPlaces: View {
     let model: RoomViewModel
     let inspect: (RoomSource) -> Void
-    let showKept: () -> Void
     var neverSuggest: ((RoomSource) -> Void)?
+    var folderTrash: RoomFolderTrashModel? = nil
+    var folderMoved: (FolderTrashReceipt) -> Void = { _ in }
 
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomMotion) private var motion
     @Environment(\.roomHide) private var hide
     @FocusState private var focused: String?
 
-    private var places: [RoomSource] { model.sources.filter(\.isAvailable).sorted { $0.eligibleBytes > $1.eligibleBytes } }
+    private var safe: [RoomSource] {
+        model.sources.filter(\.isAvailable).sorted { $0.eligibleBytes > $1.eligibleBytes }
+    }
+
+    private var inUseTitle: String {
+        #if ROOM_APP_STORE
+        "Can’t tick here"
+        #else
+        "Open right now"
+        #endif
+    }
+
+    private var inUseHint: String {
+        #if ROOM_APP_STORE
+        "this version can’t see running apps"
+        #else
+        "quit the app to tick"
+        #endif
+    }
+
+    private var keys: [String] { safe.map(\.id) + model.recentRows.map(\.id) + model.offeredRows.map(\.id) }
 
     var body: some View {
+        let safe = safe
         VStack(alignment: .leading, spacing: 2) {
-            ForEach(Array(places.enumerated()), id: \.element.id) { index, source in
-                row(source)
-                    .roomEnter(2 + index)
-                    .transition(transition(index))
+            if !safe.isEmpty {
+                head("Safe to remove", bytes: safe.reduce(0) { $0 + $1.eligibleBytes }, hint: "ticked for you", first: true)
+                ForEach(Array(safe.enumerated()), id: \.element.id) { index, source in
+                    row(key: source.id, source: source, name: source.name,
+                        note: note(source.id, \.isEligible, model.putBack.contains(source.id) && !model.selection.contains(source.id)
+                            ? "Not ticked: you put this back before" : source.subtitle),
+                        path: source.path, bytes: source.eligibleBytes)
+                        .roomEnter(2 + index)
+                        .transition(transition(index))
+                }
             }
-            keptLine
-                .padding(.top, RoomTokens.Space.row)
-                .roomEnter(2 + places.count)
+            if !model.recentRows.isEmpty {
+                head("Used recently", bytes: model.recentBytes, hint: "tick if you want them gone", first: safe.isEmpty)
+                ForEach(model.recentRows) { item in
+                    row(key: item.id, source: model.sources.first { $0.id == item.sourceID }, name: item.name,
+                        note: note(item.sourceID, \.isRecent, item.note), path: item.path, bytes: item.bytes)
+                }
+            }
+            if !model.offeredRows.isEmpty {
+                head("Installed apps’ caches", bytes: model.offeredBytes, hint: "unchanged for a month · yours to tick",
+                     first: safe.isEmpty && model.recentRows.isEmpty)
+                ForEach(model.offeredRows) { item in
+                    row(key: item.id, source: model.sources.first { $0.id == item.sourceID }, name: item.name,
+                        note: note(item.sourceID, \.isOffered, item.note), path: item.path, bytes: item.bytes)
+                }
+            }
+            if !model.inUseRows.isEmpty {
+                head(inUseTitle, bytes: model.inUseRows.reduce(0) { $0 + $1.bytes }, hint: inUseHint,
+                     first: safe.isEmpty && model.recentRows.isEmpty && model.offeredRows.isEmpty)
+                ForEach(model.inUseRows) { waitingRow($0) }
+            }
+            RoomCachesLeft(model: model, first: safe.isEmpty && model.recentRows.isEmpty
+                           && model.offeredRows.isEmpty && model.inUseRows.isEmpty,
+                           folderTrash: folderTrash, moved: folderMoved)
         }
-        .animation(motion.animation(RoomTokens.Motion.ui, fallback: RoomTokens.Motion.fade), value: places.map(\.id))
+        .animation(motion.animation(RoomTokens.Motion.ui, fallback: RoomTokens.Motion.fade), value: keys)
         .onKeyPress(.upArrow) { move(-1) }
         .onKeyPress(.downArrow) { move(1) }
     }
 
-    private func row(_ source: RoomSource) -> some View {
-        let on = model.selection.contains(source.id)
-        let partial = model.partiallySelectedSource(source.id)
-        let canSelect = model.canEditSelection
+    /// What is lost comes first, so a cut-off line still says it.
+    private func note(_ sourceID: String, _ matches: (Eligibility) -> Bool, _ rest: String) -> String {
+        RoomCachesPlaceWords.note(loss: model.lossLabel(of: sourceID, matches).loss.title, rest: rest, hidden: hide.masksNow)
+    }
+
+    private func head(_ title: String, bytes: Int64, hint: String, first: Bool) -> some View {
+        // A hint about ticking would be false while nothing can be ticked.
+        RoomCachesHead(title: title, bytes: bytes, hint: model.canEditSelection ? hint : "", first: first)
+    }
+
+    private func row(key: String, source: RoomSource?, name: String, note: String, path: String, bytes: Int64) -> some View {
+        let on = model.selection.contains(key)
+        let partial = model.partiallySelectedSource(key)
         return Button {
-            model.toggleSelection(id: source.id)
+            model.toggleSelection(id: key)
         } label: {
-            RoomEvidenceRow(name: source.name, meta: source.subtitle, bytes: source.eligibleBytes, masksName: false,
-                            barColor: accent.text, dimmed: !on,
-                            nameColumn: RoomTokens.Screen2.listNameColumnWide) {
+            RoomEvidenceRow(name: name, meta: note, bytes: bytes, barColor: accent.text,
+                            dimmed: !on, nameColumn: RoomTokens.Screen2.listNameColumnLoss) {
                 HStack(spacing: RoomTokens.Space.row) {
                     RoomTick(on: on, partial: partial)
-                    RoomThingIcon(path: source.path, name: source.name, fallback: .box)
+                    RoomThingIcon(path: path, name: name, fallback: .box)
                 }
             }
             .padding(.horizontal, RoomTokens.Space.row)
@@ -51,34 +118,38 @@ struct RoomCachesPlaces: View {
         }
         .buttonStyle(RoomHoverButtonStyle(cornerRadius: RoomTokens.Radius.row))
         .padding(.horizontal, -RoomTokens.Space.row)
-        .disabled(!canSelect)
-        .focused($focused, equals: source.id)
-        .accessibilityLabel(source.name)
-        .accessibilityValue("\(hide.masksNow ? "size hidden" : RoomFormat.gb(source.eligibleBytes)), \(on ? (partial ? "partly chosen" : "chosen") : "not chosen")")
+        .disabled(!model.canEditSelection)
+        .focused($focused, equals: key)
+        .accessibilityLabel(RoomCachesPlaceWords.label(name, note: note, hidden: hide.masksNow))
+        .accessibilityValue("\(hide.masksNow ? "size hidden" : RoomFormat.gb(bytes)), \(on ? (partial ? "partly chosen" : "chosen") : "not chosen")")
         .accessibilityAddTraits(on ? [.isSelected] : [])
         .accessibilityHint("Toggles this place in the review")
         .contextMenu {
-            Button("Show Details…") { inspect(source) }
-            Button("Show in Finder") { model.reveal(source: source) }
-            if let neverSuggest { Button("Don’t Suggest Again") { neverSuggest(source) } }
+            if let source {
+                Button("Show Details…") { inspect(source) }
+                Button("Show in Finder") { model.reveal(source: source) }
+                if let neverSuggest { Button("Don’t Suggest Again") { neverSuggest(source) } }
+            }
         }
     }
 
-    @ViewBuilder private var keptLine: some View {
-        let held = model.heldBytes + model.protectedSources.reduce(Int64(0)) { $0 + $1.bytes }
-        let places = model.protectedSources.count + model.sources.filter { !$0.heldReasons.isEmpty }.count
-        if held > 0 || places > 0 {
-            Button(action: showKept) {
-                HStack(spacing: 4) {
-                    RoomMaskable(held > 0 ? "\(RoomFormat.gb(held)) kept safe" : "Kept safe")
-                    Text(places == 1 ? "in 1 place Room will not touch" : "in \(places) places Room will not touch")
-                    Text(verbatim: "›").foregroundStyle(RoomTokens.Ink.tertiary)
-                }
-                .font(RoomTokens.Typography.body)
-                .foregroundStyle(RoomTokens.Ink.secondary)
+    /// Not a button: there is nothing to tick until its app is closed.
+    private func waitingRow(_ item: RoomCacheRow) -> some View {
+        RoomEvidenceRow(name: item.name, meta: hide.masksNow ? "Details hidden" : item.note, bytes: item.bytes, dimmed: true,
+                        nameColumn: RoomTokens.Screen2.listNameColumnLoss) {
+            HStack(spacing: RoomTokens.Space.row) {
+                Circle()
+                    .strokeBorder(RoomTokens.Ink.tertiary, style: StrokeStyle(lineWidth: 1.5, dash: [2.5, 2.5]))
+                    .frame(width: RoomTokens.Screen2.tick, height: RoomTokens.Screen2.tick)
+                    .accessibilityHidden(true)
+                RoomThingIcon(path: item.path, name: item.name, fallback: .box)
             }
-            .buttonStyle(RoomPressStyle())
-            .accessibilityHint("Shows what stays and why")
+        }
+        .contextMenu {
+            if let source = model.sources.first(where: { $0.id == item.sourceID }) {
+                Button("Show Details…") { inspect(source) }
+                Button("Show in Finder") { model.reveal(source: source) }
+            }
         }
     }
 
@@ -91,11 +162,35 @@ struct RoomCachesPlaces: View {
     }
 
     private func move(_ delta: Int) -> KeyPress.Result {
-        let ids = places.map(\.id)
+        let ids = keys
         guard !ids.isEmpty else { return .ignored }
         let current = focused.flatMap { ids.firstIndex(of: $0) } ?? (delta > 0 ? -1 : ids.count)
         focused = ids[min(ids.count - 1, max(0, current + delta))]
         return .handled
+    }
+}
+
+/// A group's title, what it adds up to and what you can do with it.
+struct RoomCachesHead: View {
+    let title: String
+    let bytes: Int64
+    var atLeast = false
+    let hint: String
+    let first: Bool
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: RoomTokens.Space.inner) {
+            Text(title).font(RoomTokens.Screen2.listName).foregroundStyle(RoomTokens.Ink.graphite)
+            RoomMaskable(atLeast ? RoomFormat.lowerBound(RoomFormat.gb(bytes)) : RoomFormat.gb(bytes))
+                .font(RoomTokens.Screen2.listMeta).foregroundStyle(RoomTokens.Ink.secondary)
+            Spacer(minLength: RoomTokens.Space.row)
+            Text(hint).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.tertiary)
+        }
+        .padding(.top, first ? 0 : RoomTokens.Space.group)
+        .padding(.bottom, RoomTokens.Space.tight)
+        .overlay(alignment: .bottom) { Rectangle().fill(RoomTokens.Surface.line).frame(height: 1) }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -121,6 +216,8 @@ struct RoomTick: View {
             }
         }
         .frame(width: size, height: size)
+        // An empty ring is hollow: without this only its outline takes a click.
+        .contentShape(Circle())
         .animation(motion.animation(RoomTokens.Motion.quick, fallback: nil), value: on)
         .accessibilityHidden(true)
     }

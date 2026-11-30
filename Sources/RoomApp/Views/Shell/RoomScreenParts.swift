@@ -6,14 +6,17 @@ struct RoomDotBar: View {
     let bytes: Int64
     var color: Color = RoomTokens.Ink.secondary
     var dimmed = false
+    @Environment(\.roomHide) private var hide
 
-    static func count(_ bytes: Int64) -> Int {
+    /// With Hide on there are no dots: counting them would give the size away.
+    static func count(_ bytes: Int64, hidden: Bool = false) -> Int {
+        guard !hidden else { return 0 }
         let gb = Int((Double(bytes) / 1e9).rounded())
         return min(RoomTokens.Screen2.dotBarMax, max(bytes > 0 ? 1 : 0, gb))
     }
 
     var body: some View {
-        let n = Self.count(bytes)
+        let n = Self.count(bytes, hidden: hide.masksNow)
         Canvas { context, size in
             let pitch = RoomTokens.Screen2.dotBarPitch, d = RoomTokens.Screen2.dotBarDot
             let fit = min(n, Int(size.width / pitch))
@@ -127,6 +130,8 @@ struct RoomColourTile: View {
 struct RoomEvidenceRow<Icon: View, Trailing: View>: View {
     let name: String
     var meta: String?
+    /// How Hide masks the quiet line: a size in it, or a name. nil when it holds neither.
+    var metaMask: RoomMaskKind? = nil
     let bytes: Int64
     /// The size as shown; nil formats `bytes` as a disk size. Memory rows pass `RoomFormat.memory`.
     var value: String? = nil
@@ -134,6 +139,10 @@ struct RoomEvidenceRow<Icon: View, Trailing: View>: View {
     var barColor: Color = RoomTokens.Ink.secondary
     var dimmed = false
     var nameColumn: CGFloat = RoomTokens.Screen2.listNameColumn
+    /// Off where there is no room for both a readable name and an honest bar.
+    var showsBar = true
+    /// The name takes its whole column before the bar gets the rest; otherwise the two share the row.
+    var namesFirst = false
     @ViewBuilder var icon: () -> Icon
     @ViewBuilder var trailing: () -> Trailing
 
@@ -151,12 +160,18 @@ struct RoomEvidenceRow<Icon: View, Trailing: View>: View {
                 .lineLimit(1)
                 .layoutPriority(1)
                 if let meta {
-                    Text(meta).font(RoomTokens.Screen2.listMeta).foregroundStyle(RoomTokens.Ink.secondary).lineLimit(1)
+                    Group {
+                        if let metaMask { RoomMaskable(meta, kind: metaMask) } else { Text(meta) }
+                    }
+                    .font(RoomTokens.Screen2.listMeta).foregroundStyle(RoomTokens.Ink.secondary).lineLimit(1)
                 }
             }
-            .frame(maxWidth: nameColumn, alignment: .leading)
-            RoomDotBar(bytes: bytes, color: barColor, dimmed: dimmed)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: showsBar ? nameColumn : .infinity, alignment: .leading)
+            .layoutPriority(namesFirst ? 1 : 0)
+            if showsBar {
+                RoomDotBar(bytes: bytes, color: barColor, dimmed: dimmed)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             RoomMaskable(value ?? RoomFormat.gb(bytes))
                 .font(RoomTokens.Screen2.listValue)
                 .foregroundStyle(dimmed ? RoomTokens.Ink.tertiary : RoomTokens.Ink.graphite)
@@ -169,11 +184,12 @@ struct RoomEvidenceRow<Icon: View, Trailing: View>: View {
 }
 
 extension RoomEvidenceRow where Trailing == EmptyView {
-    init(name: String, meta: String? = nil, bytes: Int64, value: String? = nil, masksName: Bool = true,
+    init(name: String, meta: String? = nil, metaMask: RoomMaskKind? = nil, bytes: Int64, value: String? = nil, masksName: Bool = true,
          barColor: Color = RoomTokens.Ink.secondary, dimmed: Bool = false,
-         nameColumn: CGFloat = RoomTokens.Screen2.listNameColumn, @ViewBuilder icon: @escaping () -> Icon) {
-        self.init(name: name, meta: meta, bytes: bytes, value: value, masksName: masksName, barColor: barColor, dimmed: dimmed,
-                  nameColumn: nameColumn, icon: icon, trailing: { EmptyView() })
+         nameColumn: CGFloat = RoomTokens.Screen2.listNameColumn, showsBar: Bool = true, namesFirst: Bool = false,
+         @ViewBuilder icon: @escaping () -> Icon) {
+        self.init(name: name, meta: meta, metaMask: metaMask, bytes: bytes, value: value, masksName: masksName, barColor: barColor, dimmed: dimmed,
+                  nameColumn: nameColumn, showsBar: showsBar, namesFirst: namesFirst, icon: icon, trailing: { EmptyView() })
     }
 }
 
@@ -250,22 +266,5 @@ struct RoomSwitchStyle: ToggleStyle {
         }
         .buttonStyle(.plain)
         .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
-    }
-}
-
-/// A list row whose secondary link shows on hover or focus (mockup `.li:hover .lnk`), with the row's hover wash.
-struct RoomHoverReveal<Content: View>: View {
-    @ViewBuilder let content: (Bool) -> Content
-    @State private var hovering = false
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        content(hovering || focused)
-            .animation(RoomTokens.Motion.hover, value: hovering)
-            .padding(.horizontal, RoomTokens.Space.row)
-            .background(hovering ? RoomTokens.Surface.hover : Color.clear, in: RoundedRectangle(cornerRadius: RoomTokens.Radius.row))
-            .padding(.horizontal, -RoomTokens.Space.row)
-            .focused($focused)
-            .onHover { inside in withAnimation(RoomTokens.Motion.hover) { hovering = inside } }
     }
 }

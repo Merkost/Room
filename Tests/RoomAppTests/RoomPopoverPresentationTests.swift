@@ -47,16 +47,17 @@ struct RoomPopoverPresentationTests {
                                      now: now, calendar: calendar, format: format, formatSize: size)
     }
 
-    @Test func fixtureContainsExactlyTheSixteenApplicableStrings() {
+    /// Free space, then the one next step, then memory and the pinned folder, then the quiet footer.
+    @Test func theStringsReadInTheOrderThePopupShowsThem() {
         let history = log([(date(2026, 11, 15, 20), 71_100_000_000, false),
                            (date(2026, 11, 17, 9), 74_300_000_000, false)])
         let output = make(caches: RoomCachesCheck(at: date(2026, 11, 16, 9), bytes: 8_400_000_000, partial: false),
                           room: .measured(pinned, history))
         #expect(output.strings == [
-            "Room", "Settings", "312 GB free", "of 994 GB", "Goal: keep 50 GB free",
-            "16.2 GB", "of 32 GB memory", "Normal", "8.4 GB of caches can go",
-            "Checked yesterday", "Open Caches", "Work", "+3.2 GB since Monday", "74.3 GB",
-            "Open Room", "Quit"
+            "312 GB free", "of 994 GB", "Goal: keep 50 GB free",
+            "Review 8.4 GB of caches", "Checked yesterday",
+            "16.2 GB", "of 32 GB memory", "Normal", "Work", "+3.2 GB since Monday", "74.3 GB",
+            "Open Room", "Settings", "Quit"
         ])
     }
 
@@ -67,7 +68,7 @@ struct RoomPopoverPresentationTests {
                           room: .measured(pinned, history))
         #expect(output.disk.accessibilityLabel == "Free space, 312 gigabytes of 994, goal 50. Open Disk Map.")
         #expect(output.memory.accessibilityLabel == "Memory, 16.2 gigabytes of 32, Normal pressure. Open Memory.")
-        #expect(output.caches?.accessibilityLabel == "8.4 gigabytes of caches can go, checked yesterday. Open Caches.")
+        #expect(output.action.accessibilityLabel == "Review 8.4 gigabytes of caches, checked yesterday. Opens Caches.")
         #expect(output.room.accessibilityLabel == "Work, 74.3 gigabytes, plus 3.2 gigabytes since Monday. Open in Disk Map.")
     }
 
@@ -168,19 +169,31 @@ struct RoomPopoverPresentationTests {
         #expect(make(input: values).memory.value == "32 GB")
     }
 
-    @Test func cachesAreOmittedUntilAScanAndRetainPartialAndEmptyResults() {
-        #expect(make().caches == nil)
-        let partial = make(caches: RoomCachesCheck(at: now, bytes: 8_400_000_000, partial: true)).caches
-        #expect(partial?.title == "≥ 8.4 GB of caches can go" && partial?.caption == "Checked just now")
-        #expect(partial?.accessory == "Open Caches")
-        #expect(partial?.accessibilityLabel == "at least 8.4 gigabytes of caches can go, checked just now. Open Caches.")
-        let empty = make(caches: RoomCachesCheck(at: now, bytes: 0, partial: false)).caches
-        #expect(empty?.title == "No caches to clear" && empty?.accessory == "Open Caches")
+    @Test func thereIsAlwaysOneNextStepAndItSaysWhatRoomKnows() {
+        let unchecked = make().action
+        #expect(unchecked.title == "Find space to free" && unchecked.caption == "Caches not checked yet")
+        let found = make(caches: RoomCachesCheck(at: now, bytes: 8_400_000_000, partial: true)).action
+        #expect(found.title == "Review ≥ 8.4 GB of caches" && found.caption == "Checked just now")
+        #expect(found.accessibilityLabel == "Review at least 8.4 gigabytes of caches, checked just now. Opens Caches.")
+        let nothing = make(caches: RoomCachesCheck(at: now, bytes: 0, partial: false)).action
+        #expect(nothing.title == "Open Caches" && nothing.caption == "Nothing to clear · checked just now")
+    }
+
+    @Test func underTheGoalSaysByHowMuch() {
+        var below = input
+        below.diskFreeBytes = 47 * gb
+        #expect(make(input: below).disk.goalCaption == "3 GB under your 50 GB goal")
+    }
+
+    @Test func anEmptyPinIsOneQuietLine() {
+        let strings = make().strings
+        #expect(!strings.contains("Pin a folder"), "the link says it once")
+        #expect(strings.contains("Pin a Folder…"))
     }
 
     @Test func emptyMeasuringAndUnavailableRoomsHaveTheirSpecifiedStates() {
         let empty = make().room
-        #expect(empty.title == "Pin a folder" && empty.caption == "See how much it grows each week" && empty.accessory == "Pin a Folder…")
+        #expect(empty.title == "Pin a folder" && empty.caption == "Track a folder’s size by week" && empty.accessory == "Pin a Folder…")
         #expect(empty.accessibilityLabel == "Pin a folder. See how much it grows each week.")
         let measuring = make(room: .measuring(pinned)).room
         #expect(measuring.title == "Work" && measuring.caption == "Measuring…" && measuring.accessory == "—")

@@ -27,6 +27,10 @@ struct RoomScreenFrame<Evidence: View, Action: View>: View {
     var supporting: String?
     var supportingMasked = false
     var note: String?
+    /// Whether the note holds a size that Hide masks.
+    var noteMasked = false
+    /// A quiet line with a control, after the note (Developer's "Folders…").
+    var noteAccessory: AnyView? = nil
     var scrollsEvidence = false
     /// False when the evidence staggers its own rows in (`roomEnter(2 + index)`).
     var entersEvidence = true
@@ -58,22 +62,33 @@ struct RoomScreenFrame<Evidence: View, Action: View>: View {
                 if scrollsEvidence {
                     ScrollView { evidence().frame(maxWidth: .infinity, alignment: .topLeading) }
                         .scrollIndicators(.automatic)
+                        // A row cut by the bottom edge fades out, so it reads as "scroll for more", not as broken.
+                        .mask {
+                            VStack(spacing: 0) {
+                                Color.black
+                                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                                    .frame(height: RoomTokens.Space.group)
+                            }
+                        }
                 } else {
-                    evidence().frame(maxWidth: .infinity, alignment: .topLeading)
-                    Spacer(minLength: 0)
+                    // The evidence takes all the height left, so one that can grow (the floor plan) fills the screen.
+                    evidence().frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
             }
             .modifier(RoomEnterIf(enabled: entersEvidence, index: 2))
             .padding(.top, RoomTokens.Screen2.evidenceGap)
             HStack(alignment: .center, spacing: RoomTokens.Space.group) {
                 if let note {
-                    Text(note)
+                    Group {
+                        if noteMasked { RoomMaskable(note) } else { Text(note) }
+                    }
                         .font(RoomTokens.Typography.body)
                         .foregroundStyle(RoomTokens.Ink.secondary)
                         .lineLimit(2)
                         .contentTransition(.opacity)
                         .animation(motion.animation(RoomTokens.Motion.quick, fallback: RoomTokens.Motion.fade), value: note)
                 }
+                noteAccessory
                 Spacer(minLength: 0)
                 action()
             }

@@ -45,13 +45,6 @@ extension RoomTokens {
         static let group = Font.system(size: 11.5, weight: .regular)
         static let groupTop: CGFloat = 10
         static let groupBottom: CGFloat = 5
-        // Developer rooms under the row
-        static let kidHeight: CGFloat = 27
-        static let kidLeading: CGFloat = 43
-        static let kidDot: CGFloat = 5
-        static let kid = Font.system(size: 12.5, weight: .regular)
-        static let kidSelected = Font.system(size: 12.5, weight: .semibold)
-        static let kidStagger: TimeInterval = 0.028
         // Counted dots
         static let dot: CGFloat = 5
         static let dotGap: CGFloat = 3
@@ -84,6 +77,45 @@ extension RoomTokens {
         static let shadowY: CGFloat = 2
     }
 
+    /// The floating dock (the places, then the screen's next step as its own glass piece) and the top bar's controls.
+    enum Dock {
+        static let margin: CGFloat = 12
+        static let padding: CGFloat = 5
+        /// Concentric with the items inside: item radius plus padding.
+        static let radius: CGFloat = itemRadius + padding
+        static let itemWidth: CGFloat = 78
+        static let itemHeight: CGFloat = 58
+        static let itemRadius: CGFloat = 19
+        static let itemGap: CGFloat = 2
+        /// Between the places and the screen's next step.
+        static let pieceGap: CGFloat = 10
+        static let figureHeight: CGFloat = 14
+        /// The mark under a place with nothing measured yet: never a zero.
+        static let noFigure = CGSize(width: 10, height: 1.5)
+        static let hoverLift: CGFloat = 2
+        /// How long the pointer rests on a place before its summary shows.
+        static let peekDelay: Duration = .milliseconds(400)
+        /// Both pieces share one height: the places, the next step's button and the round second action.
+        static let actionHeight: CGFloat = itemHeight + padding * 2
+        static let sideSize: CGFloat = actionHeight
+        static let sideGap: CGFloat = 8
+        /// The action slot's fixed width, so the places never move. The button fills it, less the second action.
+        static let slotWidth: CGFloat = 264
+        static let mainFont = Font.system(size: 14, weight: .semibold)
+        /// The padding the button styles put round their label.
+        static let mainInset: CGFloat = 18
+        static let barIcon: CGFloat = 28
+        static let barPadding: CGFloat = 3
+        static let barText = Font.system(size: 12.5, weight: .medium)
+        static let barShortcut = Font.system(size: 11, weight: .medium)
+        static let title = Font.system(size: 11.5, weight: .medium)
+        static let titleSelected = Font.system(size: 11.5, weight: .semibold)
+        /// What screens leave free at the bottom so nothing hides behind the dock.
+        static let reserve: CGFloat = margin + actionHeight + 8
+        /// Clears the window's close, minimise and zoom buttons in the top bar.
+        static let trafficLights: CGFloat = 78
+    }
+
     /// The screen hierarchy: one serif headline (number first), one supporting line, the evidence, a quiet note and
     /// at most one filled button.
     enum Screen2 {
@@ -101,6 +133,8 @@ extension RoomTokens {
         static let listValue = Font.system(size: 13, weight: .semibold).monospacedDigit()
         static let listNameColumn: CGFloat = 250
         static let listNameColumnWide: CGFloat = 330
+        /// Caches says what is lost before what a place holds, so its rows need the longer column.
+        static let listNameColumnLoss: CGFloat = 480
         static let icon: CGFloat = 26
         static let iconSmall: CGFloat = 22
         static let iconRadius: CGFloat = 7.5
@@ -114,7 +148,10 @@ extension RoomTokens {
         static let factValue = Font.system(size: 13.5, weight: .medium)
         static let figure = Font.custom(RoomDS.displayFamilyName, fixedSize: 22).weight(.medium)
         static let planHeight: CGFloat = 226
-        static let planMaxHeight: CGFloat = 340
+        /// The unmapped room's words stay a readable column.
+        static let promptWidth: CGFloat = 300
+        /// The shortest the Disk Map may get when notices and chips share a small window with it.
+        static let mapMinHeight: CGFloat = 140
         static let planGap: CGFloat = 6
         static let planRadius: CGFloat = 14
         static let planPad: CGFloat = 12
@@ -125,7 +162,7 @@ extension RoomTokens {
         static let planFreeBoost: Double = 26
         static let mapTileRadius: CGFloat = 12
         static let toastHeight: CGFloat = 40
-        static let toastBottom: CGFloat = 88
+        static let toastBottom: CGFloat = Dock.reserve + 6
         static let toastHold: Duration = .seconds(6)
         static let sheetWidth: CGFloat = 420
         static let sheetRadius: CGFloat = 22
@@ -133,8 +170,6 @@ extension RoomTokens {
         static let sheetPad: CGFloat = 24
         static let sheetPadBottom: CGFloat = 18
         static let sheetRow: CGFloat = 30
-        /// Room under a review's list for its "before you move" lines.
-        static let sheetNotes: CGFloat = 76
         static let sheetTop: CGFloat = 104
         static let sheetTitle = Font.custom(RoomDS.displayFamilyName, fixedSize: 26).weight(.medium)
         static let commandWidth: CGFloat = 440
@@ -148,16 +183,14 @@ extension RoomTokens {
         // The pane (mockup `.pane`): bar, then the headline 34 below it
         static let switchWidth: CGFloat = 36
         static let switchHeight: CGFloat = 22
-        static let paneTop: CGFloat = 14
+        static let paneTop: CGFloat = 9
         static let paneLeading: CGFloat = 30
         static let paneTrailing: CGFloat = 44
         static let paneBottom: CGFloat = 36
         static let barHeight: CGFloat = 34
-        static let barTitle = Font.system(size: 14, weight: .semibold)
         static let chipFont = Font.system(size: 12, weight: .regular).monospacedDigit()
         static let chipDot: CGFloat = 6
         static let chipPadH: CGFloat = 11
-        static let chipPadV: CGFloat = 5
         // Content arrival on a screen change: 8 pt rise, 3 pt blur, 300 ms ease-out-quint, 30 ms apart, 18 at most
         static let enterRise: CGFloat = 8
         static let enterBlur: CGFloat = 3

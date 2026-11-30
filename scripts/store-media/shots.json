@@ -2,51 +2,116 @@
   {
     "name": "01-overview",
     "capture": "overview.png",
-    "headline": "See what fills your Mac",
-    "detail": "Your available space, storage goal, and mapped folders in one view.",
-    "tone": "paper"
+    "eyebrow": "Disk space analyzer",
+    "headline": "See what’s [filling your Mac]",
+    "field": "2F6673",
+    "accent": "89E3EF",
+    "badges": [
+      {
+        "text": "Free, no ads"
+      },
+      {
+        "text": "Private, on your Mac"
+      },
+      {
+        "text": "Nothing moves without you"
+      }
+    ]
   },
   {
-    "name": "02-disk-map",
+    "name": "02-system-data",
+    "capture": "space.png",
+    "eyebrow": "Where is my space",
+    "headline": "[System Data],\nexplained",
+    "field": "EEF2F3",
+    "accent": "1F7A8C",
+    "layout": "beside",
+    "crop": [
+      0,
+      0.07,
+      1,
+      0.875
+    ],
+    "maxScale": 1.6
+  },
+  {
+    "name": "03-large-files",
     "capture": "disk-map.png",
-    "headline": "Find what takes up space",
-    "detail": "Choose a folder, then follow the map to its largest files.",
-    "tone": "slate"
-  },
-  {
-    "name": "03-cache-review",
-    "capture": "caches-review.png",
-    "headline": "Review before you move",
-    "detail": "Inspect eligible npm downloads before approving a move to Trash.",
-    "tone": "paper"
+    "eyebrow": "Disk map",
+    "headline": "Find [large files] and folders",
+    "field": "61C9D5",
+    "accent": "17191A",
+    "accentStyle": "marker"
   },
   {
     "name": "04-developer",
     "capture": "developer.png",
-    "headline": "See what your projects use",
-    "detail": "Trace build resources and toolchains back to the projects that use them.",
-    "tone": "slate"
+    "eyebrow": "For developers",
+    "headline": "Size up [Xcode and simulators]",
+    "field": "2A2F33",
+    "accent": "F1C12E",
+    "callouts": [
+      {
+        "crop": [
+          0.04,
+          0.375,
+          0.45,
+          0.305
+        ],
+        "zoom": 1.45,
+        "centre": [
+          860,
+          1250
+        ]
+      }
+    ]
   },
   {
-    "name": "05-memory",
+    "name": "05-put-back",
+    "capture": "history.png",
+    "eyebrow": "Safe cleanup",
+    "headline": "Moved it? [Put it back.]",
+    "field": "EEF2F3",
+    "accent": "1F7A8C"
+  },
+  {
+    "name": "06-memory",
     "capture": "memory.png",
-    "headline": "Keep memory in view",
-    "detail": "See current memory pressure and follow it over time.",
-    "tone": "paper"
+    "eyebrow": "Memory monitor",
+    "headline": "Know when [memory] runs tight",
+    "field": "90D472",
+    "accent": "17191A",
+    "accentStyle": "marker",
+    "callouts": [
+      {
+        "crop": [
+          0.04,
+          0.44,
+          0.37,
+          0.1
+        ],
+        "zoom": 1.5,
+        "centre": [
+          1960,
+          650
+        ]
+      }
+    ]
   },
   {
-    "name": "06-monitor",
+    "name": "07-menu-bar",
     "capture": "monitor.png",
-    "headline": "Check in from the menu bar",
-    "detail": "Glance at available space and memory pressure while you work.",
-    "tone": "slate",
-    "trimTopFraction": 0.0840909091
-  },
-  {
-    "name": "07-ai-tools",
-    "capture": "ai-tools.png",
-    "headline": "See where AI tools put their files",
-    "detail": "Identify caches, session history, worktrees, and local models before deciding what to keep.",
-    "tone": "paper"
+    "eyebrow": "Menu bar",
+    "headline": "Free space,\n[always in view]",
+    "field": "2F6673",
+    "accent": "89E3EF",
+    "layout": "beside",
+    "crop": [
+      0,
+      0.07,
+      1,
+      0.93
+    ],
+    "maxScale": 1.9
   }
 ]
