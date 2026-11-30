@@ -50,6 +50,8 @@ struct StoreScreenshotEntry {
         // `--capture <png>`: the window as macOS composites it, Liquid Glass included, then quit. An app may capture
         // its own windows without Screen Recording permission.
         let capture = StoreScreenshotFixture.option("--capture")
+        // Wherever the pointer happens to be, a captured window shows no hover and no tooltip.
+        window.ignoresMouseEvents = capture != nil
         if CommandLine.arguments.contains("--interactive") || capture != nil {
             DispatchQueue.main.async {
                 window.makeKeyAndOrderFront(nil)
