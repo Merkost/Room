@@ -20,6 +20,7 @@
 		0982FCCD9A325D30E979A725 /* DeveloperRooms.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FBE957B58C575D5774C0837 /* DeveloperRooms.swift */; };
 		0AE4654275AD177AE6019018 /* RoomSignature.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3379AEF4258CBBE4E160D785 /* RoomSignature.swift */; };
 		0CCCFDC876D9DB0EC4BF5CC3 /* RoomDiskGauge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01CE752B3C6FBC58BADD8986 /* RoomDiskGauge.swift */; };
+		0D6E11DEA2CE0E31A736EDD5 /* RoomReviewAsk.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0107E419E5AAD88DAA392D8B /* RoomReviewAsk.swift */; };
 		0DA0ACF8983E968437BA7C9D /* RoomCachesRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63200A432E05716C02DC6D5F /* RoomCachesRow.swift */; };
 		0DA2BAA8CF747F8E914FDCE7 /* RoomMapLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD7A8E8EF69AFDA4D85C9889 /* RoomMapLayer.swift */; };
 		0DFE61B868D90E29A2E5883C /* RoomLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A30F240DA248E8C928A82EC /* RoomLayout.swift */; };
@@ -277,6 +278,7 @@
 
 /* Begin PBXFileReference section */
 		0074D7E1B0FD2F5D51855DFE /* RoomPlacePlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomPlacePlan.swift; sourceTree = "<group>"; };
+		0107E419E5AAD88DAA392D8B /* RoomReviewAsk.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomReviewAsk.swift; sourceTree = "<group>"; };
 		01CE752B3C6FBC58BADD8986 /* RoomDiskGauge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomDiskGauge.swift; sourceTree = "<group>"; };
 		03E678B2005DC69383A791C2 /* RoomMakeRoomLedger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomMakeRoomLedger.swift; sourceTree = "<group>"; };
 		03EBD077B8EB17D1D325D7B9 /* RoomDebugTrashSimulator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomDebugTrashSimulator.swift; sourceTree = "<group>"; };
@@ -976,6 +978,7 @@
 				844C34EC12EE0AC989BC4759 /* RoomPopoverModel.swift */,
 				581CBE4CBD62EC699090B3B3 /* RoomPopoverPresentation.swift */,
 				6B4D8F60C1774BB965B80435 /* RoomPressureHistory.swift */,
+				0107E419E5AAD88DAA392D8B /* RoomReviewAsk.swift */,
 				4EC1E161CBBA25ED0CEC3326 /* RoomRoomMeasurer.swift */,
 				13C7291CB608D629BB1FF9A6 /* RoomRoomsCatalog.swift */,
 				F839C86408C4DE186936A06B /* RoomRoomsModel.swift */,
@@ -1359,6 +1362,7 @@
 				CC238ACE206A0E81624B36B9 /* RoomReceiptTravel.swift in Sources */,
 				A52D785D2D105F5F5D4022E0 /* RoomReceiptView.swift in Sources */,
 				EF09760AAD592862A7AAD98A /* RoomRecentOverviewLine.swift in Sources */,
+				0D6E11DEA2CE0E31A736EDD5 /* RoomReviewAsk.swift in Sources */,
 				C1AC2272C01A97460BADA4A3 /* RoomRoomMeasurer.swift in Sources */,
 				36C0A55BC68ED55D48D902A7 /* RoomRoomsCatalog.swift in Sources */,
 				956D3FC3F1231E5A5139D913 /* RoomRoomsModel.swift in Sources */,
@@ -1439,7 +1443,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.3.0;
+				MARKETING_VERSION = 1.2.0;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
@@ -1471,7 +1475,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.3.0;
+				MARKETING_VERSION = 1.2.0;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",

@@ -1,6 +1,6 @@
 # Mac App Store listing
 
-For version 1.3.0. Name, subtitle, keywords, description and screenshots change only with a new version; **promotional text can change at any time**.
+For version 1.2.0. Name, subtitle, keywords, description and screenshots change only with a new version; **promotional text can change at any time**.
 
 ## Name
 
@@ -24,7 +24,7 @@ Paste now, while 1.1.0 is live:
 
 Running low on space? Map the folders you choose, find large files, check developer storage and watch memory from the menu bar. No ads or in-app purchases.
 
-With 1.3.0:
+With 1.2.0:
 
 See why your Mac is full. Map your folders, make sense of System Data, find large files, and keep an eye on memory. No ads or in-app purchases.
 
@@ -58,7 +58,7 @@ No account, no ads, no in-app purchases, and no data collected. On a Mac with Ap
 
 Requires a Mac with Apple silicon running macOS 26 or later. In English.
 
-## What’s New in 1.3.0
+## What’s New in 1.2.0
 
 A faster way to see where your space went.
 
@@ -103,7 +103,7 @@ Primary category **Utilities**. Secondary category **Developer Tools**.
 | Subtitle | 30 | 30 characters |
 | Keywords | 96 | 100 UTF-8 bytes |
 | Promotional text (now) | 155 | 170 characters |
-| Promotional text (1.3.0) | 143 | 170 characters |
+| Promotional text (1.2.0) | 143 | 170 characters |
 | Description | 1,500 | 4,000 characters |
 | What’s New | 465 | 4,000 characters |
 
