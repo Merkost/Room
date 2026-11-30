@@ -1,0 +1,134 @@
+#if !ROOM_APP_STORE
+import AppKit
+import Observation
+import RoomCore
+import SwiftUI
+
+nonisolated struct RoomHandoffRow: Identifiable, Equatable, Sendable {
+    let tool: ToolHandoff
+    var id: String { tool.id }
+    /// Nil until measured, and for a store Room does not open.
+    var bytes: Int64?
+    var atLeast = false
+}
+
+/// Which tool stores are on this Mac and what they take. Reads sizes only and runs nothing.
+@Observable @MainActor
+final class RoomHandoffModel {
+    private(set) var rows: [RoomHandoffRow] = []
+    private(set) var isReading = false
+    @ObservationIgnored private let home: URL
+
+    init(home: URL = FileManager.default.homeDirectoryForCurrentUser) { self.home = home }
+
+    func refresh() async {
+        guard !isReading else { return }
+        isReading = true
+        defer { isReading = false }
+        let found = ToolHandoff.all.compactMap { tool in tool.location(home: home).map { (tool, $0) } }
+        rows = found.map { tool, _ in rows.first { $0.id == tool.id } ?? RoomHandoffRow(tool: tool) }
+        for (tool, folder) in found where tool.isMeasurable {
+            guard !Task.isCancelled else { return }
+            let size = await Self.measure(folder)
+            guard !Task.isCancelled, let index = rows.firstIndex(where: { $0.id == tool.id }) else { return }
+            rows[index].bytes = size.bytes
+            rows[index].atLeast = !size.complete
+        }
+        rows = Self.ordered(rows)
+    }
+
+    nonisolated static func ordered(_ rows: [RoomHandoffRow]) -> [RoomHandoffRow] {
+        rows.sorted { ($0.bytes ?? -1, $1.tool.title) > ($1.bytes ?? -1, $0.tool.title) }
+    }
+
+    @concurrent
+    private nonisolated static func measure(_ folder: URL) async -> (bytes: Int64, complete: Bool) {
+        let size = FolderSizer.allocated(folder, deadline: Date().addingTimeInterval(15), isCancelled: { Task.isCancelled })
+        return (size.bytes, size.complete)
+    }
+}
+
+/// "Tools that clean themselves": what each command removes, what is lost and how to look first. Nothing runs here.
+struct RoomToolHandoffSheet: View {
+    let model: RoomHandoffModel
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.roomAccent) private var accent
+    @State private var copied: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
+            Text("Tools that clean themselves").font(RoomTokens.Screen2.sheetTitle).accessibilityAddTraits(.isHeader)
+            Text("Run these yourself in Terminal. Room doesn’t run them: what they remove does not go to Trash, so it can’t be restored.")
+                .foregroundStyle(RoomTokens.Ink.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if model.rows.isEmpty && !model.isReading {
+                        Text("Room found none of these tools on this Mac.").foregroundStyle(RoomTokens.Ink.secondary)
+                    }
+                    ForEach(model.rows) { row($0) }
+                }
+            }
+            .frame(height: 380)
+            HStack(spacing: RoomTokens.Space.row) {
+                if model.isReading {
+                    ProgressView().controlSize(.small)
+                    Text("Measuring…").font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+                }
+                Spacer()
+                Button("Done") { dismiss() }.roomSecondary().keyboardShortcut(.cancelAction)
+            }
+        }
+        .font(RoomTokens.Typography.body)
+        .padding(RoomTokens.Space.breath1)
+        .frame(width: 560)
+        .task { await model.refresh() }
+    }
+
+    private func row(_ row: RoomHandoffRow) -> some View {
+        VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(row.tool.title).font(RoomTokens.Screen2.listName).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: RoomTokens.Space.row)
+                if let bytes = row.bytes {
+                    RoomMaskable(row.atLeast ? RoomFormat.lowerBound(RoomFormat.gb(bytes)) : RoomFormat.gb(bytes))
+                        .font(RoomTokens.Screen2.listValue)
+                }
+            }
+            Group {
+                Text(row.tool.removes)
+                Text("You lose: " + row.tool.loses)
+            }
+            .font(RoomTokens.Typography.caption)
+            .foregroundStyle(RoomTokens.Ink.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            if let preview = row.tool.preview { command(preview, label: "Look first", id: row.id + ".preview") }
+            command(row.tool.command, label: "Then", id: row.id)
+            if let docs = row.tool.docs {
+                Link("\(row.tool.title) documentation", destination: docs).font(RoomTokens.Typography.caption)
+            }
+        }
+        .padding(.vertical, RoomTokens.Space.row)
+        .padding(.trailing, RoomTokens.Space.inner)
+        .overlay(alignment: .bottom) { Rectangle().fill(RoomTokens.Surface.line).frame(height: 1) }
+    }
+
+    private func command(_ text: String, label: String, id: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: RoomTokens.Space.row) {
+            Text(label).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+                .frame(width: 64, alignment: .leading)
+            Text(text).font(RoomTokens.Typography.caption.monospaced()).textSelection(.enabled)
+            Spacer(minLength: RoomTokens.Space.row)
+            Button(copied == id ? "Copied" : "Copy") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+                copied = id
+            }
+            .roomLink(accent)
+            .font(RoomTokens.Typography.caption.weight(.medium))
+            .accessibilityLabel("Copy \(text)")
+        }
+    }
+}
+#endif

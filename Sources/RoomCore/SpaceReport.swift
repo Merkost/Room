@@ -116,21 +116,26 @@ public struct SpaceReport: Equatable, Sendable {
         struct Group { let id, title, note: String; var system = false }
         let documents = Group(id: "documents", title: "Documents and Desktop", note: "Your own files.")
         let downloads = Group(id: "downloads", title: "Downloads", note: "Often holds installers and archives you no longer need.")
-        let media = Group(id: "media", title: "Photos, films and music", note: "Your own libraries.")
+        let media = Group(id: "media", title: "Photos, films and music",
+                          note: "Your own libraries. With iCloud Photos, Photos can keep smaller copies here: Settings > iCloud > Optimize Mac Storage.")
         let trash = Group(id: "trash", title: "Trash", note: "Freed only when you empty it.")
         let caches = Group(id: "caches", title: "Caches", note: "Mostly made again when needed.", system: true)
         let hidden = Group(id: "hidden", title: "Developer tools", note: "Hidden folders such as .gradle and .npm.", system: true)
         let developer = Group(id: "developer", title: "Xcode and simulators", note: "Build data, device support and simulator devices.", system: true)
         let appData = Group(id: "appData", title: "App data", note: "What apps keep to work. Remove it from inside the app.", system: true)
         let sandboxed = Group(id: "sandboxed", title: "Sandboxed apps’ data", note: "Each App Store app’s own storage.", system: true)
-        let mail = Group(id: "mail", title: "Mail and Messages", note: "Delete in the app. Deleting can reach your other devices.")
+        let mail = Group(id: "mail", title: "Mail", note: "Delete in Mail. With a synced account, it leaves your other devices too.")
+        let messages = Group(id: "messages", title: "Messages",
+                             note: "Messages can keep them for less time (Settings > General). With iCloud, deleting reaches your other devices.")
+        let backups = Group(id: "backups", title: "iPhone and iPad backups",
+                            note: "Remove one in Finder: connect the device, then General > Manage Backups. A deleted backup can’t be recovered.")
         let cloud = Group(id: "cloud", title: "Cloud files kept on this Mac", note: "iCloud Drive and other cloud folders downloaded here.")
 
         let top: [String: Group] = ["documents": documents, "desktop": documents, "downloads": downloads,
                                     "pictures": media, "movies": media, "music": media, ".trash": trash, ".cache": caches]
         let library: [String: Group] = ["developer": developer, "caches": caches, "application support": appData,
                                         "containers": sandboxed, "group containers": sandboxed, "mail": mail,
-                                        "messages": mail, "mobile documents": cloud, "cloudstorage": cloud]
+                                        "messages": messages, "mobile documents": cloud, "cloudstorage": cloud]
         var sums: [String: (group: Group, bytes: Int64, partial: Bool)] = [:]
         func add(_ group: Group, _ node: RoomTreeNode) {
             let have = sums[group.id]
@@ -145,8 +150,17 @@ public struct SpaceReport: Equatable, Sendable {
                 var rest = child.allocatedBytes
                 for inside in child.children {
                     guard let group = library[inside.name.lowercased()] else { continue }
-                    add(group, inside)
                     rest -= inside.allocatedBytes
+                    // Device backups sit inside app support and are the part of it a person can act on.
+                    if group.id == appData.id,
+                       let sync = inside.children.first(where: { $0.name.lowercased() == "mobilesync" }) {
+                        add(backups, sync)
+                        var others = inside
+                        others.allocatedBytes = max(0, inside.allocatedBytes - sync.allocatedBytes)
+                        add(group, others)
+                    } else {
+                        add(group, inside)
+                    }
                 }
                 otherLibrary = (max(0, rest), child.isPartial)
                 otherHome -= child.allocatedBytes

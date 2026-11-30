@@ -43,6 +43,10 @@ struct RoomReceiptView: View {
                 }
             }
             .foregroundStyle(RoomTokens.Ink.secondary)
+            if let entry, let missing = RoomShortfall.missing(entry) {
+                Divider()
+                RoomShortfallView(missing: missing)
+            }
         }
         .font(RoomTokens.Typography.caption)
         .padding(RoomTokens.Space.group)

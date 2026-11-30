@@ -34,6 +34,10 @@ struct RoomDeveloperView: View {
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomMotion) private var motion
     @State private var showingFolderPopover = false
+    #if !ROOM_APP_STORE
+    @State private var showingHandoffs = false
+    @State private var handoffs = RoomHandoffModel()
+    #endif
     @State private var folderListHeight: CGFloat = 200
     @State private var width: CGFloat = 0
     @State private var expanded: Set<RoomDeveloperPage.Kind> = []
@@ -124,6 +128,12 @@ struct RoomDeveloperView: View {
                             composition(page)
                         }
                         columns(page)
+                        #if !ROOM_APP_STORE
+                        Button("Tools that clean themselves ›") { showingHandoffs = true }
+                            .roomLink(accent)
+                            .font(RoomTokens.Typography.caption.weight(.medium))
+                            .accessibilityLabel("Tools that clean themselves")
+                        #endif
                     }
                     .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
                     .animation(motion.animation(RoomTokens.Motion.ui, fallback: RoomTokens.Motion.fade), value: model.isScanning)
@@ -149,6 +159,7 @@ struct RoomDeveloperView: View {
         } message: { Text(hide.masksNow ? "Choose the folder again." : model.errorMessage ?? "") }
         #if !ROOM_APP_STORE
         .sheet(isPresented: $model.showingWorktrees) { worktreesSheet }
+        .sheet(isPresented: $showingHandoffs) { RoomToolHandoffSheet(model: handoffs) }
         #endif
     }
 

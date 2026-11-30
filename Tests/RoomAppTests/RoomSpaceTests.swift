@@ -96,6 +96,9 @@ struct RoomSpaceTests {
         #expect(RoomSpaceWords.action(for: "trash") == .trash)
         #expect(RoomSpaceWords.action(for: "downloads") == .diskMap)
         #expect(RoomSpaceWords.action(for: "system") == nil)
+        #expect(RoomSpaceWords.action(for: "mail") == .mail && RoomSpaceWords.action(for: "messages") == .messages)
+        #expect(RoomSpaceWords.action(for: "backups") == nil, "removed in Finder with the device, which Room can't open to")
+        #expect(RoomSpaceWords.actionLabel(.mail, part: "mail", title: "Mail", hidden: false) == "Open Mail")
         #expect(RoomSpaceWords.action(for: SpaceReport.unexplainedID) == nil)
     }
 }

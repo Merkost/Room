@@ -1,3 +1,4 @@
+import RoomCore
 import SwiftUI
 
 /// History's numbers, kept pure for tests: bytes moved to Trash this month, receipts by month, how many can still come
@@ -67,11 +68,19 @@ struct RoomHistoryScreen: View {
                         scrollsEvidence: true, entersEvidence: false) {
             VStack(alignment: .leading, spacing: 0) {
                 if presentation.receipts == 0 { RoomReceiptSkeleton() }
+                if presentation.restorable > 0 {
+                    // Apple: items removed this way are deleted for good, which ends Restore.
+                    Text("Nothing is freed until Trash is emptied. Finder can do it for items after 30 days "
+                        + "(Finder > Settings > Advanced); after that they can’t be restored.")
+                        .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.bottom, RoomTokens.Space.inner)
+                }
                 ForEach(presentation.months, id: \.start) { month in
                     RoomGroupLabel(text: month.start.formatted(.dateTime.month(.wide)))
                     ForEach(month.receiptIDs, id: \.self) { id in
                         if let receipt = activity.first(where: { $0.id == id }) {
-                            row(receipt).roomEnter(2 + (activity.firstIndex { $0.id == id } ?? 0))
+                            explained(receipt).roomEnter(2 + (activity.firstIndex { $0.id == id } ?? 0))
                         }
                     }
                 }
@@ -82,6 +91,16 @@ struct RoomHistoryScreen: View {
         .roomDock(RoomDockAction(title: "Open Trash", symbol: "trash", filled: false, identifier: "RoomHistoryOpenTrash",
                                  perform: model.openTrash))
         .task { await model.refreshHistory() }
+    }
+
+    private func explained(_ receipt: RoomActivity) -> some View {
+        let missing: Int64? = model.makeRoomStore?.entry(for: receipt.id).flatMap { RoomShortfall.missing($0) }
+        return VStack(alignment: .leading, spacing: 0) {
+            row(receipt)
+            if let missing {
+                RoomShortfallView(missing: missing).padding(.bottom, RoomTokens.Space.inner)
+            }
+        }
     }
 
     /// Restore sits at the end of the row; a receipt that cannot come back says why in the quiet ink.
