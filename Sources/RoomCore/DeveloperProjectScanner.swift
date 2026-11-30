@@ -111,8 +111,8 @@ public enum DeveloperProjectScanner {
                                              "docs", "doc", "assets", "Assets.xcassets", "res", "resources", "Resources",
                                              "public", "static", "fixtures", "include", "scripts", "migrations",
                                              "locales", "i18n", "images", "fonts", "icons"]
-    private static let packages: Set<String> = ["app", "bundle", "framework", "photoslibrary", "musiclibrary",
-                                                "tvlibrary", "xcarchive", "xcodeproj", "xcworkspace", "playground"]
+    static let packages: Set<String> = ["app", "bundle", "framework", "photoslibrary", "musiclibrary",
+                                        "tvlibrary", "xcarchive", "xcodeproj", "xcworkspace", "playground"]
 
     // MARK: What a project is
 
@@ -461,7 +461,11 @@ public enum DeveloperProjectScanner {
 
     // MARK: Measuring
 
-    struct Size: Equatable, Sendable { var bytes: Int64 = 0; var entries = 0; var partial = false; var shared = false }
+    struct Size: Equatable, Sendable {
+        var bytes: Int64 = 0; var entries = 0; var partial = false; var shared = false
+        /// Regular files among the entries.
+        var files = 0
+    }
 
     /// Space moving `url` frees: allocated bytes of every regular file below it, without following links or leaving
     /// its volume. Files with more than one link count once, and only when every link is inside. A copy-on-write
@@ -528,6 +532,7 @@ public enum DeveloperProjectScanner {
                         let name = String(cString: entry.advanced(by: 24 + nameOffset).assumingMemoryBound(to: CChar.self))
                         pending.append(folder + "/" + name)
                     case 1: // a regular file
+                        size.files += 1
                         let bytes = returnedFork & privateBit != 0 ? min(allocated, max(0, unshared)) : allocated
                         if linkCount > 1 {
                             var seen = links[fileID] ?? (0, Int(linkCount), bytes)
@@ -563,6 +568,7 @@ public enum DeveloperProjectScanner {
             if size.entries & 2047 == 0, Date() >= deadline || stop.isStopped { size.partial = true; break }
             switch Int32(entry.pointee.fts_info) {
             case FTS_F:
+                size.files += 1
                 guard let stat = entry.pointee.fts_statp?.pointee else { continue }
                 var bytes = max(0, Int64(stat.st_blocks)) * 512
                 if bytes > 0, let path = entry.pointee.fts_path, let unshared = privateSize(path) { bytes = min(bytes, unshared) }

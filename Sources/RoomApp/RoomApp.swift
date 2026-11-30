@@ -6,7 +6,8 @@ import SwiftUI
 struct RoomApp: App {
     @NSApplicationDelegateAdaptor(RoomApplicationDelegate.self) private var delegate
     @State private var model: RoomViewModel
-    @State private var insights = RoomInsightsModel(volumeHistory: .shared, pressureWriter: .shared, activityCenter: .shared)
+    @State private var insights = RoomInsightsModel(volumeHistory: .shared, pressureWriter: .shared, activityCenter: .shared,
+        mapDescriptions: RoomDescribeModel(library: .shared, automatic: false))
     @State private var navigation = RoomWindowNavigation()
     @State private var memoryActions = MemoryActionsModel()
     @State private var rooms: RoomRoomsModel
@@ -42,7 +43,7 @@ struct RoomApp: App {
         #endif
         let cacheModel = RoomViewModel(engine: fixtureEngine, cachesCheckStore: RoomCachesCheckStore(writer: .shared),
             makeRoomStore: ledger, activityCenter: activity, ignoreStore: RoomIgnoreStore(), mapStore: .shared,
-            descriptions: RoomDescribeModel(writer: .shared))
+            descriptions: RoomDescribeModel(library: .shared))
         _model = State(initialValue: cacheModel)
         #if ROOM_APP_STORE
         _rooms = State(initialValue: RoomRoomsModel(isWorking: { cacheModel.isWorking }))

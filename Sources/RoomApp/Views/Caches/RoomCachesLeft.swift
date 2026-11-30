@@ -60,6 +60,8 @@ struct RoomCachesLeft: View {
                 }
                 footer
             }
+            .onAppear { descriptions.isOnScreen = true }
+            .onDisappear { descriptions.isOnScreen = false }
         }
     }
 
@@ -93,35 +95,8 @@ struct RoomCachesLeft: View {
     }
 
     private func details(_ item: RoomLeftItem) -> some View {
-        let description = descriptions.description(of: item)
-        return VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
-            if hide.masksNow {
-                Text("Details hidden").foregroundStyle(RoomTokens.Ink.secondary)
-            } else {
-                Text(item.name).font(RoomTokens.Typography.section).accessibilityAddTraits(.isHeader)
-                if let description {
-                    Text(description.line)
-                    if let explanation = description.explanation {
-                        Text(explanation).foregroundStyle(RoomTokens.Ink.secondary)
-                    }
-                }
-                Text(facts(item)).foregroundStyle(RoomTokens.Ink.secondary)
-                Text(path(item.url)).font(RoomTokens.Typography.caption.monospaced())
-                    .foregroundStyle(RoomTokens.Ink.secondary)
-                    .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
-                Divider()
-                Text(item.reason ?? "Room leaves it where it is.")
-                Text(RoomCachesLeftCopy.source(
-                    fromModel: description?.fromModel == true,
-                    described: descriptions.describedDate(of: item)?.formatted(date: .abbreviated, time: .omitted)))
-                    .foregroundStyle(RoomTokens.Ink.tertiary)
-                Button("Show in Finder") { reveal(item) }.roomLink(accent)
-            }
-        }
-        .font(RoomTokens.Typography.caption)
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(width: 300, alignment: .leading)
-        .padding(RoomTokens.Space.group)
+        RoomFolderDetails(item: item, description: descriptions.description(of: item),
+                          described: descriptions.describedDate(of: item))
     }
 
     @ViewBuilder private var footer: some View {
@@ -144,21 +119,6 @@ struct RoomCachesLeft: View {
             .foregroundStyle(RoomTokens.Ink.secondary)
             .padding(.top, RoomTokens.Space.row)
         }
-    }
-
-    private func facts(_ item: RoomLeftItem) -> String {
-        let size = (item.isPartial ? "≥ " : "") + RoomFormat.gb(item.bytes)
-        let files = item.files == 1 ? "1 file" : "\(item.files.formatted()) files"
-        return "\(size) in \(files) · \(RoomCacheRow.unchangedNote(newest: item.modifiedAt, now: Date()))"
-    }
-
-    private func path(_ url: URL) -> String {
-        #if ROOM_APP_STORE
-        let home = RoomStoreEnvironment.userHome
-        #else
-        let home: URL? = FileManager.default.homeDirectoryForCurrentUser
-        #endif
-        return home.map { RoomPillPath.abbreviate(url.path, home: $0.path) } ?? url.path
     }
 
     private func reveal(_ item: RoomLeftItem) {

@@ -19,10 +19,9 @@ struct RoomRootView: View {
     @Environment(\.openSettings) private var openSettings
     @Environment(\.roomMotion) private var motion
     #if DEBUG
-    @State private var developer = RoomDeveloperModel.debugFixture()
-        ?? RoomDeveloperModel(unreferencedStore: .init(writer: .shared), activityCenter: .shared, discovery: .standard)
+    @State private var developer = RoomDeveloperModel.debugFixture() ?? RoomRootView.developerModel()
     #else
-    @State private var developer = RoomDeveloperModel(unreferencedStore: .init(writer: .shared), activityCenter: .shared, discovery: .standard)
+    @State private var developer = RoomRootView.developerModel()
     #endif
     @State private var sheet: RoomSheet?
     @State private var showingCustomise = false
@@ -30,6 +29,11 @@ struct RoomRootView: View {
     @State private var savedViews = RoomSavedViewsStore()
     @State private var openedSavedView: RoomSavedViewDisplay?
     @State private var savedViewRetry = UUID()
+
+    private static func developerModel() -> RoomDeveloperModel {
+        RoomDeveloperModel(unreferencedStore: .init(writer: .shared), activityCenter: .shared, discovery: .standard,
+                           descriptions: RoomDescribeModel(library: .shared, automatic: false))
+    }
 
     private struct SavedViewRequest: Equatable {
         let route: RoomRoute

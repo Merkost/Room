@@ -252,6 +252,7 @@ struct RoomDeveloperView: View {
                     : canTick && model.projectScan?.projects.contains(where: { $0.buildBytes > 0 }) == true
                         ? "\(projectCount) found · tick to clear build folders" : "\(projectCount) found",
                 empty: model.report == nil && model.projectScan == nil ? "Not read yet" : "No projects found")
+        RoomDeveloperOtherSection(model: model)
         versions
     }
 

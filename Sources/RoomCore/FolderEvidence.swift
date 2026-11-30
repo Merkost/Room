@@ -10,14 +10,18 @@ public enum FolderEvidence {
         public let place: FolderPlace
         public let bytes: Int64
         public let files: Int
-        public let modifiedAt: Date
+        /// Nil for a saved map, which keeps no dates.
+        public let modifiedAt: Date?
+        /// What the screen that found the folder knows about the project around it.
+        public let tools: [String]
 
-        public init(url: URL, place: FolderPlace, bytes: Int64, files: Int, modifiedAt: Date) {
+        public init(url: URL, place: FolderPlace, bytes: Int64, files: Int, modifiedAt: Date?, tools: [String] = []) {
             self.url = url
             self.place = place
             self.bytes = bytes
             self.files = files
             self.modifiedAt = modifiedAt
+            self.tools = tools
         }
     }
 
@@ -66,7 +70,8 @@ public enum FolderEvidence {
         let name = url.lastPathComponent
         var subject = FolderSubject(name: String(name.prefix(80)), path: relative(url, home: home), place: request.place,
                                     bytes: request.bytes, files: request.files,
-                                    daysUnchanged: max(0, Int(now.timeIntervalSince(request.modifiedAt) / 86_400)))
+                                    daysUnchanged: request.modifiedAt.map { max(0, Int(now.timeIntervalSince($0) / 86_400)) },
+                                    projectTools: request.tools)
         let owner = owner(of: name, in: owners)
         subject.bundleOwner = owner.exact
         subject.ownerCandidates = owner.candidates

@@ -45,13 +45,14 @@ struct RoomMapInspector: View {
     let analysisStatus: String?
     let isAnalyzing: Bool
     let canAnalyze: Bool
+    let descriptions: RoomDescribeModel
+    var localItems: Int?
     let stepIn: () -> Void
     let map: () -> Void
     let rescan: () -> Void
     let inspect: () -> Void
     let stopDescribing: () -> Void
     var inspectCacheSource: (() -> Void)?
-    @State private var showsReview = false
 
     var body: some View {
         ScrollView {
@@ -124,13 +125,14 @@ struct RoomMapInspector: View {
                             }
                         }
                     }
-                    if showSizes, node.relativePath.isEmpty {
-                        storageReview
-                    } else if showSizes, let finding = analysis?.findings.first(where: { $0.item.url.path == url?.path }) {
-                        DisclosureGroup("What this is") {
-                            Text(finding.reason).fixedSize(horizontal: false, vertical: true)
-                        }
-                        .font(RoomTokens.Typography.caption)
+                    // Hide takes the names away, never the way to stop a run.
+                    if node.relativePath.isEmpty, showSizes || isAnalyzing {
+                        RoomMapWhatTheseAre(analysis: analysis, status: analysisStatus, isAnalyzing: isAnalyzing,
+                            canAnalyze: canAnalyze, model: descriptions, localItems: localItems, masked: !showSizes,
+                            describe: inspect, stop: stopDescribing)
+                    } else if showSizes, let url {
+                        RoomMapWhatThisIs(finding: analysis?.findings.first { $0.item.url.path == url.path },
+                                          path: url.path, model: descriptions)
                     }
                 } else {
                     Text("Nothing selected").font(RoomTokens.Typography.title)
@@ -141,45 +143,8 @@ struct RoomMapInspector: View {
         }
         .background(RoomTokens.Surface.group, in: RoundedRectangle(cornerRadius: RoomTokens.Radius.group))
         .accessibilityIdentifier("RoomDiskMapInspector")
-        .onChange(of: analysisStatus) { _, status in
-            if status != nil { showsReview = true }
-        }
-    }
-
-    private var storageReview: some View {
-        VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
-            if isAnalyzing {
-                Text("Describing large folders…").foregroundStyle(RoomTokens.Ink.secondary)
-                action("Stop describing", symbol: "stop.fill", perform: stopDescribing)
-                    .accessibilityIdentifier("RoomStopAnalyzeStorage")
-            } else {
-                action("Describe large folders", symbol: "text.magnifyingglass", perform: inspect)
-                    .disabled(!canAnalyze)
-                    .accessibilityIdentifier("RoomAnalyzeStorage")
-            }
-            if let analysisStatus {
-                Text(analysisStatus).fixedSize(horizontal: false, vertical: true)
-                    .foregroundStyle(RoomTokens.Ink.secondary)
-                    .accessibilityIdentifier("RoomAnalyzeStorageStatus")
-            }
-            if let analysis, !analysis.findings.isEmpty {
-                DisclosureGroup(isExpanded: $showsReview) {
-                    VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
-                        Text(analysis.summary).foregroundStyle(RoomTokens.Ink.secondary)
-                        ForEach(analysis.findings.prefix(8)) { finding in
-                            VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
-                                Text(finding.item.name).fontWeight(.semibold)
-                                Text(finding.reason).foregroundStyle(RoomTokens.Ink.secondary)
-                            }
-                        }
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                } label: {
-                    Text("What these are")
-                }
-            }
-        }
-        .font(RoomTokens.Typography.caption)
+        .onAppear { descriptions.isOnScreen = true }
+        .onDisappear { descriptions.isOnScreen = false }
     }
 
     private func fact(_ label: String, _ value: String) -> some View {

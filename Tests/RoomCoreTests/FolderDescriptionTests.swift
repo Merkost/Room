@@ -78,6 +78,19 @@ struct FolderDescriptionTests {
         }
     }
 
+    @Test(arguments: [FolderPlace.mapped, .approvedFolder])
+    func aFolderAmongSomeonesOwnIsNotCalledACacheOnTheModelsWord(place: FolderPlace) {
+        let machine = FolderSubject(name: "Parallels Shared", path: "~/Documents/Parallels Shared", place: place,
+                                    children: ["Windows.pvm"])
+        let result = FolderDescriber.checked(answer("Parallels"), for: machine)
+        #expect(result.kind == .unknown && result.regenerates == .unsure && result.explanation == nil)
+        #expect(result.line == "Made by Parallels · Room can't tell what it holds")
+        #expect(FolderDescriber.checked(answer("Nobody"), for: machine).line == FolderDescription.unknownLine)
+        // A cache folder reached the same way keeps the model's guess.
+        let cache = FolderSubject(name: "thing", path: "~/Library/Caches/thing", place: place)
+        #expect(FolderDescriber.checked(answer("Nobody"), for: cache).kind == .cache)
+    }
+
     @Test func aPartLeftUnreadPromisesNothing() {
         var unread = subject("com.spotify.client", owner: "Spotify")
         unread.isPartial = true

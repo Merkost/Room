@@ -848,6 +848,7 @@ struct RoomDiskMapView: View {
             parent: model.level, pin: rooms.map { $0.pin(url:) }, showSizes: !hidden,
             isScanning: insights.isScanningDisk, analysis: insights.analysisReport, analysisStatus: insights.analysisStatus,
             isAnalyzing: insights.isAnalyzingStorage, canAnalyze: insights.canAnalyzeStorage,
+            descriptions: insights.mapDescriptions, localItems: insights.localLabelCount,
             stepIn: {
                 if let shown { step(to: shown.relativePath, animated: NSApp.currentEvent?.type == .leftMouseUp) }
             },

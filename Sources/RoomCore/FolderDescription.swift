@@ -11,8 +11,17 @@ public enum FolderRegenerates: String, Codable, Sendable, CaseIterable { case ye
 /// How far the words can be trusted. `known` comes from facts Room checked itself; the other two from the model.
 public enum FolderCertainty: String, Codable, Sendable { case known, likely, possibly }
 
+/// Where a folder sits, which says most about what it is likely to be.
 public enum FolderPlace: String, Codable, Sendable {
     case appCaches, hiddenCaches, logs, temporary, userCache, approvedFolder
+    /// A large folder on a Disk Map that Room's rules don't cover.
+    case mapped
+    /// A folder inside a developer project that isn't one of its known build folders.
+    case projectFolder
+    /// A hidden folder straight inside home that no catalogue knows.
+    case homeData
+    /// A folder that looks like a project of a kind the finder doesn't know.
+    case unknownProject
 }
 
 /// Yes-or-no facts Room checks itself, from names, one backup flag and the 43 bytes of a cache tag.
@@ -32,12 +41,15 @@ public struct FolderSubject: Equatable, Sendable {
     public var types: [String: Int] = [:]
     public var bytes: Int64 = 0
     public var files: Int = 0
-    public var daysUnchanged: Int = 0
+    /// Nil when Room doesn't know when the folder last changed. Never a stand-in zero.
+    public var daysUnchanged: Int?
     public var marks: Set<FolderMark> = []
     /// Installed apps that Room itself matched to this folder.
     public var ownerCandidates: [String] = []
     /// The installed app whose bundle identifier names this folder.
     public var bundleOwner: String?
+    /// The tools of the project the folder sits in. For a folder that looks like an unknown project, its language.
+    public var projectTools: [String] = []
     /// Which folder this is on disk, and its top-level names. Kept on the Mac to know when an answer has gone stale.
     public var identity = ""
     public var listing: [String] = []
@@ -47,8 +59,8 @@ public struct FolderSubject: Equatable, Sendable {
     public var id = ""
 
     public init(name: String, path: String, place: FolderPlace, children: [String] = [], types: [String: Int] = [:],
-                bytes: Int64 = 0, files: Int = 0, daysUnchanged: Int = 0, marks: Set<FolderMark> = [],
-                ownerCandidates: [String] = [], bundleOwner: String? = nil) {
+                bytes: Int64 = 0, files: Int = 0, daysUnchanged: Int? = nil, marks: Set<FolderMark> = [],
+                ownerCandidates: [String] = [], bundleOwner: String? = nil, projectTools: [String] = []) {
         self.name = name
         self.path = path
         self.place = place
@@ -60,6 +72,7 @@ public struct FolderSubject: Equatable, Sendable {
         self.marks = marks
         self.ownerCandidates = ownerCandidates
         self.bundleOwner = bundleOwner
+        self.projectTools = projectTools
     }
 }
 
@@ -85,8 +98,17 @@ public struct FolderDescription: Codable, Equatable, Sendable {
 
     public static let unknownLine = "Room can't tell what this is"
 
+    /// Whether these words point at someone's work or an app's state, which is a reason to keep the folder.
+    public var suggestsProtection: Bool {
+        kind == .userData || kind == .appState || regenerates == .no || marksDocuments || project != nil
+    }
+
     /// The one line people read. Room writes it from the fields, so the wording never depends on the model.
     public var line: String {
+        if let project {
+            let vowel = "AEIOU".contains(project.prefix(1)) || ["R", "F#"].contains(project)
+            return "Possibly \(vowel ? "an" : "a") \(project) project"
+        }
         if kind == .userData { return "May hold your files · Room leaves it" }
         let prefix = switch certainty {
         case .known: ""
@@ -124,8 +146,12 @@ public struct FolderDescription: Codable, Equatable, Sendable {
 
     /// Set when a model's cache-like answer was withdrawn because the folder is full of documents or media.
     public var marksDocuments = false
+    /// The language of a folder that looks like a project the finder doesn't know.
+    public var project: String?
 
-    private enum CodingKeys: String, CodingKey { case owner, kind, regenerates, certainty, explanation, fromModel, marksDocuments }
+    private enum CodingKeys: String, CodingKey {
+        case owner, kind, regenerates, certainty, explanation, fromModel, marksDocuments, project
+    }
 }
 
 /// Whether Apple's on-device model can describe folders now.
@@ -173,18 +199,40 @@ public enum FolderDescriber {
     static func isCachePlace(_ subject: FolderSubject) -> Bool {
         switch subject.place {
         case .appCaches, .hiddenCaches, .userCache, .logs: true
-        case .temporary: false
-        case .approvedFolder: ["~/Library/Caches/", "~/.cache/", "~/Library/Logs/"].contains { subject.path.hasPrefix($0) }
+        case .temporary, .projectFolder, .homeData, .unknownProject: false
+        case .approvedFolder, .mapped: ["~/Library/Caches/", "~/.cache/", "~/Library/Logs/"].contains { subject.path.hasPrefix($0) }
         }
     }
 
+    /// Where "it comes back" may be believed on the model's word: places the system and apps keep disposable things,
+    /// or a folder that says so itself. Anywhere else only a rule can promise it.
+    static func mayComeBack(_ subject: FolderSubject) -> Bool {
+        isCachePlace(subject) || subject.place == .temporary || !subject.marks.isDisjoint(with: [.cacheTag, .noBackup])
+    }
+
+    /// Source file types by the language they show, for ecosystems the project finder has no rules for.
+    public static let languages: [String: String] = [
+        "zig": "Zig", "hs": "Haskell", "ml": "OCaml", "mli": "OCaml", "nim": "Nim", "lua": "Lua", "jl": "Julia",
+        "erl": "Erlang", "ex": "Elixir", "exs": "Elixir", "clj": "Clojure", "cljs": "Clojure", "scala": "Scala",
+        "d": "D", "v": "V", "cr": "Crystal", "gleam": "Gleam", "odin": "Odin", "elm": "Elm", "purs": "PureScript",
+        "fs": "F#", "pl": "Perl", "r": "R", "f90": "Fortran", "adb": "Ada", "pas": "Pascal", "rkt": "Racket",
+        "lisp": "Lisp", "sol": "Solidity", "asm": "assembly", "s": "assembly",
+    ]
+
     public static func byRules(_ subject: FolderSubject) -> FolderDescription {
+        if subject.place == .unknownProject {
+            var hint = FolderDescription()
+            hint.project = subject.projectTools.first ?? language(in: subject.types)
+            return hint
+        }
         let entry = isCachePlace(subject) ? known[subject.name.lowercased()] : nil
         var description = FolderDescription(owner: subject.bundleOwner ?? entry?.owner)
-        if let entry {
+        let isLogs = subject.place == .logs || subject.path.hasPrefix("~/Library/Logs/")
+        // Under the logs folder a familiar name says who wrote the logs, not that they are that tool's downloads.
+        if let entry, !isLogs || entry.kind == .logs {
             description.kind = entry.kind
             description.regenerates = entry.regenerates
-        } else if subject.place == .logs {
+        } else if isLogs {
             description.kind = .logs
         } else if subject.marks.contains(.cacheTag) {
             description.kind = .cache
@@ -201,11 +249,25 @@ public enum FolderDescriber {
         return description
     }
 
+    /// The language most of the source files are written in, when any are of a kind the table knows.
+    static func language(in types: [String: Int]) -> String? {
+        types.filter { languages[$0.key] != nil }
+            .max { $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value }
+            .flatMap { languages[$0.key] }
+    }
+
     /// Combines a model answer with the rules. A rule wins every disagreement, an owner has to be visible in what Room
     /// sent, and "Likely" needs a fact Room checked itself to agree.
     public static func checked(_ answer: FolderModelAnswer, for subject: FolderSubject) -> FolderDescription {
         let rules = byRules(subject)
         guard !rules.marksDocuments else { return rules }
+        // Someone's own project is never called anything else. The model may only add its sentence.
+        if subject.place == .unknownProject {
+            var hint = rules
+            if ["high", "medium"].contains(answer.confidence.lowercased()) { hint.explanation = sentence(answer.explanation) }
+            hint.fromModel = hint.explanation != nil
+            return hint
+        }
         let confidence = answer.confidence.lowercased()
         guard confidence == "high" || confidence == "medium" else { return rules }
         guard let modelKind = FolderKind(rawValue: answer.kind),
@@ -224,7 +286,14 @@ public enum FolderDescriber {
         // Databases, repositories and documents are where people's work and history live. Neither those nor a part
         // Room didn't read lets the model promise anything comes back.
         let holdsState = !subject.marks.isDisjoint(with: [.hasDatabase, .hasGit, .hasApps, .hasPersonalFiles])
-        if holdsState || subject.isPartial, regenerates == .yes, rules.regenerates != .yes { regenerates = .unsure }
+        if holdsState || subject.isPartial || !mayComeBack(subject), regenerates == .yes, rules.regenerates != .yes {
+            regenerates = .unsure
+        }
+        // Among someone's own folders a name is no sign of a cache: a virtual machine or a phone backup reads like one
+        // to a small model.
+        let misplaced = rules.kind == .unknown && kind == .cache && [.mapped, .approvedFolder].contains(subject.place)
+            && !mayComeBack(subject)
+        if misplaced { (kind, regenerates) = (.unknown, .unsure) }
         if kind == .unknown && owner == nil { return rules }
 
         let agrees = (subject.bundleOwner.map { appKey($0) == appKey(owner ?? "") } ?? false)
@@ -241,7 +310,7 @@ public enum FolderDescriber {
         if kind == .userData { regenerates = .no }
         if kind == .unknown { kind = .unknown; regenerates = .unsure }
         return FolderDescription(owner: owner, kind: kind, regenerates: regenerates, certainty: certainty,
-                                 explanation: sentence(answer.explanation), fromModel: true)
+                                 explanation: misplaced ? nil : sentence(answer.explanation), fromModel: true)
     }
 
     /// An owner is only repeated when it is a matched app, or reads straight out of one of the folder's own names.
