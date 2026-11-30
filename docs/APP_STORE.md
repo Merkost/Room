@@ -118,7 +118,7 @@ media_dir=$(mktemp -d "${TMPDIR:-/tmp}/room-store-media.XXXXXX")
 zsh scripts/store-media/capture-all.zsh "$media_dir"
 ```
 
-`capture-all.zsh` builds the fixture, captures every scene into `captures/`, and renders the seven 2880×1800 opaque sRGB listing screenshots into `screenshots/` from the [shot manifest](../scripts/store-media/shots.json). Window capture needs an unlocked screen and Screen Recording access for the terminal. On a locked or headless Mac add `--render`: each window is drawn into a bitmap instead, which cannot hold Liquid Glass, so recapture the real windows before submitting a listing.
+`capture-all.zsh` builds the fixture, captures every scene into `captures/`, and renders the seven 2880×1800 opaque sRGB listing screenshots into `screenshots/` from the [shot manifest](../scripts/store-media/shots.json). Window capture needs an unlocked screen; each sample window comes to the front for a moment and captures itself, so no Screen Recording permission is needed. On a locked or headless Mac add `--render`: each window is drawn into a bitmap instead, which cannot hold Liquid Glass, so recapture the real windows before submitting a listing.
 
 The ad hoc signed fixture displays the Store UI with made-up storage, projects and memory history, and only cleanup the Store edition can do. It has a separate bundle identifier, writes its sample data under a neutral temporary folder because the review sheet shows sample paths, and rejects moves to Trash. The Monitor composition shows the native readout without the macOS menu bar anchor. [Apple screenshot specifications](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/)
 

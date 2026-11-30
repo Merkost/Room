@@ -1,8 +1,9 @@
 #!/bin/zsh
 # Builds the Store fixture and captures every scene the listing and the website use.
 #
-#   window (default)  captures the real windows, Liquid Glass included. Needs an unlocked screen and
-#                     Screen Recording access for the terminal.
+#   window (default)  captures the real windows, Liquid Glass included. Needs an unlocked screen; windows come
+#                     to the front one at a time. The fixture captures only itself, so no Screen Recording
+#                     permission is needed.
 #   --render          draws each window into a bitmap, for a locked or headless Mac. A bitmap cannot hold
 #                     Liquid Glass, so a throwaway copy of the sources is built with bordered buttons.
 set -euo pipefail
@@ -32,8 +33,6 @@ if [[ $mode == --render ]]; then
 fi
 zsh "$sources/scripts/store-media/build-fixture.zsh" "$work/fixture" >"$work/build.log" 2>&1 \
     || { grep -E "error" "$work/build.log" | head -20 >&2; exit 1 }
-capture="$work/fixture/capture-window"
-[[ $mode == window ]] && "$capture" preflight
 
 shoot() {
     local name=$1; shift
@@ -45,12 +44,8 @@ shoot() {
         for i in {1..160}; do kill -0 $pid 2>/dev/null || break; sleep 0.25; done
         kill $pid 2>/dev/null || true
     else
-        pid=$(zsh "$sources/scripts/store-media/launch-fixture.zsh" "$work/fixture" "$state" "$@" --interactive)
-        sleep 7
-        local window=$("$capture" list $pid | awk 'NR == 1 {print $1}')
-        local children=()
-        [[ $name == caches-review ]] && children=(--include-child-windows)
-        "$capture" png $pid $window "$png" $children
+        pid=$(zsh "$sources/scripts/store-media/launch-fixture.zsh" "$work/fixture" "$state" "$@" --capture "$png")
+        for i in {1..160}; do kill -0 $pid 2>/dev/null || break; sleep 0.25; done
         kill $pid 2>/dev/null || true
     fi
     [[ -s $png ]] || { print -u2 "No capture for $name."; exit 1 }
@@ -58,6 +53,5 @@ shoot() {
 }
 
 for scene in overview disk-map caches-review developer memory monitor history space; do shoot $scene $scene; done
-for scene in overview disk-map developer memory history; do shoot $scene-narrow $scene --size 720x780; done
 
 swift "$repo/scripts/store-media/render-screenshots.swift" "$out/captures" "$out/screenshots"

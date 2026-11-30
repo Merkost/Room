@@ -1,9 +1,12 @@
 import AppKit
 import CryptoKit
 import Foundation
+import ImageIO
 @testable import RoomApp
 @testable import RoomCore
+import ScreenCaptureKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 @main
 struct StoreScreenshotEntry {
@@ -38,7 +41,16 @@ struct StoreScreenshotEntry {
         window.contentViewController = NSHostingController(rootView: fixture)
         window.setContentSize(fixture.windowSize)
         window.center()
-        if CommandLine.arguments.contains("--interactive") {
+        // A popover and a sheet have no window buttons of their own.
+        if let scene = CommandLine.arguments.dropFirst().first, scene == "monitor" || scene == "space" {
+            for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                window.standardWindowButton(button)?.isHidden = true
+            }
+        }
+        // `--capture <png>`: the window as macOS composites it, Liquid Glass included, then quit. An app may capture
+        // its own windows without Screen Recording permission.
+        let capture = StoreScreenshotFixture.option("--capture")
+        if CommandLine.arguments.contains("--interactive") || capture != nil {
             DispatchQueue.main.async {
                 window.makeKeyAndOrderFront(nil)
                 app.activate()
@@ -48,6 +60,23 @@ struct StoreScreenshotEntry {
         }
         try String(ProcessInfo.processInfo.processIdentifier).write(
             to: directory.appendingPathComponent("pid"), atomically: true, encoding: .utf8)
+        if let capture {
+            let wait = StoreScreenshotFixture.option("--wait").flatMap(Double.init) ?? 6
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(wait))
+                // Glass and the window's controls are only drawn in full while the window is the key one.
+                app.activate()
+                window.makeKeyAndOrderFront(nil)
+                try? await Task.sleep(for: .seconds(1))
+                do {
+                    try await write(window, to: URL(fileURLWithPath: capture))
+                    exit(0)
+                } catch {
+                    FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
+                    exit(1)
+                }
+            }
+        }
         // `--shot <png>`: write the window's own pixels and quit, for Macs where screen capture is refused.
         if let shot = StoreScreenshotFixture.option("--shot") {
             let wait = StoreScreenshotFixture.option("--wait").flatMap(Double.init) ?? 6
@@ -72,6 +101,27 @@ struct StoreScreenshotEntry {
             }
         }
         withExtendedLifetime(window) { app.run() }
+    }
+
+    @MainActor private static func write(_ window: NSWindow, to url: URL) async throws {
+        let content = try await SCShareableContent.currentProcess
+        guard let own = content.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        let filter = SCContentFilter(desktopIndependentWindow: own)
+        let configuration = SCStreamConfiguration()
+        configuration.width = Int((filter.contentRect.width * CGFloat(filter.pointPixelScale)).rounded())
+        configuration.height = Int((filter.contentRect.height * CGFloat(filter.pointPixelScale)).rounded())
+        configuration.captureResolution = .best
+        configuration.showsCursor = false
+        configuration.ignoreShadowsSingleWindow = true
+        configuration.shouldBeOpaque = false
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
     }
 }
 
