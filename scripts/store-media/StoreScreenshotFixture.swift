@@ -1,9 +1,12 @@
 import AppKit
 import CryptoKit
 import Foundation
+import ImageIO
 @testable import RoomApp
 @testable import RoomCore
+import ScreenCaptureKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 @main
 struct StoreScreenshotEntry {
@@ -38,7 +41,18 @@ struct StoreScreenshotEntry {
         window.contentViewController = NSHostingController(rootView: fixture)
         window.setContentSize(fixture.windowSize)
         window.center()
-        if CommandLine.arguments.contains("--interactive") {
+        // A popover and a sheet have no window buttons of their own.
+        if let scene = CommandLine.arguments.dropFirst().first, scene == "monitor" || scene == "space" {
+            for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                window.standardWindowButton(button)?.isHidden = true
+            }
+        }
+        // `--capture <png>`: the window as macOS composites it, Liquid Glass included, then quit. An app may capture
+        // its own windows without Screen Recording permission.
+        let capture = StoreScreenshotFixture.option("--capture")
+        // Wherever the pointer happens to be, a captured window shows no hover and no tooltip.
+        window.ignoresMouseEvents = capture != nil
+        if CommandLine.arguments.contains("--interactive") || capture != nil {
             DispatchQueue.main.async {
                 window.makeKeyAndOrderFront(nil)
                 app.activate()
@@ -48,6 +62,26 @@ struct StoreScreenshotEntry {
         }
         try String(ProcessInfo.processInfo.processIdentifier).write(
             to: directory.appendingPathComponent("pid"), atomically: true, encoding: .utf8)
+        if let capture {
+            let wait = StoreScreenshotFixture.option("--wait").flatMap(Double.init) ?? 6
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(wait))
+                // Glass and the window's controls are only drawn in full while the window is the key one.
+                for _ in 0..<20 where !(app.isActive && window.isKeyWindow) {
+                    app.activate(ignoringOtherApps: true)
+                    window.makeKeyAndOrderFront(nil)
+                    try? await Task.sleep(for: .milliseconds(200))
+                }
+                try? await Task.sleep(for: .seconds(1))
+                do {
+                    try await write(window, to: URL(fileURLWithPath: capture))
+                    exit(0)
+                } catch {
+                    FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
+                    exit(1)
+                }
+            }
+        }
         // `--shot <png>`: write the window's own pixels and quit, for Macs where screen capture is refused.
         if let shot = StoreScreenshotFixture.option("--shot") {
             let wait = StoreScreenshotFixture.option("--wait").flatMap(Double.init) ?? 6
@@ -72,6 +106,27 @@ struct StoreScreenshotEntry {
             }
         }
         withExtendedLifetime(window) { app.run() }
+    }
+
+    @MainActor private static func write(_ window: NSWindow, to url: URL) async throws {
+        let content = try await SCShareableContent.currentProcess
+        guard let own = content.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        let filter = SCContentFilter(desktopIndependentWindow: own)
+        let configuration = SCStreamConfiguration()
+        configuration.width = Int((filter.contentRect.width * CGFloat(filter.pointPixelScale)).rounded())
+        configuration.height = Int((filter.contentRect.height * CGFloat(filter.pointPixelScale)).rounded())
+        configuration.captureResolution = .best
+        configuration.showsCursor = false
+        configuration.ignoreShadowsSingleWindow = true
+        configuration.shouldBeOpaque = false
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
     }
 }
 
@@ -411,11 +466,22 @@ struct StoreScreenshotFixture: View {
         caches.debugInstall(Self.richCaches(home: workspace))
         insights.scanMemory()
         await caches.refreshHistory()
+        if screen == .monitor {
+            caches.cachesCheckStore.save(.init(at: Date().addingTimeInterval(-2_400),
+                bytes: Self.richCaches(home: workspace).groups.prefix(Self.checkedGroups).flatMap(\.entries).reduce(0) { $0 + $1.byteCount },
+                partial: false))
+        }
         if CommandLine.arguments.contains("--tour") { await tour() }
         switch screen {
         case .diskMap:
             if let inside = Self.option("--inside") { _ = insights.diskMap.go(to: inside) }
         case .cachesReview:
+            #if ROOM_APP_STORE
+            // The Store review asks for write access to folders the engine found itself, so check the sample npm cache.
+            caches.scan()
+            while caches.isScanning, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(30)) }
+            caches.selectRecommended()
+            #endif
             showReview = true
         default: break
         }
@@ -458,6 +524,26 @@ struct StoreScreenshotFixture: View {
         return RoomSpaceModel { publish in await publish(reading) }
     }
 
+    #if ROOM_APP_STORE
+    private static let checkedGroups = 3
+
+    /// The Store edition moves verified npm downloads only, so its sample data holds nothing else that could go.
+    private static func richCaches(home: URL) -> ScanReport {
+        let old = Date().addingTimeInterval(-45 * 86_400)
+        let groups = [("0a", "1f", 0.25), ("5c", "e2", 0.15), ("b7", "04", 0.103)].map { first, second, size in
+            let root = home.appendingPathComponent(".npm/_cacache/content-v2/sha512/\(first)/\(second)", isDirectory: true)
+            try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            return CacheGroup(id: "store-npm-sha512-\(first)-\(second)", title: "npm downloads · \(first)/\(second)",
+                subtitle: root.path, symbol: "shippingbox", category: "developer", rootURL: root,
+                consequence: NPMContentPolicy.consequence, entries: [
+                    CacheEntry(id: UUID(), url: root.appendingPathComponent("a"), name: "npm download", byteCount: gb(size),
+                               modifiedAt: old, eligibility: .eligible, fileCount: 800)], issues: [])
+        }
+        return sampleReport(home: home, groups: groups)
+    }
+    #else
+    private static let checkedGroups = 6
+
     /// Mockup `CA`: six places that can go, 22 GB, and 8 GB kept safe in three places.
     private static func richCaches(home: URL) -> ScanReport {
         let places: [(String, String, String, Double, String)] = [
@@ -491,8 +577,13 @@ struct StoreScreenshotFixture: View {
                                modifiedAt: Date().addingTimeInterval(-2 * 86_400), eligibility: eligibility, fileCount: 400)],
                 issues: [])
         }
+        return sampleReport(home: home, groups: groups + later)
+    }
+    #endif
+
+    private static func sampleReport(home: URL, groups: [CacheGroup]) -> ScanReport {
         let kept: [(String, Double)] = [("Photos caches", 4), ("Mail downloads", 3), ("iCloud Drive cache", 1)]
-        return ScanReport(id: UUID(), scannedAt: Date(), groups: groups + later,
+        return ScanReport(id: UUID(), scannedAt: Date(), groups: groups,
             protectedData: kept.map { ProtectedData(id: $0.0, title: $0.0, url: home.appendingPathComponent($0.0),
                 byteCount: gb($0.1), reason: "Room never moves this", isPartial: false) },
             issues: [], volume: VolumeInfo(totalBytes: 494_000_000_000, availableBytes: 64_000_000_000), cancelled: false)
@@ -523,7 +614,7 @@ struct StoreScreenshotFixture: View {
             folder("Documents", path: "Documents", [("Work", 12), ("Scans", 6)]),
             folder("Downloads", path: "Downloads", [("Installers", 9), ("Archives", 5)]),
             folder("Movies", path: "Movies", [("Final Cut", 30)]),
-            folder("Studio Projects", path: "Studio Projects", [("suby", 38), ("room", 21)]),
+            folder("Studio Projects", path: "Studio Projects", [("atlas", 38), ("sketchbook", 21)]),
             folder(".gradle", path: ".gradle", [("caches", 27)]),
             folder(".Trash", path: ".Trash", [("old", 4)]),
             folder("Library", path: "Library", [("Developer", 62), ("Application Support", 31), ("Caches", 18), ("Mail", 3)])])
@@ -540,7 +631,7 @@ struct StoreScreenshotFixture: View {
             return node
         }
         let tree = directory("Home", path: "", children: [
-            room("Developer", .developer, [("suby", 38), ("room", 21), ("luchik", 17), ("Other projects", 44)]),
+            room("Developer", .developer, [("atlas", 38), ("sketchbook", 21), ("lantern", 17), ("Other projects", 44)]),
             room("Library", .apps, [("Application Support", 41), ("Caches", 22), ("Containers", 19), ("Preferences", 14)]),
             room("Movies", .media, [("Final Cut", 52), ("Screen recordings", 24), ("Clips", 12)]),
             room("Documents", .documents, [("Work", 40), ("Scans", 20), ("Letters", 14)]),
@@ -559,32 +650,28 @@ struct StoreScreenshotFixture: View {
         return shape.map { gb($0 + 0.2) }
     }
 
-    /// Mockup History: Monday's Developer builds and two Caches receipts this month.
+    /// Mockup History: recent receipts, dated back from now so none is ever in the future.
     private static func richReceipts() -> [RoomActivity] {
-        let calendar = Calendar.current
-        let now = Date()
-        let monday = calendar.date(from: calendar.dateComponents([.yearForWeekOfYear, .weekOfYear], from: now)) ?? now
-        func month(_ day: Int) -> Date {
-            var parts = calendar.dateComponents([.year, .month], from: now)
-            parts.day = day
-            return calendar.date(from: parts) ?? now
-        }
-        let rows: [(Date, String, Double, String)] = [
-            (monday.addingTimeInterval(10 * 3600), "Developer builds", 14, "caches"),
-            (month(12), "Caches", 8, "caches"),
-            (month(3), "Caches", 6, "caches"),
-            (calendar.date(byAdding: .month, value: -1, to: month(21)) ?? now, "Movies", 18, "diskMap"),
-            (calendar.date(byAdding: .month, value: -1, to: month(9)) ?? now, "Caches", 11, "caches")]
-        return rows.map { date, title, size, source in
-            RoomActivity(id: UUID(), date: date, bytes: gb(size), itemCount: 4, restoredCount: 0, errorCount: 0,
-                canRestore: true, title: title, details: [RoomActivityItem(id: UUID(), name: title, path: "/", message: "",
-                    isRestored: false, canRestore: true, bytes: gb(size), source: source)])
+        #if ROOM_APP_STORE
+        let rows: [(Double, String, Double, String)] = [
+            (0.1, "npm downloads", 0.5, "caches"), (6, "npm downloads", 0.38, "caches"),
+            (19, "npm downloads", 0.24, "caches"), (34, "npm downloads", 0.46, "caches")]
+        #else
+        let rows: [(Double, String, Double, String)] = [
+            (0.1, "Developer builds", 14, "caches"), (3, "Caches", 8, "caches"), (12, "Caches", 6, "caches"),
+            (27, "Movies", 18, "diskMap"), (39, "Caches", 11, "caches")]
+        #endif
+        return rows.map { daysAgo, title, size, source in
+            RoomActivity(id: UUID(), date: Date().addingTimeInterval(-daysAgo * 86_400), bytes: gb(size), itemCount: 4,
+                restoredCount: 0, errorCount: 0, canRestore: true, title: title,
+                details: [RoomActivityItem(id: UUID(), name: title, path: "/", message: "", isRestored: false,
+                    canRestore: true, bytes: gb(size), source: source)])
         }
     }
 
     private static func richReview(workspace: URL) -> DeveloperResourcesReport {
-        let names: [(String, Double, Bool)] = [("suby", 31, true), ("room", 16, false), ("luchik", 12, false),
-                                                ("merkost-site", 6, false), ("standup-bot", 5, true)]
+        let names: [(String, Double, Bool)] = [("atlas", 31, true), ("sketchbook", 16, false), ("lantern", 12, false),
+                                                ("studio-site", 6, false), ("chess-club", 5, true)]
         let projects = names.map { name, _, android in
             DeveloperProject(root: workspace.appendingPathComponent(name).path, name: name,
                 gradle: android ? ("8.10", "bin") : nil, agp: android ? "8.6.1" : nil, kotlin: android ? "2.0.21" : nil,
@@ -616,7 +703,7 @@ struct StoreScreenshotFixture: View {
             ("photo-lab", [.rust], [("target", 6.1)], 75),
             ("notes-api", [.python], [(".venv", 1.2), (".mypy_cache", 0.2)], 40),
             ("recipes-app", [.flutter], [("build", 1.8), (".dart_tool", 0.4)], 3),
-            ("room", [.swiftPackage, .xcode], [(".build", 3.2)], 0),
+            ("sketchbook", [.swiftPackage, .xcode], [(".build", 3.2)], 0),
             ("dashboard", [.node], [("node_modules", 1.1), (".turbo", 0.3)], 9),
         ]
         let projects = samples.map { name, kinds, folders, age in
@@ -679,8 +766,8 @@ struct StoreScreenshotFixture: View {
     #if !ROOM_APP_STORE
     private static func richWorktrees(home: URL) -> AgentWorkReport {
         let rows: [(String, String, AgentWorkOwner, Double, Int)] = [
-            ("suby-home-2", "release/2.0.0", .claude, 4.2, 3), ("room-rest-app", "release/room-redesign-merge", .codex, 1.3, 0),
-            ("room-uiux", "merged", .codex, 0.8, 0)]
+            ("atlas-offline", "release/2.0.0", .claude, 4.2, 3), ("sketchbook-sync", "release/redesign", .codex, 1.3, 0),
+            ("lantern-ui", "merged", .codex, 0.8, 0)]
         let items = rows.map { name, branch, owner, size, changed in
             AgentWorkItem(id: name, url: home.appendingPathComponent(".codex/worktrees/" + name), title: name, owner: owner,
                 repositoryURL: nil, gitAdminURL: nil, gitCommonURL: nil, branch: branch, head: nil,
@@ -696,8 +783,14 @@ struct StoreScreenshotFixture: View {
     private static func sampleNPM(in home: URL) throws -> URL {
         let npm = home.appendingPathComponent(".npm", isDirectory: true)
         let objectDirectory = npm.appendingPathComponent("_cacache/content-v2/sha512", isDirectory: true)
-        for index in 1...4 {
-            let data = Data(repeating: UInt8(40 + index), count: (29 + 4 * index) * 1_048_576)
+        // Near the Store edition's read limits (64 MB a file, 512 MB a check): 503 MB in all, as the other screens say.
+        #if ROOM_APP_STORE
+        let sizes = Array(repeating: 60, count: 8)
+        #else
+        let sizes = (1...4).map { 29 + 4 * $0 }
+        #endif
+        for (index, megabytes) in zip(1..., sizes) {
+            let data = Data(repeating: UInt8(40 + index), count: megabytes * 1_048_576)
             let digest = SHA512.hash(data: data).map { String(format: "%02x", $0) }.joined()
             let parent = objectDirectory.appendingPathComponent(String(digest.prefix(2)), isDirectory: true)
                 .appendingPathComponent(String(digest.dropFirst(2).prefix(2)), isDirectory: true)

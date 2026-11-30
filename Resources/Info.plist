@@ -8,6 +8,8 @@
 	<string>Room</string>
 	<key>CFBundleIconFile</key>
 	<string>Room.icns</string>
+	<key>CFBundleIconName</key>
+	<string>Room</string>
 	<key>CFBundleIdentifier</key>
 	<string>app.room.storage</string>
 	<key>CFBundleName</key>

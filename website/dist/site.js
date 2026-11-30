@@ -18,130 +18,202 @@
   if (appStoreURL) {
     document.querySelectorAll("[data-store-cta]").forEach(link => {
       link.href = appStoreURL;
-      link.textContent = "View on the Mac App Store ↗";
+      link.textContent = "View on the Mac App Store";
     });
     document.querySelectorAll("[data-release-status]").forEach(item => { item.textContent = "Available on the Mac App Store."; });
   }
   if (typeof config.lastUpdated === "string" && config.lastUpdated.trim()) {
     document.querySelectorAll("[data-updated]").forEach(item => { item.textContent = config.lastUpdated.trim(); });
   }
-  const controls = document.querySelector(".explorer-controls");
-  if (!controls) return;
-  const tabs = Array.from(controls.querySelectorAll("[data-explore]"));
-  const panels = Array.from(document.querySelectorAll("[data-panel]"));
-  const activate = tab => {
-    tabs.forEach(item => {
-      const chosen = item === tab;
-      item.setAttribute("aria-selected", String(chosen));
-      item.tabIndex = chosen ? 0 : -1;
-    });
-    panels.forEach(panel => { panel.hidden = panel.dataset.panel !== tab.dataset.explore; });
-  };
-  controls.hidden = false;
-  tabs.forEach((tab, index) => {
-    tab.addEventListener("click", () => activate(tab));
-    tab.addEventListener("keydown", event => {
-      let target;
-      if (event.key === "ArrowRight") target = (index + 1) % tabs.length;
-      if (event.key === "ArrowLeft") target = (index + tabs.length - 1) % tabs.length;
-      if (event.key === "Home") target = 0;
-      if (event.key === "End") target = tabs.length - 1;
-      if (target === undefined) return;
-      event.preventDefault();
-      activate(tabs[target]);
-      tabs[target].focus();
-    });
-  });
 })();
 
-/* Progressive motion: content is never hidden while waiting for JavaScript. */
+/* The sample Disk Map. Without script the still picture of the app stays. */
+(() => {
+  "use strict";
+  const root = document.querySelector("[data-diskmap]");
+  if (!root) return;
+  const colour = { developer: "#8cc0cc", documents: "#b3bbf0", apps: "#e0c25a", media: "#9bc87c", archives: "#d2735f" };
+  const room = (name, kind, parts) => ({ name, kind, size: parts.reduce((sum, part) => sum + part[1], 0),
+    children: parts.map(([child, size]) => ({ name: child, kind, size, children: [] })) });
+  // The same made-up home folder as the screenshots: 430 GB in eight folders.
+  const home = { name: "Home", size: 430, children: [
+    room("Developer", "developer", [["Other projects", 44], ["atlas", 38], ["sketchbook", 21], ["lantern", 17]]),
+    room("Library", "apps", [["Application Support", 41], ["Caches", 22], ["Containers", 19], ["Preferences", 14]]),
+    room("Movies", "media", [["Final Cut", 52], ["Screen recordings", 24], ["Clips", 12]]),
+    room("Documents", "documents", [["Work", 40], ["Scans", 20], ["Letters", 14]]),
+    room("Pictures", "documents", [["Photos Library", 26], ["Exports", 4]]),
+    room("Downloads", "archives", [["Installers", 9], ["Archives", 5]]),
+    // As the app does, the smallest folders share one room.
+    room("Other", "documents", [["Desktop", 5], ["Music", 3]])
+  ] };
+
+  const make = (tag, className, text) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+  const view = make("div", "dm");
+  const bar = make("div", "dm-bar");
+  const total = make("p", "dm-total");
+  const crumbs = make("div", "dm-crumbs");
+  const map = make("div", "dm-map");
+  const foot = make("div", "dm-foot");
+  const note = make("p");
+  const act = make("button", "dm-act");
+  act.type = "button";
+  note.setAttribute("aria-live", "polite");
+  bar.append(total, crumbs);
+  foot.append(note, act);
+  view.append(bar, map, foot);
+
+  let folder = home;
+  let selected = home.children[0];
+
+  /* Squarified treemap: fill the shorter side with a run of items while their shapes keep improving. */
+  const layout = (items, width, height) => {
+    const scale = (width * height) / items.reduce((sum, item) => sum + item.size, 0);
+    const rest = items.map(item => ({ item, area: item.size * scale })).sort((a, b) => b.area - a.area);
+    const out = [];
+    let x = 0, y = 0, w = width, h = height;
+    const worst = (run, side) => {
+      const sum = run.reduce((all, entry) => all + entry.area, 0);
+      return Math.max(...run.map(entry => {
+        const long = (side * side * entry.area) / (sum * sum);
+        return Math.max(long, 1 / long);
+      }));
+    };
+    while (rest.length) {
+      const side = Math.min(w, h);
+      const run = [rest.shift()];
+      while (rest.length && worst([...run, rest[0]], side) <= worst(run, side)) run.push(rest.shift());
+      const sum = run.reduce((all, entry) => all + entry.area, 0);
+      const thick = sum / side;
+      let along = 0;
+      run.forEach(entry => {
+        const length = entry.area / thick;
+        out.push(w >= h ? { item: entry.item, x, y: y + along, w: thick, h: length }
+                        : { item: entry.item, x: x + along, y, w: length, h: thick });
+        along += length;
+      });
+      if (w >= h) { x += thick; w -= thick; } else { y += thick; h -= thick; }
+    }
+    return out;
+  };
+
+  const describe = () => {
+    note.replaceChildren(make("b", "", selected.name), make("span", "", `${selected.size} GB, ${Math.round(selected.size / folder.size * 100)}% of ${folder.name}`));
+    const canEnter = selected.children.length > 0;
+    act.hidden = !canEnter && folder === home;
+    act.textContent = canEnter ? "Step inside" : "Back to Home";
+    map.querySelectorAll(".dm-room").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.name === selected.name)));
+  };
+
+  const place = () => {
+    const width = map.clientWidth || 1000, height = map.clientHeight || 440;
+    layout(folder.children, width, height).forEach(box => {
+      const button = map.querySelector(`[data-name="${CSS.escape(box.item.name)}"]`);
+      Object.assign(button.style, { left: `${box.x / width * 100}%`, top: `${box.y / height * 100}%`, width: `${box.w / width * 100}%`, height: `${box.h / height * 100}%` });
+      button.classList.toggle("tiny", box.w < 130 || box.h < 60);
+    });
+  };
+
+  const show = (next, focus) => {
+    folder = next;
+    selected = [...folder.children].sort((a, b) => b.size - a.size)[0];
+    total.replaceChildren(`${folder.size} GB `, make("span", "", `in ${folder.name}`));
+    crumbs.replaceChildren(...(folder === home ? [home] : [home, folder]).map(step => {
+      const button = make("button", "", step.name);
+      button.type = "button";
+      if (step === folder) button.setAttribute("aria-current", "true");
+      else button.addEventListener("click", () => show(step, true));
+      return button;
+    }));
+    map.replaceChildren(...folder.children.map(item => {
+      const button = make("button", "dm-room");
+      button.type = "button";
+      button.dataset.name = item.name;
+      button.style.setProperty("--kind", colour[item.kind]);
+      const title = make("strong");
+      title.append(make("i"), make("em", "", item.name));
+      button.append(title, make("span", "", `${item.size} GB`));
+      button.setAttribute("aria-label", `${item.name}, ${item.size} gigabytes${item.children.length ? ". Press again to step inside" : ""}`);
+      button.addEventListener("click", () => {
+        if (selected === item && item.children.length) show(item, true);
+        else { selected = item; describe(); }
+      });
+      return button;
+    }));
+    place();
+    describe();
+    if (focus) map.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches && map.animate) {
+      map.animate([{ opacity: 0.2, transform: "scale(.97)" }, { opacity: 1, transform: "scale(1)" }], { duration: 320, easing: "cubic-bezier(.23,1,.32,1)" });
+    }
+  };
+
+  act.addEventListener("click", () => { if (selected.children.length) show(selected, true); else show(home, true); });
+  view.addEventListener("keydown", event => { if (event.key === "Escape" && folder !== home) show(home, true); });
+  root.replaceChildren(view);
+  show(home, false);
+  window.addEventListener("resize", place, { passive: true });
+})();
+
+/* Motion. Nothing is hidden while waiting for script: parts rise as they arrive, once. */
 (() => {
   "use strict";
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
-  const desktop = window.matchMedia("(min-width: 761px)");
-  const easeOut = "cubic-bezier(0.23, 1, 0.32, 1)";
-  const easeInOut = "cubic-bezier(0.77, 0, 0.175, 1)";
-  let observer;
-  if (!reduce.matches && "IntersectionObserver" in window && Element.prototype.animate) {
-    observer = new IntersectionObserver(entries => {
+  const wide = window.matchMedia("(min-width: 901px)");
+  const ease = "cubic-bezier(.23,1,.32,1)";
+  const canMove = "IntersectionObserver" in window && Element.prototype.animate;
+
+  if (canMove && !reduce.matches) {
+    const observer = new IntersectionObserver(entries => {
+      let order = 0;
       entries.forEach(entry => {
         if (!entry.isIntersecting) return;
         observer.unobserve(entry.target);
-        const node = entry.target;
-        const group = node.matches(".care-sequence article,.capability-list p") ? 35 : 0;
-        node.animate([
-          { opacity: 0.25, transform: "translateY(18px)" },
-          { opacity: 1, transform: "translateY(0)" }
-        ], { duration: 600, easing: easeOut, delay: group, fill: "none" });
+        const parts = entry.target.matches(".section-head,.split-words") ? Array.from(entry.target.children) : [entry.target];
+        parts.forEach(part => {
+          part.animate([{ opacity: 0.15, transform: "translateY(24px)" }, { opacity: 1, transform: "none" }],
+            { duration: 640, easing: ease, delay: order++ * 70, fill: "backwards" });
+        });
       });
-    }, { rootMargin: "0px 0px -45px 0px", threshold: 0.08 });
-    document.querySelectorAll(".section-intro,.explorer,.memory-layout h2,.memory-copy>p,.capability-list p,.care-sequence article,.faq-pair,.help-group,.contact-section,.policy-copy section").forEach(node => observer.observe(node));
+    }, { rootMargin: "0px 0px -8% 0px", threshold: 0.05 });
+    document.querySelectorAll("[data-rise],.faq-list details,.help-group,.contact-section,.policy-copy section").forEach(node => observer.observe(node));
+    document.querySelectorAll(".hero-words>*,.document-heading>*").forEach((node, index) => {
+      node.animate([{ opacity: 0, transform: "translateY(18px)" }, { opacity: 1, transform: "none" }], { duration: 600, easing: ease, delay: index * 90, fill: "backwards" });
+    });
   }
 
-  const tabs = Array.from(document.querySelectorAll("[data-explore]"));
-  tabs.forEach(tab => {
-    tab.addEventListener("click", event => {
-      if (event.detail === 0 || reduce.matches || !Element.prototype.animate) return;
-      const panel = document.querySelector(`[data-panel="${tab.dataset.explore}"]`);
-      if (!panel) return;
-      panel.getAnimations().forEach(animation => animation.cancel());
-      panel.animate([{ opacity: 0.5 }, { opacity: 1 }], { duration: 200, easing: easeOut });
-      panel.querySelectorAll(".map-tile,.memory-rings>span,.memory-words>span,.review-paper,.review-word").forEach((node, index) => {
-        node.getAnimations().forEach(animation => animation.cancel());
-        node.animate([
-          { opacity: 0.3, transform: "translateY(8px)" },
-          { opacity: 1, transform: "translateY(0)" }
-        ], { duration: 250, easing: easeOut, delay: Math.min(index, 3) * 40 });
-      });
-    });
-  });
-
-  const path = document.querySelector(".care-path");
-  const stages = path ? Array.from(path.querySelectorAll("[data-care-stage]")) : [];
-  const nodes = path ? Array.from(path.querySelectorAll("[data-flow-stage]")) : [];
-  const marker = path?.querySelector(".flow-marker");
-  const pageProgress = document.createElement("div");
-  pageProgress.className = "page-progress";
-  pageProgress.setAttribute("aria-hidden", "true");
-  document.body.append(pageProgress);
+  const story = document.querySelector("[data-story]");
+  const steps = story ? Array.from(story.querySelectorAll("[data-step]")) : [];
+  const states = story ? Array.from(story.querySelectorAll("[data-state]")) : [];
+  const hero = document.querySelector(".hero-shot");
   let queued = false;
-  let lastStage = -1;
-  const clamp = value => Math.max(0, Math.min(1, value));
   const update = () => {
     queued = false;
-    if (reduce.matches) return;
-    const maximum = document.documentElement.scrollHeight - window.innerHeight;
-    pageProgress.style.transform = `scaleX(${maximum > 0 ? clamp(window.scrollY / maximum) : 1})`;
-    if (!path || !marker || !desktop.matches || stages.length !== 3) return;
-    path.dataset.motionReady = "";
-    const first = stages[0].getBoundingClientRect();
-    const last = stages[2].getBoundingClientRect();
-    const center = window.innerHeight * 0.52;
-    const start = first.top + first.height / 2;
-    const end = last.top + last.height / 2;
-    const progress = clamp((center - start) / Math.max(1, end - start));
-    marker.style.transform = `translateY(${208 * progress}px)`;
-    const stage = Math.round(progress * 2);
-    if (stage !== lastStage) {
-      nodes.forEach((node, index) => node.toggleAttribute("data-current", index === stage));
-      lastStage = stage;
+    if (hero) {
+      // The app settles into place as the page starts to move.
+      const lift = reduce.matches ? 0 : Math.max(0, 1 - window.scrollY / (window.innerHeight * 0.7));
+      hero.style.transform = `scale(${1 - lift * 0.035})`;
     }
+    if (!story) return;
+    if (wide.matches) story.dataset.live = ""; else delete story.dataset.live;
+    const middle = window.innerHeight / 2;
+    let current = 0, nearest = Infinity;
+    steps.forEach((step, index) => {
+      const box = step.getBoundingClientRect();
+      const distance = Math.abs(box.top + box.height / 2 - middle);
+      if (distance < nearest) { nearest = distance; current = index; }
+    });
+    steps.forEach((step, index) => step.toggleAttribute("data-current", index === current));
+    states.forEach((image, index) => image.classList.toggle("on", index === current));
   };
   const schedule = () => { if (!queued) { queued = true; window.requestAnimationFrame(update); } };
   window.addEventListener("scroll", schedule, { passive: true });
   window.addEventListener("resize", schedule, { passive: true });
-  reduce.addEventListener("change", () => {
-    observer?.disconnect();
-    if (reduce.matches) {
-      document.getAnimations().forEach(animation => animation.cancel());
-      path?.removeAttribute("data-motion-ready");
-      if (marker) marker.style.transform = "none";
-    }
-    schedule();
-  });
-  desktop.addEventListener("change", () => {
-    if (!desktop.matches) path?.removeAttribute("data-motion-ready");
-    schedule();
-  });
+  reduce.addEventListener("change", schedule);
+  wide.addEventListener("change", schedule);
   update();
 })();

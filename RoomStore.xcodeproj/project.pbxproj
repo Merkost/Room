@@ -11,6 +11,7 @@
 		01B1EFC6E02E042EBB6F1C85 /* RoomOnboardingPlanView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4294F00D0E5BD049A6D70272 /* RoomOnboardingPlanView.swift */; };
 		029A73E6C2D28964F4A3424B /* Developer.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 4B82C561B701C272DF08A2D1 /* Developer.xcstrings */; };
 		033AF07DF19574CCE3F7B785 /* RoomCleanupOutcome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D978ED249AFF3CDA4B94D9D /* RoomCleanupOutcome.swift */; };
+		03779DE3531E650555E304C9 /* Room.icon in Resources */ = {isa = PBXBuildFile; fileRef = 21548B8A5869FA913DF05BB8 /* Room.icon */; };
 		038BAF7CA4B2AD4273EC40E0 /* RoomHistoryButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 791783C51B361B535AED855C /* RoomHistoryButton.swift */; };
 		043A5AA7512E7C0B32CD6298 /* RoomOverviewPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B92C86803C84662DE154EB0 /* RoomOverviewPresentation.swift */; };
 		04BC83E4A802D844B77ABE19 /* RoomRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1729AA8768BA551499C73B05 /* RoomRootView.swift */; };
@@ -241,7 +242,6 @@
 		E1F3733C0DFC3441DBB3FC2F /* RoomMenuBarStackedItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69FD74AC400749C8B98307BC /* RoomMenuBarStackedItem.swift */; };
 		E25043AD2A7AAD30B332E144 /* FolderCategory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 875AFFA95740D02254BB009B /* FolderCategory.swift */; };
 		E3C9824F91BBF213E0A53445 /* RoomDeveloperLargest.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACF24E83A4637A7522100BEC /* RoomDeveloperLargest.swift */; };
-		E58C920C75A8A69641D06734 /* Room.icns in Resources */ = {isa = PBXBuildFile; fileRef = 75753CB74069A8A8CEF2F390 /* Room.icns */; };
 		E62FA5FE8369975BDF6041C7 /* RoomIgnoreStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6EE7D1CAE8305F18E8C3AB99 /* RoomIgnoreStore.swift */; };
 		E65CF69BB4720871C54A8186 /* RoomToolHandoffSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08531D6BB9E2332CC24EDF9B /* RoomToolHandoffSheet.swift */; };
 		E6C37CB7D2A96A8876B152A2 /* RoomInlineConfirmButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F2C653E2DFC620F06820566 /* RoomInlineConfirmButton.swift */; };
@@ -317,8 +317,10 @@
 		1F67B92B3DE69EDBBBDA86F6 /* SmartCatalogue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartCatalogue.swift; sourceTree = "<group>"; };
 		2039E72863406D195C13EF77 /* FreePlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FreePlan.swift; sourceTree = "<group>"; };
 		20F266E22AFFA011763D51A1 /* RoomApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomApp.swift; sourceTree = "<group>"; };
+		21548B8A5869FA913DF05BB8 /* Room.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = Room.icon; sourceTree = "<group>"; };
 		215F780C0507BA6756408DF0 /* AppCacheRule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppCacheRule.swift; sourceTree = "<group>"; };
 		2201D456B218C1096D209DD7 /* RoomActivityBoard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomActivityBoard.swift; sourceTree = "<group>"; };
+		24287FEB9298198A2F928874 /* capture-all.zsh */ = {isa = PBXFileReference; path = "capture-all.zsh"; sourceTree = "<group>"; };
 		2A4461D0A7F279EE2DDCDF4F /* DeveloperProjectParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeveloperProjectParser.swift; sourceTree = "<group>"; };
 		2B4319F982DAC5797AFD78B9 /* RoomWhatStaysSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomWhatStaysSheet.swift; sourceTree = "<group>"; };
 		2C1562FE1299A4D23EC30957 /* SpaceReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceReport.swift; sourceTree = "<group>"; };
@@ -406,7 +408,6 @@
 		7038662BE3F3239641511BFA /* RoomFolderAccessStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomFolderAccessStatus.swift; sourceTree = "<group>"; };
 		707F0B8AF0186F2A70B20130 /* RoomThingTiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomThingTiles.swift; sourceTree = "<group>"; };
 		749AF9E0125E2DEDCB837401 /* RoomMapStep.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomMapStep.swift; sourceTree = "<group>"; };
-		75753CB74069A8A8CEF2F390 /* Room.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = Room.icns; sourceTree = "<group>"; };
 		7638868EDDF7335487DFA587 /* RoomFolderPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomFolderPicker.swift; sourceTree = "<group>"; };
 		77C37B6CF6F70DF21A28B8B7 /* render-screenshots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "render-screenshots.swift"; sourceTree = "<group>"; };
 		791783C51B361B535AED855C /* RoomHistoryButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomHistoryButton.swift; sourceTree = "<group>"; };
@@ -417,6 +418,7 @@
 		7CD5AC43A4269BAF3A759BD1 /* RoomOverviewHistoryPlot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomOverviewHistoryPlot.swift; sourceTree = "<group>"; };
 		7DF5AA8E6684553C3E2E5BC3 /* RoomOnboardingFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomOnboardingFlow.swift; sourceTree = "<group>"; };
 		7EA529D643D11E8B20FA755F /* RoomDiskMapPlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomDiskMapPlan.swift; sourceTree = "<group>"; };
+		7F0A537E79714524906D3B3F /* export-website.zsh */ = {isa = PBXFileReference; path = "export-website.zsh"; sourceTree = "<group>"; };
 		7F3F1CD72E70795DBC5E6600 /* RoomDiskMapModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomDiskMapModel.swift; sourceTree = "<group>"; };
 		8064463D5BAF86F6CC3BF363 /* RoomDock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomDock.swift; sourceTree = "<group>"; };
 		8178337EB50EC8F9CF31D485 /* RoomRoute.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomRoute.swift; sourceTree = "<group>"; };
@@ -526,7 +528,7 @@
 		E118F69C73F8C658DE1E5990 /* RoomRowActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomRowActivity.swift; sourceTree = "<group>"; };
 		E15D82C6A0370CDD17F3115F /* DiskMapEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiskMapEngine.swift; sourceTree = "<group>"; };
 		E19C5090A47D414D0400E23D /* RoomStatePure.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomStatePure.swift; sourceTree = "<group>"; };
-		E5FB6BF1669A24647706D7DC /* MakeIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MakeIcon.swift; sourceTree = "<group>"; };
+		E6C59BCB7B45BC085F3D2625 /* make-icon.zsh */ = {isa = PBXFileReference; path = "make-icon.zsh"; sourceTree = "<group>"; };
 		E9D865A95607D5DCCE969EF9 /* DeveloperResourcesEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeveloperResourcesEngine.swift; sourceTree = "<group>"; };
 		EA458DE956D568D4103545F7 /* preview-edits.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "preview-edits.json"; sourceTree = "<group>"; };
 		EC9B5FDB2AF7A6671AA4951D /* RoomOverviewPersonal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomOverviewPersonal.swift; sourceTree = "<group>"; };
@@ -686,7 +688,7 @@
 			children = (
 				4A0CC38DC7DECAD3CEF2947D /* Info-Store.plist */,
 				933225F45F753B48446C5B03 /* Room-Store.entitlements */,
-				75753CB74069A8A8CEF2F390 /* Room.icns */,
+				21548B8A5869FA913DF05BB8 /* Room.icon */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -737,7 +739,9 @@
 			isa = PBXGroup;
 			children = (
 				8EAA17997B6872A2C00AE044 /* build-fixture.zsh */,
+				24287FEB9298198A2F928874 /* capture-all.zsh */,
 				BD8AE289B785E7C7DF2A7F6B /* capture-window.swift */,
+				7F0A537E79714524906D3B3F /* export-website.zsh */,
 				4D4D232AAD48F838F6A0A790 /* FixtureInfo.plist */,
 				2D8B1E4194260FEAB9B93C54 /* launch-fixture.zsh */,
 				EA458DE956D568D4103545F7 /* preview-edits.json */,
@@ -853,7 +857,7 @@
 				1039B6C2160C13FDB8E19798 /* design-gate-baseline.txt */,
 				5EFC43C180AF07C5C84DAA7B /* ExportOptions-AppStore.plist */,
 				35CF43E7F4CAC6A63AD39274 /* generate-store-project.sh */,
-				E5FB6BF1669A24647706D7DC /* MakeIcon.swift */,
+				E6C59BCB7B45BC085F3D2625 /* make-icon.zsh */,
 				94507AF39ADEC9DB9325A48E /* STORE-ARCHIVE.md */,
 				8FDB37377F99397454220553 /* verify-store.sh */,
 				59BA78D5D2DE02C25A18CFBF /* store-media */,
@@ -1139,7 +1143,7 @@
 				5E9A814B53525F7BDAFAEB8D /* Memory.xcstrings in Resources */,
 				D1A3D81C6BFCE19BCB8C3C18 /* OFL-Fraunces.txt in Resources */,
 				FF093C15F92C96CA9ECB2BEB /* Overview.xcstrings in Resources */,
-				E58C920C75A8A69641D06734 /* Room.icns in Resources */,
+				03779DE3531E650555E304C9 /* Room.icon in Resources */,
 				65DA0E9E2631CF72550BD00A /* Rooms.xcstrings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1420,12 +1424,12 @@
 		1115D205EB465651A1C4258A /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = "";
+				ASSETCATALOG_COMPILER_APPICON_NAME = Room;
 				CODE_SIGN_ENTITLEMENTS = "Resources/Room-Store.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1435,7 +1439,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.2.0;
+				MARKETING_VERSION = 1.3.0;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
@@ -1452,12 +1456,12 @@
 		2C7EF01E88E689C2492CB6A6 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = "";
+				ASSETCATALOG_COMPILER_APPICON_NAME = Room;
 				CODE_SIGN_ENTITLEMENTS = "Resources/Room-Store.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1467,7 +1471,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.2.0;
+				MARKETING_VERSION = 1.3.0;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",

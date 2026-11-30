@@ -108,6 +108,9 @@ struct RoomApp: App {
                 .modifier(RoomMotionRoot())
                 .modifier(RoomAccentRoot())
                 .modifier(RoomHideRoot())
+                #if ROOM_APP_STORE
+                .modifier(RoomReviewAskRoot(movedReceiptID: model.movedReceiptID, movedBytes: model.movedReceipt?.bytes ?? 0))
+                #endif
                 .background(RoomWindowConfigurator())
                 .onAppear {
                     delegate.model = model

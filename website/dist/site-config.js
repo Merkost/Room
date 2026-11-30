@@ -4,5 +4,5 @@ window.ROOM_SITE_CONFIG = Object.freeze({
   publicSupportEmail: "merkostdev@gmail.com",
   appStoreURL: "",
   developerName: "Konstantin Merenkov",
-  lastUpdated: "21 October 2026"
+  lastUpdated: "30 November 2026"
 });
