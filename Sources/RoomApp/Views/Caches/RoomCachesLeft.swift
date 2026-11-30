@@ -161,7 +161,7 @@ struct RoomCachesLeft: View {
             if !chosen.isEmpty {
                 let bytes = chosen.reduce(Int64(0)) { $0 + $1.item.bytes }
                 Button(hide.masksNow ? "Review ticked folders…" : "Review \(chosen.count) ticked, \(RoomFormat.gb(bytes))…") {
-                    review = folderTrash?.review(found: chosen.map { (url: $0.item.url, name: $0.item.name, bytes: $0.item.bytes) })
+                    review = folderTrash?.review(found: chosen)
                 }
                 .roomLink(accent)
                 .font(RoomTokens.Typography.body.weight(.medium))

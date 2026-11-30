@@ -144,7 +144,7 @@ struct RoomScreenHierarchyTests {
             (id: b, date: calendar.date(from: DateComponents(year: 2026, month: 11, day: 3))!, bytes: 14_000_000_000, canRestore: true, restoredAll: false),
             (id: c, date: calendar.date(from: DateComponents(year: 2026, month: 10, day: 20))!, bytes: 6_000_000_000, canRestore: false, restoredAll: true)
         ], now: now, calendar: calendar)
-        #expect(presentation.headline == RoomHeadline(figure: "28 GB", words: "made this month"))
+        #expect(presentation.headline == RoomHeadline(figure: "28 GB", words: "moved to Trash this month"))
         #expect(presentation.months.count == 2)
         #expect(presentation.months[0].receiptIDs == [a, b])
         #expect(presentation.supporting == "3 receipts, 2 still in Trash")

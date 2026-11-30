@@ -156,7 +156,7 @@ struct RoomCachesView: View {
                 }
                 if let undo {
                     HStack {
-                        Text("Room won’t suggest \(undo.name) again.")
+                        Text("Room won’t suggest \(hidden ? "that place" : undo.name) again.")
                         Button("Undo") { restoreSuggestion(undo) }.roomLink(accent)
                             .disabled(model.isScanning || model.isWorking)
                     }

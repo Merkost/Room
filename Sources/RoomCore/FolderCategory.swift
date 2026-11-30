@@ -44,14 +44,18 @@ public enum FolderCategory: String, CaseIterable, Sendable {
     /// Whether the person may tick this folder. Anything that points at someone's work or an app's state says no,
     /// whatever the words are.
     public static func mayOffer(_ description: FolderDescription?, _ subject: FolderSubject) -> Bool {
-        guard let description, of(description).isJunk, !subject.isPartial,
-              !FolderDescriber.readsAsInstruction(subject) else { return false }
+        guard let description, of(description).isJunk, !FolderDescriber.readsAsInstruction(subject) else { return false }
         // Logs never come back and are still only records, so they are offered from the logs folder alone: elsewhere a
         // model calling a database "logs" would be enough. Anything else has to come back, not merely be able to:
         // `unsure` is what a description is left with when nothing Room checked backs the model's "yes".
         guard description.kind == .logs ? FolderDescriber.isLogsPlace(subject) : description.regenerates == .yes
         else { return false }
-        guard subject.marks.isDisjoint(with: [.hasGit, .hasPersonalFiles, .mostlyDocuments, .hasApps]) else { return false }
-        return !subject.marks.contains(.hasDatabase) || FolderDescriber.isCachePlace(subject)
+        return !vetoes(subject)
+    }
+
+    /// What on disk withdraws a tick whatever the words said. Asked at the check and again just before a move.
+    public static func vetoes(_ subject: FolderSubject) -> Bool {
+        subject.isPartial || !subject.marks.isDisjoint(with: [.hasGit, .hasPersonalFiles, .mostlyDocuments, .hasApps])
+            || (subject.marks.contains(.hasDatabase) && !FolderDescriber.isCachePlace(subject))
     }
 }

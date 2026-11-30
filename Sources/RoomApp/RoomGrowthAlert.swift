@@ -106,6 +106,9 @@ final class RoomGrowthScheduler {
     @ObservationIgnored private var state: RoomGrowthState?
     @ObservationIgnored private var loaded = false
     @ObservationIgnored private var running = false
+    @ObservationIgnored private var walk: Task<Void, Never>?
+    /// Moves on when alerts stop or history is forgotten, so a run that began earlier keeps and says nothing.
+    @ObservationIgnored private var revision = 0
 
     init(defaults: UserDefaults = .standard, writer: RoomStateWriter = .shared,
          requestPermission: @escaping () async -> Bool = {
@@ -163,12 +166,14 @@ final class RoomGrowthScheduler {
     func waitForAuthorization() async { await authorizationTask?.value }
 
     func stop() {
+        cancelRun()
         scheduler?.invalidate()
         scheduler = nil
     }
 
     /// "Forget history" removes the saved sizes; this drops the copy in memory.
     func forget() {
+        cancelRun()
         state = nil
         news = nil
         loaded = true
@@ -179,6 +184,7 @@ final class RoomGrowthScheduler {
         guard enabled, !running, let free = readFree() else { return }
         running = true
         defer { running = false }
+        let started = revision
         if !loaded {
             let stored = await writer.store.load(RoomGrowthState.self, from: .growth)
             if stored.isReadOnly { return }
@@ -194,10 +200,11 @@ final class RoomGrowthScheduler {
         let floor = goalEnabled ? RoomMenuBarSettings.clampGoalBytes(goal.map(Int64.init) ?? RoomMenuBarSettings.defaultGoalBytes)
             : RoomGrowth.defaultFloor
         let step = RoomGrowth.step(state, free: free, floor: floor, now: now())
-        guard step != .nothing else { return }
-        let sizes = await measure()
-        guard enabled, !Task.isCancelled else { return }
+        guard step != .nothing, started == revision else { return }
+        let sizes = await walkPlaces()
+        guard enabled, !Task.isCancelled, started == revision else { return }
         var next = RoomGrowthState(baselineAt: now(), baselineFree: free, places: sizes, news: state?.news)
+        var notice: RoomGrowthNews?
         if case .alert(let reason) = step {
             var dropped: Int64?
             if case .dropped(let bytes) = reason { dropped = bytes }
@@ -205,12 +212,33 @@ final class RoomGrowthScheduler {
                                        causes: GrowthWatch.causes(from: state?.places ?? [], to: sizes))
             next.news = found
             news = found
-            let hidden = defaults.bool(forKey: RoomHideControl.preferenceKey)
-            await post(RoomGrowth.title(found, hidden: hidden, format: RoomFormat.gb),
-                       RoomGrowth.body(found, hidden: hidden, format: RoomFormat.gb))
+            notice = found
         }
+        // Saved before posting, so "Forget history" during the post is not undone afterwards.
         state = next
         writer.submit(next, to: .growth)
+        guard let notice else { return }
+        let hidden = defaults.bool(forKey: RoomHideControl.preferenceKey)
+        await post(RoomGrowth.title(notice, hidden: hidden, format: RoomFormat.gb),
+                   RoomGrowth.body(notice, hidden: hidden, format: RoomFormat.gb))
+    }
+
+    private func cancelRun() {
+        revision += 1
+        walk?.cancel()
+        walk = nil
+    }
+
+    /// The walk has its own utility task so that it can be cancelled. It is waited for through a continuation:
+    /// awaiting the task itself would raise it to the caller's priority.
+    private func walkPlaces() async -> [SizedPlace] {
+        let measure = self.measure
+        return await withCheckedContinuation { continuation in
+            walk = Task.detached(priority: .utility) {
+                let sizes = await measure()
+                continuation.resume(returning: sizes)
+            }
+        }
     }
 
     private func schedule() {

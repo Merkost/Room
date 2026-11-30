@@ -1,7 +1,8 @@
 import RoomCore
 import SwiftUI
 
-/// What a move did, for six seconds after it lands: "Made 22 GB · Restore" (nav-v3 Make room, step 3).
+/// What a move did, for six seconds after it lands: "Moved 22 GB to Trash · Restore" (nav-v3 Make room, step 3).
+/// Nothing is freed until Trash is emptied, so it says where the files went.
 nonisolated struct RoomMadeToastState: Equatable, Sendable {
     let receiptID: UUID
     let bytes: Int64
@@ -11,7 +12,7 @@ nonisolated struct RoomMadeToastState: Equatable, Sendable {
 
     var text: String {
         if let outcome { return outcome }
-        return restored ? "Putting back…" : "Made \(RoomFormat.gb(bytes))"
+        return restored ? "Putting back…" : "Moved \(RoomFormat.gb(bytes)) to Trash"
     }
 
     /// The cache engine's restore result in words: everything back, or how much came back.

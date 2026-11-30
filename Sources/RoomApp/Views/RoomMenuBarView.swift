@@ -67,6 +67,8 @@ struct RoomMenuBarView: View {
                 }
                 if let used = disk.usedFraction {
                     RoomPopoverDiskBar(usedFraction: used, goalFraction: disk.goalFraction, belowGoal: disk.belowGoal)
+                        // The bar's length is the size, so Hide takes it away and keeps its room.
+                        .opacity(hide.masksNow ? 0 : 1)
                         .accessibilityHidden(true)
                 }
                 if let goal = disk.goalCaption {
@@ -101,9 +103,9 @@ struct RoomMenuBarView: View {
             row {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text(memory.value).font(RoomTokens.Typography.bodyStrong).monospacedDigit()
+                        RoomMaskable(memory.value).font(RoomTokens.Typography.bodyStrong).monospacedDigit()
                             .contentTransition(.numericText())
-                        caption(memory.caption)
+                        maskedCaption(memory.caption)
                     }
                     if let status = memory.status {
                         HStack(spacing: 4) {
@@ -116,14 +118,14 @@ struct RoomMenuBarView: View {
                         .foregroundStyle(pressureColor(memory.pressure))
                         .animation(motion.isFull ? RoomTokens.Motion.standard : nil, value: memory.pressure)
                     }
-                    if let swap = memory.swapCaption { caption(swap).contentTransition(.numericText()) }
+                    if let swap = memory.swapCaption { maskedCaption(swap).contentTransition(.numericText()) }
                 }
                 Spacer(minLength: RoomTokens.Space.row)
                 RoomPopoverSparkline(values: insights.memorySamples.values).frame(width: 84, height: 24)
                     .accessibilityHidden(true)
             }
         }
-        .buttonStyle(.plain).accessibilityLabel(memory.accessibilityLabel)
+        .buttonStyle(.plain).accessibilityLabel(memory.spoken(hidden: hide.masksNow))
         .accessibilityIdentifier("RoomPopoverMemoryCard")
     }
 
@@ -189,11 +191,6 @@ struct RoomMenuBarView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 10).padding(.horizontal, RoomTokens.Space.inner)
             .contentShape(Rectangle())
-    }
-
-    private func caption(_ text: String) -> some View {
-        Text(text).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
-            .contentTransition(.numericText())
     }
 
     private func maskedCaption(_ text: String) -> some View {

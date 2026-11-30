@@ -20,6 +20,9 @@ nonisolated struct RoomPopoverPresentation: Equatable, Sendable {
         let pressure: RoomMenuBarPressure
         let swapCaption: String?
         let accessibilityLabel: String
+
+        /// With Hide on, VoiceOver gets no figure.
+        func spoken(hidden: Bool) -> String { hidden ? "Memory, hidden. Open Memory." : accessibilityLabel }
     }
 
     nonisolated struct Card: Equatable, Sendable {

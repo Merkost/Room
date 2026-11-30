@@ -182,7 +182,7 @@ struct RoomDock: View {
     }
 
     private func peek(_ place: RoomDestination) -> some View {
-        let sentence = RoomPlacePeek.sentence(place, values, belowGoal: place == .overview && belowGoal) {
+        let sentence = RoomPlacePeek.sentence(place, values, belowGoal: place == .overview && belowGoal, hide: hide) {
             RoomHideMask.display(RoomFormat.gb($0), kind: .figure, hide: hide)
         }
         return HStack(spacing: RoomTokens.Space.row) {

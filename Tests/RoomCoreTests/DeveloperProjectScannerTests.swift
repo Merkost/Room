@@ -76,6 +76,23 @@ struct DeveloperProjectScannerTests {
         #expect(after.projects.first?.buildFolders.map(\.name) == ["vendor"])
     }
 
+    @Test func anEnvironmentHoldingACheckoutIsNotBuildOutput() async throws {
+        let home = try Home()
+        defer { home.remove() }
+        try home.file("code/ml/pyproject.toml")
+        try home.file("code/ml/.venv/pyvenv.cfg")
+        try home.folder("code/ml/.venv/src/mylib/.git")          // pip install -e git+…
+        try home.file("code/site/composer.json")
+        try home.file("code/site/vendor/autoload.php")
+        try home.folder("code/site/vendor/acme/thing/.git")      // installed from source
+        try home.folder("code/site/.git")
+        try home.write("code/site/.gitignore", "/vendor/\n")
+        let scan = await DeveloperProjectScanner.scan(home: home.url, limits: Self.everything)
+        #expect(scan.projects.allSatisfy { $0.buildFolders.isEmpty }, "uncommitted work can live in either")
+        #expect(!DeveloperProjectScanner.isBuildFolder(home.url.appendingPathComponent("code/ml/.venv"),
+                                                       project: home.url.appendingPathComponent("code/ml")))
+    }
+
     @Test func committedPodsStayWhenTheRepositoryStartsAboveTheProject() async throws {
         let home = try Home()
         defer { home.remove() }

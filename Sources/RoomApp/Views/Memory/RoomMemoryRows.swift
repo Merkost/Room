@@ -27,11 +27,12 @@ struct RoomMemoryProcessRow: View {
     let bytes: Int64?
     let maximum: Int64
     var selected: Bool? = nil
+    @Environment(\.roomHide) private var hide
 
     var body: some View {
         HStack(spacing: RoomTokens.Space.row) {
             RoomProcessIcon(pid: pid, name: name, size: RoomTokens.Memory2.rowIcon)
-            Text(name).font(RoomTokens.Typography.body).lineLimit(1).truncationMode(.middle)
+            RoomMaskable(name, kind: .name).font(RoomTokens.Typography.body).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: RoomTokens.Space.breath1)
             if let bytes {
                 RoomMaskable(RoomFormat.memory(bytes)).font(RoomTokens.Typography.body)
@@ -39,6 +40,7 @@ struct RoomMemoryProcessRow: View {
                 Capsule().fill(RoomTokens.Surface.used)
                     .frame(width: 44 * Double(max(0, min(bytes, maximum))) / Double(max(1, maximum)), height: 4)
                     .frame(width: 44, alignment: .leading)
+                    .opacity(hide.masksNow ? 0 : 1)
                     .accessibilityHidden(true)
             } else {
                 Text("Not measured").font(RoomTokens.Typography.caption).foregroundStyle(.tertiary).fixedSize()

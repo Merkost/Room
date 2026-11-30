@@ -65,10 +65,13 @@ nonisolated struct RoomOverviewFloorPlan: Equatable, Sendable {
         }
     }
 
-    /// Widths for a row of rooms: proportional to bytes, Free boosted so it reads, nobody under `minimum`.
-    static func widths(_ rooms: [Room], total width: CGFloat, gap: CGFloat, minimum: CGFloat, freeBoostGB: Double) -> [CGFloat] {
+    /// Widths for a row of rooms: proportional to bytes, Free boosted so it reads, nobody under `minimum`. With Hide on
+    /// every room is as wide as the next, since a width would say how big it is.
+    static func widths(_ rooms: [Room], total width: CGFloat, gap: CGFloat, minimum: CGFloat, freeBoostGB: Double,
+                       hidden: Bool = false) -> [CGFloat] {
         guard !rooms.isEmpty else { return [] }
         let usable = max(0, width - gap * CGFloat(rooms.count - 1))
+        if hidden { return Array(repeating: usable / CGFloat(rooms.count), count: rooms.count) }
         let weights = rooms.map { max(0.5, Double($0.bytes) / 1e9 + ($0.isFree ? freeBoostGB : 0)) }
         var widths = Array(repeating: minimum, count: rooms.count)
         var flexible = Array(rooms.indices)
@@ -118,7 +121,7 @@ struct RoomOverviewFloorPlanView: View {
         GeometryReader { geometry in
             let widths = RoomOverviewFloorPlan.widths(plan.rooms, total: geometry.size.width, gap: RoomTokens.Screen2.planGap,
                                                       minimum: RoomTokens.Screen2.planMinFreeWidth,
-                                                      freeBoostGB: RoomTokens.Screen2.planFreeBoost)
+                                                      freeBoostGB: RoomTokens.Screen2.planFreeBoost, hidden: hide.masksNow)
             HStack(spacing: RoomTokens.Screen2.planGap) {
                 ForEach(Array(plan.rooms.enumerated()), id: \.element.id) { index, room in
                     roomView(room)

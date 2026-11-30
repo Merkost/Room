@@ -198,6 +198,8 @@ final class RoomStatusMonitor: NSObject, NSPopoverDelegate {
             _ = insights.memoryReport?.id
             _ = insights.diskCapacityBytes
             _ = insights.diskAvailableBytes
+            // Toggling or peeking redraws the item at once.
+            _ = RoomHideControl.shared.state
             updateButton()
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
@@ -217,7 +219,7 @@ final class RoomStatusMonitor: NSObject, NSPopoverDelegate {
 #endif
         // The pure presentation invokes these formatters synchronously here on MainActor.
         let format = RoomMenuBarFormat.live
-        let output = RoomMenuBarPresentation.make(input, format: format)
+        let output = RoomMenuBarPresentation.make(input, format: format).hiding(RoomHideControl.shared.state)
         let motionAllowed = allowsMotion
         guard output != lastOutput || input.value != lastValueMode || motionAllowed != lastMotionAllowed else { return }
 

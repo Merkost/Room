@@ -113,6 +113,7 @@ final class RoomInsightsModel {
     @ObservationIgnored private var didSampleAtLaunch = false
     @ObservationIgnored private let capacityReader: @MainActor () throws -> RoomVolumeCapacity?
     @ObservationIgnored private let waitForCapacityTick: @MainActor () async throws -> Void
+    @ObservationIgnored private let injectedHome: URL?
 
     private static let monitorInterval: Duration = .seconds(20)
 
@@ -134,7 +135,9 @@ final class RoomInsightsModel {
          },
          diskFallbackConfiguration: (@MainActor ([URL], URL) async -> CacheConfiguration)? = nil,
          storageAI: StorageAIEngine? = nil,
-         mapDescriptions: RoomDescribeModel? = nil) {
+         mapDescriptions: RoomDescribeModel? = nil,
+         homeDirectory: URL? = nil) {
+        injectedHome = homeDirectory
         self.storageAI = storageAI ?? StorageAIEngine()
         self.mapDescriptions = mapDescriptions ?? RoomDescribeModel(automatic: false)
         self.pressureStore = pressureStore
@@ -333,10 +336,11 @@ final class RoomInsightsModel {
     }
 
     private var suggestedHome: URL {
+        if let injectedHome { return injectedHome }
         #if ROOM_APP_STORE
-        RoomStoreEnvironment.userHome ?? FileManager.default.homeDirectoryForCurrentUser
+        return RoomStoreEnvironment.userHome ?? FileManager.default.homeDirectoryForCurrentUser
         #else
-        FileManager.default.homeDirectoryForCurrentUser
+        return FileManager.default.homeDirectoryForCurrentUser
         #endif
     }
 
@@ -526,11 +530,14 @@ final class RoomInsightsModel {
         }
         if diskURL?.standardizedFileURL != visibleRoot.standardizedFileURL { diskReport = nil }
         diskURL = visibleRoot
-        diskMap.begin(url: visibleRoot)
+        let splicedRootID = spliceAt == nil ? nil : diskMap.current?.rootID
+        if spliceAt == nil { diskMap.begin(url: visibleRoot) }
+        else { diskMap.beginSplice() }
         diskProgress = nil
         isScanningDisk = true
         statusMessage = nil
-        activityCenter?.reportScanLabel(.diskMap, label: displayPath, files: 0, bytes: 0)
+        let scanLabel = spliceAt == nil ? displayPath : diskDisplayPath(url)
+        activityCenter?.reportScanLabel(.diskMap, label: scanLabel, files: 0, bytes: 0)
         let approved = fileAccess.folders.map(\.url)
         let policy = DiskScanPolicy(skipApplicationContainers: true, separatelyMappedFolders: homeMediaFolders)
         diskTask = Task { [weak self, diskEngine] in
@@ -544,10 +551,12 @@ final class RoomInsightsModel {
             let mapped = await diskEngine.scanTree(url: url, policy: policy) { [weak self] progress in
                 Task { @MainActor [weak self] in
                     guard let self, self.diskGeneration == generation, self.isScanningDisk else { return }
+                    self.activityCenter?.reportScanLabel(.diskMap, label: scanLabel,
+                        files: progress.visitedFiles, bytes: progress.allocatedBytes)
+                    // A folder's own progress says nothing about the map around it.
+                    guard spliceAt == nil else { return }
                     self.diskProgress = progress
                     self.diskMap.accept(progress)
-                    self.activityCenter?.reportScanLabel(.diskMap, label: displayPath,
-                        files: progress.visitedFiles, bytes: progress.allocatedBytes)
                     if mapsHome {
                         for folder in progress.completedTopLevel {
                             for (kind, bytes) in folder.kindBytes {
@@ -562,6 +571,13 @@ final class RoomInsightsModel {
             self.activityCenter?.clear(.diskMap)
             if let spliceAt {
                 self.diskMap.replaceSubtree(at: spliceAt, with: mapped)
+                // The saved map takes the new sizes too, so Overview and a relaunch show them.
+                if !result.cancelled, let splicedRootID,
+                   let saved = await self.treeStore.splice(rootID: splicedRootID, at: spliceAt, with: mapped.tree) {
+                    if self.homeTree?.rootID == saved.rootID { self.homeTree = saved }
+                    if self.applicationsTree?.rootID == saved.rootID { self.applicationsTree = saved }
+                }
+                guard self.diskGeneration == generation else { return }
                 self.isScanningDisk = false
                 self.diskTask = nil
                 return
@@ -570,7 +586,8 @@ final class RoomInsightsModel {
             self.diskReport = result
             self.isReviewingCompletedDiskScan = !result.cancelled
             if mapsHome {
-                self.homeTree = self.diskMap.current
+                // A stopped walk never takes the place of a complete home map; only Disk Map shows what it measured.
+                if !result.cancelled || self.homeTree?.cancelled != false { self.homeTree = self.diskMap.current }
                 self.isMappingHome = false
                 self.stoppedMappingHome = result.cancelled
                 self.volumeHistory.recordKinds(mapped.tree.kindBytes, at: mapped.report.scannedAt,
@@ -588,6 +605,11 @@ final class RoomInsightsModel {
                 await self.updateTreeApprovals()
                 guard self.diskGeneration == generation else { return }
                 await self.treeStore.record(map, location: location, isHome: isHome)
+            }
+            // After a relaunch the complete map may only be on disk when a rescan is stopped.
+            if mapsHome, result.cancelled, let saved = await self.treeStore.home(), !saved.cancelled,
+               self.diskGeneration == generation {
+                self.homeTree = saved
             }
             guard self.diskGeneration == generation else { return }
             // A stopped walk still publishes measured items. Once a completed
@@ -932,7 +954,8 @@ final class RoomInsightsModel {
     #endif
 
     func refreshHomeMap() async {
-        if !isMappingHome, !stoppedMappingHome { homeTree = await treeStore.home() }
+        // A stopped first map exists only here; a complete one is read again, so a forgotten folder leaves it.
+        if !isMappingHome, !stoppedMappingHome || homeTree?.cancelled == false { homeTree = await treeStore.home() }
         #if !ROOM_APP_STORE
         if let scope = fileAccess.scope(for: applicationsFolder) {
             applicationsTree = await treeStore.current(rootID: diskRootID(url: applicationsFolder, scope: scope))

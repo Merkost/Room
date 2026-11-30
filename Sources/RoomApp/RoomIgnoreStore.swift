@@ -15,6 +15,11 @@ nonisolated enum RoomIgnoreFilter {
     static func isIgnored(rootPath: String, rules: [RoomIgnoreRule]) -> Bool {
         rules.contains { rootPath == $0.path || rootPath.hasPrefix($0.path.hasSuffix("/") ? $0.path : $0.path + "/") }
     }
+
+    /// An item moves whole, so it is kept when a rule covers it or names anything inside it.
+    static func keeps(path: String, rules: [RoomIgnoreRule]) -> Bool {
+        isIgnored(rootPath: path, rules: rules) || rules.contains { $0.path.hasPrefix(path + "/") }
+    }
 }
 
 @Observable @MainActor

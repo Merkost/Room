@@ -107,13 +107,15 @@ struct RoomInlineConfirmButton: View {
 struct RoomInlineUndoRows: View {
     let prefix: String
     var hidesPrivateName = false
+    /// Shown instead of a line that names something while Hide is on, even when it was staged before Hide.
+    var hiddenText: String? = nil
     @Environment(\.roomHide) private var hide
     private let center = RoomInlineConfirmCenter.shared
 
     var body: some View {
         ForEach(center.stagedLines(prefix: prefix), id: \.id) { entry in
             HStack {
-                Text(hide.masksNow && hidesPrivateName ? "Room unpinned." : entry.text)
+                Text(hide.masksNow ? hiddenText ?? (hidesPrivateName ? "Room unpinned." : entry.text) : entry.text)
                     .font(RoomTokens.Typography.caption)
                 Button(String(localized: "confirm.undo", defaultValue: "Undo", bundle: RoomCopy.bundle)) {
                     center.undo(entry.id)

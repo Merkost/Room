@@ -7,6 +7,8 @@ nonisolated struct RoomOverviewWords: Equatable, Sendable {
     let headline: RoomHeadline
     let supporting: String?
     let note: String
+    /// Whether the note holds a size that Hide masks.
+    let noteHasSize: Bool
 
     static func make(freeBytes: Int64?, capacityBytes: Int64?, goalBytes: Int64?, cachesChecked: Bool,
                      change: RoomVolumeChange) -> RoomOverviewWords {
@@ -24,15 +26,18 @@ nonisolated struct RoomOverviewWords: Equatable, Sendable {
             }
             supporting = line
         }
-        let note: String = switch change {
+        var noteHasSize = false
+        let note: String
+        switch change {
         case .since(let label, let used) where abs(used) >= 1_000_000_000:
-            used < 0 ? "\(RoomFormat.gb(-used)) more free than \(label)" : "\(RoomFormat.gb(used)) less free than \(label)"
+            note = used < 0 ? "\(RoomFormat.gb(-used)) more free than \(label)" : "\(RoomFormat.gb(used)) less free than \(label)"
+            noteHasSize = true
         case .since(let label, _):
-            "About the same as \(label)"
+            note = "About the same as \(label)"
         case .tracking, .volumeChanged:
-            cachesChecked ? "Nothing moves without a review" : "A scan only reads. Nothing moves."
+            note = cachesChecked ? "Nothing moves without a review" : "A scan only reads. Nothing moves."
         }
-        return RoomOverviewWords(headline: headline, supporting: supporting, note: note)
+        return RoomOverviewWords(headline: headline, supporting: supporting, note: note, noteHasSize: noteHasSize)
     }
 }
 
@@ -161,7 +166,8 @@ struct RoomOverviewScreen: View {
         RoomScreenFrame(headline: isScanShowing ? .words(running ? "Reading your Mac" : "Scan finished") : words.headline,
                         supporting: isScanShowing ? RoomScanTile.progress(tiles) : words.supporting,
                         supportingMasked: !isScanShowing,
-                        note: isScanShowing ? "A scan only reads. Nothing moves." : words.note) {
+                        note: isScanShowing ? "A scan only reads. Nothing moves." : words.note,
+                        noteMasked: !isScanShowing && words.noteHasSize) {
             VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
                 if isScanShowing {
                     RoomScanBoard(tiles: tiles) { id in

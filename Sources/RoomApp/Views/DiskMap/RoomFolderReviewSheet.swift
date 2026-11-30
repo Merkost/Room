@@ -162,7 +162,7 @@ struct RoomFolderReviewSheet: View {
         phase = .moving
         Task {
             let receipt = await model.move(review.accepting(cautions))
-            if let receipt, receipt.failedCount == 0, !receipt.receiptWriteFailed {
+            if let receipt, receipt.failedCount == 0, !receipt.receiptWriteFailed, RoomFolderTrashModel.stranded(receipt) == nil {
                 close(receipt)
             } else {
                 phase = .outcome(receipt)

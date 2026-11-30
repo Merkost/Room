@@ -136,6 +136,22 @@ actor RoomTreeStore {
         publish(id)
     }
 
+    /// "Rescan this folder": the fresh sizes go into the saved map in place. It stays the same scan of the whole
+    /// root, so its date and the earlier map it is compared with stay as they were.
+    func splice(rootID: String, at path: String, with fresh: RoomTreeNode) async -> RoomStoredTree? {
+        guard let loadedMap = await payload(rootID), index.roots[rootID] != nil else { return nil }
+        // The map may have been replaced while it was read from disk.
+        let entry = catalog.entries[rootID]
+        var current = entry?.current ?? loadedMap.current
+        let previous = entry == nil ? loadedMap.previous : entry?.previous
+        guard let tree = RoomTreeSplice.replace(in: current.tree, at: path, with: fresh) else { return nil }
+        current.tree = RoomTreeBudget.trim(tree)
+        catalog.restore(current: current, previous: previous, lastUsed: index.roots[rootID]?.lastUsed ?? current.scannedAt)
+        enqueue(id: rootID, value: Payload(current: current, previous: previous))
+        publish(rootID)
+        return current
+    }
+
     func open(_ rootID: String, at date: Date = .now) async {
         await prepare()
         guard index.roots[rootID] != nil else { return }

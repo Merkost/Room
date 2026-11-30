@@ -179,6 +179,7 @@ enum RoomTokens {
     enum Radius {
         static let budgetOverrun: CGFloat = 1
         static let budgetFill: CGFloat = 2
+        static let scanSegment: CGFloat = 3
         static let tile: CGFloat = RoomDS.Radius.tile
         static let field: CGFloat = RoomDS.Radius.field
         static let row: CGFloat = RoomDS.Radius.row

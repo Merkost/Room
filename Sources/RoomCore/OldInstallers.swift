@@ -36,9 +36,7 @@ public enum OldInstallerFinder {
                 guard looked <= mostLookedAt, !Task.isCancelled,
                       let values = try? item.resourceValues(forKeys: Set(keys)), values.isSymbolicLink != true else { continue }
                 if extensions.contains(item.pathExtension.lowercased()) {
-                    let changed = [values.contentModificationDate, values.creationDate, values.addedToDirectoryDate]
-                        .compactMap { $0 }.max()
-                    guard let changed, now.timeIntervalSince(changed) >= minimumAge else { continue }
+                    guard let changed = changed(values), now.timeIntervalSince(changed) >= minimumAge else { continue }
                     let bytes = values.isDirectory == true ? size(of: item) : Int64(values.totalFileAllocatedSize ?? 0)
                     if bytes >= smallest { found.append(OldInstaller(url: item, bytes: bytes, changedAt: changed)) }
                 } else if deeper, values.isDirectory == true {
@@ -49,6 +47,20 @@ public enum OldInstallerFinder {
         }
         for folder in folders { look(folder, deeper: true) }
         return found.sorted { $0.bytes == $1.bytes ? $0.url.path < $1.url.path : $0.bytes > $1.bytes }
+    }
+
+    /// Asked again just before it moves: whatever sits at this path now must itself have sat unchanged.
+    public static func isStillOld(_ url: URL, now: Date) -> Bool {
+        // A new URL, so nothing read at the check is answered from its cache.
+        let fresh = URL(fileURLWithPath: url.path)
+        guard extensions.contains(fresh.pathExtension.lowercased()),
+              let values = try? fresh.resourceValues(forKeys: Set(keys)), values.isSymbolicLink != true,
+              let changed = changed(values) else { return false }
+        return now.timeIntervalSince(changed) >= minimumAge
+    }
+
+    private static func changed(_ values: URLResourceValues) -> Date? {
+        [values.contentModificationDate, values.creationDate, values.addedToDirectoryDate].compactMap { $0 }.max()
     }
 
     /// An installer package can be a folder.

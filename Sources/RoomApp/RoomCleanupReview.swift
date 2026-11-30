@@ -1,4 +1,5 @@
 import Foundation
+import RoomCore
 
 /// Availability is queried on map selection changes. Index eligible items and their enclosing folders once per report.
 nonisolated struct RoomMapCleanupPathIndex {
@@ -133,12 +134,28 @@ nonisolated enum RoomReviewWords {
         hidden ? "Move ••• to Trash?" : "Move \(RoomFormat.gb(bytes)) to Trash?"
     }
 
-    static func body(_ kind: Kind) -> String {
+    /// True only when everything selected rebuilds itself or downloads again.
+    static func comesBack(_ losses: [RoomLoss]) -> Bool {
+        !losses.isEmpty && losses.allSatisfy { $0 <= .downloadsAgain }
+    }
+
+    /// What VoiceOver says of a review row after its name: the tick, the size, then how the move went.
+    static func rowValue(size: String, selected: Bool, partial: Bool, saved: Bool, kept: Bool, hidden: Bool) -> String {
+        var parts = [partial ? "Some items selected" : selected ? "Selected" : "Not selected",
+                     hidden ? "size hidden" : size]
+        if saved { parts.append("Saved in receipt") } else if kept { parts.append("Kept") }
+        return parts.joined(separator: ", ")
+    }
+
+    /// `comesBack` matters to cache reviews only: logs and diagnostics are gone for good once Trash is emptied.
+    static func body(_ kind: Kind, comesBack: Bool = false) -> String {
         switch kind {
         case .caches:
-            "Rebuildable caches. History can put all of it back, and the space returns once you empty Trash."
+            (comesBack ? "Rebuildable caches. " : "")
+                + "History can put all of it back, and the space returns once you empty Trash."
         case .cachesInFolder:
-            "Rebuildable caches inside the folder you picked. History can put them back, and the space returns once you empty Trash."
+            (comesBack ? "Rebuildable caches inside the folder you picked. " : "From inside the folder you picked. ")
+                + "History can put them back, and the space returns once you empty Trash."
         case .foundFolders:
             "Room picked these out from their names, sizes and dates, and can be wrong. History can put them back, and the space returns once you empty Trash."
         case .ownFolders:

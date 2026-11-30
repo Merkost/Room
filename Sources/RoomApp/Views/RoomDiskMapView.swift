@@ -196,7 +196,8 @@ struct RoomDiskMapView: View {
             pointer.item = nil
             if mapStep?.destination != path { mapStep = nil }
         }
-        .onChange(of: model.current?.rootID) { _, _ in
+        .onChange(of: model.current?.rootID) { _, root in
+            selection.shows(map: root)
             filter = nil
             layout = .map
             mapStep = nil

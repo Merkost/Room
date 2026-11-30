@@ -1,3 +1,5 @@
+// The rule is the direct edition's: the App Store engine reads only approved folders and offers none of these.
+#if !ROOM_APP_STORE
 import Foundation
 import Synchronization
 import Testing
@@ -199,3 +201,4 @@ private struct AppCacheHome {
 
     func remove() { try? FileManager.default.removeItem(at: url) }
 }
+#endif

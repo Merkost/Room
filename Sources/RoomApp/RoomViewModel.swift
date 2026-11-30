@@ -800,7 +800,8 @@ final class RoomViewModel {
         guard !report.cancelled else { return nil }
         let rules = ignoreStore?.rules ?? []
         let bytes = report.groups.filter { !RoomIgnoreFilter.isIgnored(rootPath: $0.rootURL.path, rules: rules) }
-            .reduce(Int64(0)) { $0 + $1.eligibleBytes }
+            .flatMap(\.eligibleEntries).filter { !RoomIgnoreFilter.keeps(path: $0.url.path, rules: rules) }
+            .reduce(Int64(0)) { $0 + $1.byteCount }
         return RoomWeeklyCheckRecord(at: report.scannedAt, eligibleBytes: bytes, partial: report.isPartial, scope: "quick")
     }
     #endif
@@ -846,8 +847,10 @@ final class RoomViewModel {
         readableSourceCount = result.groups.filter { !$0.entries.isEmpty || $0.issues.isEmpty }.count
         let groups = result.groups.filter { !$0.entries.isEmpty || !$0.issues.isEmpty }
         let ignoreRules = ignoreStore?.rules ?? []
-        ignoredEntryIDs = Set(groups.filter { RoomIgnoreFilter.isIgnored(rootPath: $0.rootURL.path, rules: ignoreRules) }
-            .flatMap(\.entries).map(\.id))
+        ignoredEntryIDs = Set(groups.flatMap { group in
+            RoomIgnoreFilter.isIgnored(rootPath: group.rootURL.path, rules: ignoreRules) ? group.entries
+                : group.entries.filter { RoomIgnoreFilter.keeps(path: $0.url.path, rules: ignoreRules) }
+        }.map(\.id))
         sourceGroups = Dictionary(grouping: groups) { Self.familyID($0.id) }
         sources = sourceGroups.map { key, groups in
             let entries = groups.flatMap(\.entries).filter { !movedEntryIDs.contains($0.id) }
@@ -937,20 +940,21 @@ final class RoomViewModel {
             RoomProtectedSource(id: $0.id, name: $0.title, path: $0.url.path,
                 reason: $0.reason, bytes: $0.byteCount)
         }
+        // Built aside and assigned once: each assignment rebuilds the Disk Map path index.
+        var candidates: [String: CandidateIndex] = [:]
         if allowsCleanup {
-            candidateIndex = sourceGroups.compactMapValues { groups in
+            candidates = sourceGroups.compactMapValues { groups in
                 Self.candidates(in: groups.flatMap(\.eligibleEntries)
                     .filter { !movedEntryIDs.contains($0.id) && !ignoredEntryIDs.contains($0.id) })
             }
             for row in recentRows {
-                if let index = Self.candidates(in: listed(row.sourceID, \.isRecent)) { candidateIndex[row.id] = index }
+                if let index = Self.candidates(in: listed(row.sourceID, \.isRecent)) { candidates[row.id] = index }
             }
             for row in offeredRows {
-                if let index = Self.candidates(in: listed(row.sourceID, \.isOffered)) { candidateIndex[row.id] = index }
+                if let index = Self.candidates(in: listed(row.sourceID, \.isOffered)) { candidates[row.id] = index }
             }
-        } else {
-            candidateIndex = [:]
         }
+        candidateIndex = candidates
         let available = Set(candidateIndex.keys)
         selection = selectInitially ? available.filter { !RoomCacheRow.isHandPicked($0) } : selection.intersection(available)
         excludedEntryIDs.formIntersection(candidateIndex.values.reduce(into: Set<UUID>()) { $0.formUnion($1.ids) })
@@ -993,7 +997,8 @@ final class RoomViewModel {
     func refreshInstallers() async {
         guard let findInstallers else { return }
         let found = await Task.detached(priority: .utility) { findInstallers() }.value
-        installers = found.map { installer in
+        let rules = ignoreStore?.rules ?? []
+        installers = found.filter { !RoomIgnoreFilter.keeps(path: $0.url.path, rules: rules) }.map { installer in
             RoomLeftItem(url: installer.url, place: .mapped, name: installer.url.lastPathComponent,
                          bytes: installer.bytes, files: 1, reason: Self.unchangedSince(installer.changedAt))
         }

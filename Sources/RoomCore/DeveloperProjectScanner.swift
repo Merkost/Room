@@ -222,6 +222,22 @@ public enum DeveloperProjectScanner {
 
     private static let ruleNames = Set(rules.map(\.name))
 
+    /// A git checkout where a tool puts packages installed from source (`pip install -e`, Composer's source installs):
+    /// the person may have uncommitted work in it, so the folder is not simply rebuilt.
+    private static func holdsCheckout(_ url: URL, rule: String) -> Bool {
+        let files = FileManager.default
+        func children(_ folder: URL) -> [URL] {
+            ((try? files.contentsOfDirectory(atPath: folder.path)) ?? []).map { folder.appendingPathComponent($0) }
+        }
+        let packages: [URL]
+        switch rule {
+        case ".venv", "venv": packages = children(url.appendingPathComponent("src"))
+        case "vendor": packages = children(url).flatMap(children)
+        default: return false
+        }
+        return packages.contains { files.fileExists(atPath: $0.appendingPathComponent(".git").path) }
+    }
+
     /// The rule a child of `folder` called `name` matches, or nil. `names` and `kinds` describe `folder`.
     static func match(name: String, in folder: URL, names: Set<String>, kinds: [DeveloperProjectKind],
                       projectRoot: URL) -> Rule? {
@@ -235,6 +251,7 @@ public enum DeveloperProjectScanner {
             guard rule.proof.isEmpty || rule.proof.contains(where: { exists(url.appendingPathComponent($0)) }) else { continue }
             if rule.mustBeIgnored, !ignoredByGit(name, project: projectRoot, folder: folder) { continue }
             if rule.kind == .elixir, rule.name == "deps", !names.contains("mix.lock") { continue }
+            if holdsCheckout(url, rule: rule.name) { continue }
             return rule
         }
         return nil

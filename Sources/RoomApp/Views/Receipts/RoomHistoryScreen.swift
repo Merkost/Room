@@ -1,13 +1,14 @@
 import SwiftUI
 
-/// History's numbers, kept pure for tests: bytes made this month, receipts by month, how many can still come back.
+/// History's numbers, kept pure for tests: bytes moved to Trash this month, receipts by month, how many can still come
+/// back. A move frees nothing until Trash is emptied, so the headline never claims room was made.
 nonisolated struct RoomHistoryPresentation: Equatable, Sendable {
     struct Month: Equatable, Sendable {
         let start: Date
         let receiptIDs: [UUID]
     }
 
-    let madeThisMonth: Int64
+    let movedThisMonth: Int64
     let receipts: Int
     let restorable: Int
     let months: [Month]
@@ -15,20 +16,21 @@ nonisolated struct RoomHistoryPresentation: Equatable, Sendable {
     static func make(_ activity: [(id: UUID, date: Date, bytes: Int64, canRestore: Bool, restoredAll: Bool)],
                      now: Date, calendar: Calendar = .current) -> RoomHistoryPresentation {
         let thisMonth = calendar.dateInterval(of: .month, for: now)
-        let made = activity.filter { thisMonth?.contains($0.date) == true && !$0.restoredAll }.reduce(Int64(0)) { $0 + $1.bytes }
+        let moved = activity.filter { thisMonth?.contains($0.date) == true && !$0.restoredAll }.reduce(Int64(0)) { $0 + $1.bytes }
         let grouped = Dictionary(grouping: activity) { calendar.dateInterval(of: .month, for: $0.date)?.start ?? $0.date }
         let months = grouped.keys.sorted(by: >).map { start in
             Month(start: start, receiptIDs: grouped[start]!.sorted { $0.date > $1.date }.map(\.id))
         }
-        return RoomHistoryPresentation(madeThisMonth: made, receipts: activity.count,
+        return RoomHistoryPresentation(movedThisMonth: moved, receipts: activity.count,
                                        restorable: activity.filter(\.canRestore).count, months: months)
     }
 
     var headline: RoomHeadline {
         receipts == 0
             ? .words(String(localized: "history.empty.headline", defaultValue: "Nothing moved yet", bundle: RoomCopy.bundle))
-            : RoomHeadline(figure: RoomFormat.gb(madeThisMonth),
-                           words: String(localized: "history.headline.words", defaultValue: "made this month", bundle: RoomCopy.bundle))
+            : RoomHeadline(figure: RoomFormat.gb(movedThisMonth),
+                           words: String(localized: "history.headline.words", defaultValue: "moved to Trash this month",
+                                         bundle: RoomCopy.bundle))
     }
 
     var supporting: String {
@@ -40,7 +42,7 @@ nonisolated struct RoomHistoryPresentation: Equatable, Sendable {
     }
 }
 
-/// History (nav-v3): "28 GB made this month", receipts by month, Restore per receipt, Open Trash. No filled button.
+/// History (nav-v3): "28 GB moved to Trash this month", receipts by month, Restore per receipt, Open Trash. No filled button.
 struct RoomHistoryScreen: View {
     let model: RoomViewModel
     let restore: (RoomActivity) -> Void
@@ -69,7 +71,7 @@ struct RoomHistoryScreen: View {
                     RoomGroupLabel(text: month.start.formatted(.dateTime.month(.wide)))
                     ForEach(month.receiptIDs, id: \.self) { id in
                         if let receipt = activity.first(where: { $0.id == id }) {
-                            row(receipt).roomEnter(2 + (activity.firstIndex { $0.id == id } ?? 0))
+                            explained(receipt).roomEnter(2 + (activity.firstIndex { $0.id == id } ?? 0))
                         }
                     }
                 }
@@ -80,6 +82,16 @@ struct RoomHistoryScreen: View {
         .roomDock(RoomDockAction(title: "Open Trash", symbol: "trash", filled: false, identifier: "RoomHistoryOpenTrash",
                                  perform: model.openTrash))
         .task { await model.refreshHistory() }
+    }
+
+    private func explained(_ receipt: RoomActivity) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            row(receipt)
+            if let stranded = receipt.stranded {
+                Text(stranded).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+                    .padding(.bottom, RoomTokens.Space.inner)
+            }
+        }
     }
 
     /// Restore sits at the end of the row; a receipt that cannot come back says why in the quiet ink.
@@ -94,12 +106,17 @@ struct RoomHistoryScreen: View {
                             .disabled(model.isScanning || model.isWorking)
                             .accessibilityLabel(hide.masksNow ? "Restore receipt" : "Restore \(receipt.title)")
                     } else {
-                        Text(receipt.restoredCount > 0 ? "Restored" : "In Trash").foregroundStyle(RoomTokens.Ink.tertiary)
+                        Text(Self.settledWord(receipt)).foregroundStyle(RoomTokens.Ink.tertiary)
                     }
                 }
                 .font(RoomTokens.Typography.bodyStrong)
                 .frame(minWidth: 64, alignment: .trailing)
             }
+    }
+
+    /// "Restored" only when nothing it moved is left behind.
+    static func settledWord(_ receipt: RoomActivity) -> String {
+        receipt.restoredCount > 0 && receipt.stranded == nil ? "Restored" : "In Trash"
     }
 
     static func when(_ date: Date) -> String {

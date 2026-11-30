@@ -40,6 +40,31 @@ struct RoomTreeStoreTests {
         #expect(await reopened.current(rootID: "root")?.scannedAt == firstDate)
     }
 
+    @Test func aRescannedFolderReplacesTheCurrentMapWithoutAddingHistory() async throws {
+        let state = makeStorage()
+        defer { try? FileManager.default.removeItem(at: state.directory) }
+        let store = RoomTreeStore(state: state)
+        var map = makeMap("root", date: firstDate + 5 * day)
+        map.tree.children = [leaf("cache", directory: true)]
+        await store.record(makeMap("root", date: firstDate), location: root, isHome: true)
+        await store.record(map, location: root, isHome: true)
+        await store.flush()
+        var fresh = leaf("", directory: true)
+        fresh.allocatedBytes = 12_288
+
+        // A relaunch has a state store of its own: the old one refuses writes it takes for stale.
+        let relaunched = RoomTreeStore(state: RoomStateStore(directory: state.directory))
+        let spliced = await relaunched.splice(rootID: "root", at: "cache", with: fresh)
+        #expect(spliced?.tree.descendant(at: "cache")?.allocatedBytes == 12_288)
+        #expect(await relaunched.splice(rootID: "root", at: "missing", with: fresh) == nil)
+        await relaunched.flush()
+
+        let reopened = RoomTreeStore(state: RoomStateStore(directory: state.directory))
+        #expect(await reopened.home()?.tree.descendant(at: "cache")?.allocatedBytes == 12_288)
+        #expect(await reopened.current(rootID: "root")?.scannedAt == firstDate + 5 * day)
+        #expect(await reopened.previous(rootID: "root")?.scannedAt == firstDate)
+    }
+
     @Test func changedDateAndForgetUseTheApprovedAncestor() async throws {
         let state = makeStorage()
         defer { try? FileManager.default.removeItem(at: state.directory) }

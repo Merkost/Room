@@ -61,6 +61,13 @@ final class RoomDiskMapModel {
         blueprint = RoomBlueprint(earlier: earlier, earlierDate: current?.scannedAt)
     }
 
+    /// A folder is rescanned inside the shown map: the map stays on screen, with no blueprint drawn over it.
+    func beginSplice() {
+        revision = UUID()
+        progress = nil
+        blueprint = nil
+    }
+
     #if DEBUG
     /// Screenshot fixture only.
     func debugStop() { blueprint?.stop(at: Date()) }
