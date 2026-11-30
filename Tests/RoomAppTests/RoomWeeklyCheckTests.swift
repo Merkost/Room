@@ -33,8 +33,8 @@ struct RoomWeeklyCheckTests {
 
     @MainActor @Test func deniedPermissionTurnsSwitchOff() async throws {
         let suite = "RoomWeeklyCheck-\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(suite)) }
         let directory = try reserveStateFixture()
         defer { try? FileManager.default.removeItem(at: directory) }
         let scheduler = RoomWeeklyCheckScheduler(defaults: defaults,

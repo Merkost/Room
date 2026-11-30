@@ -21,8 +21,8 @@ struct RoomShellRoutingTests {
 
     @Test func backAndForwardRoundTrip() throws {
         let suite = "RoomShellRouting-\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(suite)) }
         let navigation = RoomWindowNavigation(defaults: defaults)
         navigation.select(.clean)
         navigation.select(.screen(.disk), origin: .keyboard)

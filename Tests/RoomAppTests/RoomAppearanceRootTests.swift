@@ -12,7 +12,7 @@ struct RoomAppearanceRootTests {
 
     private func fixture() -> (UserDefaults, String, Applied, RoomAppearanceRoot) {
         let suite = "RoomAppearanceRoot-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(suiteName: roomTestSuite(suite))!
         let applied = Applied()
         let root = RoomAppearanceRoot(defaults: defaults) { applied.names.append($0?.name) }
         return (defaults, suite, applied, root)
@@ -20,7 +20,7 @@ struct RoomAppearanceRootTests {
 
     @Test func darkPreferenceSetsDarkAqua() {
         let (defaults, suite, applied, root) = fixture()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(suite)) }
         defaults.set("dark", forKey: RoomAppearanceRoot.key)
         root.install()
         #expect(applied.names == [.darkAqua])
@@ -28,14 +28,14 @@ struct RoomAppearanceRootTests {
 
     @Test func unsetPreferenceUsesRoomsDarkDefault() {
         let (defaults, suite, applied, root) = fixture()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(suite)) }
         root.install()
         #expect(applied.names == [.darkAqua])
     }
 
     @Test func systemPreferenceClearsAppAppearance() {
         let (defaults, suite, applied, root) = fixture()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(suite)) }
         defaults.set("system", forKey: RoomAppearanceRoot.key)
         root.install()
         #expect(applied.names == [nil])
@@ -44,7 +44,7 @@ struct RoomAppearanceRootTests {
 
     @Test func changeAppliesWithoutRelaunch() {
         let (defaults, suite, applied, root) = fixture()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(suite)) }
         defaults.set("light", forKey: RoomAppearanceRoot.key)
         root.install()
         defaults.set("dark", forKey: RoomAppearanceRoot.key)

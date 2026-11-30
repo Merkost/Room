@@ -224,7 +224,7 @@ private final class Calls: Sendable {
         base = URL(fileURLWithPath: "/private/tmp/RoomDescribe-\(UUID().uuidString)", isDirectory: true)
         state = base.appendingPathComponent("State", isDirectory: true)
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        defaults = try #require(UserDefaults(suiteName: base.lastPathComponent))
+        defaults = try #require(UserDefaults(suiteName: roomTestSuite(base.lastPathComponent)))
         writer = RoomStateWriter(store: RoomStateStore(directory: state), debounce: .milliseconds(1))
     }
 
@@ -264,7 +264,7 @@ private final class Calls: Sendable {
     }
 
     func remove() {
-        UserDefaults(suiteName: base.lastPathComponent)?.removePersistentDomain(forName: base.lastPathComponent)
+        UserDefaults(suiteName: roomTestSuite(base.lastPathComponent))?.removePersistentDomain(forName: roomTestSuite(base.lastPathComponent))
         try? FileManager.default.removeItem(at: base)
     }
 }

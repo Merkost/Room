@@ -155,7 +155,7 @@ private final class RoutingFixture {
 
     init(preference: String? = nil, last: String? = nil) throws {
         suite = "RoomOverviewRoutingTests-\(UUID())"
-        defaults = try #require(UserDefaults(suiteName: suite))
+        defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
         defaults.set(preference, forKey: "RoomOpenOn")
         defaults.set(last, forKey: "RoomLastDestination")
         navigation = RoomWindowNavigation(defaults: defaults)
@@ -191,7 +191,7 @@ private final class RoutingFixture {
     }
 
     func remove() {
-        defaults.removePersistentDomain(forName: suite)
+        defaults.removePersistentDomain(forName: roomTestSuite(suite))
         try? FileManager.default.removeItem(at: root)
     }
 }

@@ -420,13 +420,13 @@ private final class Said: Sendable {
         base = URL(fileURLWithPath: "/private/tmp/RoomSurfaces-\(UUID().uuidString)", isDirectory: true)
         state = base.appendingPathComponent("State", isDirectory: true)
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        defaults = try #require(UserDefaults(suiteName: base.lastPathComponent))
+        defaults = try #require(UserDefaults(suiteName: roomTestSuite(base.lastPathComponent)))
         writer = RoomStateWriter(store: RoomStateStore(directory: state), debounce: .milliseconds(1))
         access = RoomFileAccess(defaults: defaults)
     }
 
     func remove() {
-        defaults.removePersistentDomain(forName: base.lastPathComponent)
+        defaults.removePersistentDomain(forName: roomTestSuite(base.lastPathComponent))
         try? FileManager.default.removeItem(at: base)
     }
 

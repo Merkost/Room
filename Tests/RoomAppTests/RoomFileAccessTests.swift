@@ -16,8 +16,8 @@ struct RoomFileAccessTests {
 
     @Test func freshStoreDoesNotInventAccess() throws {
         let name = "RoomAccessTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(name)))
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(name)) }
         let store = RoomFileAccess(defaults: defaults)
         #expect(store.folders.isEmpty)
         #expect(store.scope(for: FileManager.default.homeDirectoryForCurrentUser) == nil)
@@ -25,8 +25,8 @@ struct RoomFileAccessTests {
 
     @Test func invalidSavedBookmarksDoNotGrantAccess() throws {
         let name = "RoomAccessTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(name)))
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(name)) }
         let payload = [["id": "invalid", "bookmark": Data([1, 2, 3]).base64EncodedString()]]
         defaults.set(try JSONSerialization.data(withJSONObject: payload), forKey: "RoomApprovedFolderBookmarks")
         let store = RoomFileAccess(defaults: defaults)
@@ -36,11 +36,11 @@ struct RoomFileAccessTests {
 
     @Test func approvedBookmarkRoundTripUsesItsResolvedURLAndCanBeForgotten() throws {
         let name = "RoomAccessTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
+        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(name)))
         let fixture = FileManager.default.temporaryDirectory.appendingPathComponent(name, isDirectory: true)
         try FileManager.default.createDirectory(at: fixture, withIntermediateDirectories: false)
         defer {
-            defaults.removePersistentDomain(forName: name)
+            defaults.removePersistentDomain(forName: roomTestSuite(name))
             try? FileManager.default.removeItem(at: fixture)
         }
         let store = RoomFileAccess(defaults: defaults)
@@ -56,13 +56,13 @@ struct RoomFileAccessTests {
 
     @Test func staleStoresMergeAdditionsAndCannotResurrectRemovedGrants() throws {
         let name = "RoomAccessMergeTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
+        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(name)))
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(name, isDirectory: true)
         let first = root.appendingPathComponent("first", isDirectory: true)
         let second = root.appendingPathComponent("second", isDirectory: true)
         try FileManager.default.createDirectory(at: first, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: second, withIntermediateDirectories: false)
-        defer { defaults.removePersistentDomain(forName: name); try? FileManager.default.removeItem(at: root) }
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(name)); try? FileManager.default.removeItem(at: root) }
         let a = RoomFileAccess(defaults: defaults)
         let b = RoomFileAccess(defaults: defaults)
         _ = try a.remember(first)

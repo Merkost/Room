@@ -10,8 +10,8 @@ struct RoomStoreAccessTests {
     @Test func newlyApprovedMapFolderOffersAFreshCheck() async throws {
         let fixture = try StoreAccessFixture()
         defer { fixture.remove() }
-        let defaults = try #require(UserDefaults(suiteName: fixture.root.lastPathComponent))
-        defer { defaults.removePersistentDomain(forName: fixture.root.lastPathComponent) }
+        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(fixture.root.lastPathComponent)))
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(fixture.root.lastPathComponent)) }
         let access = RoomFileAccess(defaults: defaults)
         _ = try access.remember(fixture.cache)
         let engine = CacheEngine(configuration: .init(roots: [], homeDirectory: fixture.root),
@@ -38,8 +38,8 @@ struct RoomStoreAccessTests {
                 category: "developer", url: fixture.cache, consequence: "Rebuildable", minimumAge: 0),
         ], homeDirectory: fixture.root)
         let engine = CacheEngine(configuration: configuration, activityDirectory: fixture.root.appendingPathComponent("activity"))
-        let defaults = try #require(UserDefaults(suiteName: fixture.root.lastPathComponent))
-        defer { defaults.removePersistentDomain(forName: fixture.root.lastPathComponent) }
+        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(fixture.root.lastPathComponent)))
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(fixture.root.lastPathComponent)) }
         let picker = StorePickerState()
         let model = RoomViewModel(engine: engine, cachesCheckStore: RoomCachesCheckStore(defaults: defaults),
             access: RoomFileAccess(defaults: defaults), storePicker: { _, _ in picker.selected })
@@ -154,8 +154,8 @@ struct RoomStoreAccessTests {
                 try FileManager.default.moveItem(at: source, to: destination)
                 return destination
             })
-        let defaults = try #require(UserDefaults(suiteName: fixture.root.lastPathComponent))
-        defer { defaults.removePersistentDomain(forName: fixture.root.lastPathComponent) }
+        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(fixture.root.lastPathComponent)))
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(fixture.root.lastPathComponent)) }
         let model = RoomViewModel(engine: engine, cachesCheckStore: RoomCachesCheckStore(defaults: defaults))
         model.scan()
         for _ in 0..<200 where model.isScanning { try await Task.sleep(for: .milliseconds(10)) }

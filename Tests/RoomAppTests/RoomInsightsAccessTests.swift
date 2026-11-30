@@ -6,12 +6,12 @@ import Testing
 struct RoomInsightsAccessTests {
     @Test func persistedAncestorApprovalCoversDescendantScanAndRescanWithoutAnotherPicker() async throws {
         let suite = "RoomInsightsAccess-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(suiteName: roomTestSuite(suite))!
         let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(suite, isDirectory: true)
         let child = root.appendingPathComponent(".hidden/nested", isDirectory: true)
         try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
         try Data(repeating: 0x43, count: 4096).write(to: child.appendingPathComponent("fixture.bin"))
-        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(suite)); try? FileManager.default.removeItem(at: root) }
         let access = RoomFileAccess(defaults: defaults)
         _ = try access.remember(root)
         let persisted = RoomFileAccess(defaults: defaults)
@@ -41,8 +41,8 @@ struct RoomInsightsAccessTests {
 
     @Test func cancellingRememberedHomeApprovalDoesNotInventAHomeGrantOrStartAScan() async throws {
         let suite = "RoomHomeAccess-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = UserDefaults(suiteName: roomTestSuite(suite))!
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(suite)) }
         let access = RoomFileAccess(defaults: defaults)
         let picks = DiskPickerCalls()
         let insights = RoomInsightsModel(access: access, folderPicker: { title, message, _, _ in
@@ -61,8 +61,8 @@ struct RoomInsightsAccessTests {
 
     @Test func cancellingTheHomeScopeConfirmationDoesNotRememberOrScanIt() async throws {
         let suite = "RoomHomeConsent-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(suite)) }
         #if ROOM_APP_STORE
         let home = try #require(RoomStoreEnvironment.userHome)
         #else
@@ -89,14 +89,14 @@ struct RoomInsightsAccessTests {
 
     @Test func openingAnUnmappedApprovalWaitsForExplicitMapAndAllowsRescan() async throws {
         let suite = "RoomOpenMap-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
         let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent(suite, isDirectory: true)
         let folder = root.appendingPathComponent("Samples", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data([0x43]).write(to: folder.appendingPathComponent("sample.bin"))
         defer {
-            defaults.removePersistentDomain(forName: suite)
+            defaults.removePersistentDomain(forName: roomTestSuite(suite))
             try? FileManager.default.removeItem(at: root)
         }
         let access = RoomFileAccess(defaults: defaults)
@@ -142,13 +142,13 @@ struct RoomInsightsAccessTests {
 
     @Test func mapYourMacShowsDiskMapWhenThePickerApprovesAnotherFolder() async throws {
         let suite = "RoomMapYourMac-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
         let directory = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(suite)
         let folder = directory.appendingPathComponent("Example", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data(repeating: 0x43, count: 4096).write(to: folder.appendingPathComponent("test-data.bin"))
         defer {
-            defaults.removePersistentDomain(forName: suite)
+            defaults.removePersistentDomain(forName: roomTestSuite(suite))
             try? FileManager.default.removeItem(at: directory)
         }
         let calls = DiskPickerCalls()
@@ -190,10 +190,10 @@ struct RoomOnboardingMapHomeTests {
         let home = try home
         for confirmed in [false, true] {
             let suite = "RoomOnboardingMapHome-\(UUID().uuidString)"
-            let defaults = try #require(UserDefaults(suiteName: suite))
+            let defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
             let state = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
             defer {
-                defaults.removePersistentDomain(forName: suite)
+                defaults.removePersistentDomain(forName: roomTestSuite(suite))
                 try? FileManager.default.removeItem(at: state)
             }
             let confirms = DiskPickerCalls()
@@ -218,8 +218,8 @@ struct RoomOnboardingMapHomeTests {
 
     @Test func cancelledPickerStartsNothing() async throws {
         let suite = "RoomOnboardingMapHomeCancel-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(suite)) }
         let access = RoomFileAccess(defaults: defaults)
         let picks = DiskPickerCalls()
         let insights = RoomInsightsModel(access: access, folderPicker: { title, _, _, initial in

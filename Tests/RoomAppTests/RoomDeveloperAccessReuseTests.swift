@@ -188,7 +188,7 @@ struct RoomDeveloperAccessReuseTests {
     init(includeUnavailable: Bool = false) throws {
         let name = "RoomDeveloperReuse-" + UUID().uuidString
         let root = URL(fileURLWithPath: "/private/tmp/" + name, isDirectory: true)
-        let defaults = try #require(UserDefaults(suiteName: name))
+        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(name)))
         let alpha = root.appendingPathComponent("A/Shared", isDirectory: true)
         let zeta = root.appendingPathComponent("Z/Shared", isDirectory: true)
         try FileManager.default.createDirectory(at: alpha.appendingPathComponent("Review_Device.avd"), withIntermediateDirectories: true)
@@ -218,7 +218,7 @@ struct RoomDeveloperAccessReuseTests {
     }
 
     func remove() {
-        defaults.removePersistentDomain(forName: name)
+        defaults.removePersistentDomain(forName: roomTestSuite(name))
         try? FileManager.default.removeItem(at: root)
     }
 }

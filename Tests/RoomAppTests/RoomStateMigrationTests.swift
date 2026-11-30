@@ -81,7 +81,7 @@ private struct RootState {
 
     init() throws {
         directory = try reserveStateFixture()
-        defaults = try #require(UserDefaults(suiteName: suite))
+        defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
         writer = RoomStateWriter(store: RoomStateStore(directory: directory))
         let keys = RoomLegacyCachesCheck.keys
         defaults.set(legacyCheck.at, forKey: keys.at)
@@ -91,7 +91,7 @@ private struct RootState {
     }
 
     func remove() {
-        defaults.removePersistentDomain(forName: suite)
+        defaults.removePersistentDomain(forName: roomTestSuite(suite))
         try? FileManager.default.removeItem(at: directory)
     }
 }

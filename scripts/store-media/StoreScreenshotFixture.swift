@@ -130,7 +130,8 @@ struct StoreScreenshotFixture: View {
         workspace = sampleHome.appendingPathComponent("Studio Projects", isDirectory: true)
         try FileManager.default.createDirectory(at: workspace.appendingPathComponent("Mobile Studio", isDirectory: true),
             withIntermediateDirectories: true)
-        let sampleDefaults = UserDefaults(suiteName: "dev.merkost.room.screenshot-fixture.\(UUID())")!
+        // Named by a path, so the throwaway suite stays out of ~/Library/Preferences.
+        let sampleDefaults = UserDefaults(suiteName: directory.appendingPathComponent("settings-\(UUID())").path)!
         sampleDefaults.set(RoomOnboardingFlow.version, forKey: "RoomOnboardingVersion")
         let access = RoomFileAccess(defaults: sampleDefaults)
         // `--no-folders`: a first run before any folder is approved.

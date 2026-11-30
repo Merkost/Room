@@ -11,8 +11,8 @@ struct AgentWorkVerificationTests {
         let fixture = try await VerificationFixture()
         defer { fixture.remove() }
         let suite = "Room-AgentVerification-" + UUID().uuidString
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = UserDefaults(suiteName: roomTestSuite(suite))!
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(suite)) }
         let gate = VerificationCommandGate(holdSecondStatus: true)
         let engine = fixture.engine(gate: gate)
         let model = AgentWorkModel(engine: engine, access: RoomFileAccess(defaults: defaults))
@@ -63,8 +63,8 @@ struct AgentWorkVerificationTests {
         try FileManager.default.createDirectory(at: broken, withIntermediateDirectories: false)
         try Data("gitdir: missing-owned-metadata\n".utf8).write(to: broken.appendingPathComponent(".git"))
         let suite = "Room-AgentPartialVerification-" + UUID().uuidString
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = UserDefaults(suiteName: roomTestSuite(suite))!
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(suite)) }
         let gate = VerificationCommandGate(holdSecondStatus: false)
         let model = AgentWorkModel(engine: fixture.engine(gate: gate), access: RoomFileAccess(defaults: defaults))
         model.scan()

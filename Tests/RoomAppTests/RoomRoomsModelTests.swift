@@ -290,7 +290,7 @@ struct RoomRoomsModelTests {
 
     init() throws {
         suite = "RoomRoomsTests-" + UUID().uuidString
-        defaults = try #require(UserDefaults(suiteName: suite))
+        defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
         root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(suite, isDirectory: true)
         folder = root.appendingPathComponent("Work", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -303,7 +303,7 @@ struct RoomRoomsModelTests {
             now: { point.at }, calendar: calendar)
     }
 
-    func remove() { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+    func remove() { defaults.removePersistentDomain(forName: roomTestSuite(suite)); try? FileManager.default.removeItem(at: root) }
 }
 
 @Observable @MainActor private final class RoomsWorkingState {

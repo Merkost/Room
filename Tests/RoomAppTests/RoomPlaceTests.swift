@@ -101,7 +101,7 @@ struct RoomPlaceTests {
         #expect(RoomDock.selectionAnimation(origin: .pointer, motion: full) == RoomTokens.Motion.ui)
         #expect(RoomDock.selectionAnimation(origin: .pointer, motion: reduced) == nil, "Reduce Motion drops the travel")
 
-        let defaults = UserDefaults(suiteName: "RoomPlaceTests-\(UUID().uuidString)")!
+        let defaults = UserDefaults(suiteName: roomTestSuite("RoomPlaceTests-\(UUID().uuidString)"))!
         let navigation = RoomWindowNavigation(defaults: defaults)
         let transaction = navigation.transaction(for: .keyboard)
         #expect(transaction.disablesAnimations && transaction.animation == nil)
