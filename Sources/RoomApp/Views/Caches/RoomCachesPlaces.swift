@@ -216,6 +216,8 @@ struct RoomTick: View {
             }
         }
         .frame(width: size, height: size)
+        // An empty ring is hollow: without this only its outline takes a click.
+        .contentShape(Circle())
         .animation(motion.animation(RoomTokens.Motion.quick, fallback: nil), value: on)
         .accessibilityHidden(true)
     }

@@ -252,6 +252,8 @@ struct RoomDiskRoomsView: View {
                 shape.strokeBorder(RoomTokens.Ink.secondary, lineWidth: contrast == .increased ? 2 : 1.5)
             }
             label(room, small: small)
+                // The corner holds the tick or the lock, so a name never runs under it.
+                .padding(.trailing, ticksAvailable && !room.isOther ? RoomTokens.Control.height - 8 : 0)
                 .padding(.horizontal, RoomTokens.Space.row)
                 .padding(.vertical, small ? 0 : 10)
                 .frame(maxHeight: small ? .infinity : nil, alignment: .leading)
@@ -270,9 +272,7 @@ struct RoomDiskRoomsView: View {
                 // Space on the map does this, so Tab does not stop on it.
                 .focusable(false)
                 .help(reason)
-                .padding(2)
-                .frame(maxWidth: .infinity, maxHeight: small ? .infinity : nil,
-                       alignment: small ? .trailing : .topTrailing)
+                .modifier(RoomTileCorner())
                 .accessibilityLabel("\(spokenName(room)) stays. \(reason)")
             }
             if showsTick {
@@ -280,12 +280,14 @@ struct RoomDiskRoomsView: View {
                     cursor = room.id
                     showsRing = false
                     toggle(room)
-                } label: { RoomTick(on: isTicked) }
+                } label: {
+                    RoomTick(on: isTicked)
+                        .frame(width: RoomTokens.Control.height, height: RoomTokens.Control.height)
+                        .contentShape(Rectangle())
+                }
                     .buttonStyle(.plain)
                     .focusable(false)
-                    .padding(8)
-                    .frame(maxWidth: .infinity, maxHeight: small ? .infinity : nil,
-                           alignment: small ? .trailing : .topTrailing)
+                    .modifier(RoomTileCorner())
                     .accessibilityLabel(isTicked ? "Untick \(spokenName(room))" : "Tick \(spokenName(room))")
             }
         }
@@ -375,6 +377,13 @@ struct RoomDiskRoomsView: View {
         } else {
             VStack(alignment: .leading, spacing: 2) { name; size }
         }
+    }
+}
+
+/// Where a room's tick, or the lock that stands in for it, sits: its top-right corner, whatever the room's size.
+private struct RoomTileCorner: ViewModifier {
+    func body(content: Content) -> some View {
+        content.padding(2).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
     }
 }
 
