@@ -7,6 +7,8 @@ struct RoomOnboardingChoiceRows: View {
     let edition: RoomOnboardingEdition
     let enabled: Bool
     let focus: FocusState<RoomOnboardingChoice?>.Binding
+    /// Tighter rows, for when something sits under them.
+    var compact = false
     let choose: (RoomOnboardingChoice) -> Void
 
     @Environment(\.roomAccent) private var accent
@@ -15,7 +17,7 @@ struct RoomOnboardingChoiceRows: View {
     private typealias Onboarding = RoomTokens.Onboarding
 
     var body: some View {
-        VStack(spacing: Onboarding.rowGap) {
+        VStack(spacing: compact ? Onboarding.rowGapWithAsk : Onboarding.rowGap) {
             ForEach(RoomOnboardingChoice.allCases, id: \.self) { choice in
                 row(choice)
             }
@@ -23,6 +25,8 @@ struct RoomOnboardingChoiceRows: View {
         .disabled(!enabled)
         .opacity(enabled ? 1 : Onboarding.disabledOpacity)
     }
+
+    private var height: CGFloat { compact ? Onboarding.rowHeightWithAsk : Onboarding.rowHeight }
 
     @ViewBuilder private func row(_ choice: RoomOnboardingChoice) -> some View {
         let filled = RoomOnboardingFlow.isProminent(choice)
@@ -49,7 +53,7 @@ struct RoomOnboardingChoiceRows: View {
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, Onboarding.rowInset)
-            .frame(maxWidth: .infinity, minHeight: Onboarding.rowHeight, maxHeight: Onboarding.rowHeight, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
         }
         .buttonStyle(RoomOnboardingRowStyle(filled: filled, accent: accent, hovered: hovered == choice,
                                             focused: focus.wrappedValue == choice))

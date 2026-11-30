@@ -254,6 +254,10 @@ enum RoomTokens {
         /// Step 3's rows: one filled (Map my home folder), two quiet.
         static let rowHeight: CGFloat = 92
         static let rowGap: CGFloat = 12
+        /// Direct edition: the rows give up a little height so the Full Disk Access ask fits under them.
+        static let rowHeightWithAsk: CGFloat = 82
+        static let rowGapWithAsk: CGFloat = 8
+        static let fullDiskHeight: CGFloat = 50
         static let rowInset: CGFloat = 18
         static let rowIcon: CGFloat = 44
         static let rowIconRadius: CGFloat = 12

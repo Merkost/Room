@@ -556,8 +556,10 @@ struct RoomDiskMapView: View {
                     .disabled(!insights.canChooseDiskLocation)
             }
             #if !ROOM_APP_STORE
-            Button("Full Disk Access…", action: insights.openPrivacySettings)
-                .roomLink(accent)
+            if RoomFullDiskAccess.status() != .granted {
+                Button("Full Disk Access…", action: insights.openPrivacySettings)
+                    .roomLink(accent)
+            }
             #endif
             Button("Manage Folder Access…") {
                 insights.requestedSettingsTab = .folders
