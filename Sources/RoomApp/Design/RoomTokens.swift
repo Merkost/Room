@@ -415,9 +415,9 @@ enum RoomTokens {
         /// The "What these are" panel; it takes less height when it has less to say.
         static let describeWidth: CGFloat = 320
         static let describeMaxHeight: CGFloat = 360
-        /// The planned map shown before there is one.
+        /// The start map shown before there is one.
         static let planMinHeight: CGFloat = 180
-        static let planMaxHeight: CGFloat = 320
+        static let planMaxHeight: CGFloat = 360
         static let readoutHeight: CGFloat = 28
         static let largestRowHeight: CGFloat = 23
         static let kindBarHeight: CGFloat = 12
