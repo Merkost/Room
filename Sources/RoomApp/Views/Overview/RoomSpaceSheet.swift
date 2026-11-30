@@ -1,3 +1,4 @@
+import AppKit
 import RoomCore
 import SwiftUI
 
@@ -29,7 +30,16 @@ nonisolated struct RoomSpaceWords: Equatable, Sendable {
     }
 
     nonisolated enum Action: Equatable, Sendable {
-        case caches, developer, trash, diskMap
+        case caches, developer, trash, diskMap, mail, messages
+
+        /// The app that owns the space, for the parts only it should clear.
+        var app: (name: String, bundleID: String)? {
+            switch self {
+            case .mail: ("Mail", "com.apple.mail")
+            case .messages: ("Messages", "com.apple.MobileSMS")
+            default: nil
+            }
+        }
 
         var title: String {
             switch self {
@@ -37,12 +47,15 @@ nonisolated struct RoomSpaceWords: Equatable, Sendable {
             case .developer: "Developer"
             case .trash: "Open Trash"
             case .diskMap: "Disk Map"
+            case .mail: "Open Mail"
+            case .messages: "Open Messages"
             }
         }
     }
 
     /// VoiceOver's words for a row's link. One of the person's own folders is not named while Hide is on.
     static func actionLabel(_ action: Action, part id: String, title: String, hidden: Bool) -> String {
+        if let app = action.app { return "Open \(app.name)" }
         let personal = hidden && id.hasPrefix(SpaceReport.folderPrefix)
         return "\(action.title) for \(personal ? "a folder, name hidden" : title)"
     }
@@ -52,6 +65,8 @@ nonisolated struct RoomSpaceWords: Equatable, Sendable {
         case "caches": .caches
         case "developer", "hidden": .developer
         case "trash": .trash
+        case "mail": .mail
+        case "messages": .messages
         case "documents", "downloads", "media", "otherHome", "appData", "sandboxed", "otherLibrary", "cloud": .diskMap
         default: part.hasPrefix(SpaceReport.folderPrefix) ? .diskMap : nil
         }
@@ -180,12 +195,18 @@ struct RoomSpaceSheet: View {
 
     private func perform(_ action: RoomSpaceWords.Action) {
         if action == .trash { return openTrash() }
+        if let app = action.app {
+            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleID) {
+                NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+            }
+            return
+        }
         dismiss()
         switch action {
         case .caches: navigate(.clean)
         case .developer: navigate(.developer)
         case .diskMap: navigate(.disk)
-        case .trash: break
+        case .trash, .mail, .messages: break
         }
     }
 }

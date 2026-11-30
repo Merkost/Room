@@ -35,6 +35,8 @@ final class RoomViewModel {
     private(set) var protectedSources: [RoomProtectedSource] = []
     private(set) var selection: Set<String> = []
     private(set) var activity: [RoomActivity] = []
+    /// Sources the person put something back to lately. Room stops ticking them; they can still be ticked by hand.
+    private(set) var putBack: Set<String> = []
     private(set) var isAfterRestore = false
     private(set) var measuredSourceCount = 0
     private(set) var readableSourceCount = 0
@@ -392,7 +394,9 @@ final class RoomViewModel {
             }
             let measuredConfiguration = result.cancelled || Task.isCancelled ? nil : await engine.resolvedInspectionConfiguration()
             await self?.beforeScanPublication?(result)
+            let past = await self?.recoveryEngine.history() ?? []
             guard let self, self.scanGeneration == generation else { return }
+            self.putBack = Self.putBack(past, now: Date())
             self.isScanning = false
             self.scanTask = nil
             if result.cancelled || Task.isCancelled {
@@ -462,7 +466,7 @@ final class RoomViewModel {
 
     func selectRecommended() {
         guard canEditSelection else { return }
-        selection = Set(candidateIndex.keys.filter { !RoomCacheRow.isHandPicked($0) })
+        selection = Set(candidateIndex.keys.filter(isTickedForYou))
         excludedEntryIDs = []
         selectionChanged()
     }
@@ -956,7 +960,7 @@ final class RoomViewModel {
         }
         candidateIndex = candidates
         let available = Set(candidateIndex.keys)
-        selection = selectInitially ? available.filter { !RoomCacheRow.isHandPicked($0) } : selection.intersection(available)
+        selection = selectInitially ? available.filter(isTickedForYou) : selection.intersection(available)
         excludedEntryIDs.formIntersection(candidateIndex.values.reduce(into: Set<UUID>()) { $0.formUnion($1.ids) })
         selection = selection.filter { !selectedIDs(for: $0).isEmpty }
         if allowsCleanup {
@@ -1270,6 +1274,15 @@ final class RoomViewModel {
             activityDirectory: activity, trashHomeDirectory: home)
     }
     #endif
+
+    private func isTickedForYou(_ key: String) -> Bool { !RoomCacheRow.isHandPicked(key) && !putBack.contains(key) }
+
+    static let putBackFor: TimeInterval = 90 * 86_400
+
+    static func putBack(_ receipts: [ActivityReceipt], now: Date) -> Set<String> {
+        Set(receipts.filter { now.timeIntervalSince($0.date) < putBackFor }.flatMap(\.items)
+            .filter { $0.status == .restored }.map { familyID($0.rootID) })
+    }
 
     private static func familyID(_ id: String) -> String {
         if id.hasPrefix(CacheRoot.appCachePrefix) { return id }

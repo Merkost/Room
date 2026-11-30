@@ -59,6 +59,16 @@ struct SpaceReportTests {
         #expect(report.parts.filter(\.isHome).reduce(0) { $0 + $1.bytes } == 100 * gb)
     }
 
+    @Test func whatOnlyItsOwnAppShouldClearIsNamedApart() {
+        let report = report(home: node("home", 40, [node("Library", 40, [
+            node("Application Support", 30, [node("MobileSync", 22)]), node("Messages", 6), node("Mail", 4)])]))
+        #expect(bytes(report, "backups") == 22 * gb)
+        #expect(bytes(report, "appData") == 8 * gb, "the backups are not counted twice")
+        #expect(bytes(report, "messages") == 6 * gb && bytes(report, "mail") == 4 * gb)
+        #expect(report.parts.filter(\.isHome).reduce(0) { $0 + $1.bytes } == 40 * gb)
+        #expect(report.parts.first { $0.id == "backups" }?.note.contains("can’t be recovered") == true)
+    }
+
     @Test func macOSAndSwapComeFromTheVolumes() {
         let report = report(home: home, volumes: volumes)
         #expect(bytes(report, "system") == 27 * gb)
