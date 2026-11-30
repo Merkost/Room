@@ -65,8 +65,11 @@ struct StoreScreenshotEntry {
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(wait))
                 // Glass and the window's controls are only drawn in full while the window is the key one.
-                app.activate()
-                window.makeKeyAndOrderFront(nil)
+                for _ in 0..<20 where !(app.isActive && window.isKeyWindow) {
+                    app.activate(ignoringOtherApps: true)
+                    window.makeKeyAndOrderFront(nil)
+                    try? await Task.sleep(for: .milliseconds(200))
+                }
                 try? await Task.sleep(for: .seconds(1))
                 do {
                     try await write(window, to: URL(fileURLWithPath: capture))
