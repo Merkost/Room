@@ -211,10 +211,16 @@ final class RoomFolderTrashModel {
         if failed > 0 {
             lines.append(failed == 1 ? "1 \(noun) did not move. It is where it was." : "\(failed) \(noun)s did not move. They are where they were.")
         }
+        if let stranded = stranded(receipt) { lines.append(stranded) }
         if receipt.receiptWriteFailed {
             lines.append("Room could not finish writing the receipt. Restore works until Room quits.")
         }
         return lines.isEmpty ? nil : lines.joined(separator: " ")
+    }
+
+    /// What left its place and Room can't put back, or nil.
+    static func stranded(_ receipt: FolderTrashReceipt) -> String? {
+        receipt.items.first { $0.status == .trashed && $0.trashPath == nil }?.message
     }
 
     /// Restores and says what happened: "Put back", or how many came back and why the rest stayed.
@@ -242,7 +248,7 @@ final class RoomFolderTrashModel {
         receipts.filter { $0.movedCount > 0 }.map { receipt in
             RoomActivity(id: receipt.id, date: receipt.date, bytes: receipt.movedBytes,
                          itemCount: receipt.movedCount, restoredCount: receipt.restoredCount, errorCount: receipt.failedCount,
-                         canRestore: receipt.canRestore,
+                         canRestore: receipt.canRestore, stranded: Self.stranded(receipt),
                          title: Self.activityTitle(receipt),
                          details: receipt.items.filter { $0.status == .trashed || $0.status == .restored }.map { item in
                              RoomActivityItem(id: UUID(), name: (item.originalPath as NSString).lastPathComponent,
