@@ -91,7 +91,7 @@ struct RoomDiskStartMap: View {
                     RoomStartDots(kinds: [(kind, 1)], lit: active)
                 } else {
                     Image(systemName: "plus")
-                        .font(.system(size: 28, weight: .light))
+                        .font(RoomTokens.Map.startPlus)
                         .foregroundStyle(active ? accent.text : RoomTokens.Ink.tertiary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .padding(.top, 44)
@@ -134,7 +134,7 @@ struct RoomDiskStartMap: View {
 
     private func planned(caption: Bool) -> some View {
         RoundedRectangle(cornerRadius: RoomTokens.Screen2.mapTileRadius)
-            .fill(RoomTokens.Ink.graphite.opacity(0.045))
+            .fill(RoomTokens.Ink.graphite.opacity(RoomTokens.Map.plannedFill))
             .overlay {
                 if caption {
                     Text("Each folder becomes a room, sized by what it holds")

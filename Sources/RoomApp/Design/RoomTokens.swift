@@ -420,6 +420,9 @@ enum RoomTokens {
         static let describeWidth: CGFloat = 320
         static let describeMaxHeight: CGFloat = 360
         /// The start map shown before there is one.
+        /// The start map's "choose a folder" plus, and the fill of a room nobody can press.
+        static let startPlus = Font.system(size: 28, weight: .light)
+        static let plannedFill: Double = 0.045
         static let planMinHeight: CGFloat = 180
         static let planMaxHeight: CGFloat = 360
         static let readoutHeight: CGFloat = 28
