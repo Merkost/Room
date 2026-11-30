@@ -137,7 +137,8 @@ struct RoomDiskMapRoomsTests {
 
     @Test func failedMovesNeverCountAsSpaceMade() {
         func item(_ status: ActivityStatus, _ bytes: Int64) -> FolderTrashItem {
-            FolderTrashItem(originalPath: "/x/\(UUID())", trashPath: nil, bytes: bytes, device: 1, inode: 1, status: status, message: "Trash refused")
+            FolderTrashItem(originalPath: "/x/\(UUID())", trashPath: status == .trashed ? "/t/\(UUID())" : nil, bytes: bytes,
+                            device: 1, inode: 1, status: status, message: "Trash refused")
         }
         let receipt = FolderTrashReceipt(id: UUID(), date: Date(), items: [item(.trashed, 10), item(.failed, 90)])
         #expect(receipt.movedBytes == 10 && receipt.movedCount == 1)
@@ -148,6 +149,15 @@ struct RoomDiskMapRoomsTests {
         #expect(RoomFolderTrashModel.restoreOutcome(partial) == "1 of 2 put back. Trash refused")
         let full = FolderTrashReceipt(id: UUID(), date: Date(), items: [item(.restored, 10), item(.failed, 5)])
         #expect(RoomFolderTrashModel.restoreOutcome(full) == "Put back", "failed items were never moved, so not missing")
+
+        let lost = FolderTrashItem(originalPath: "/x/lost", trashPath: nil, bytes: 5, device: 1, inode: 1, status: .trashed,
+                                   message: "Look for it in Trash.")
+        let stranded = FolderTrashReceipt(id: UUID(), date: Date(), items: [item(.restored, 10), lost])
+        #expect(RoomFolderTrashModel.summary(stranded) == "Look for it in Trash.", "said, though nothing failed")
+        let activity = RoomActivity(id: stranded.id, date: stranded.date, bytes: 15, itemCount: 2, restoredCount: 1,
+                                    errorCount: 0, canRestore: false, stranded: RoomFolderTrashModel.stranded(stranded),
+                                    title: "", details: [])
+        #expect(RoomHistoryScreen.settledWord(activity) == "In Trash", "never Restored while one is left behind")
     }
 
     @Test func toastReportsWhatRestoreDid() {

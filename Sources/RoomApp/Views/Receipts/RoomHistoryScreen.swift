@@ -97,6 +97,10 @@ struct RoomHistoryScreen: View {
         let missing: Int64? = model.makeRoomStore?.entry(for: receipt.id).flatMap { RoomShortfall.missing($0) }
         return VStack(alignment: .leading, spacing: 0) {
             row(receipt)
+            if let stranded = receipt.stranded {
+                Text(stranded).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+                    .padding(.bottom, RoomTokens.Space.inner)
+            }
             if let missing {
                 RoomShortfallView(missing: missing).padding(.bottom, RoomTokens.Space.inner)
             }
@@ -115,12 +119,17 @@ struct RoomHistoryScreen: View {
                             .disabled(model.isScanning || model.isWorking)
                             .accessibilityLabel(hide.masksNow ? "Restore receipt" : "Restore \(receipt.title)")
                     } else {
-                        Text(receipt.restoredCount > 0 ? "Restored" : "In Trash").foregroundStyle(RoomTokens.Ink.tertiary)
+                        Text(Self.settledWord(receipt)).foregroundStyle(RoomTokens.Ink.tertiary)
                     }
                 }
                 .font(RoomTokens.Typography.bodyStrong)
                 .frame(minWidth: 64, alignment: .trailing)
             }
+    }
+
+    /// "Restored" only when nothing it moved is left behind.
+    static func settledWord(_ receipt: RoomActivity) -> String {
+        receipt.restoredCount > 0 && receipt.stranded == nil ? "Restored" : "In Trash"
     }
 
     static func when(_ date: Date) -> String {

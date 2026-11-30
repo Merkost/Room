@@ -114,5 +114,8 @@ struct FolderRecheckTests {
         #expect(shown.items.map(\.message) == ["Room quit while moving this. Look for it in Trash.",
                                                "Room quit before this moved. It is where it was."])
         #expect(!shown.canRestore)
+        let restored = try #require(await box.engine().restore(receiptID: receipt.id))
+        #expect(restored.items.map(\.status) == [.trashed, .failed], "Restore sees what History sees")
+        #expect(restored.movedCount == 1 && restored.restoredCount == 0)
     }
 }
