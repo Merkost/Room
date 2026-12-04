@@ -312,6 +312,22 @@ struct RoomLitDotsTests {
         #expect(RoomDiskRoomsLayout.shares([thing("Desktop/a", 1)], in: ["Movies"]).isEmpty)
     }
 
+    @Test func pointingLightsOneThingAndTicksKeepTheirs() {
+        let wedding = RoomMapSelection.Room(path: "Movies/Wedding.mov", name: "Wedding.mov", bytes: 12, protection: nil)
+        let trip = RoomMapSelection.Room(path: "Movies/Trip.mov", name: "Trip.mov", bytes: 3, protection: nil)
+        let rooms = ["Movies", "Pictures"], about: [String: Int64] = ["Movies": 15, "Pictures": 7]
+        var selection = RoomMapSelection()
+        func lit(_ thing: RoomMapSelection.Room?, going: [String: Int64] = [:]) -> [String: Int64] {
+            RoomDiskRoomsLayout.lit(going: going, about: about, pointedAt: thing, selection: selection, in: rooms)
+        }
+        #expect(lit(nil) == about)
+        #expect(lit(wedding) == ["Movies": 12], "only what is pointed at")
+        _ = selection.toggle(wedding)
+        #expect(lit(nil, going: ["Movies": 12]) == ["Movies": 12])
+        #expect(lit(trip, going: ["Movies": 12]) == ["Movies": 15], "added to what is ticked")
+        #expect(lit(wedding, going: ["Movies": 12]) == ["Movies": 12], "a ticked thing is not counted twice")
+    }
+
     @Test func aRowLightsOnlyWhatIsTicked() {
         #expect(RoomDotBar.lit(0, of: 100, dots: 10) == 0)
         #expect(RoomDotBar.lit(1, of: 100, dots: 10) == 1)

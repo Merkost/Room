@@ -100,23 +100,16 @@ struct RoomDiskMapView: View {
         GeometryReader { geometry in
             let contentWidth = geometry.size.width - screenInsets.leading - screenInsets.trailing
             let isWide = contentWidth >= RoomTokens.Map.inspectorBreakpoint
+            let top = geometry.frame(in: .named(RoomScreenScaffold<EmptyView>.space)).minY
             VStack(alignment: .leading, spacing: RoomTokens.Space.inner) {
+                // Before there is a map its start screen holds the folder choices, and while one is made there is nothing
+                // to switch between.
+                let hasMenu = showsMap && !showsFolderStart && !insights.isScanningDisk
                 if showsMap, let words = headerWords {
-                    VStack(alignment: .leading, spacing: RoomTokens.Screen2.supportingGap) {
-                        RoomHeadlineView(headline: words.headline,
-                                         compact: contentWidth < RoomTokens.Screen.compactBreakpoint)
-                        Text(words.supporting)
-                            .font(RoomTokens.Screen2.supporting)
-                            .foregroundStyle(RoomTokens.Ink.secondary)
-                    }
-                    .padding(.top, RoomTokens.Screen2.headlineTop)
-                    .padding(.bottom, RoomTokens.Space.row)
+                    header(words, hasMenu: hasMenu, isWide: isWide, compact: contentWidth < RoomTokens.Screen.compactBreakpoint)
+                } else if hasMenu {
+                    viewActions(isWide: isWide)
                 }
-                // Before there is a map its start screen holds the folder choices, so the headline sits where every
-                // screen's does.
-                // While a map is made there is nothing to look through or switch between, and a saved view that cannot
-                // be shown keeps the menu beside its own button so the headline stays at the top.
-                if showsMap, !showsFolderStart, !insights.isScanningDisk { controls(isWide: isWide) }
                 if let blueprint = shownBlueprint {
                     blueprintDetail(blueprint)
                 } else if let savedViewDisplay, !savedViewDisplay.showsMap {
@@ -134,25 +127,33 @@ struct RoomDiskMapView: View {
                 } else {
                     folderStart
                 }
-                if shownBlueprint != nil {
-                    footer(insights.isScanningDisk ? "A scan only reads. Nothing moves."
-                           : "Only what was scanned before the stop is sized here.")
-                } else if showsMap, model.level != nil {
-                    HStack(spacing: RoomTokens.Space.group) {
-                        if layout == .map, protectionNote == nil, !selection.isEmpty {
-                            footer(tickedLine)
-                            Button("Clear") { selection.clear() }.roomLink(accent).font(RoomTokens.Typography.body)
-                        } else {
-                            footer(footerNote)
-                            describeLink
+                Group {
+                    if shownBlueprint != nil {
+                        footer(insights.isScanningDisk ? "A scan only reads. Nothing moves."
+                               : "Only what was scanned before the stop is sized here.")
+                    } else if showsMap, model.level != nil {
+                        HStack(spacing: RoomTokens.Space.group) {
+                            if layout == .map, protectionNote == nil, !selection.isEmpty {
+                                footer(tickedLine)
+                                Button("Clear") { selection.clear() }.roomLink(accent).font(RoomTokens.Typography.body)
+                            } else {
+                                footer(footerNote)
+                                describeLink
+                            }
                         }
                     }
                 }
+                .padding(.top, RoomTokens.Screen2.footerGap - RoomTokens.Space.inner)
             }
             .padding(screenInsets)
             // The inspector offers its content more height than the window has; hold the screen to the height it was given.
             .frame(height: geometry.size.height, alignment: .topLeading)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            // The inspector keeps clear of a title bar this window draws itself, which put the headline lower than on
+            // every other screen.
+            .visualEffect { screen, area in
+                screen.offset(y: top - area.frame(in: .named(RoomScreenScaffold<EmptyView>.space)).minY)
+            }
             .inspector(isPresented: $showsInspector) {
                 inspector
                     .inspectorColumnWidth(RoomTokens.Map.inspectorWidth)
@@ -279,38 +280,39 @@ struct RoomDiskMapView: View {
                                      folders: level.children.filter(\.isDirectory).count, scannedAt: current.scannedAt, now: Date())
     }
 
-    private func controls(isWide: Bool) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: RoomTokens.Space.inner) {
-                location
-                Spacer(minLength: 0)
-                viewActions(isWide: isWide)
-            }
-            VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
-                location
-                viewActions(isWide: isWide)
-            }
-        }
-        .frame(minHeight: RoomTokens.Map.controlsHeight)
-    }
-
-    @ViewBuilder private var location: some View {
-        if showsMap, model.level != nil {
-            HStack(spacing: RoomTokens.Space.row) {
-                RoomBreadcrumbs(trail: model.trail, hidden: hidden) {
-                    step(to: $0, animated: NSApp.currentEvent?.type == .leftMouseUp)
+    /// The headline and one line, as on every screen. Inside a folder that line is the way back.
+    private func header(_ words: RoomDiskMapWords, hasMenu: Bool, isWide: Bool, compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: RoomTokens.Screen2.supportingGap) {
+            HStack(alignment: .lastTextBaseline, spacing: RoomTokens.Space.group) {
+                RoomHeadlineView(headline: words.headline, compact: compact)
+                if hasMenu {
+                    Spacer(minLength: 0)
+                    viewActions(isWide: isWide)
                 }
-                // The headline carries the size now (nav-v3); the crumb stays a crumb.
-                if insights.canGoBackToHomeMap {
+            }
+            HStack(spacing: RoomTokens.Space.group) {
+                if hasMenu, shownBlueprint == nil, model.trail.count > 1 {
+                    RoomBreadcrumbs(trail: model.trail, hidden: hidden) {
+                        step(to: $0, animated: NSApp.currentEvent?.type == .leftMouseUp)
+                    }
+                } else {
+                    Text(words.supporting)
+                }
+                if hasMenu, insights.canGoBackToHomeMap {
                     Button("Back to home folder") { Task { await insights.showHomeMap() } }
                         .roomLink(accent)
-                        .font(RoomTokens.Typography.caption.weight(.medium))
                         .fixedSize()
-                    .accessibilityIdentifier("RoomDiskMapBackHome")
+                        .accessibilityIdentifier("RoomDiskMapBackHome")
                 }
             }
+            .font(RoomTokens.Screen2.supporting)
+            .foregroundStyle(RoomTokens.Ink.secondary)
+            // Links are taller than text; the map stays where it is on the way in and out.
+            .frame(height: RoomTokens.Screen2.supportingLine)
             .help(model.current.map { "Scanned \($0.scannedAt.formatted(.dateTime.weekday(.abbreviated).month().day().hour().minute()))" } ?? "")
         }
+        .padding(.top, RoomTokens.Screen2.headlineTop)
+        .padding(.bottom, RoomTokens.Screen2.evidenceGap - RoomTokens.Space.inner)
     }
 
     private var accessNotice: some View {
@@ -329,8 +331,8 @@ struct RoomDiskMapView: View {
         .background(RoomTokens.Surface.group, in: RoundedRectangle(cornerRadius: RoomTokens.Radius.row))
     }
 
-    /// The mockup's crumb row carries nothing else, so the view switch, inspector, folders and saved views share one
-    /// quiet "View" menu at its right end (keyboard and menu bar commands are unchanged). Rescan sits in the dock.
+    /// The view switch, inspector, folders and saved views share one quiet "View" menu across from the headline
+    /// (keyboard and menu bar commands are unchanged). Rescan sits in the dock.
     private func viewActions(isWide: Bool) -> some View {
         HStack(spacing: RoomTokens.Space.row) {
             Menu {

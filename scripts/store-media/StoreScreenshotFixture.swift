@@ -98,14 +98,42 @@ struct StoreScreenshotEntry {
                     }
                     RunLoop.current.run(until: Date().addingTimeInterval(1))
                 }
-                if let view = window.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
-                    view.cacheDisplay(in: view.bounds, to: rep)
-                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: shot))
+                act(in: window)
+                // `--frames <count>`: what the press set off, as `<png>-0.png` and on, before the last picture.
+                for frame in 0..<(StoreScreenshotFixture.option("--frames").flatMap(Int.init) ?? 0) {
+                    save(window, to: shot.replacingOccurrences(of: ".png", with: "-\(frame).png"))
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.05))
                 }
-                exit(0)
+                // Later, so whatever the press set off has settled.
+                DispatchQueue.main.asyncAfter(deadline: .now() + (StoreScreenshotFixture.option("--press") == nil ? 0 : 1.5)) {
+                    save(window, to: shot)
+                    exit(0)
+                }
             }
         }
         withExtendedLifetime(window) { app.run() }
+    }
+
+    @MainActor private static func save(_ window: NSWindow, to path: String) {
+        guard let view = window.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+    }
+
+    /// `--press x,y`, in points from the window's top left. Only this window gets the event. Buttons answer it; tap
+    /// gestures, such as a room on the Disk Map, do not.
+    @MainActor private static func act(in window: NSWindow) {
+        let parts = StoreScreenshotFixture.option("--press")?.split(separator: ",").compactMap { Double($0) } ?? []
+        guard parts.count == 2, let height = window.contentView?.bounds.height else { return }
+        let point = NSPoint(x: parts[0], y: height - parts[1])
+        func send(_ type: NSEvent.EventType) {
+            guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                                                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                                 context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return }
+            window.sendEvent(event)
+        }
+        send(.leftMouseDown)
+        send(.leftMouseUp)
     }
 
     @MainActor private static func write(_ window: NSWindow, to url: URL) async throws {

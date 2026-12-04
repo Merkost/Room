@@ -78,7 +78,7 @@ struct RoomCleanUpStageView: View {
         let from = Dictionary(stage.tiles.map { tile in
             (tile.id, tile.home.indices.map { position(of: $0, in: tile, at: now) })
         }, uniquingKeysWith: { first, _ in first })
-        stage = .make(items: key.items, mode: key.mode, size: key.size, now: now, hidden: key.hidden)
+        stage = .make(items: key.items, mode: key.mode, size: key.size, now: now, hidden: key.hidden, order: stage.order)
         guard flies else { return flight = nil }
         let most = stage.tiles.map(\.home.count).max() ?? 0
         flight = Flight(from: from, start: now,

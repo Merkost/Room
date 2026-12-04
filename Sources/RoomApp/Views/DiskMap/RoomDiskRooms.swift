@@ -54,6 +54,15 @@ nonisolated enum RoomDiskRoomsLayout {
         }
     }
 
+    /// How much of each room is lit: what is ticked, or what the list is about while nothing is; and what is pointed at.
+    static func lit(going: [String: Int64], about: [String: Int64], pointedAt thing: RoomMapSelection.Room?,
+                    selection: RoomMapSelection, in rooms: [String]) -> [String: Int64] {
+        guard let thing, !selection.contains(thing.path), !selection.isCovered(thing.path) else {
+            return selection.isEmpty ? about : going
+        }
+        return going.merging(shares([thing], in: rooms), uniquingKeysWith: +)
+    }
+
     /// Where a step inside zooms from: the room's centre in the map's unit space.
     static func anchor(of frame: CGRect, in size: CGSize) -> UnitPoint {
         guard size.width > 0, size.height > 0 else { return .center }
@@ -327,13 +336,8 @@ struct RoomDiskRoomsView: View {
         }
     }
 
-    /// What is ticked, or what the list is about while nothing is; and whatever the pointer is on in the list.
     private var lit: [String: Int64] {
-        let ids = rooms.map(\.id)
-        guard let thing = glance.thing, !selection.contains(thing.path), !selection.isCovered(thing.path) else {
-            return selection.isEmpty ? about : going
-        }
-        return going.merging(RoomDiskRoomsLayout.shares([thing], in: ids), uniquingKeysWith: +)
+        RoomDiskRoomsLayout.lit(going: going, about: about, pointedAt: glance.thing, selection: selection, in: rooms.map(\.id))
     }
 
     private func bright(_ room: RoomDiskRoom, of dots: Int?, lit: Int64?, whole: Bool) -> Int {
@@ -380,9 +384,10 @@ struct RoomDiskRoomsView: View {
             .foregroundStyle(RoomTokens.Ink.secondary)
             .lineLimit(1)
         if small {
-            // One line when it fits ("Other 8 GB"); otherwise the name keeps the room and the size gives way.
-            ViewThatFits(in: .horizontal) {
+            // One line when it fits ("Other 8 GB"), then two, and in a room too low for that the name alone.
+            ViewThatFits {
                 HStack(alignment: .firstTextBaseline, spacing: 6) { name; size }
+                VStack(alignment: .leading, spacing: 2) { name; size }
                 name
             }
         } else {

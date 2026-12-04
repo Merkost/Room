@@ -132,6 +132,7 @@ extension RoomTokens {
         static let supporting = Font.system(size: 15, weight: .regular)
         static let headlineTop: CGFloat = 26
         static let supportingGap: CGFloat = 3
+        static let supportingLine: CGFloat = 19
         static let evidenceGap: CGFloat = 32
         static let footerGap: CGFloat = 18
         static let listRow: CGFloat = 40

@@ -5,6 +5,7 @@ struct RoomBreadcrumbs: View {
     var trail: [RoomTreeNode]
     var hidden = false
     var go: (String) -> Void
+    @Environment(\.roomAccent) private var accent
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -41,15 +42,10 @@ struct RoomBreadcrumbs: View {
     @ViewBuilder private func crumb(_ node: RoomTreeNode) -> some View {
         let title = hidden ? (node.relativePath.isEmpty ? "Root folder" : "Folder") : node.name
         if node.relativePath == trail.last?.relativePath {
-            Text(title)
-                .font(RoomTokens.Typography.section)
-                .lineLimit(1)
-                .padding(.horizontal, RoomTokens.Space.row)
-                .frame(minHeight: 24)
-                .background(RoomTokens.Surface.group, in: RoundedRectangle(cornerRadius: RoomTokens.Radius.row))
+            Text(title).lineLimit(1)
         } else {
             Button(title) { go(node.relativePath) }
-                .buttonStyle(.borderless)
+                .roomLink(accent)
                 .lineLimit(1)
         }
     }

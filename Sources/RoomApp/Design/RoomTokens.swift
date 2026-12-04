@@ -409,7 +409,6 @@ enum RoomTokens {
     enum Map {
         static let inspectorWidth: CGFloat = 260
         static let inspectorBreakpoint: CGFloat = 688
-        static let controlsHeight: CGFloat = 36
         /// The "What these are" panel; it takes less height when it has less to say.
         static let describeWidth: CGFloat = 320
         static let describeMaxHeight: CGFloat = 360

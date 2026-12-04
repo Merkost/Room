@@ -58,6 +58,8 @@ nonisolated struct RoomCleanUpStage: Equatable, Sendable {
     var bag: CGRect = .zero
     /// What one dot stands for.
     var unit: Int64 = 0
+    /// Whose dots are in the space you get back, first to last.
+    var order: [String] = []
 
     /// The smallest round amount that keeps the picture under `mostDots` dots.
     static func unit(for total: Int64) -> Int64 {
@@ -65,7 +67,8 @@ nonisolated struct RoomCleanUpStage: Equatable, Sendable {
         return steps.first { total / $0 <= Int64(mostDots) } ?? steps[steps.count - 1]
     }
 
-    static func make(items: [RoomCleanUpItem], mode: Mode, size: CGSize, now: Date, hidden: Bool = false,
+    /// `order`: whose dots were already in the space you get back, so one more joins at the end and the rest stay put.
+    static func make(items: [RoomCleanUpItem], mode: Mode, size: CGSize, now: Date, hidden: Bool = false, order: [String] = [],
                      metrics: Metrics = Metrics()) -> RoomCleanUpStage {
         guard !items.isEmpty, size.width > 0, size.height > 0 else { return RoomCleanUpStage() }
         let unit = unit(for: RoomCleanUpList.bytes(items))
@@ -124,11 +127,15 @@ nonisolated struct RoomCleanUpStage: Equatable, Sendable {
         let landed = stage.tiles.reduce(0) { $0 + $1.going }
         let inside = CGRect(x: bag.minX + metrics.pad, y: bag.minY + metrics.bagHead,
                             width: bag.width - metrics.pad * 2, height: bag.height - metrics.bagHead - metrics.pad)
-        let landing = lattice(landed, in: inside, pitch: min(Self.pitch(landed, in: inside.size, range: metrics.pitch),
+        // Spaced for everything that could go, so it fills up as things are ticked and no dot moves once it has landed.
+        let most = stage.tiles.reduce(0) { $0 + $1.home.count }
+        let landing = lattice(landed, in: inside, pitch: min(Self.pitch(most, in: inside.size, range: metrics.pitch),
                                                              (stage.tiles.first?.home.first?.radius ?? metrics.dot) / metrics.fill),
                               metrics: metrics)
+        let leaving = stage.tiles.filter { $0.going > 0 }.map(\.id)
+        stage.order = order.filter(leaving.contains) + leaving.filter { !order.contains($0) }
         var next = 0
-        for index in stage.tiles.indices {
+        for index in stage.order.compactMap({ id in stage.tiles.firstIndex { $0.id == id } }) {
             let count = stage.tiles[index].going
             stage.tiles[index].landing = Array(landing[next..<min(landing.count, next + count)])
             next += count

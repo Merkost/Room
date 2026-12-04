@@ -31,6 +31,19 @@ struct RoomCleanUpTests {
         }
     }
 
+    @Test func oneMoreTickMovesNoDotThatHasLanded() throws {
+        func stage(_ a: Double, order: [String]) -> RoomCleanUpStage {
+            .make(items: [item("a", gb: 12, going: a), item("b", gb: 6, going: 6)], mode: .rooms, size: size, now: now, order: order)
+        }
+        let before = stage(0, order: [])
+        #expect(before.order == ["b"])
+        let after = stage(12, order: before.order)
+        #expect(after.order == ["b", "a"], "a is larger, and still joins at the end")
+        let landed = try #require(before.tiles.first { $0.id == "b" }).landing
+        #expect(try #require(after.tiles.first { $0.id == "b" }).landing == landed)
+        #expect(stage(0, order: after.order).order == ["b"])
+    }
+
     @Test func aLongListSharesOneRoomAndLosesNothing() throws {
         let items = RoomCleanUpList.sorted((1...30).map { item("i\($0)", gb: Double($0), going: $0 == 1 ? 1 : 0) })
         let stage = RoomCleanUpStage.make(items: items, mode: .rooms, size: size, now: now)
