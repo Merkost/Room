@@ -20,7 +20,7 @@ import Testing
     @Test func theListOpenIsTheChosenRoomWhileItIsThere() {
         let page = RoomDeveloperPage.make(headline: .init(devices: 5_000_000_000), worktreesBytes: 0, projects: 2)
         #expect(page.rooms.map(\.kind) == [.devices, .projects], "projects keep a room: versions and other folders are in its list")
-        #expect(page.shown(nil) == .projects && page.shown(.devices) == .devices && page.shown(.worktrees) == .projects)
+        #expect(page.shown(nil) == .devices && page.shown(.projects) == .projects && page.shown(.worktrees) == .devices)
     }
 
     @Test func chipsCountProjectsPerVersionAndFlagUnusedOnes() {

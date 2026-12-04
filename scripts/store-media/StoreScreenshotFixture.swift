@@ -248,9 +248,11 @@ struct StoreScreenshotFixture: View {
         // Never the receipts of whoever takes the pictures.
         RoomFolderTrashModel.debugInjected = RoomFolderTrashModel(home: workspace, directory: directory.appendingPathComponent("Folder receipts"))
         if Self.rich, !Self.empty {
-            developer.debugInstall(review: Self.richReview(workspace: workspace), devices: Self.richDevices(home: sampleHome),
-                                   storage: Self.richStorage(home: sampleHome), aiTools: Self.richAI(home: sampleHome))
-            if !Self.cleared { developer.debugInstall(projects: Self.richBuildFolders(workspace: workspace)) }
+            // A scan stopped early has only read the devices.
+            let stopped = Self.stopped && screen == .developer
+            developer.debugInstall(review: stopped ? nil : Self.richReview(workspace: workspace), devices: Self.richDevices(home: sampleHome),
+                                   storage: stopped ? nil : Self.richStorage(home: sampleHome), aiTools: stopped ? nil : Self.richAI(home: sampleHome))
+            if !Self.cleared, !stopped { developer.debugInstall(projects: Self.richBuildFolders(workspace: workspace)) }
             developer.debugRemember(workspace, role: .project)
             RoomDeveloperModel.debugInjected = developer
             let cleanUp = RoomCleanUpModel()
@@ -383,6 +385,8 @@ struct StoreScreenshotFixture: View {
                 _ = try? await caches.ignoreStore?.add([(home.appendingPathComponent("Library/Caches/Figma"), nil),
                                                         (home.appendingPathComponent("Developer/web-shop"), nil)])
             }
+        case "find": RoomCommandBarView(items: RoomCommandBar.items(values: .init()), close: {}, run: { _, _ in },
+                                        home: Self.homeMap().tree, root: workspace, bar: Self.asking("old"))
         case "goto": RoomCommandBarView(items: RoomCommandBar.items(values: .init(freeBytes: Self.gb(64), capacityBytes: Self.gb(494),
             mappedBytes: Self.gb(184), cachesChecked: true, cachesReclaimableBytes: Self.gb(22), developerBytes: Self.gb(250),
             memoryUsedBytes: 9_400_000_000, receipts: 6)), close: {}, run: { _, _ in })
@@ -671,6 +675,12 @@ struct StoreScreenshotFixture: View {
             folder(".Trash", path: ".Trash", [("old", 4)]),
             folder("Library", path: "Library", [("Developer", 62), ("Application Support", 31), ("Caches", 18), ("Mail", 3)])])
         return map
+    }
+
+    private static func asking(_ text: String) -> RoomCommandBar {
+        var bar = RoomCommandBar()
+        bar.type(text)
+        return bar
     }
 
     private static func homeMap() -> RoomStoredTree {

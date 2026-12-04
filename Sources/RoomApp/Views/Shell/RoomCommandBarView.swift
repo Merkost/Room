@@ -1,3 +1,4 @@
+import RoomCore
 import SwiftUI
 
 /// Go to (⌘K, or K in the sidebar): a glass bar over a quiet scrim. Type, arrow, Return; Escape closes.
@@ -9,7 +10,11 @@ struct RoomCommandBarView: View {
     /// Opened by the pointer: the glass arrives (mockup `.pal`); from the keyboard it is simply there.
     var animated = true
 
-    @State private var bar = RoomCommandBar()
+    /// The home scan, searched by name. Nil where there is none, or while names are hidden.
+    var home: RoomTreeNode?
+    var root: URL?
+
+    @State var bar = RoomCommandBar()
     @State private var arrived = false
     @Environment(\.roomMotion) private var motion
     @FocusState private var fieldFocused: Bool
@@ -17,14 +22,14 @@ struct RoomCommandBarView: View {
     @Environment(\.roomHide) private var hide
 
     var body: some View {
-        let results = bar.results(in: items)
+        let results = bar.results(in: items, home: hide.masksNow ? nil : home, root: root)
         ZStack(alignment: .top) {
             RoomTokens.Surface.scrim
                 .ignoresSafeArea()
                 .onTapGesture(perform: close)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
-                TextField("Go to a place, or do something", text: Binding(get: { bar.query }, set: { bar.type($0) }))
+                TextField(home == nil ? "Go to a place, or do something" : "Go to a place, or find a file", text: Binding(get: { bar.query }, set: { bar.type($0) }))
                     .textFieldStyle(.plain)
                     .font(RoomTokens.Screen2.commandField)
                     .padding(.horizontal, RoomTokens.Space.row)
@@ -83,8 +88,15 @@ struct RoomCommandBarView: View {
 
     private func row(_ item: RoomCommandBar.Item, highlighted: Bool) -> some View {
         HStack(spacing: RoomTokens.Space.row) {
-            RoomGlyphView(glyph: item.glyph).foregroundStyle(highlighted ? accent.text : RoomTokens.Ink.secondary)
-            Text(item.title).foregroundStyle(RoomTokens.Ink.graphite).lineLimit(1)
+            if let url = item.url {
+                RoomThingIcon(path: url.path, fallback: item.glyph, size: RoomTokens.Screen2.commandIcon)
+            } else {
+                RoomGlyphView(glyph: item.glyph).foregroundStyle(highlighted ? accent.text : RoomTokens.Ink.secondary)
+            }
+            Text(item.title).foregroundStyle(RoomTokens.Ink.graphite).lineLimit(1).truncationMode(.middle).layoutPriority(1)
+            if let place = item.place {
+                Text(place).font(RoomTokens.Screen2.listMeta).foregroundStyle(RoomTokens.Ink.secondary).lineLimit(1)
+            }
             Spacer(minLength: RoomTokens.Space.row)
             RoomPlaceValueView(value: item.value)
         }

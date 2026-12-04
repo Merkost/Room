@@ -44,12 +44,8 @@ struct RoomDeveloperView: View {
     private let confirmationPrefix = "developer/remove/"
 
     private var hasResults: Bool {
-        var results = model.report != nil || model.devicesReport != nil || model.storageReport != nil || model.aiToolsReport != nil
+        model.report != nil || model.devicesReport != nil || model.storageReport != nil || model.aiToolsReport != nil
             || model.projectScan != nil
-        #if !ROOM_APP_STORE
-        results = results || agentWork.report != nil
-        #endif
-        return results
     }
 
     private var worktreesBytes: Int64 {
@@ -105,8 +101,9 @@ struct RoomDeveloperView: View {
                 let page = page
                 RoomScreenFrame(headline: page.headline,
                                 supporting: model.isScanning
-                                    ? RoomDeveloperWords.progress(model.progress, hidden: hide.masksNow) : page.supporting,
-                                supportingMasked: !model.isScanning && page.supportingHasSize,
+                                    ? RoomDeveloperWords.progress(model.progress, hidden: hide.masksNow)
+                                    : unread.isEmpty ? page.supporting : "The scan stopped early",
+                                supportingMasked: !model.isScanning && unread.isEmpty && page.supportingHasSize,
                                 note: note, noteAccessory: AnyView(foldersLine), entersEvidence: false) {
                     workspace(page)
                 } action: {
@@ -206,13 +203,16 @@ struct RoomDeveloperView: View {
 
     private func rooms(_ page: RoomDeveloperPage, shown: RoomDeveloperPage.Kind) -> some View {
         GeometryReader { area in
-            let frames = RoomCleanUpStage.frames(page.rooms.map { RoomWeighted(id: $0.kind, bytes: $0.bytes) }, in: area.size,
+            let frames = RoomCleanUpStage.frames(page.rooms.map {
+                // A room with nothing in it is still one that can be opened.
+                RoomWeighted(id: $0.kind, bytes: max($0.bytes, page.total / 12))
+            }, in: area.size,
                                                  gap: RoomTokens.Screen2.planGap, hidden: hide.masksNow)
             ZStack(alignment: .topLeading) {
                 ForEach(page.rooms) { part in
                     if let frame = frames[part.kind] {
-                        RoomDotTile(name: part.kind.title, value: RoomFormat.gb(part.bytes), glyph: part.kind.glyph,
-                                    color: part.kind.color, size: frame.size, selected: part.kind == shown) { chosen = part.kind }
+                        RoomDotTile(name: part.kind.title, value: part.bytes > 0 ? RoomFormat.gb(part.bytes) : "", glyph: part.kind.glyph,
+                                    color: part.kind.color, size: frame.size, dots: part.bytes > 0 ? nil : 0, selected: part.kind == shown) { chosen = part.kind }
                             .offset(x: frame.minX, y: frame.minY)
                     }
                 }

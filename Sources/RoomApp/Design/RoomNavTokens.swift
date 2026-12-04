@@ -180,6 +180,7 @@ extension RoomTokens {
         static let commandTop: CGFloat = 92
         static let commandField = Font.system(size: 17, weight: .regular)
         static let commandRow: CGFloat = 36
+        static let commandIcon: CGFloat = 18
         static let commandListMax: CGFloat = 300
         static let scrim = 0.16
         static let scrimDark = 0.4

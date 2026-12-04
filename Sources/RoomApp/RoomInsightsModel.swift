@@ -811,7 +811,7 @@ final class RoomInsightsModel {
         if diskMap.openRetained(rootURL) {
             if let relativePath {
                 let path = [diskMap.levelPath, relativePath].filter { !$0.isEmpty }.joined(separator: "/")
-                diskMap.go(to: path)
+                diskMap.show(path)
             }
             return
         }
@@ -824,7 +824,7 @@ final class RoomInsightsModel {
                   fileAccess.scope(for: rootURL) == approval else { return }
             if let map, let root {
                 showStored(map, previous: previous, root: root)
-                if let relativePath { diskMap.go(to: relativePath) }
+                if let relativePath { diskMap.show(relativePath) }
                 await treeStore.open(id)
             } else {
                 clearAnalysis()
@@ -931,10 +931,10 @@ final class RoomInsightsModel {
         showStored(saved.current, previous: saved.previous, root: saved.root)
     }
 
-    /// True when Disk Map shows something other than the top of the home map, and a home map exists to go back to.
+    /// True when Disk Map shows another folder than home, and a home map exists to go back to.
     var canGoBackToHomeMap: Bool {
         guard let home = diskMap.catalog.homeRootID, !isScanningDisk else { return false }
-        return diskMap.current?.rootID != home || !diskMap.levelPath.isEmpty
+        return diskMap.current?.rootID != home
     }
 
     /// "Back to home folder": the top of the saved home map. Reads nothing new.

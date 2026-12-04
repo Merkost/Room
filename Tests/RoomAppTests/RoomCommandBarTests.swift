@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RoomApp
+import RoomCore
 
 @MainActor
 struct RoomCommandBarTests {
@@ -37,6 +38,22 @@ struct RoomCommandBarTests {
         bar.type("zzz")
         #expect(bar.results(in: items).isEmpty)
         #expect(bar.chosen(in: []) == nil)
+    }
+
+    @Test func typingAlsoFindsBigThingsBiggestFirst() {
+        func node(_ path: String, _ gb: Int64, _ children: [RoomTreeNode] = []) -> RoomTreeNode {
+            RoomTreeNode(name: path.split(separator: "/").last.map(String.init) ?? "", relativePath: path, allocatedBytes: gb * 1_000_000_000,
+                         fileCount: 1, kindBytes: [:], isPartial: false, isDirectory: !children.isEmpty, children: children, other: nil)
+        }
+        let home = node("", 40, [node("Movies", 30, [node("Movies/Wedding.mov", 12), node("Movies/wedding raw", 18)])])
+        var bar = RoomCommandBar()
+        bar.type("wedding")
+        let found = bar.results(in: items, home: home, root: URL(fileURLWithPath: "/Users/me"))
+        #expect(found.map(\.target) == [.thing("Movies/wedding raw"), .thing("Movies/Wedding.mov")])
+        #expect(found.last?.url?.path == "/Users/me/Movies/Wedding.mov" && found.last?.place == "Movies")
+        #expect(bar.results(in: items).isEmpty, "no scan, or names hidden: no files")
+        bar.type("m")
+        #expect(!bar.results(in: items, home: home, root: URL(fileURLWithPath: "/")).contains { $0.url != nil }, "one letter says too little")
     }
 
     @Test func arrowsMoveTheHighlightWithinTheList() {

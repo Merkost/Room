@@ -55,6 +55,12 @@ struct RoomMenuBarView: View {
         }
     }
 
+    /// How much of the disk the caches on the button are.
+    private var goingFraction: Double {
+        guard let bytes = cacheModel.cachesCheckStore.check?.bytes, insights.diskCapacityBytes > 0 else { return 0 }
+        return Double(bytes) / Double(insights.diskCapacityBytes)
+    }
+
     /// The first thing read: how much is free, on no card, the largest figure in the popup.
     private func diskHero(_ disk: RoomPopoverPresentation.Disk) -> some View {
         Button { open(.disk) } label: {
@@ -68,7 +74,7 @@ struct RoomMenuBarView: View {
                     maskedCaption(disk.caption)
                 }
                 if let used = disk.usedFraction {
-                    RoomPopoverDiskDots(usedFraction: used, belowGoal: disk.belowGoal)
+                    RoomPopoverDiskDots(usedFraction: used, goingFraction: goingFraction, belowGoal: disk.belowGoal)
                         // The dots say the size, so Hide takes them away and keeps their room.
                         .opacity(hide.masksNow ? 0 : 1)
                         .accessibilityHidden(true)
@@ -230,10 +236,12 @@ struct RoomMenuBarView: View {
     }
 }
 
-/// The disk as dots: what is used, then rings for what is free.
+/// The disk as dots: what is used, the part of it the button would clear, then rings for what is free.
 private struct RoomPopoverDiskDots: View {
     let usedFraction: Double
+    let goingFraction: Double
     let belowGoal: Bool
+    @Environment(\.roomAccent) private var accent
 
     var body: some View {
         GeometryReader { area in
@@ -242,8 +250,10 @@ private struct RoomPopoverDiskDots: View {
             let used = min(columns - 1, max(1, Int((usedFraction * Double(columns)).rounded())))
             let gap = pitch * (1 - RoomCleanUpStage.fill * 2)
             let width = (area.size.width + gap) / CGFloat(columns)
+            let going = goingFraction > 0 ? min(used - 1, max(1, Int((goingFraction * Double(columns)).rounded()))) : 0
             HStack(spacing: gap) {
-                RoomPlanDots(color: RoomTokens.Surface.used, pitch: pitch).frame(width: width * CGFloat(used) - gap)
+                RoomPlanDots(color: RoomTokens.Surface.used, pitch: pitch).frame(width: width * CGFloat(used - going) - gap)
+                if going > 0 { RoomPlanDots(color: accent.text, pitch: pitch).frame(width: width * CGFloat(going) - gap) }
                 RoomPlanDots(color: belowGoal ? RoomTokens.Status.elevated : RoomTokens.Ink.secondary, rings: true, pitch: pitch)
             }
         }

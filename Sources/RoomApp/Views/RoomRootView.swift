@@ -82,7 +82,6 @@ struct RoomRootView: View {
         RoomCommandBar.items(values: dockValues)
     }
 
-    /// Every receipt: cache moves and, in Direct, folders moved from the Disk Map.
     /// Every receipt, with what is still in Trash of it.
     private var allActivity: [RoomActivity] {
         (model.activity.map { $0.seen(model.makeRoomStore?.entry(for: $0.id)) } + folderTrash.activity).sorted { $0.date > $1.date }
@@ -227,7 +226,8 @@ struct RoomRootView: View {
         .overlay {
             if showsGoTo {
                 RoomCommandBarView(items: commandItems, close: { closeGoTo(keyboard: true) }, run: runCommand,
-                                   animated: !goToByKeyboard)
+                                   animated: !goToByKeyboard,
+                                   home: insights.homeTree?.tree, root: insights.suggestedHome)
                     .transition(.opacity)
             }
         }
@@ -650,6 +650,17 @@ struct RoomRootView: View {
             if developer.canScan, !developer.isScanning { developer.scan() }
         case .action(.hideSizes):
             RoomHideControl.shared.toggle()
+        case .action(.openTrash):
+            model.openTrash()
+        case .action(.space):
+            go(.overview)
+            insights.requestedSpace = true
+        case .action(.untouched):
+            UserDefaults.standard.set(true, forKey: RoomDiskMapView.untouchedKey)
+            go(.disk)
+        case .thing(let path):
+            go(.disk)
+            insights.openDiskMap(rootURL: insights.suggestedHome, relativePath: path, requestNavigation: false)
         }
     }
 

@@ -53,7 +53,8 @@ struct RoomDiskMapView: View {
     var folderMoved: (FolderTrashReceipt) -> Void = { _ in }
     /// The person's own big things nothing has changed in for months, by path, with the date of the last change.
     var untouched: [String: Date] = [:]
-    @AppStorage("RoomDiskMapUntouched") private var showsUntouched = false
+    static let untouchedKey = "RoomDiskMapUntouched"
+    @AppStorage(RoomDiskMapView.untouchedKey) private var showsUntouched = false
     @Environment(\.openSettings) private var openSettings
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomHide) private var privacy
@@ -300,12 +301,10 @@ struct RoomDiskMapView: View {
                 }
                 // The headline carries the size now (nav-v3); the crumb stays a crumb.
                 if insights.canGoBackToHomeMap {
-                    Button { Task { await insights.showHomeMap() } } label: {
-                        Label("Back to home folder", systemImage: "house")
-                            .font(RoomTokens.Typography.caption)
-                    }
-                    .roomSecondary(.small)
-                    .fixedSize()
+                    Button("Back to home folder") { Task { await insights.showHomeMap() } }
+                        .roomLink(accent)
+                        .font(RoomTokens.Typography.caption.weight(.medium))
+                        .fixedSize()
                     .accessibilityIdentifier("RoomDiskMapBackHome")
                 }
             }
@@ -627,7 +626,10 @@ struct RoomDiskMapView: View {
 
     /// The biggest things in the room being looked at, or in everything on the map.
     private func list(_ level: RoomTreeNode) -> some View {
-        let picked = model.selectedPath.flatMap { path in diskRooms(level).first { $0.id == path } }
+        let picked = model.selectedPath.flatMap { path in
+            // One too small for a room of its own can still be what was asked for.
+            diskRooms(level).first { $0.id == path } ?? visibleChildren(level).first { $0.relativePath == path }.map(diskRoom)
+        }
         let old = picked == nil ? things(untouchedNodes(level), from: level.relativePath, isUntouched: true) : []
         let showsOld = showsUntouched && !old.isEmpty
         let things = showsOld ? old : things(level, in: picked)
@@ -698,18 +700,20 @@ struct RoomDiskMapView: View {
         .sorted { $0.allocatedBytes > $1.allocatedBytes }
     }
 
+    private func diskRoom(_ child: RoomTreeNode) -> RoomDiskRoom {
+        let url = model.url(for: child.relativePath)
+        // Files and folders alike. What is risky about one is said in the review, where it is looked into.
+        let protection: FolderProtection? = if let folderTrash { folderTrash.protection(for: url) } else { .unverified }
+        let kind = child.kindBytes.max { $0.value < $1.value }.flatMap { StorageKind(rawValue: $0.key) }
+        return RoomDiskRoom(room: .init(path: child.relativePath, name: child.name, bytes: child.allocatedBytes,
+                                        protection: protection),
+                            kind: kind, canStepInside: child.isDirectory && child.canStepInside, isOther: false)
+    }
+
     private func diskRooms(_ level: RoomTreeNode) -> [RoomDiskRoom] {
         let visible = visibleChildren(level)
         let limit = RoomDiskRoomsLayout.kept(visible.map(\.allocatedBytes), foldedBytes: level.other?.allocatedBytes ?? 0)
-        var rooms = visible.prefix(max(1, limit)).map { child -> RoomDiskRoom in
-            let url = model.url(for: child.relativePath)
-            // Files and folders alike. What is risky about one is said in the review, where it is looked into.
-            let protection: FolderProtection? = if let folderTrash { folderTrash.protection(for: url) } else { .unverified }
-            let kind = child.kindBytes.max { $0.value < $1.value }.flatMap { StorageKind(rawValue: $0.key) }
-            return RoomDiskRoom(room: .init(path: child.relativePath, name: child.name, bytes: child.allocatedBytes,
-                                            protection: protection),
-                                kind: kind, canStepInside: child.isDirectory && child.canStepInside, isOther: false)
-        }
+        var rooms = visible.prefix(max(1, limit)).map(diskRoom)
         let folded = visible.dropFirst(max(1, limit)).reduce(Int64(0)) { $0 + $1.allocatedBytes } + (level.other?.allocatedBytes ?? 0)
         if folded > 0 {
             rooms.append(RoomDiskRoom(room: .init(path: level.relativePath + "\u{0}other", name: "Other", bytes: folded,

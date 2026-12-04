@@ -33,8 +33,8 @@ struct RoomDeveloperPage: Equatable {
         parts.isEmpty || parts.contains { $0.kind == .projects } ? parts : parts + [Part(kind: .projects, bytes: 0)]
     }
 
-    /// The room whose list is open: the chosen one while it is there, otherwise the projects.
-    func shown(_ chosen: Kind?) -> Kind { parts.first { $0.kind == chosen }?.kind ?? .projects }
+    /// The room whose list is open: the chosen one while it is there, otherwise the first with something in it.
+    func shown(_ chosen: Kind?) -> Kind { rooms.first { $0.kind == chosen }?.kind ?? parts.first?.kind ?? .projects }
 
     var total: Int64 { RoomDeveloperPresentation.sum(parts.map(\.bytes)) }
 
@@ -55,7 +55,7 @@ struct RoomDeveloperPage: Equatable {
         let unused = bytes(.unreferenced)
         let supporting = clearable > 0 ? "\(RoomFormat.gb(clearable)) of it is old builds"
             : unused > 0 ? "\(RoomFormat.gb(unused)) that nothing uses"
-            : projects == 1 ? "1 project" : "\(projects) projects"
+            : projects == 0 ? "No projects found" : projects == 1 ? "1 project" : "\(projects) projects"
         return RoomDeveloperPage(parts: parts, headline: words, supporting: supporting,
                                  supportingHasSize: clearable > 0 || unused > 0)
     }

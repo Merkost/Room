@@ -143,6 +143,14 @@ final class RoomDiskMapModel {
         return true
     }
 
+    /// Opens a folder, or the folder a thing is in with that thing chosen.
+    func show(_ relativePath: String) {
+        if go(to: relativePath) { return }
+        guard current?.tree.descendant(at: relativePath) != nil,
+              go(to: relativePath.split(separator: "/").dropLast().joined(separator: "/")) else { return }
+        selectedPath = relativePath
+    }
+
     func stepOut() {
         guard canStepOut else { return }
         go(to: levelPath.split(separator: "/").dropLast().joined(separator: "/"))

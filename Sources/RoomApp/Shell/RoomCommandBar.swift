@@ -1,13 +1,16 @@
 import Foundation
+import RoomCore
 
-/// Go to (⌘K): places, Developer rooms and actions in one list. Pure, so filtering and the highlight are tested.
+/// Go to (⌘K): places, actions and the big things the home scan found, in one list. Pure, so filtering and the highlight are tested.
 nonisolated struct RoomCommandBar: Equatable, Sendable {
     // Settings first, so it is among what shows before anything is typed.
-    enum Action: String, CaseIterable, Sendable { case settings, checkCaches, makeRoom, scanProjects, hideSizes }
+    enum Action: String, CaseIterable, Sendable { case settings, checkCaches, makeRoom, untouched, space, openTrash, scanProjects, hideSizes }
 
     enum Target: Equatable, Hashable, Sendable {
         case place(RoomDestination)
         case action(Action)
+        /// A file or folder, by its path in the home scan.
+        case thing(String)
     }
 
     struct Item: Equatable, Identifiable, Sendable {
@@ -15,6 +18,9 @@ nonisolated struct RoomCommandBar: Equatable, Sendable {
         let title: String
         let glyph: RoomGlyph
         var value: RoomPlaceValue = .none
+        /// The folder it is in, and where it is on disk, for a file or folder.
+        var place: String?
+        var url: URL?
         var id: Target { target }
     }
 
@@ -34,6 +40,9 @@ nonisolated struct RoomCommandBar: Equatable, Sendable {
             case .settings: Item(target: .action(action), title: RoomPlacePlan.settingsTitle, glyph: .settings, value: .words("Window"))
             case .checkCaches: Item(target: .action(action), title: "Find caches", glyph: .caches, value: .words("Action"))
             case .makeRoom: Item(target: .action(action), title: "Make room", glyph: .overview, value: .words("Action"))
+            case .untouched: Item(target: .action(action), title: "Big untouched files", glyph: .film, value: .words("Disk Map"))
+            case .space: Item(target: .action(action), title: "Where is my space", glyph: .grid, value: .words("Overview"))
+            case .openTrash: Item(target: .action(action), title: "Open Trash", glyph: .box, value: .words("Finder"))
             case .scanProjects: Item(target: .action(action), title: "Scan Developer", glyph: .developer, value: .words("Action"))
             case .hideSizes: Item(target: .action(action), title: "Hide sizes", glyph: .eye, value: .words("Action"))
             }
@@ -42,11 +51,33 @@ nonisolated struct RoomCommandBar: Equatable, Sendable {
     }
 
     /// Empty query: the six places and Settings. Typed: up to eight titles containing the text, case- and accent-insensitive.
-    func results(in items: [Item]) -> [Item] {
+    /// What is left of the list goes to files and folders by that name, biggest first.
+    func results(in items: [Item], home: RoomTreeNode? = nil, root: URL? = nil) -> [Item] {
         let text = query.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty else { return Array(items.prefix(Self.firstLook)) }
-        return Array(items.filter { $0.title.range(of: text, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
-            .prefix(Self.maxResults))
+        let named = items.filter { Self.matches($0.title, text) }.prefix(Self.maxResults)
+        guard let home, let root, text.count > 1 else { return Array(named) }
+        return named + Self.things(text, in: home, limit: Self.maxResults - named.count).map { node in
+            Item(target: .thing(node.relativePath), title: node.name, glyph: node.isDirectory ? .folder : .doc,
+                 value: .size(RoomFormat.gb(node.allocatedBytes)), place: RoomDiskBiggest.place(of: node.relativePath, in: ""),
+                 url: root.appendingPathComponent(node.relativePath))
+        }
+    }
+
+    private static func things(_ text: String, in home: RoomTreeNode, limit: Int) -> [RoomTreeNode] {
+        var found: [RoomTreeNode] = []
+        func look(_ node: RoomTreeNode) {
+            for child in node.children {
+                if matches(child.name, text) { found.append(child) }
+                look(child)
+            }
+        }
+        look(home)
+        return Array(found.sorted { $0.allocatedBytes > $1.allocatedBytes }.prefix(max(0, limit)))
+    }
+
+    private static func matches(_ name: String, _ text: String) -> Bool {
+        name.range(of: text, options: [.caseInsensitive, .diacriticInsensitive]) != nil
     }
 
     mutating func type(_ text: String) {
