@@ -87,7 +87,7 @@ import Testing
         let headline = RoomDeveloperHeadline(inUse: 1_000_000_000, buildFolders: 9_000_000_000)
         let page = RoomDeveloperPage.make(headline: headline, worktreesBytes: 0, projects: 3, clearable: 6_000_000_000)
         #expect(page.headline == RoomHeadline(figure: "10 GB", words: "of developer files"))
-        #expect(page.supporting == "6 GB of build folders in projects untouched for a month")
+        #expect(page.supporting == "6 GB of it is old builds")
         #expect(page.parts.map(\.kind) == [.projects])
     }
 }

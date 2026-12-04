@@ -48,11 +48,11 @@ struct RoomPopoverModelTests {
         #expect(check1(now).title(format: fmt) == "8.4 GB of caches can go", "title")
         #expect(check1(now, partial: true).title(format: fmt) == "≥ 8.4 GB of caches can go", "title after a partial scan has the ≥")
         #expect(check1(now, bytes: 0).title(format: fmt) == "No caches to clear", "title when there is nothing to clear")
-        #expect(check1(now.addingTimeInterval(-20)).caption(now: now, calendar: calendar) == "Checked just now", "caption: just now")
-        #expect(check1(date(2026, 11, 17, 6)).caption(now: now, calendar: calendar) == "Checked today", "caption: earlier today")
-        #expect(check1(date(2026, 11, 16, 23)).caption(now: now, calendar: calendar) == "Checked yesterday", "caption: yesterday, even at 23:55")
-        #expect(check1(date(2026, 11, 14, 9)).caption(now: now, calendar: calendar) == "Checked 3 days ago", "caption: 3 days ago")
-        #expect(check1(date(2026, 11, 10, 9)).caption(now: now, calendar: calendar) == "Checked on 10 Nov", "caption: from 7 days on it is a date")
+        #expect(check1(now.addingTimeInterval(-20)).caption(now: now, calendar: calendar) == "Scanned just now", "caption: just now")
+        #expect(check1(date(2026, 11, 17, 6)).caption(now: now, calendar: calendar) == "Scanned today", "caption: earlier today")
+        #expect(check1(date(2026, 11, 16, 23)).caption(now: now, calendar: calendar) == "Scanned yesterday", "caption: yesterday, even at 23:55")
+        #expect(check1(date(2026, 11, 14, 9)).caption(now: now, calendar: calendar) == "Scanned 3 days ago", "caption: 3 days ago")
+        #expect(check1(date(2026, 11, 10, 9)).caption(now: now, calendar: calendar) == "Scanned on 10 Nov", "caption: from 7 days on it is a date")
     }
 
     @Test func weekStart() {

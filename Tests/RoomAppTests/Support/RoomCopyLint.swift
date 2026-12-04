@@ -13,7 +13,9 @@ nonisolated enum RoomCopyLint {
         for (key, value) in catalogue.sorted(by: { $0.key < $1.key }) {
             if value.range(of: #"\bMade\b.*\bof room\b"#, options: [.regularExpression, .caseInsensitive]) != nil,
                !stage2Keys.contains(key) { out.append(.init(key: key, rule: "made-outside-stage2")) }
-            for word in bannedWords where value.range(of: "\\b\(word)\\b", options: .regularExpression) != nil {
+            // "Clean Up" is the name of a place; nothing else may say Clean.
+            let action = value.replacingOccurrences(of: "Clean Up", with: "")
+            for word in bannedWords where action.range(of: "\\b\(word)\\b", options: .regularExpression) != nil {
                 out.append(.init(key: key, rule: "banned:\(word)"))
             }
             if value.contains("!") { out.append(.init(key: key, rule: "exclamation")) }

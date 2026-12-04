@@ -66,16 +66,16 @@ struct RoomToolHandoffSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.roomAccent) private var accent
+    @Environment(\.roomMotion) private var motion
     @State private var copied: String?
+    @State private var open: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
-            Text("Tools that clean themselves").font(RoomTokens.Screen2.sheetTitle).accessibilityAddTraits(.isHeader)
-            Text("Run these yourself in Terminal. Room doesn’t run them: what they remove does not go to Trash, so it can’t be restored.")
-                .foregroundStyle(RoomTokens.Ink.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            RoomSheetHeading(title: "Tools that clean themselves",
+                             subtitle: "Copy a command and run it in Terminal. What it removes skips Trash, so it can’t be restored.")
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: RoomTokens.Screen2.planGap) {
                     if model.rows.isEmpty && !model.isReading {
                         Text("Room found none of these tools on this Mac.").foregroundStyle(RoomTokens.Ink.secondary)
                     }
@@ -98,33 +98,48 @@ struct RoomToolHandoffSheet: View {
         .task { await model.refresh() }
     }
 
+    /// A tool and its size; pressed, what its command does and the command itself. One is open at a time.
     private func row(_ row: RoomHandoffRow) -> some View {
-        VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(row.tool.title).font(RoomTokens.Screen2.listName).accessibilityAddTraits(.isHeader)
-                Spacer(minLength: RoomTokens.Space.row)
-                if let bytes = row.bytes {
-                    RoomMaskable(row.atLeast ? RoomFormat.lowerBound(RoomFormat.gb(bytes)) : RoomFormat.gb(bytes))
-                        .font(RoomTokens.Screen2.listValue)
+        let isOpen = (open ?? model.rows.first?.id) == row.id
+        return VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
+            Button { open = isOpen ? "" : row.id } label: {
+                HStack(spacing: RoomTokens.Space.row) {
+                    Text(row.tool.title).font(RoomTokens.Screen2.listName)
+                    Spacer(minLength: RoomTokens.Space.row)
+                    if let bytes = row.bytes {
+                        RoomMaskable(row.atLeast ? RoomFormat.lowerBound(RoomFormat.gb(bytes)) : RoomFormat.gb(bytes))
+                            .font(RoomTokens.Screen2.listValue)
+                    }
+                    Image(systemName: isOpen ? "chevron.down" : "chevron.right").font(RoomTokens.Typography.micro).foregroundStyle(RoomTokens.Ink.tertiary)
+                        .frame(width: RoomTokens.Space.group)
                 }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(isOpen ? [.isHeader, .isSelected] : .isHeader)
+            .accessibilityHint(isOpen ? "Closes the details" : "Shows the command")
+            if isOpen { details(row.tool, id: row.id).transition(.opacity) }
+        }
+        .padding(RoomTokens.Screen2.planPad)
+        .background(RoomTokens.Surface.tile, in: .rect(cornerRadius: RoomTokens.Screen2.mapTileRadius))
+        .animation(motion.animation(RoomTokens.Motion.ui, fallback: RoomTokens.Motion.fade), value: isOpen)
+    }
+
+    private func details(_ tool: ToolHandoff, id: String) -> some View {
+        VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
             Group {
-                Text(row.tool.removes)
-                Text(row.tool.loses).foregroundStyle(RoomTokens.Ink.graphite)
+                Text(tool.loses).foregroundStyle(RoomTokens.Ink.graphite)
+                Text(tool.removes)
             }
-            .font(RoomTokens.Typography.caption)
             .foregroundStyle(RoomTokens.Ink.secondary)
             .fixedSize(horizontal: false, vertical: true)
-            if let preview = row.tool.preview { command(preview, label: "Look first", id: row.id + ".preview") }
-            command(row.tool.command, label: "Then", id: row.id)
-            if let docs = row.tool.docs {
-                Link("\(row.tool.title) documentation", destination: docs)
+            if let preview = tool.preview { command(preview, label: "Look first", id: id + ".preview") }
+            command(tool.command, label: tool.preview == nil ? "Run" : "Then", id: id)
+            if let docs = tool.docs {
+                Link("\(tool.title) documentation", destination: docs)
                     .font(RoomTokens.Typography.caption).tint(accent.text).foregroundStyle(accent.text)
             }
         }
-        .padding(.vertical, RoomTokens.Space.row)
-        .padding(.trailing, RoomTokens.Space.inner)
-        .overlay(alignment: .bottom) { Rectangle().fill(RoomTokens.Surface.line).frame(height: 1) }
     }
 
     private func command(_ text: String, label: String, id: String) -> some View {

@@ -120,9 +120,9 @@ nonisolated struct RoomOverviewSnapshot: Equatable, Sendable {
         if let mapping = input.mapping {
             let size = format(mapping.allocatedBytes)
             let files = mapping.files.formatted()
-            rawSentence = String(localized: "overview.mapping.progress", defaultValue: "Measured so far: \(size) in \(files) files.")
+            rawSentence = String(localized: "overview.mapping.progress", defaultValue: "Scanned so far: \(size) in \(files) files.")
         } else if input.stoppedMapping {
-            rawSentence = String(localized: "overview.mapping.stopped", defaultValue: "Mapping stopped. The plan shows what was measured.")
+            rawSentence = String(localized: "overview.mapping.stopped", defaultValue: "Scan stopped. The plan shows what was read so far.")
         } else if firstRun {
             rawSentence = String(localized: "overview.first.say", defaultValue: "Nothing moves until you say so.")
         } else if let goal {
@@ -151,13 +151,13 @@ nonisolated struct RoomOverviewSnapshot: Equatable, Sendable {
             rawTitle = RoomOverviewCopy.mapMac
             spokenAction = rawTitle
         case .stopMapping:
-            rawTitle = String(localized: "overview.mapping.stop", defaultValue: "Stop mapping")
+            rawTitle = String(localized: "overview.mapping.stop", defaultValue: "Stop scan")
             spokenAction = rawTitle
         case .retryCapacity:
             rawTitle = RoomOverviewCopy.retry
             spokenAction = rawTitle
         case .checkCaches:
-            rawTitle = String(localized: "overview.action.check", defaultValue: "Check caches")
+            rawTitle = String(localized: "overview.action.check", defaultValue: "Find caches")
             spokenAction = rawTitle
         case .usingSpaceOnly:
             rawTitle = RoomOverviewCopy.usingSpace
@@ -168,7 +168,7 @@ nonisolated struct RoomOverviewSnapshot: Equatable, Sendable {
             let spokenSize = partial ? String(localized: "overview.a11y.atLeast", defaultValue: "at least \(size)") : size
             rawTitle = String(localized: "overview.action.makeRoom", defaultValue: "Make room · \(displayedSize)")
             spokenAction = String(localized: "overview.action.makeRoom.a11y",
-                defaultValue: "Make room, \(spokenSize) at last check. Opens Caches.")
+                defaultValue: "Make room, \(spokenSize) at last scan. Opens Clean Up.")
         }
         let state: RoomOverviewState
         if input.mapping != nil { state = .mapping }
@@ -196,7 +196,7 @@ nonisolated struct RoomOverviewSnapshot: Equatable, Sendable {
         if case .makeRoom = action {
             title = String(localized: "overview.action.makeRoom.hidden", defaultValue: "Make room")
             spokenAction = String(localized: "overview.action.makeRoom.hidden.a11y",
-                                  defaultValue: "Make room. Opens Caches. Sizes hidden.")
+                                  defaultValue: "Make room. Opens Clean Up. Sizes hidden.")
         } else {
             title = actionTitle
             spokenAction = accessibilityAction
@@ -211,7 +211,7 @@ nonisolated struct RoomOverviewSnapshot: Equatable, Sendable {
 }
 
 nonisolated enum RoomOverviewCopy {
-    static var mapMac: String { String(localized: "overview.action.map", defaultValue: "Map your Mac") }
+    static var mapMac: String { String(localized: "overview.action.map", defaultValue: "Scan this Mac") }
     static var retry: String { String(localized: "common.retry", defaultValue: "Try again") }
     static var usingSpace: String {
         String(localized: "overview.action.using", defaultValue: "See what is using space")

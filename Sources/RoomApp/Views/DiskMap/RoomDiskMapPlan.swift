@@ -57,7 +57,7 @@ struct RoomDiskStartMap: View {
             let frames = RoomDiskStartLayout.frames(count: places.count)
             ZStack(alignment: .topLeading) {
                 ForEach(Array(zip(places, frames).enumerated()), id: \.element.0.id) { index, pair in
-                    place(room(pair.0, lead: index == 0, shade: index), in: pair.1, size: geometry.size, gap: gap)
+                    place(room(pair.0, lead: index == 0), in: pair.1, size: geometry.size, gap: gap)
                         .roomEnter(index)
                 }
                 if places.count == 1 {
@@ -78,58 +78,44 @@ struct RoomDiskStartMap: View {
             .offset(x: unit.minX * (size.width + gap), y: unit.minY * (size.height + gap))
     }
 
-    private func room(_ place: RoomStartPlace, lead: Bool, shade: Int) -> some View {
+    private func room(_ place: RoomStartPlace, lead: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: RoomTokens.Screen2.mapTileRadius)
         let active = hovered == place.id && isEnabled
-        let ink = max(0.07, 0.16 - Double(shade) * 0.02)
         return Button(action: place.action) {
-            ZStack(alignment: .bottomLeading) {
-                shape.fill(RoomTokens.Ink.graphite.opacity(active ? ink + 0.05 : ink))
-                if lead {
-                    RoomStartDots(kinds: RoomStartDots.mixed, lit: active)
-                } else if let kind = place.kind {
-                    RoomStartDots(kinds: [(kind, 1)], lit: active)
-                } else {
+            ZStack(alignment: .topLeading) {
+                if place.kind == nil {
+                    // Any folder at all: an empty room to fill.
+                    shape.fill(active ? RoomTokens.Surface.hover : .clear)
+                    RoomScanOutline(cornerRadius: RoomTokens.Screen2.mapTileRadius, reading: false, done: false)
                     Image(systemName: "plus")
                         .font(RoomTokens.Map.startPlus)
                         .foregroundStyle(active ? accent.text : RoomTokens.Ink.tertiary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .padding(.top, 44)
                         .accessibilityHidden(true)
+                } else {
+                    shape.fill(place.tint.opacity(active ? RoomTokens.CleanUp.washHover : RoomTokens.CleanUp.wash))
+                    RoomStartDots(kinds: lead && place.id == "home" ? RoomStartDots.mixed : [(place.kind ?? .documents, 1)], lit: active)
+                        .padding(.top, RoomTokens.Screen2.planDotsTop)
+                        .padding([.horizontal, .bottom], RoomTokens.Screen2.planPad)
                 }
-                VStack(alignment: .leading, spacing: 4) {
-                    RoomGlyphView(glyph: place.glyph, size: lead ? 22 : 16, weight: 1.5)
-                        .foregroundStyle(place.tint)
-                        .padding(.bottom, lead ? 6 : 2)
-                    Text(place.title)
-                        .font(lead ? RoomTokens.Typography.lead.weight(.semibold) : RoomTokens.Typography.bodyStrong)
-                        .foregroundStyle(RoomTokens.Ink.graphite)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                    Text(place.note)
-                        .font(RoomTokens.Typography.caption)
-                        .foregroundStyle(RoomTokens.Ink.secondary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        RoomGlyphView(glyph: place.glyph, size: 14, weight: 1.5).foregroundStyle(place.tint)
+                        Text(place.title).font(RoomTokens.Typography.bodyStrong).foregroundStyle(RoomTokens.Ink.graphite)
+                    }
+                    Text(place.note).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
                 }
-                .padding(lead ? 18 : 12)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                Text(verbatim: "Map ›")
-                    .font(RoomTokens.Typography.bodyStrong)
-                    .foregroundStyle(accent.text)
-                    .padding(lead ? 18 : 12)
-                    .opacity(active || lead ? 1 : 0)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .accessibilityHidden(true)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .padding(RoomTokens.Screen2.planPad)
             }
-            .overlay { shape.strokeBorder(accent.text, lineWidth: active ? 1.5 : 0) }
             .clipShape(shape)
             .contentShape(shape)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RoomPressStyle())
         .onHover { inside in hovered = inside ? place.id : (hovered == place.id ? nil : hovered) }
         .animation(RoomTokens.Motion.quick, value: active)
-        .accessibilityLabel("Map \(place.title). \(place.note)")
+        .accessibilityLabel("Scan \(place.title). \(place.note)")
     }
 
     private func planned(caption: Bool) -> some View {
@@ -156,11 +142,10 @@ private struct RoomStartDots: View {
 
     var body: some View {
         Canvas { context, size in
-            let pitch: CGFloat = 13, diameter: CGFloat = 5.2, inset: CGFloat = 18
-            let columns = Int((size.width - inset * 2 + pitch - diameter) / pitch)
-            // The words sit above; "Map ›" and the room's edge below.
-            let top = max(92, size.height * 0.52), bottom = size.height - 50
-            guard columns > 4, bottom > top else { return }
+            let pitch = RoomTokens.Screen2.planPitch, dot = pitch * RoomCleanUpStage.fill * 2
+            let (columns, rows) = RoomCleanUpStage.grid(size, pitch: pitch)
+            guard columns > 1, rows > 0 else { return }
+            let across = (size.width - dot) / CGFloat(columns - 1)
             var edges: [Int] = []
             var sum: CGFloat = 0
             for (_, share) in kinds {
@@ -168,14 +153,14 @@ private struct RoomStartDots: View {
                 edges.append(Int((sum * CGFloat(columns)).rounded()))
             }
             for column in 0..<columns {
-                let kind = kinds[edges.firstIndex { column < $0 } ?? kinds.count - 1].0
-                for y in stride(from: top, through: bottom, by: pitch) {
-                    let dot = CGRect(x: inset + CGFloat(column) * pitch, y: y, width: diameter, height: diameter)
-                    context.fill(Path(ellipseIn: dot), with: .color(kind.mark))
+                let color = kinds[edges.firstIndex { column < $0 } ?? kinds.count - 1].0.mark
+                for row in 0..<rows {
+                    let rect = CGRect(x: CGFloat(column) * across, y: CGFloat(row) * pitch, width: dot, height: dot)
+                    context.fill(Path(ellipseIn: rect), with: .color(color))
                 }
             }
         }
-        .opacity(lit ? 0.75 : 0.3)
+        .opacity(lit ? 1 : RoomTokens.CleanUp.staying)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }

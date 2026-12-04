@@ -39,24 +39,13 @@ struct RoomDeveloperView: View {
     @State private var handoffs = RoomHandoffModel()
     #endif
     @State private var folderListHeight: CGFloat = 200
-    @State private var width: CGFloat = 0
-    @State private var expanded: Set<RoomDeveloperPage.Kind> = []
+    @State private var chosen: RoomDeveloperPage.Kind?
     @State private var openChip: String?
     private let confirmationPrefix = "developer/remove/"
 
-    /// Rows a section shows before "N more".
-    static let projectRows = 5
-    static let sideRows = 3
-    /// Below this the two columns stack.
-    static let twoColumnWidth: CGFloat = 640
-
     private var hasResults: Bool {
-        var results = model.report != nil || model.devicesReport != nil || model.storageReport != nil || model.aiToolsReport != nil
+        model.report != nil || model.devicesReport != nil || model.storageReport != nil || model.aiToolsReport != nil
             || model.projectScan != nil
-        #if !ROOM_APP_STORE
-        results = results || agentWork.report != nil
-        #endif
-        return results
     }
 
     private var worktreesBytes: Int64 {
@@ -91,13 +80,10 @@ struct RoomDeveloperView: View {
             case .intro:
                 RoomScreenFrame(headline: .words("Your developer files"),
                                 supporting: model.needsHomeAccess
-                                    ? "Allow your home folder once and Room finds your projects, devices and tool storage."
-                                    : "Room finds your projects, devices, build tools and AI tools by itself. macOS may ask about Documents, Desktop and Downloads.",
-                                note: "Room only reads sizes and version files", scrollsEvidence: true) {
-                    VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
-                        RoomDeveloperPreview()
-                        foldersLine
-                    }
+                                    ? "Select your home folder and Room finds your projects, devices and tool storage."
+                                    : "Room finds them by itself. macOS may ask about Documents, Desktop and Downloads.",
+                                note: "A scan only reads. Nothing moves.", noteAccessory: AnyView(foldersLine)) {
+                    RoomPreviewRooms(parts: RoomDeveloperPage.preview)
                 } action: {
                     EmptyView()
                 }
@@ -106,8 +92,7 @@ struct RoomDeveloperView: View {
                 RoomScreenFrame(headline: .words("Finding your developer files"),
                                 supporting: RoomDeveloperWords.progress(model.progress, hidden: hide.masksNow),
                                 note: "Room only reads sizes and version files") {
-                    RoomScanStrip(tiles: model.scanTiles)
-                        .padding(.top, RoomTokens.Space.breath2)
+                    RoomScanBoard(tiles: model.scanTiles)
                 } action: {
                     EmptyView()
                 }
@@ -116,21 +101,11 @@ struct RoomDeveloperView: View {
                 let page = page
                 RoomScreenFrame(headline: page.headline,
                                 supporting: model.isScanning
-                                    ? RoomDeveloperWords.progress(model.progress, hidden: hide.masksNow) : page.supporting,
-                                supportingMasked: !model.isScanning && page.supportingHasSize,
-                                note: note, noteAccessory: AnyView(foldersLine), scrollsEvidence: true,
-                                entersEvidence: false) {
-                    VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
-                        // The scan's rooms stand where the bar of earlier shares was, so no share is said twice.
-                        if model.isScanning, !model.scanTiles.isEmpty {
-                            RoomScanStrip(tiles: model.scanTiles).transition(.opacity)
-                        } else if !page.parts.isEmpty {
-                            composition(page)
-                        }
-                        columns(page)
-                    }
-                    .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
-                    .animation(motion.animation(RoomTokens.Motion.ui, fallback: RoomTokens.Motion.fade), value: model.isScanning)
+                                    ? RoomDeveloperWords.progress(model.progress, hidden: hide.masksNow)
+                                    : unread.isEmpty ? page.supporting : "The scan stopped early",
+                                supportingMasked: !model.isScanning && unread.isEmpty && page.supportingHasSize,
+                                note: note, noteAccessory: AnyView(foldersLine), entersEvidence: false) {
+                    workspace(page)
                 } action: {
                     EmptyView()
                 }
@@ -158,12 +133,19 @@ struct RoomDeveloperView: View {
     }
 
     private var note: String? {
-        model.headline.partial || model.projectSearchPartial ? "Sizes marked ≥ are lower bounds." : nil
+        if !model.isScanning, !unread.isEmpty { return "Not scanned yet: \(unread.formatted(.list(type: .and)))." }
+        return model.headline.partial || model.projectSearchPartial ? "Sizes marked ≥ are lower bounds." : nil
+    }
+
+    /// What a stopped scan never reached.
+    private var unread: [String] {
+        [(model.report == nil && model.projectScan == nil, "projects"), (model.devicesReport == nil, "devices"),
+         (model.storageReport == nil, "tool storage"), (model.aiToolsReport == nil, "AI tools")].filter(\.0).map(\.1)
     }
 
     /// One button for the whole screen.
     static func scanTitle(isScanning: Bool, hasResults: Bool) -> String {
-        isScanning ? "Stop" : hasResults ? "Rescan all" : "Scan all"
+        isScanning ? "Stop" : hasResults ? "Scan again" : "Scan"
     }
 
     private var dock: RoomDeveloperDock {
@@ -187,188 +169,141 @@ struct RoomDeveloperView: View {
         let id = "RoomDeveloperScanButton"
         switch dock.main {
         case .review(let bytes):
-            return RoomDockAction(title: hide.masksNow ? "Review" : "Review \(RoomFormat.gb(bytes))",
+            return RoomDockAction(title: "Review", figure: hide.masksNow ? nil : RoomFormat.gb(bytes),
                                   enabled: folderTrash?.canMove == true, hint: "Review the ticked build folders.",
                                   identifier: "RoomDeveloperReview", perform: reviewBuildFolders)
         case .stop:
             let tiles = model.scanTiles
             return RoomDockAction(title: Self.scanTitle(isScanning: true, hasResults: hasResults), filled: false,
-                                  identifier: id,
+                                  stops: true, identifier: id,
                                   progress: .init(done: tiles.filter { $0.state == .done }.count, total: tiles.count)) {
                 model.stop()
             }
         case .allowHome:
-            return RoomDockAction(title: "Allow Home Folder…", symbol: "folder.badge.plus",
+            return RoomDockAction(title: "Select home folder…", symbol: "folder.badge.plus",
                                   enabled: !model.isChoosingFolder, identifier: id) { model.allowHome() }
         case .scan(let again):
             return RoomDockAction(title: Self.scanTitle(isScanning: false, hasResults: again),
-                                  symbol: again ? "arrow.clockwise" : "magnifyingglass",
+                                  symbol: again ? "arrow.clockwise" : "magnifyingglass", filled: !again,
                                   enabled: model.canScan && !model.isChoosingFolder, identifier: id) { model.scan() }
         }
     }
 
     // MARK: What it is made of
 
-    private func color(_ kind: RoomDeveloperPage.Kind) -> Color {
-        switch kind {
-        case .projects: RoomTokens.Kind.developer.mark
-        case .devices: RoomTokens.Kind.apps.mark
-        case .storage: RoomTokens.Kind.archives.mark
-        case .aiTools: RoomTokens.Kind.media.mark
-        case .worktrees: RoomTokens.Kind.documents.mark
-        }
-    }
-
-    private func composition(_ page: RoomDeveloperPage) -> some View {
-        VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
-            GeometryReader { proxy in
-                let gaps = CGFloat(max(0, page.parts.count - 1)) * 3
-                HStack(spacing: 3) {
-                    ForEach(page.parts) { part in
-                        RoundedRectangle(cornerRadius: 3).fill(color(part.kind))
-                            .frame(width: max(4, (proxy.size.width - gaps) * CGFloat(part.bytes) / CGFloat(max(1, page.total))))
-                    }
-                }
-            }
-            .frame(height: 10)
-            // With Hide on the shares would still say how big each part is.
-            .opacity(hide.masksNow ? 0 : 1)
-            .accessibilityHidden(true)
-            RoomWrappingRow(spacing: RoomTokens.Space.group) {
-                ForEach(page.parts) { part in
-                    HStack(spacing: 5) {
-                        RoundedRectangle(cornerRadius: 2).fill(color(part.kind)).frame(width: 8, height: 8)
-                        Text(part.kind.title)
-                        RoomMaskable(RoomFormat.gb(part.bytes))
-                    }
-                    .font(RoomTokens.Typography.caption)
-                    .foregroundStyle(RoomTokens.Ink.secondary)
-                    .accessibilityElement(children: .combine)
-                }
-                // Beside the shares, where it is seen without scrolling.
-                #if !ROOM_APP_STORE
-                Button("Tools that clean themselves ›") { showingHandoffs = true }
-                    .roomLink(accent)
-                    .font(RoomTokens.Typography.caption.weight(.medium))
-                    // The legend's own line height, so the link sits level with it.
-                    .frame(height: 15)
-                    .accessibilityLabel("Tools that clean themselves")
-                #endif
-            }
-        }
-    }
-
-    @ViewBuilder private func columns(_ page: RoomDeveloperPage) -> some View {
-        if width >= Self.twoColumnWidth {
-            HStack(alignment: .top, spacing: RoomTokens.Space.breath2) {
-                VStack(alignment: .leading, spacing: RoomTokens.Space.group) { leftColumn(page) }
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
-                VStack(alignment: .leading, spacing: RoomTokens.Space.group) { rightColumn(page) }
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
-            }
+    /// The rooms, and what is in the chosen one.
+    @ViewBuilder private func workspace(_ page: RoomDeveloperPage) -> some View {
+        let shown = page.shown(chosen)
+        if page.rooms.isEmpty {
+            list(shown, width: 0)
         } else {
-            VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
-                leftColumn(page)
-                rightColumn(page)
-            }
+            RoomPictureAndList { rooms(page, shown: shown) } list: { list(shown, width: $0) }
         }
     }
 
-    @ViewBuilder private func leftColumn(_ page: RoomDeveloperPage) -> some View {
-        section(.projects, page: page, rows: RoomDeveloperLargest.projects(model.summary, scan: model.projectScan),
-                limit: Self.projectRows,
-                trailing: model.report == nil && model.projectScan == nil ? nil
-                    : canTick && model.projectScan?.projects.contains(where: { $0.buildBytes > 0 }) == true
-                        ? "\(projectCount) found · tick to clear build folders" : "\(projectCount) found",
-                empty: model.report == nil && model.projectScan == nil ? "Not read yet" : "No projects found")
-        RoomDeveloperOtherSection(model: model)
-        versions
-    }
-
-    @ViewBuilder private func rightColumn(_ page: RoomDeveloperPage) -> some View {
-        section(.devices, page: page, rows: RoomDeveloperLargest.devices(model.devicesReport), limit: Self.sideRows,
-                empty: model.devicesReport == nil ? "Not read yet" : "No virtual devices")
-        section(.storage, page: page, rows: RoomDeveloperLargest.storage(model.storageReport), limit: Self.sideRows,
-                empty: model.storageReport == nil ? "Not read yet" : "No tool storage")
-        section(.aiTools, page: page, rows: RoomDeveloperLargest.aiTools(model.aiToolsReport), limit: Self.sideRows,
-                empty: model.aiToolsReport == nil ? "Not read yet" : "No AI tool storage")
-        #if !ROOM_APP_STORE
-        section(.worktrees, page: page, rows: RoomDeveloperLargest.worktrees(agentWork.report), limit: Self.sideRows,
-                empty: agentWork.report == nil ? "Not read yet" : "No agent worktrees",
-                action: agentWork.report?.items.isEmpty == false ? ("Review…", { model.showingWorktrees = true }) : nil)
-        #endif
-    }
-
-    private func head(_ title: String, bytes: Int64?, trailing: String?, action: (String, () -> Void)? = nil) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: RoomTokens.Space.inner) {
-            Text(title).font(RoomTokens.Screen2.listName).foregroundStyle(RoomTokens.Ink.graphite)
-            if let bytes, bytes > 0 {
-                RoomMaskable(RoomFormat.gb(bytes)).font(RoomTokens.Screen2.listMeta).foregroundStyle(RoomTokens.Ink.secondary)
-            }
-            Spacer(minLength: RoomTokens.Space.row)
-            if let trailing {
-                Text(trailing).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.tertiary)
-            }
-            if let action {
-                Button(action.0, action: action.1).roomLink(accent).font(RoomTokens.Typography.caption)
+    private func rooms(_ page: RoomDeveloperPage, shown: RoomDeveloperPage.Kind) -> some View {
+        GeometryReader { area in
+            let frames = RoomCleanUpStage.frames(page.rooms.map {
+                // A room with nothing in it is still one that can be opened.
+                RoomWeighted(id: $0.kind, bytes: max($0.bytes, page.total / 12))
+            }, in: area.size,
+                                                 gap: RoomTokens.Screen2.planGap, hidden: hide.masksNow)
+            ZStack(alignment: .topLeading) {
+                ForEach(page.rooms) { part in
+                    if let frame = frames[part.kind] {
+                        RoomDotTile(name: part.kind.title, value: part.bytes > 0 ? RoomFormat.gb(part.bytes) : "", glyph: part.kind.glyph,
+                                    color: part.kind.color, size: frame.size, dots: part.bytes > 0 ? nil : 0,
+                                    selected: part.kind == shown, going: part.kind == .projects ? goingShare(part) : nil) { chosen = part.kind }
+                            .offset(x: frame.minX, y: frame.minY)
+                    }
+                }
             }
         }
-        .padding(.bottom, RoomTokens.Space.tight)
-        .overlay(alignment: .bottom) { Rectangle().fill(RoomTokens.Surface.line).frame(height: 1) }
-        .accessibilityAddTraits(.isHeader)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Developer files")
     }
 
-    private func section(_ kind: RoomDeveloperPage.Kind, page: RoomDeveloperPage, rows: [RoomDeveloperLargestRow], limit: Int,
-                         trailing: String? = nil, empty: String, action: (String, () -> Void)? = nil) -> some View {
-        let open = expanded.contains(kind)
-        let shown = RoomDeveloperList.visible(rows, expanded: open, limit: limit)
-        return VStack(alignment: .leading, spacing: 2) {
-            head(kind.title, bytes: page.parts.first { $0.kind == kind }?.bytes, trailing: trailing, action: action)
+    /// What is ticked lights its own share of Projects.
+    private func goingShare(_ part: RoomDeveloperPage.Part) -> Double? {
+        let going = canTick ? model.selectedBuildBytes : 0
+        return going > 0 && part.bytes > 0 ? min(1, Double(going) / Double(part.bytes)) : nil
+    }
+
+    private func rows(_ kind: RoomDeveloperPage.Kind) -> [RoomDeveloperLargestRow] {
+        switch kind {
+        case .projects: RoomDeveloperLargest.projects(model.summary, scan: model.projectScan)
+        case .devices: RoomDeveloperLargest.devices(model.devicesReport)
+        case .storage: RoomDeveloperLargest.storage(model.storageReport)
+        case .aiTools: RoomDeveloperLargest.aiTools(model.aiToolsReport)
+        case .worktrees:
+            #if ROOM_APP_STORE
+            []
+            #else
+            RoomDeveloperLargest.worktrees(agentWork.report)
+            #endif
+        }
+    }
+
+    private func list(_ kind: RoomDeveloperPage.Kind, width: CGFloat) -> some View {
+        let rows = rows(kind)
+        // What can be ticked comes first; what the tools keep elsewhere is cleared with their caches.
+        let ticking = kind == .projects && canTick && rows.contains { $0.buildBytes > 0 }
+        return RoomListPane(title: kind.title) { beside(kind, ticking: ticking) } rows: {
             if rows.isEmpty {
-                Text(empty).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.tertiary)
-                    .padding(.top, RoomTokens.Space.tight)
+                Text("Nothing here.").font(RoomTokens.Typography.body).foregroundStyle(RoomTokens.Ink.secondary)
+                    .padding(.top, RoomTokens.Space.row)
             }
-            // Once any row has a tick, every row keeps the tick's room so icons and names line up.
-            let ticking = kind == .projects && canTick && rows.contains { $0.buildBytes > 0 }
-            ForEach(shown.shown) { row in
-                if ticking, row.buildBytes > 0 {
-                    tickRow(row, kind: kind)
-                } else {
-                    plainRow(row, kind: kind, reservesTick: ticking)
+            if ticking {
+                ForEach(rows.filter { $0.buildBytes > 0 }) { tickRow($0, kind: kind, width: width) }
+                let elsewhere = rows.filter { $0.buildBytes <= 0 }
+                if !elsewhere.isEmpty {
+                    RoomListPart(title: "Kept by Gradle and Xcode").padding(.top, RoomTokens.Space.group)
+                    ForEach(elsewhere) { plainRow($0, kind: kind, width: width, dim: true) }
                 }
+            } else {
+                ForEach(rows) { plainRow($0, kind: kind, width: width) }
             }
-            if shown.hidden > 0 || open && rows.count > limit + 1 {
-                Button(open ? "Show fewer" : "\(shown.hidden) more") {
-                    if open { expanded.remove(kind) } else { expanded.insert(kind) }
-                }
-                .roomLink(accent)
-                .font(RoomTokens.Typography.caption)
-                .padding(.top, RoomTokens.Space.tight)
+            if kind == .projects {
+                versions.padding(.top, RoomTokens.Space.group)
+                RoomDeveloperOtherSection(model: model).padding(.top, RoomTokens.Space.group)
             }
+        }
+        .id(kind)
+    }
+
+    /// The one thing that can be done with the list.
+    @ViewBuilder private func beside(_ kind: RoomDeveloperPage.Kind, ticking: Bool) -> some View {
+        switch kind {
+        case .projects: if ticking { Text("Tick to clear old builds") }
+        case .devices: EmptyView()
+        #if ROOM_APP_STORE
+        case .storage, .aiTools, .worktrees: EmptyView()
+        #else
+        case .storage, .aiTools:
+            Button("Tools that clean themselves ›") { showingHandoffs = true }.roomLink(accent)
+                .accessibilityLabel("Tools that clean themselves")
+        case .worktrees: Button("Review worktrees ›") { model.showingWorktrees = true }.roomLink(accent)
+        #endif
         }
     }
 
-    /// One name column for both sides, so their bars start in line: as wide as the column allows beside a bar and a size.
+    /// As wide as the list allows beside a bar and a size.
     static func nameColumn(width: CGFloat) -> CGFloat {
-        let column = width >= twoColumnWidth ? (width - RoomTokens.Space.breath2) / 2 : width
-        return min(RoomTokens.Developer.nameColumnMax,
-                   max(RoomTokens.Developer.nameColumnMin, column - RoomTokens.Developer.besideName))
+        min(RoomTokens.Developer.nameColumnMax, max(RoomTokens.Developer.nameColumnMin, width - RoomTokens.Developer.besideName))
     }
 
-    private func evidence<Leading: View>(_ row: RoomDeveloperLargestRow, kind: RoomDeveloperPage.Kind, dimmed: Bool = false,
+    private func evidence<Leading: View>(_ row: RoomDeveloperLargestRow, kind: RoomDeveloperPage.Kind, width: CGFloat, going: Int64? = nil,
                                          @ViewBuilder leading: @escaping () -> Leading) -> some View {
-        RoomEvidenceRow(name: row.name, meta: row.meta, metaMask: row.metaMask, bytes: row.bytes, barColor: color(kind), dimmed: dimmed,
+        RoomEvidenceRow(name: row.name, meta: row.meta, metaMask: row.metaMask, bytes: row.bytes, barColor: kind.color, going: going,
                         nameColumn: Self.nameColumn(width: width),
-                        showsBar: width < Self.twoColumnWidth || width >= RoomTokens.Developer.barsBreak,
+                        showsBar: width >= RoomTokens.Developer.barsBreak,
                         namesFirst: true, icon: leading)
     }
 
-    private func plainRow(_ row: RoomDeveloperLargestRow, kind: RoomDeveloperPage.Kind, reservesTick: Bool = false) -> some View {
-        evidence(row, kind: kind) {
-            HStack(spacing: RoomTokens.Space.row) {
-                if reservesTick { Color.clear.frame(width: RoomTokens.Screen2.tick, height: RoomTokens.Screen2.tick) }
-                RoomThingIcon(path: row.path, name: row.name, fallback: row.glyph, project: row.project)
-            }
+    private func plainRow(_ row: RoomDeveloperLargestRow, kind: RoomDeveloperPage.Kind, width: CGFloat, dim: Bool = false) -> some View {
+        // Beside rows that can go, one with nothing to tick stays dim.
+        evidence(row, kind: kind, width: width, going: dim ? 0 : nil) {
+            RoomThingIcon(path: row.path, name: row.name, fallback: row.glyph, project: row.project)
         }
         .padding(.horizontal, RoomTokens.Space.row)
         .roomRowHover()
@@ -377,12 +312,12 @@ struct RoomDeveloperView: View {
     }
 
     /// A project with build folders: the tick says whether they go in the review.
-    private func tickRow(_ row: RoomDeveloperLargestRow, kind: RoomDeveloperPage.Kind) -> some View {
+    private func tickRow(_ row: RoomDeveloperLargestRow, kind: RoomDeveloperPage.Kind, width: CGFloat) -> some View {
         let on = model.buildSelection.contains(row.id)
         let project = model.projectScan?.projects.first { $0.id == row.id }
         let folders = project?.buildFolders ?? []
         return Button { model.toggleBuildFolders(row.id) } label: {
-            evidence(row, kind: kind, dimmed: !on) {
+            evidence(row, kind: kind, width: width, going: on ? row.buildBytes : 0) {
                 HStack(spacing: RoomTokens.Space.row) {
                     RoomTick(on: on)
                     RoomThingIcon(path: row.path, name: row.name, fallback: row.glyph, project: row.project)
@@ -422,7 +357,7 @@ struct RoomDeveloperView: View {
         let chips = RoomDeveloperVersionChip.make(projects: model.report?.projects ?? [], summary: model.summary)
         if !chips.isEmpty {
             VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
-                head("Versions", bytes: nil, trailing: "what your projects use")
+                RoomListPart(title: "Versions your projects use")
                 RoomWrappingRow(spacing: RoomTokens.Space.tight + 2) {
                     ForEach(chips) { chip($0) }
                 }
@@ -494,9 +429,7 @@ struct RoomDeveloperView: View {
 
     private var foldersLine: some View {
         HStack(spacing: RoomTokens.Space.tight) {
-            Text(model.needsHomeAccess ? "Or choose single folders." : "Found on its own in your home folder.")
-                .foregroundStyle(RoomTokens.Ink.secondary)
-            Button("Folders…") { showingFolderPopover.toggle() }
+            Button(model.needsHomeAccess ? "Or choose single folders…" : "Choose folders…") { showingFolderPopover.toggle() }
                 .roomLink(accent)
                 .accessibilityIdentifier("RoomDeveloperFolders")
                 .popover(isPresented: $showingFolderPopover, arrowEdge: .bottom) {
@@ -509,7 +442,6 @@ struct RoomDeveloperView: View {
                     // As tall as the list, up to a height that fits the smallest window; beyond that it scrolls.
                     .frame(width: 380, height: min(folderListHeight, 460))
                 }
-            Text("to add or skip one.").foregroundStyle(RoomTokens.Ink.secondary)
         }
         .font(RoomTokens.Typography.caption)
         .lineLimit(1)

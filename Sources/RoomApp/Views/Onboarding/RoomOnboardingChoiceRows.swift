@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Step 3's three choices, one row each, read top to bottom: what it is, then what happens. Map my home folder is the
+/// Step 3's three choices, one row each, read top to bottom: what it is, then what happens. Scan your home folder is the
 /// one filled row and the default action (Return); Check caches and Watch memory are quiet.
 struct RoomOnboardingChoiceRows: View {
     let needsPicker: Bool
@@ -81,7 +81,7 @@ struct RoomOnboardingChoiceRows: View {
 
     private func detail(_ choice: RoomOnboardingChoice) -> String {
         switch choice {
-        case .mapHome: RoomOnboardingCopy.mapContext(edition: edition, needsPicker: needsPicker)
+        case .mapHome: RoomOnboardingCopy.mapContext
         case .checkCaches: RoomOnboardingCopy.cachesDetail(edition: edition)
         case .menuBar: RoomOnboardingCopy.menuBarDetail
         }
@@ -98,7 +98,7 @@ struct RoomOnboardingChoiceRows: View {
     private static func glyph(_ choice: RoomOnboardingChoice) -> String {
         switch choice {
         case .mapHome: "house"
-        case .checkCaches: "archivebox"
+        case .checkCaches: "bubbles.and.sparkles"
         case .menuBar: "memorychip"
         }
     }

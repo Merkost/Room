@@ -101,25 +101,6 @@ struct RoomFoundListTests {
         #expect(model.installers.first?.reason?.hasPrefix("Unchanged since ") == true)
     }
 
-    @Test func overviewCountsOnlyWhatCouldBeTicked() {
-        let installer = RoomLeftItem(url: URL(fileURLWithPath: "/Users/someone/Downloads/Tool.dmg"), place: .mapped,
-                                     name: "Tool.dmg", bytes: 900_000_000, files: 1, reason: nil)
-        let items = [item("blob", gb: 4), item("saved", gb: 3), item("held", gb: 2)]
-        let kinds: [String: FolderKind] = ["blob": .cache, "saved": .appState, "held": .cache]
-        let bytes = RoomFoundList.reviewableBytes(items: items, words: { kinds[$0.name].map(self.words) },
-            subject: { FolderSubject(name: $0.name, path: "~/Library/Caches/\($0.name)", place: $0.place) },
-            installers: [installer], protected: ["/Users/someone/Library/Caches/held"])
-        #expect(bytes == 4_900_000_000, "not app data, not protected")
-        let reachable = RoomFoundList.reviewableBytes(items: items, words: { kinds[$0.name].map(self.words) },
-            subject: { FolderSubject(name: $0.name, path: "~/Library/Caches/\($0.name)", place: $0.place) },
-            installers: [installer], protected: [], movable: { $0.lastPathComponent != "blob" })
-        #expect(reachable == 2_900_000_000, "what the Trash would refuse is not counted")
-        #expect(RoomFoundList.overviewLine(bytes: 4_900_000_000, format: { "\($0 / 100_000_000) GB" }, hidden: false)
-            == "49 GB more to look through in Caches")
-        #expect(RoomFoundList.overviewLine(bytes: 0, format: { "\($0)" }, hidden: false) == nil)
-        #expect(RoomFoundList.overviewLine(bytes: 5, format: { "\($0)" }, hidden: true) == "More to look through in Caches")
-    }
-
     @Test func anOpenAppsFolderWaitsInItsGroup() {
         let items = [item("com.example.player", gb: 2)]
         let running = [RoomRunningApp(bundleID: "com.example.Player", name: "Player")]
@@ -164,7 +145,7 @@ struct RoomFoundListTests {
         #expect(review.isFound)
         #expect(RoomReviewWords.body(.foundFolders).contains("can be wrong"))
         let receipt = try #require(await model.move(review.accepting(await model.cautions(for: review))))
-        #expect(model.activity.first?.title == "1 item found in Caches")
+        #expect(model.activity.first?.title == "blob")
         #expect(model.trashedPaths == [cache.path])
         await model.restore(receipt.id)
         #expect(model.trashedPaths.isEmpty, "put back, so it is listed again")

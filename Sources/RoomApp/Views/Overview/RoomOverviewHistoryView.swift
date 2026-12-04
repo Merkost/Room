@@ -296,7 +296,7 @@ private struct RoomOverviewHistoryPopover: View {
         if let growth, let goal, let latest = history.latest(for: .freeSpace)?.sample, latest.freeBytes < goal,
            let start = history.points.first?.bucket, (start...now).contains(growth.measuredAt), !hide.masksNow {
             let bytes = RoomFormat.gb(growth.bytes)
-            Text("\(growth.name) grew by \(bytes) between maps.")
+            Text("\(growth.name) grew by \(bytes) between scans.")
                 .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
         }
         if range == .twelveWeeks, metric == .freeSpace {

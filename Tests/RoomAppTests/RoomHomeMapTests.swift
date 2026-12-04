@@ -25,7 +25,7 @@ struct RoomHomeMapTests {
         #expect(layout.dots.filter { $0.room == .kind("developer") }.count == 60)
         #expect(!layout.dots.contains { $0.room == .notMapped })
         let presentation = RoomOverviewPlanPresentation(plan: plan, hidden: false, format: String.init)
-        #expect(presentation.caption.contains("mapped"))
+        #expect(presentation.caption.contains("scanned"))
         #expect(presentation.rows.contains { $0.id == .kind("developer") })
     }
 

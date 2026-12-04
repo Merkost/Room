@@ -213,3 +213,23 @@ func roomWithoutMotion(_ update: () -> Void) {
     transaction.disablesAnimations = true
     withTransaction(transaction, update)
 }
+
+/// A counted share drawn round a circle from the top. Nil leaves the plain track: nothing is counted, so nothing fills.
+struct RoomCountRing: View {
+    let fraction: Double?
+    let color: Color
+    let lineWidth: CGFloat
+    @Environment(\.roomMotion) private var motion
+
+    var body: some View {
+        ZStack {
+            Circle().inset(by: lineWidth / 2).stroke(RoomTokens.Surface.track, lineWidth: lineWidth)
+            Circle().inset(by: lineWidth / 2).trim(from: 0, to: fraction ?? 0)
+                .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .opacity((fraction ?? 0) > 0 ? 1 : 0)
+        }
+        .animation(motion.animation(RoomTokens.Motion.ring, fallback: nil), value: fraction)
+        .accessibilityHidden(true)
+    }
+}

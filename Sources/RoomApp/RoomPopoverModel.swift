@@ -51,7 +51,7 @@ nonisolated enum RoomSparkline {
 
 // MARK: - The caches card
 
-/// The figure, date and completeness of the last COMPLETED Caches scan. Stored in three defaults keys by the view model.
+/// The figure, date and completeness of the last COMPLETED Clean Up scan. Stored in three defaults keys by the view model.
 nonisolated struct RoomCachesCheck: Equatable, Codable, Sendable {
     var at: Date
     var bytes: Int64
@@ -62,19 +62,19 @@ nonisolated struct RoomCachesCheck: Equatable, Codable, Sendable {
         return "\(partial ? "≥ " : "")\(format(bytes)) of caches can go"
     }
 
-    /// "Checked just now" · "Checked today" · "Checked yesterday" · "Checked 3 days ago" · "Checked on 3 Nov" (from 7 days on).
+    /// "Scanned just now" · "Scanned today" · "Scanned yesterday" · "Checked 3 days ago" · "Checked on 3 Nov" (from 7 days on).
     func caption(now: Date, calendar: Calendar) -> String {
-        if now.timeIntervalSince(at) < 60 { return "Checked just now" }
-        if calendar.isDate(at, inSameDayAs: now) { return "Checked today" }
+        if now.timeIntervalSince(at) < 60 { return "Scanned just now" }
+        if calendar.isDate(at, inSameDayAs: now) { return "Scanned today" }
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: at), to: calendar.startOfDay(for: now)).day ?? 0
-        if days == 1 { return "Checked yesterday" }
-        if days >= 2, days <= 6 { return "Checked \(days) days ago" }
+        if days == 1 { return "Scanned yesterday" }
+        if days >= 2, days <= 6 { return "Scanned \(days) days ago" }
         let formatter = DateFormatter()
         formatter.calendar = calendar
         formatter.timeZone = calendar.timeZone
         formatter.locale = calendar.locale ?? .current
         formatter.setLocalizedDateFormatFromTemplate("dMMM")
-        return "Checked on \(formatter.string(from: at))"
+        return "Scanned on \(formatter.string(from: at))"
     }
 }
 

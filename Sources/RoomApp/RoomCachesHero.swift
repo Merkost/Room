@@ -1,4 +1,4 @@
-// Caches screen and the shared review sheet: pure parts.
+// Clean Up and the shared review sheet: pure parts.
 // Spec: CACHES-RECEIPTS-SPEC.md §3–§4, §6 (amends spec 07 §§1–5, 8).
 import Foundation
 
@@ -40,7 +40,7 @@ nonisolated struct RoomCachesHero: Equatable, Sendable {
         }
         if i.partial {
             return RoomCachesHero(heroLabel: "Clearable", heroBytes: nil, foundBytes: i.totalBytes, keptBytes: kept,
-                lowerBound: true, primary: .review(0), disabledReason: "Finish the check to review")
+                lowerBound: true, primary: .review(0), disabledReason: "Finish the scan to review")
         }
         if i.remembered {
             return RoomCachesHero(heroLabel: "Clearable", heroBytes: i.clearableBytes, foundBytes: i.totalBytes, keptBytes: kept,
@@ -58,7 +58,7 @@ nonisolated struct RoomCachesHero: Equatable, Sendable {
     }
 }
 
-/// Caches' headline, supporting line and note: "31 GB of caches found", "22 GB ticked", or "All clear".
+/// Clean Up's headline, supporting line and note: "22 GB to clear", what that does to the free space, or "All clear".
 nonisolated struct RoomCachesWords: Equatable, Sendable {
     struct Input: Equatable, Sendable {
         var scanning = false
@@ -68,6 +68,7 @@ nonisolated struct RoomCachesWords: Equatable, Sendable {
         var totalBytes: Int64 = 0
         var foundBytes: Int64 = 0
         var selectedBytes: Int64 = 0
+        var freeBytes: Int64?
         var measured = 0
         var readable = 0
         var checked = 0
@@ -75,6 +76,7 @@ nonisolated struct RoomCachesWords: Equatable, Sendable {
         var unreadable = 0
         var rememberedBytes: Int64?
         var needsFolder = false
+        var waitingBytes: Int64 = 0
     }
 
     let headline: RoomHeadline
@@ -85,42 +87,47 @@ nonisolated struct RoomCachesWords: Equatable, Sendable {
         let note = i.unreadable > 0
             ? "\(i.unreadable == 1 ? "1 place" : "\(i.unreadable) places") could not be read. Room left \(i.unreadable == 1 ? "it" : "them") alone."
             : "Nothing moves without a review. Everything goes to Trash."
-        let ticked = i.selectedBytes > 0 ? "\(RoomFormat.gb(i.selectedBytes)) ticked" : "Nothing ticked"
         if i.scanning {
             // Counts finished places, as the dock tile and Overview do.
-            let line = i.toCheck > 0 ? "\(min(i.checked, i.toCheck)) of \(i.toCheck) places checked" : "Checking caches"
+            let line = i.toCheck > 0 ? "\(min(i.checked, i.toCheck)) of \(i.toCheck) places scanned" : "Scanning caches"
             let headline: RoomHeadline = i.foundBytes > 0
-                ? RoomHeadline(figure: RoomFormat.gb(i.foundBytes), words: "of caches found")
-                : .words("Checking")
+                ? RoomHeadline(figure: RoomFormat.gb(i.foundBytes), words: "found so far")
+                : .words("Scanning")
             return RoomCachesWords(headline: headline, supporting: line, note: note)
         }
         if i.afterRestore {
-            return RoomCachesWords(headline: .words("Check again"),
-                                   supporting: "Restored items are back. A new check shows what can go now.", note: note)
+            return RoomCachesWords(headline: .words("Scan again"),
+                                   supporting: "Restored items are back. A new scan shows what can go now.", note: note)
         }
         if i.hasReport || i.partial {
             if i.measured > 0 && i.readable == 0 {
                 return RoomCachesWords(headline: .words("Could not read"),
-                                       supporting: "Room could not read the caches. Check folder access and try again.", note: note)
+                                       supporting: "Room could not read the caches. Look at folder access and try again.", note: note)
             }
             if i.foundBytes > 0 {
-                let figure = i.partial ? RoomFormat.lowerBound(i.foundBytes) : RoomFormat.gb(i.foundBytes)
-                return RoomCachesWords(headline: RoomHeadline(figure: figure, words: "of caches found"),
-                                       supporting: i.partial ? "Finish the check to review" : ticked, note: note)
+                if i.partial {
+                    return RoomCachesWords(headline: RoomHeadline(figure: RoomFormat.lowerBound(i.foundBytes), words: "found"),
+                                           supporting: "Finish the scan to review", note: note)
+                }
+                return RoomCachesWords(headline: RoomCleanUpList.headline(going: i.selectedBytes, found: i.foundBytes),
+                                       supporting: RoomCleanUpList.supporting(going: i.selectedBytes, freeBytes: i.freeBytes),
+                                       note: note)
             }
             if i.partial && i.totalBytes == 0 {
-                return RoomCachesWords(headline: .words("Check incomplete"),
-                                       supporting: "Start a new check to measure caches.", note: note)
+                return RoomCachesWords(headline: .words("Scan incomplete"),
+                                       supporting: "Start a new scan to see what can go.", note: note)
             }
             return RoomCachesWords(headline: .words("All clear"),
-                                   supporting: i.totalBytes > 0 ? "Nothing here can be removed" : "No caches are taking space",
+                                   supporting: i.waitingBytes > 0
+                                       ? RoomCleanUpList.supporting(going: i.waitingBytes, freeBytes: i.freeBytes)
+                                       : "Nothing needs clearing right now",
                                    note: note)
         }
         if let remembered = i.rememberedBytes, remembered > 0 {
-            return RoomCachesWords(headline: RoomHeadline(figure: RoomFormat.gb(remembered), words: "at the last check"),
+            return RoomCachesWords(headline: RoomHeadline(figure: RoomFormat.gb(remembered), words: "at the last scan"),
                                    supporting: RoomCachesReadyCopy.lead(needsFolder: i.needsFolder), note: note)
         }
-        return RoomCachesWords(headline: .words("Not checked yet"),
+        return RoomCachesWords(headline: .words("Find what can go"),
                                supporting: RoomCachesReadyCopy.lead(needsFolder: i.needsFolder), note: note)
     }
 }

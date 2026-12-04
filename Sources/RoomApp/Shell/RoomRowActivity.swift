@@ -153,7 +153,7 @@ nonisolated enum RoomRowSignals {
         let counted = total > 0
         return RoomRowSignal(
             working: isScanning, done: min(checked, total), of: counted ? total : nil,
-            sentence: counted ? "Checking \(min(checked + 1, total)) of \(total) places" : "Checking caches",
+            sentence: counted ? "Scanning \(min(checked + 1, total)) of \(total) places" : "Scanning caches",
             doneSentence: clearableBytes > 0 ? "Found \(RoomFormat.gb(clearableBytes))" : "All clear",
             failure: unreadable > 0 ? (unreadable == 1 ? "Could not read 1 place" : "Could not read \(unreadable) places") : nil)
     }
@@ -174,8 +174,8 @@ nonisolated enum RoomRowSignals {
         let counted = (total ?? 0) > 0
         return RoomRowSignal(
             working: isScanning, done: mapped, of: counted ? total : nil,
-            sentence: counted ? "Mapping \(min(mapped + 1, total!)) of \(total!) folders" : "Mapping",
-            doneSentence: "Folder mapped")
+            sentence: counted ? "Scanning \(min(mapped + 1, total!)) of \(total!) folders" : "Scanning",
+            doneSentence: "Folder scanned")
     }
 
     /// Make room: "Moving 7 of 22 GB", then "Moved 22 GB to Trash".

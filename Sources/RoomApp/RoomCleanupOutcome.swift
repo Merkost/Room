@@ -6,7 +6,7 @@ nonisolated struct RoomActionAlert: Equatable, Sendable {
     var message: String
     enum Primary: String, Sendable {
         case ok = "OK"
-        case checkAgain = "Check Again"
+        case checkAgain = "Scan Again"
         case showSkipped = "Show Skipped"
         case reviewAgain = "Review Again"
         case showWhy = "Show Why"
@@ -44,10 +44,10 @@ nonisolated struct RoomMoveOutcome: Equatable, Sendable {
         let title = "Couldn't move \(failedCount) \(failedCount == 1 ? "item" : "items") to Trash"
         switch only {
         case .changed?, .staleScan?:
-            return RoomActionAlert(title: title, message: "They changed after Room checked them. Check caches again, then review.",
+            return RoomActionAlert(title: title, message: "They changed after the scan. Scan again, then review.",
                                    primary: .checkAgain, secondary: "OK")
         case .inUse?:
-            return RoomActionAlert(title: title, message: "They're in use. Quit the app using them, then check again.",
+            return RoomActionAlert(title: title, message: "They're in use. Quit the app using them, then scan again.",
                                    primary: .checkAgain, secondary: "OK")
         case .access?:
             return RoomActionAlert(title: title, message: "Room needs your approval for their folders. Nothing moved.",

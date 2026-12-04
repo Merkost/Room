@@ -7,7 +7,7 @@ import Testing
 /// when the line says so with `// one-filled: exclusive <why>`.
 struct RoomButtonHierarchyTests {
     private static let filled = try! NSRegularExpression(
-        pattern: #"\.(roomPrimary|roomScreenPrimary)\(|\.glassProminent\b|\.borderedProminent\b"#)
+        pattern: #"\.(roomPrimary|roomScreenPrimary|roomDockFill)\(|\.glassProminent\b|\.borderedProminent\b"#)
 
     private struct Site: CustomStringConvertible {
         let file: String
@@ -68,7 +68,7 @@ struct RoomButtonHierarchyTests {
             #expect(sites.count == 1, "\(surface) has \(sites.count) filled buttons: \(sites)")
         }
         // The dock owns the window's filled button; the screens have none of their own.
-        #expect(bySurface["Window chrome"]?.map(\.file) == ["RoomDock.swift"])
+        #expect(bySurface["Window chrome"]?.map(\.file) == ["RoomDockButton.swift"])
         for screen in ["Overview", "Disk Map", "Caches", "Developer", "Memory", "Settings"] {
             #expect(bySurface[screen] == nil, "\(screen) has no filled button of its own")
         }

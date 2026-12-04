@@ -64,8 +64,8 @@ struct RoomMainMenuTests {
         #expect(appMenu.contains { $0.title == "Quit Room" && $0.key == "q" && !$0.alternate })
 
         let file = try menu("File")
-        #expect(file.filter { ["Pin Folder as a Room…", "Open Trash", "Close"].contains($0.title) }.map(\.title)
-            == ["Pin Folder as a Room…", "Open Trash", "Close"])
+        #expect(file.filter { ["Pin a Folder…", "Open Trash", "Close"].contains($0.title) }.map(\.title)
+            == ["Pin a Folder…", "Open Trash", "Close"])
         #expect(file.contains { $0.title == "Close" && $0.key == "w" && !$0.alternate })
         let edit = try menu("Edit")
         #expect(edit.contains { $0.title == "Copy" && $0.key == "c" })
@@ -76,7 +76,7 @@ struct RoomMainMenuTests {
         #expect(view.contains { $0.title == "Customise Overview…" && $0.key == "c" && $0.enabled })
 
         let go = try menu("Go")
-        #expect(go.map(\.title) == ["Back", "Forward", "Overview", "Disk Map", "Caches", "Developer", "Memory", "History", "Show History", "Go to…", "Enclosing Folder"])
+        #expect(go.map(\.title) == ["Back", "Forward", "Overview", "Disk Map", "Clean Up", "Developer", "Memory", "History", "Show History", "Go to…", "Enclosing Folder"])
         #expect(go.dropFirst(2).prefix(6).map(\.key) == ["1", "2", "3", "4", "5", "6"])
         #expect(go.contains { $0.title == "Show History" && $0.key == "y" && $0.enabled })
         #expect(go.first { $0.title == "Enclosing Folder" }?.enabled == false)

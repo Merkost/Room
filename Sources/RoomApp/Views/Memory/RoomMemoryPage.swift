@@ -1,28 +1,23 @@
 import Foundation
 import RoomCore
 
-nonisolated enum RoomMemoryRange: String, CaseIterable {
-    case now, quarter, hour
-
-    var title: String { self == .now ? "Now" : self == .quarter ? "15 min" : "1 hour" }
-    var seconds: Double { self == .now ? 300 : self == .quarter ? 900 : 3_600 }
-}
-
 /// What the Memory screen shows, worked out away from the views.
 nonisolated enum RoomMemoryPage {
     /// A pause longer than three 20-second readings (sleep, Room closed) is a gap, not a line.
     static let gapSeconds: Double = 65
-    static let visibleRows = 5
-    static let expandedRows = 30
+    static let backgroundRows = 30
 
-    static func window(_ samples: [RoomMemorySampleRing.Sample], range: RoomMemoryRange) -> [RoomMemorySampleRing.Sample] {
+    /// The line covers the readings there are: at least five minutes, so two of them don't look like a trend, and at most an hour.
+    static let span: ClosedRange<Double> = 300...3_600
+
+    static func recent(_ samples: [RoomMemorySampleRing.Sample]) -> [RoomMemorySampleRing.Sample] {
         guard let end = samples.last?.at else { return [] }
-        return samples.filter { end.timeIntervalSince($0.at) <= range.seconds }
+        return samples.filter { end.timeIntervalSince($0.at) <= span.upperBound }
     }
 
-    /// True once the range holds a stretch long enough to draw.
-    static func hasLine(_ samples: [RoomMemorySampleRing.Sample], range: RoomMemoryRange) -> Bool {
-        runs(samples, range: range, size: CGSize(width: 1, height: 1)).contains { $0.count > 1 }
+    /// True once there is a stretch long enough to draw.
+    static func hasLine(_ samples: [RoomMemorySampleRing.Sample]) -> Bool {
+        runs(samples, size: CGSize(width: 1, height: 1)).contains { $0.count > 1 }
     }
 
     /// One sentence about the samples on screen. Only the time between neighbouring readings that carry a
@@ -50,21 +45,18 @@ nonisolated enum RoomMemoryPage {
     }
 
     /// Curve points placed by time, newest at the right edge, split where readings are missing.
-    static func runs(_ samples: [RoomMemorySampleRing.Sample], range: RoomMemoryRange, size: CGSize) -> [[CGPoint]] {
-        var shown = window(samples, range: range)
-        // One reading from just before the range lets the line reach the left edge; the canvas clips the rest.
-        if let first = shown.first, let before = samples.last(where: { $0.at < first.at }),
-           first.at.timeIntervalSince(before.at) <= gapSeconds {
-            shown.insert(before, at: 0)
-        }
-        guard let end = shown.last?.at, let low = shown.map(\.bytes).min(), let high = shown.map(\.bytes).max() else { return [] }
+    static func runs(_ samples: [RoomMemorySampleRing.Sample], size: CGSize) -> [[CGPoint]] {
+        let shown = recent(samples)
+        guard let start = shown.first?.at, let end = shown.last?.at,
+              let low = shown.map(\.bytes).min(), let high = shown.map(\.bytes).max() else { return [] }
+        let seconds = max(end.timeIntervalSince(start), span.lowerBound)
         // The samples sit in the middle of the height, with at least a 3 GB band so a flat minute looks flat.
-        let span = max(Double(high - low), 3e9)
-        let bottom = Double(low) - span, top = Double(high) + span * 0.5
+        let band = max(Double(high - low), 3e9)
+        let bottom = Double(low) - band, top = Double(high) + band * 0.5
         var runs: [[CGPoint]] = []
         var previous: Date?
         for sample in shown {
-            let x = size.width * CGFloat(1 - end.timeIntervalSince(sample.at) / range.seconds)
+            let x = size.width * CGFloat(1 - end.timeIntervalSince(sample.at) / seconds)
             let y = size.height * CGFloat(1 - (Double(sample.bytes) - bottom) / (top - bottom))
             if let previous, sample.at.timeIntervalSince(previous) <= gapSeconds {
                 runs[runs.count - 1].append(CGPoint(x: x, y: y))

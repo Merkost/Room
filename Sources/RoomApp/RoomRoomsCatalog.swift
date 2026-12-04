@@ -204,8 +204,8 @@ nonisolated enum RoomRoomTrend: Equatable, Sendable {
             let figure = "\(delta > 0 ? "+" : "−")\(format(abs(delta)))"
             return (figure, since == "Monday" ? " this week" : " since \(since)")
         case let .noChange(since): return (nil, since == "Monday" ? "No change this week" : "No change since \(since)")
-        case .notMeasuredThisWeek: return (nil, "Not measured this week")
-        case .notMeasuredYet: return (nil, "Not measured yet")
+        case .notMeasuredThisWeek: return (nil, "Not scanned this week")
+        case .notMeasuredYet: return (nil, "Not scanned yet")
         case .trackingFromToday: return (nil, "Tracking from today")
         case .partial: return (nil, "Some folders could not be read")
         }
@@ -295,7 +295,7 @@ nonisolated enum RoomRoomsChapter {
                 } else {
                     parts.append((latest.partial ? "at least " : "") + format(latest.bytes))
                 }
-            } else { parts.append("not measured yet") }
+            } else { parts.append("not scanned yet") }
             if case let .change(delta, since) = trend {
                 parts.append("\(delta > 0 ? "up" : "down") \(format(abs(delta))) \(since == "Monday" ? "this week" : "since \(since)")")
             } else if latest != nil || unavailable { parts.append(rest.prefix(1).lowercased() + rest.dropFirst()) }

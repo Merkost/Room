@@ -60,8 +60,19 @@ public struct SpacePart: Identifiable, Equatable, Sendable {
     public var atLeast = false
     /// Whether macOS usually counts it as System Data. Apple does not publish the rule, so this is "usually".
     public var isSystemData = false
-    /// Whether it was measured by the home folder's map.
+    /// Whether it was measured by the scan of the home folder.
     public var isHome = false
+
+    public init(id: String, title: String, note: String, bytes: Int64, atLeast: Bool = false, isSystemData: Bool = false,
+                isHome: Bool = false) {
+        self.id = id
+        self.title = title
+        self.note = note
+        self.bytes = bytes
+        self.atLeast = atLeast
+        self.isSystemData = isSystemData
+        self.isHome = isHome
+    }
 }
 
 public struct SpaceReport: Equatable, Sendable {
@@ -101,17 +112,15 @@ public struct SpaceReport: Equatable, Sendable {
         let used = max(0, capacity - free)
         let shown = parts.reduce(Int64(0)) { $0 + $1.bytes }
         if used > shown {
-            parts.append(SpacePart(id: unexplainedID, title: "Room can’t explain",
-                note: "What Room’s map leaves out or can’t read (photo and music libraries, app containers, other "
-                    + "people’s folders), snapshots, changes since the map, and Apple Intelligence models, which macOS "
-                    + "doesn’t let apps measure or remove.",
+            parts.append(SpacePart(id: unexplainedID, title: "Room can’t see",
+                note: "Folders macOS protects, other people’s files, snapshots, Apple Intelligence models, and changes since the scan.",
                 bytes: used - shown))
         }
         return SpaceReport(capacity: capacity, free: free, purgeable: max(0, min(used, importantFree - free)),
                            parts: parts, overlapped: shown > used)
     }
 
-    /// The home map's top folders, and Library's, under the names people use. Each byte lands in one part.
+    /// The home scan's top folders, and Library's, under the names people use. Each byte lands in one part.
     private static func homeParts(_ home: RoomTreeNode) -> [SpacePart] {
         struct Group { let id, title, note: String; var system = false }
         let documents = Group(id: "documents", title: "Documents and Desktop", note: "Your own files.")
@@ -121,7 +130,7 @@ public struct SpaceReport: Equatable, Sendable {
         let trash = Group(id: "trash", title: "Trash", note: "Freed only when you empty it.")
         let caches = Group(id: "caches", title: "Caches", note: "Mostly made again when needed.", system: true)
         let hidden = Group(id: "hidden", title: "Developer tools", note: "Hidden folders such as .gradle and .npm.", system: true)
-        let developer = Group(id: "developer", title: "Xcode and simulators", note: "Build data, device support and simulator devices.", system: true)
+        let developer = Group(id: "developer", title: "Xcode data", note: "Build data, device support and simulator devices.", system: true)
         let appData = Group(id: "appData", title: "App data", note: "What apps keep to work. Remove it from inside the app.", system: true)
         let sandboxed = Group(id: "sandboxed", title: "Sandboxed apps’ data", note: "Each App Store app’s own storage.", system: true)
         let mail = Group(id: "mail", title: "Mail", note: "Delete in Mail. With a synced account, it leaves your other devices too.")

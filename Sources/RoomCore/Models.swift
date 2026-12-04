@@ -147,6 +147,8 @@ public struct CacheScanProgress: Sendable {
     public let totalRoots: Int
     public let currentPath: String
     public let partialReport: ScanReport
+    /// The entries the finished scan will offer. The partial report itself offers nothing.
+    public let found: Set<UUID>
 }
 
 /// Device and inode distinguish a replaced file from the item the user reviewed.

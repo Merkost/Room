@@ -9,7 +9,7 @@ struct RoomBlueprintInspector: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: RoomTokens.Space.row) {
-                Text("Measured so far").font(RoomTokens.Typography.title).accessibilityAddTraits(.isHeader)
+                Text("Scanned so far").font(RoomTokens.Typography.title).accessibilityAddTraits(.isHeader)
                 if hidden {
                     Text("Details hidden").foregroundStyle(RoomTokens.Ink.secondary)
                 } else {
@@ -98,13 +98,13 @@ struct RoomMapInspector: View {
                     VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
                         if node.isDirectory, node.relativePath != parent?.relativePath {
                             if node.canStepInside {
-                                action("Step inside", symbol: "chevron.right", perform: stepIn)
+                                action("Open", symbol: "chevron.right", perform: stepIn)
                                 if url != nil, !node.relativePath.isEmpty {
-                                    Button("Rescan this folder", action: rescan).buttonStyle(.borderless)
+                                    Button("Scan this folder again", action: rescan).buttonStyle(.borderless)
                                         .disabled(isScanning)
                                 }
                             } else if url != nil, !node.relativePath.isEmpty {
-                                action("Map this folder", symbol: "map", perform: map).disabled(isScanning)
+                                action("Scan this folder", symbol: "map", perform: map).disabled(isScanning)
                             }
                         }
                         if let url, showSizes {
@@ -112,10 +112,10 @@ struct RoomMapInspector: View {
                                 NSWorkspace.shared.activateFileViewerSelecting([url])
                             }
                             if node.isDirectory, let pin {
-                                action("Pin as a Room", symbol: "pin") { pin(url) }
+                                action("Pin", symbol: "pin") { pin(url) }
                             }
                             if let inspectCacheSource {
-                                action("Inspect in Caches", symbol: "shippingbox", perform: inspectCacheSource)
+                                action("Inspect in Clean Up", symbol: "shippingbox", perform: inspectCacheSource)
                             }
                         }
                     }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Caches uses the same persisted preference as the shell until its Hide environment is connected.
+/// Clean Up uses the same persisted preference as the shell until its Hide environment is connected.
 nonisolated enum RoomCachesVisibility {
     static let preferenceKey = "RoomHideSizes"
 

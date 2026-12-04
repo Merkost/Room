@@ -42,8 +42,9 @@ struct RoomHideSurfacesTests {
         #expect(RoomDotBar.count(4 * gb) == 4)
         let plan = RoomOverviewFloorPlan.make(kinds: [("developer", 300), ("media", 20)], notMappedBytes: 0,
                                               freeBytes: 64 * gb, capacityBytes: 494 * gb)
-        let widths = RoomOverviewFloorPlan.widths(plan.rooms, total: 608, gap: 4, minimum: 80, freeBoostGB: 40, hidden: true)
-        #expect(widths == Array(repeating: 200, count: 3))
+        let areas = RoomOverviewFloorPlan.frames(plan.rooms, in: CGSize(width: 600, height: 300), gap: 0, hidden: true)
+            .values.map { $0.width * $0.height }
+        #expect(areas.count == 3 && areas.allSatisfy { abs($0 - 60_000) < 1 })
     }
 
     @Test func notesAndSupportingLinesAreMaskedOnlyWhenTheyHoldASize() {
@@ -79,7 +80,7 @@ struct RoomHideSurfacesTests {
         #expect(RoomFolderAccessWords.pickerName("Clients", index: 1, hidden: true) == "Folder 2")
         let folder = SpaceReport.folderPrefix + "Clients"
         #expect(!RoomSpaceWords.actionLabel(.diskMap, part: folder, title: "Clients", hidden: true).contains("Clients"))
-        #expect(RoomSpaceWords.actionLabel(.diskMap, part: "media", title: "Media", hidden: true) == "Disk Map for Media")
+        #expect(RoomSpaceWords.actionLabel(.diskMap, part: "media", title: "Media", hidden: true) == "Open Disk Map for Media")
     }
 
     @Test func reviewSaysRebuildableOnlyWhenEverythingComesBack() {

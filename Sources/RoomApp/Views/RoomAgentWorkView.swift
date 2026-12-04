@@ -72,7 +72,11 @@ struct RoomAgentWorkView: View {
     @State private var owner: AgentWorkOwner?
     @State private var reviewStatus = ReviewStatus.all
     @Environment(\.roomHide) private var hide
+    @Environment(\.roomAccent) private var accent
     private var hidden: Bool { hide.masksNow }
+    private var isBusy: Bool { model.isWorking || model.isScanning || model.verifyingID != nil }
+    /// Fewer than this are found faster by looking.
+    private static let filterFrom = 8
 
     private enum ReviewStatus: String, CaseIterable {
         case all = "All", ready = "Ready", held = "Held"
@@ -80,29 +84,23 @@ struct RoomAgentWorkView: View {
 
     var body: some View {
         let items = model.items
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Worktrees").font(.system(size: 15, weight: .semibold))
-                    Text("Link agent work to disk use and observed processes.")
-                        .font(.system(size: 12)).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 12)
-                Button { model.addProject() } label: {
-                    Label("Add project", systemImage: "folder.badge.plus")
-                }
-                .buttonStyle(.glass).tint(nil)
-                .disabled(model.isWorking || model.isScanning || model.verifyingID != nil)
-                .accessibilityIdentifier("RoomAgentWorkAddProjectButton")
-
+        VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
+            HStack(alignment: .top, spacing: RoomTokens.Space.group) {
+                RoomSheetHeading(title: "Worktrees", subtitle: "Extra copies of your projects, made by Git and coding tools.")
+                Spacer(minLength: 0)
                 // Scanning belongs to Developer's one button; only a remote check keeps its own Stop here.
                 if model.verifyingID != nil {
-                    Button { model.stop() } label: { Label("Stop", systemImage: "stop.fill") }
-                        .roomSecondary()
+                    Button("Stop") { model.stop() }.roomLink(accent)
                         .accessibilityIdentifier("RoomAgentWorkStopButton")
+                } else if items.contains(where: { model.verificationUnavailableReason(for: $0) != nil }) {
+                    Button("Scan again") { model.scan() }.roomLink(accent)
+                        .disabled(isBusy)
+                        .help("Room needs a fresh scan before it can check these.")
                 }
+                Button("Add project…") { model.addProject() }.roomLink(accent)
+                    .disabled(isBusy)
+                    .accessibilityIdentifier("RoomAgentWorkAddProjectButton")
             }
-            .font(.system(size: 13))
 
             if model.isScanning {
                 HStack(spacing: 10) {
@@ -115,40 +113,38 @@ struct RoomAgentWorkView: View {
                             .frame(maxWidth: .infinity, alignment: .trailing)
                             .help(RoomAgentWorkWords.path(progress.currentPath, hidden: hidden))
                     } else {
-                        Text("Reading local worktree metadata…")
+                        Text("Scanning worktrees")
                     }
                 }
-                .font(.system(size: 12)).foregroundStyle(.secondary)
+                .font(RoomTokens.Typography.caption).foregroundStyle(.secondary)
                 .accessibilityElement(children: .combine)
             }
 
             if items.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(model.isScanning ? "Looking for local agent work." : "Bring work into view.")
-                        .font(.system(size: 15, weight: .medium))
-                    Text("Scan all or add a repository. Remote verification runs only when you request it.")
-                        .font(.system(size: 13)).foregroundStyle(.secondary)
+                    Text(model.isScanning ? "Looking for worktrees" : "No worktrees found")
+                        .font(RoomTokens.Typography.bodyStrong)
+                    Text("Add a project to look for worktrees in it.")
+                        .font(RoomTokens.Typography.body).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, minHeight: 130, alignment: .leading)
             } else {
-                worktreeFilters
-                let visible = matching(items)
+                let filters = items.count >= Self.filterFrom
+                if filters { worktreeFilters }
+                let visible = filters ? matching(items) : items
                 if visible.isEmpty {
                     Text("No worktrees match these filters.")
                         .font(RoomTokens.Typography.body)
                         .foregroundStyle(RoomTokens.Ink.secondary)
                 }
-                LazyVStack(spacing: 8) {
+                LazyVStack(spacing: RoomTokens.Screen2.planGap) {
                     ForEach(visible) { item in
                         AgentWorkRow(item: item, verifying: model.verifyingID == item.id,
-                                     disabled: model.isWorking || model.isScanning || model.verifyingID != nil,
-                                     verificationUnavailableReason: model.verificationUnavailableReason(for: item),
+                                     disabled: isBusy,
+                                     needsScan: model.verificationUnavailableReason(for: item) != nil,
                                      inspect: { sheet = .details(item) },
-                                     verify: {
-                                         if model.verificationUnavailableReason(for: item) != nil { model.scan() }
-                                         else { model.verify(item) }
-                                     },
+                                     verify: { model.verify(item) },
                                      review: { sheet = .cleanup(item) })
                     }
                 }
@@ -156,29 +152,29 @@ struct RoomAgentWorkView: View {
 
             if let report = model.report {
                 if report.isPartial || report.cancelled {
-                    Label("Partial scan. Unverified work stays held.", systemImage: "info.circle")
-                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                    Label("The scan was partial, so some of these stay.", systemImage: "info.circle")
+                        .font(RoomTokens.Typography.caption).foregroundStyle(.secondary)
                 }
                 if !report.issues.isEmpty {
                     DisclosureGroup("\(report.issues.count) scan \(report.issues.count == 1 ? "note" : "notes")") {
                         VStack(alignment: .leading, spacing: 12) {
                             ForEach(Array(report.issues.prefix(20))) { issue in
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text(RoomAgentWorkWords.issue(issue.message, hidden: hidden)).font(.system(size: 13))
+                                    Text(RoomAgentWorkWords.issue(issue.message, hidden: hidden)).font(RoomTokens.Typography.body)
                                     Text(RoomAgentWorkWords.path(issue.url.path, hidden: hidden))
-                                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                                        .font(RoomTokens.Typography.caption).foregroundStyle(.secondary)
                                         .lineLimit(2).truncationMode(.middle)
                                         .help(RoomAgentWorkWords.path(issue.url.path, hidden: hidden))
                                 }
                             }
                             if report.issues.count > 20 {
                                 Text("\(report.issues.count - 20) additional \(report.issues.count - 20 == 1 ? "note" : "notes")")
-                                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                                    .font(RoomTokens.Typography.caption).foregroundStyle(.secondary)
                             }
                         }
                         .padding(.top, 10)
                     }
-                    .font(.system(size: 13))
+                    .font(RoomTokens.Typography.body)
                 }
             }
 
@@ -253,18 +249,18 @@ struct RoomAgentWorkView: View {
     }
 
     private var history: some View {
-        DisclosureGroup("Worktree activity · \(model.receipts.count)") {
+        DisclosureGroup("Moved before (\(model.receipts.count))") {
             VStack(alignment: .leading, spacing: 16) {
                 ForEach(Array(model.receipts.prefix(showingAllHistory ? .max : 10))) { receipt in
                     HStack(alignment: .top, spacing: 16) {
                         VStack(alignment: .leading, spacing: 4) {
                             RoomMaskable(receipt.originalURL.lastPathComponent, kind: .name)
-                                .font(.system(size: 13, weight: .medium))
+                                .font(RoomTokens.Typography.bodyStrong)
                                 .lineLimit(1).truncationMode(.middle)
                             Text(receiptStatus(receipt.status))
-                                .font(.system(size: 12)).foregroundStyle(.secondary)
+                                .font(RoomTokens.Typography.caption).foregroundStyle(.secondary)
                             Text(RoomAgentWorkWords.receiptDetail(receipt.detail, status: receipt.status, hidden: hidden))
-                                .font(.system(size: 12)).foregroundStyle(.secondary)
+                                .font(RoomTokens.Typography.caption).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -282,14 +278,14 @@ struct RoomAgentWorkView: View {
                         showingAllHistory.toggle()
                     }
                     .buttonStyle(.plain)
-                    .font(.system(size: 12))
+                    .font(RoomTokens.Typography.caption)
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("RoomAgentWorkHistoryExpansion")
                 }
             }
             .padding(.top, 12)
         }
-        .font(.system(size: 13))
+        .font(RoomTokens.Typography.body)
     }
 
     private func sheetDismissed() {
@@ -301,41 +297,38 @@ struct RoomAgentWorkView: View {
     }
 }
 
+/// A worktree, its size and the one thing to do next. Pressing it shows the rest.
 private struct AgentWorkRow: View {
     let item: AgentWorkItem
     let verifying: Bool
     let disabled: Bool
-    let verificationUnavailableReason: String?
+    let needsScan: Bool
     let inspect: () -> Void
     let verify: () -> Void
     let review: () -> Void
     @Environment(\.roomHide) private var hide
+    @Environment(\.roomAccent) private var accent
+
+    private var detail: String {
+        var parts = [ownerTitle(item.owner), branchTitle(item, hidden: hide.masksNow)]
+        if !item.processIDs.isEmpty { parts.append("in use") }
+        else if verifying { parts.append("checking the remote") }
+        else if item.pushVerification.checkedAt != nil { parts.append(verificationTitle(item.pushVerification).lowercased()) }
+        return parts.joined(separator: " · ")
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        HStack(spacing: RoomTokens.Space.group) {
             Button(action: inspect) {
-                HStack(spacing: 14) {
-                    Image(systemName: ownerSymbol(item.owner))
-                        .font(.system(size: 20)).foregroundStyle(.secondary)
-                        .frame(width: 25)
-                    VStack(alignment: .leading, spacing: 4) {
-                        RoomMaskable(item.title, kind: .name).font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1).truncationMode(.middle)
-                        Text("\(ownerTitle(item.owner)) · \(branchTitle(item, hidden: hide.masksNow))")
-                            .font(.system(size: 12)).foregroundStyle(.secondary)
-                            .lineLimit(1).truncationMode(.middle)
+                HStack(spacing: RoomTokens.Space.row) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        RoomMaskable(item.title, kind: .name).font(RoomTokens.Screen2.listName)
+                        Text(detail).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    VStack(alignment: .trailing, spacing: 4) {
-                        RoomMaskable("\(item.isPartial ? "≥ " : "")\(RoomFormat.gb(item.allocatedBytes))")
-                            .font(.system(size: 14, weight: .medium)).monospacedDigit()
-                        Text("\(item.processIDs.count) linked \(item.processIDs.count == 1 ? "PID" : "PIDs")")
-                            .font(.system(size: 12)).foregroundStyle(.secondary)
-                    }
-                    .fixedSize(horizontal: true, vertical: false)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    RoomMaskable(item.isPartial ? RoomFormat.lowerBound(RoomFormat.gb(item.allocatedBytes)) : RoomFormat.gb(item.allocatedBytes))
+                        .font(RoomTokens.Screen2.listValue)
                 }
                 .contentShape(Rectangle())
             }
@@ -343,37 +336,23 @@ private struct AgentWorkRow: View {
             .help(RoomAgentWorkWords.path(item.url.path, hidden: hide.masksNow))
             .accessibilityLabel(RoomAgentWorkWords.rowLabel(title: item.title, size: RoomFormat.gb(item.allocatedBytes),
                                                             processes: item.processIDs.count, hidden: hide.masksNow))
-
-            HStack(spacing: 10) {
-                if verifying { ProgressView().controlSize(.mini) }
-                Text(verifying ? "Verifying remote…" : verificationUnavailableReason == nil
-                     ? verificationTitle(item.pushVerification) : "Rescan needed")
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
-                if !item.heldReasons.isEmpty {
-                    Text("· \(item.heldReasons.count) \(item.heldReasons.count == 1 ? "hold" : "holds")")
-                        .font(.system(size: 12)).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 12)
-                if let verificationUnavailableReason {
-                    Button("Rescan", action: verify)
-                        .buttonStyle(.glass).tint(nil)
-                        .disabled(disabled)
-                        .help(verificationUnavailableReason)
-                } else if item.canReviewForCleanup {
-                    Button("Review tree", action: review)
-                        .buttonStyle(.glass).tint(nil)
-                        .disabled(disabled)
+            Group {
+                if verifying {
+                    ProgressView().controlSize(.small)
+                } else if item.canReviewForCleanup, !needsScan {
+                    Button("Review", action: review).roomLink(accent)
+                } else if !needsScan {
+                    Button("Check remote", action: verify).roomLink(accent)
+                        .help("Asks this worktree’s remote whether it has the latest commit. That does not mean the work is finished.")
                 } else {
-                    Button("Verify remote", action: verify)
-                        .buttonStyle(.glass).tint(nil)
-                        .disabled(disabled)
-                        .help("Contact this checkout’s configured remote to verify its current commit. This does not mark the work finished.")
+                    Button("Details", action: inspect).roomLink(accent)
                 }
             }
-            .font(.system(size: 12))
+            .disabled(disabled)
+            .frame(minWidth: 84, alignment: .trailing)
         }
-        .padding(12)
-        .background(Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 14))
+        .padding(RoomTokens.Screen2.planPad)
+        .background(RoomTokens.Surface.tile, in: .rect(cornerRadius: RoomTokens.Screen2.mapTileRadius))
     }
 }
 
@@ -393,13 +372,7 @@ private struct AgentWorkDetailSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             RoomSheetHeading(title: RoomAgentWorkWords.name(item.title, hidden: hide.masksNow),
-                             subtitle: "\(ownerTitle(item.owner)) · \(branchTitle(item, hidden: hide.masksNow))")
-            HStack(alignment: .firstTextBaseline, spacing: 18) {
-                RoomMaskable("\(item.isPartial ? "≥ " : "")\(RoomFormat.gb(item.allocatedBytes))")
-                    .font(RoomType.figure(34))
-                Text("allocated on disk").font(.system(size: 12)).foregroundStyle(.secondary)
-                Spacer()
-            }
+                             subtitle: "\(hide.masksNow ? "Size hidden" : RoomFormat.gb(item.allocatedBytes)) · \(ownerTitle(item.owner)) · \(branchTitle(item, hidden: hide.masksNow))")
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
@@ -412,71 +385,69 @@ private struct AgentWorkDetailSheet: View {
                             if let url = item.repositoryURL { AgentWorkPath(label: "Repository", url: url) }
                             if let url = item.gitAdminURL { AgentWorkPath(label: "Git metadata", url: url) }
                             if let head = item.head {
-                                Text(RoomAgentWorkWords.head(head, hidden: hide.masksNow)).font(.system(size: 12)).textSelection(.enabled)
+                                Text(RoomAgentWorkWords.head(head, hidden: hide.masksNow)).font(RoomTokens.Typography.caption).textSelection(.enabled)
                             }
                             Text("\(item.changedCount) changed · \(item.untrackedCount) untracked · \(item.ignoredCount) ignored")
-                                .font(.system(size: 12)).foregroundStyle(.secondary)
+                                .font(RoomTokens.Typography.caption).foregroundStyle(.secondary)
                             if let activity = item.lastActivityAt {
-                                Text("Last activity \(activity, style: .relative) ago. Age does not establish that work is finished.")
-                                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                                Text("Last changed \(activity, style: .relative) ago")
+                                    .font(RoomTokens.Typography.caption).foregroundStyle(.secondary)
                             }
                         }
                         .padding(.top, 10)
                     }
-                    .font(.system(size: 13, weight: .medium))
+                    .font(RoomTokens.Typography.bodyStrong)
                     AgentWorkFeedback(model: model)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(16)
             }
             .frame(maxHeight: 350)
-            .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 16))
+            .fixedSize(horizontal: false, vertical: true)
 
             HStack {
                 Button("Done") { dismiss() }
-                    .buttonStyle(.glass).tint(nil).keyboardShortcut(.cancelAction)
+                    .roomSecondary().keyboardShortcut(.cancelAction)
                     .disabled(model.isWorking)
                 Spacer()
                 if item.canReviewForCleanup, model.verificationUnavailableReason(for: item) == nil {
-                    Button("Review this tree") { review(item) }
+                    Button("Review") { review(item) }
                         .buttonStyle(.glassProminent)
                         .disabled(model.isWorking || model.isScanning || model.verifyingID != nil)
                 }
             }
-            .controlSize(.large)
         }
-        .padding(28).frame(width: 620)
+        .padding(RoomTokens.Space.breath1).frame(width: 560)
         .interactiveDismissDisabled(model.isWorking)
     }
 
     private var remoteProof: some View {
         let reason = model.verificationUnavailableReason(for: item)
         return VStack(alignment: .leading, spacing: 8) {
-            Text(reason == nil ? verificationTitle(item.pushVerification) : "Rescan needed")
-                .font(.system(size: 14, weight: .medium))
+            Text(reason == nil ? verificationTitle(item.pushVerification) : "Needs a fresh scan")
+                .font(RoomTokens.Typography.bodyStrong)
             if let reason {
                 Text(reason).font(RoomTokens.Typography.caption).foregroundStyle(.secondary)
-                Button("Rescan Worktrees") { dismiss(); model.scan() }
+                Button("Scan again") { dismiss(); model.scan() }
                     .buttonStyle(.glass).tint(nil)
                     .disabled(model.isWorking || model.isScanning || model.verifyingID != nil)
             } else {
                 Text(item.pushVerification.detail)
-                    .font(.system(size: 13)).foregroundStyle(.secondary)
+                    .font(RoomTokens.Typography.body).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if let checked = item.pushVerification.checkedAt {
                     Text("Checked \(checked, style: .relative) ago")
-                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                        .font(RoomTokens.Typography.caption).foregroundStyle(.secondary)
                 }
-                Button(model.verifyingID == item.id ? "Stop verification" : "Verify remote") {
+                Button(model.verifyingID == item.id ? "Stop" : "Check remote") {
                     if model.verifyingID == item.id { model.stop() } else { model.verify(item) }
                 }
                 .buttonStyle(.glass).tint(nil)
                 .disabled(model.verifyingID != item.id && !model.canVerify(item))
             }
             Text(isLocalProof(item.pushVerification)
-                 ? "This proof checks a local remote and does not establish an off-device backup. A verified commit does not show that work is finished."
-                 : "Verification explicitly contacts the configured remote. A verified commit does not show that work is finished.")
-                .font(.system(size: 12)).foregroundStyle(.secondary)
+                 ? "This remote is on this Mac, so it is not a backup. A pushed commit does not mean the work is finished."
+                 : "A pushed commit does not mean the work is finished.")
+                .font(RoomTokens.Typography.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -484,10 +455,10 @@ private struct AgentWorkDetailSheet: View {
     @ViewBuilder private var heldReasons: some View {
         if !item.heldReasons.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                Text("What holds this tree").font(.system(size: 14, weight: .medium))
+                Text("Why it stays").font(RoomTokens.Typography.bodyStrong)
                 ForEach(Array(item.heldReasons.enumerated()), id: \.offset) { reason in
                     Label(reason.element, systemImage: "lock.shield")
-                        .font(.system(size: 13)).foregroundStyle(.secondary)
+                        .font(RoomTokens.Typography.body).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -496,25 +467,22 @@ private struct AgentWorkDetailSheet: View {
 
     private var processLinks: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Observed processes").font(.system(size: 14, weight: .medium))
+            Text("In use by").font(RoomTokens.Typography.bodyStrong)
             if item.processIDs.isEmpty {
-                Text("No process link was observed. This does not prove the work is finished.")
-                    .font(.system(size: 13)).foregroundStyle(.secondary)
+                Text("Nothing Room can see. The work may still be unfinished.")
+                    .font(RoomTokens.Typography.body).foregroundStyle(.secondary)
             } else {
                 ForEach(Array(Set(item.processIDs)).sorted(), id: \.self) { pid in
                     let association = associations.first { $0.processID == pid }
                     VStack(alignment: .leading, spacing: 5) {
                         Text(RoomAgentWorkWords.process(name: association?.processName, pid: pid, hidden: hide.masksNow))
-                            .font(.system(size: 13, weight: .medium))
+                            .font(RoomTokens.Typography.bodyStrong)
                         Text(association?.detail ?? "Association details unavailable.")
-                            .font(.system(size: 12)).foregroundStyle(.secondary)
+                            .font(RoomTokens.Typography.caption).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
                     }
                 }
-                Text("Process links come from the worktree scan. The memory sample is separate; Room does not assign a RAM total to this worktree.")
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -535,22 +503,18 @@ private struct AgentWorkCleanupSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            RoomSheetHeading(title: "Review one worktree.",
+            RoomSheetHeading(title: RoomReviewWords.title(item.allocatedBytes, hidden: hide.masksNow),
                              subtitle: RoomAgentWorkWords.name(item.title, hidden: hide.masksNow))
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                RoomMaskable(RoomFormat.gb(item.allocatedBytes)).font(RoomType.figure(34))
-                Text("to move to Trash").font(.system(size: 12)).foregroundStyle(.secondary)
-            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     AgentWorkPath(label: "Checkout", url: item.url)
-                    Text("The verified remote commit and local checks are revalidated before this checkout moves. Its linked Git metadata is retained for recovery.")
-                        .font(.system(size: 13)).foregroundStyle(.secondary)
+                    Text("Room checks it once more before moving it, and keeps what Git needs to put it back.")
+                        .font(RoomTokens.Typography.body).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    Toggle("I’ve finished this worktree and no longer need this checkout.", isOn: $confirmsFinished)
+                    Toggle("I’m done with this worktree", isOn: $confirmsFinished)
                         .toggleStyle(.checkbox)
-                        .font(.system(size: 13))
+                        .font(RoomTokens.Typography.body)
                         .disabled(model.isWorking || !prepared)
                         .accessibilityIdentifier("RoomAgentWorkFinishedAttestation")
 
@@ -567,14 +531,13 @@ private struct AgentWorkCleanupSheet: View {
                     AgentWorkFeedback(model: model)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(16)
             }
             .frame(maxHeight: 340)
-            .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 16))
+            .fixedSize(horizontal: false, vertical: true)
 
             HStack {
                 Button("Cancel") { dismiss() }
-                    .buttonStyle(.glass).tint(nil).keyboardShortcut(.cancelAction)
+                    .roomSecondary().keyboardShortcut(.cancelAction)
                     .disabled(model.isWorking)
                 Spacer()
                 if model.isWorking { ProgressView().controlSize(.small) }
@@ -596,9 +559,8 @@ private struct AgentWorkCleanupSheet: View {
                 .disabled(!canMove)
                 .accessibilityIdentifier("RoomAgentWorkMoveToTrashButton")
             }
-            .controlSize(.large)
         }
-        .padding(28).frame(width: 620)
+        .padding(RoomTokens.Space.breath1).frame(width: 560)
         .interactiveDismissDisabled(model.isWorking)
         .task(id: item.id) { await checkReview() }
     }
@@ -627,13 +589,13 @@ private struct AgentWorkRestoreSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            RoomSheetHeading(title: "Restore this worktree.",
+            RoomSheetHeading(title: "Restore this worktree?",
                              subtitle: RoomAgentWorkWords.name(receipt.originalURL.lastPathComponent, hidden: hide.masksNow))
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     AgentWorkPath(label: "Restore to", url: receipt.originalURL)
-                    Text("Room checks the checkout and its Git metadata before restoring. A new or changed destination is kept; it is never overwritten.")
-                        .font(.system(size: 13)).foregroundStyle(.secondary)
+                    Text("It goes back where it was. Nothing there is overwritten.")
+                        .font(RoomTokens.Typography.body).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     if needsRecheck {
                         Button("Check again") { Task { await checkRecovery() } }
@@ -648,14 +610,13 @@ private struct AgentWorkRestoreSheet: View {
                     AgentWorkFeedback(model: model)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(16)
             }
             .frame(maxHeight: 340)
-            .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 16))
+            .fixedSize(horizontal: false, vertical: true)
 
             HStack {
                 Button("Cancel") { dismiss() }
-                    .buttonStyle(.glass).tint(nil).keyboardShortcut(.cancelAction)
+                    .roomSecondary().keyboardShortcut(.cancelAction)
                     .disabled(model.isWorking)
                 Spacer()
                 if model.isWorking { ProgressView().controlSize(.small) }
@@ -674,9 +635,8 @@ private struct AgentWorkRestoreSheet: View {
                 .disabled(!canRestore)
                 .accessibilityIdentifier("RoomAgentWorkRestoreButton")
             }
-            .controlSize(.large)
         }
-        .padding(28).frame(width: 620)
+        .padding(RoomTokens.Space.breath1).frame(width: 560)
         .interactiveDismissDisabled(model.isWorking)
         .task(id: receipt.id) { await checkRecovery() }
     }
@@ -697,9 +657,9 @@ private struct AgentWorkPermissions: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Folder access").font(.system(size: 14, weight: .medium))
+            Text("Folder access").font(RoomTokens.Typography.bodyStrong)
             Text("Allowing access does not move files.")
-                .font(.system(size: 12)).foregroundStyle(.secondary)
+                .font(RoomTokens.Typography.caption).foregroundStyle(.secondary)
             ForEach(Array(model.reviewLocations.enumerated()), id: \.element.path) { indexed in
                 let url = indexed.element
                 let isGitMetadata = indexed.offset > 0
@@ -708,7 +668,7 @@ private struct AgentWorkPermissions: View {
                     Spacer(minLength: 0)
                     if model.grantedLocations.contains(url.path) {
                         Label("Allowed", systemImage: "checkmark.circle")
-                            .font(.system(size: 12)).foregroundStyle(.secondary)
+                            .font(RoomTokens.Typography.caption).foregroundStyle(.secondary)
                             .fixedSize()
                     } else {
                         Button(isGitMetadata ? "Allow Git metadata" : restoring ? "Allow destination parent" : "Allow checkout") {
@@ -731,9 +691,9 @@ private struct AgentWorkPath: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+            Text(label).font(RoomTokens.Typography.caption.weight(.medium)).foregroundStyle(.secondary)
             Text(RoomAgentWorkWords.path(url.path, hidden: hide.masksNow))
-                .font(.system(size: 12))
+                .font(RoomTokens.Typography.caption)
                 .lineLimit(2).truncationMode(.middle)
                 .textSelection(.enabled)
                 .help(RoomAgentWorkWords.path(url.path, hidden: hide.masksNow))
@@ -750,12 +710,12 @@ private struct AgentWorkFeedback: View {
         VStack(alignment: .leading, spacing: 8) {
             if let message = model.statusMessage, !message.isEmpty {
                 Text(RoomAgentWorkWords.statusMessage(message, hidden: hide.masksNow))
-                    .font(.system(size: 13)).foregroundStyle(.secondary)
+                    .font(RoomTokens.Typography.body).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let message = model.errorMessage, !message.isEmpty {
                 Label(RoomAgentWorkWords.errorMessage(message, hidden: hide.masksNow), systemImage: "exclamationmark.circle")
-                    .font(.system(size: 13)).foregroundStyle(.red)
+                    .font(RoomTokens.Typography.body).foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -794,8 +754,8 @@ private func isLocalProof(_ verification: AgentWorkPushVerification) -> Bool {
 
 private func verificationTitle(_ verification: AgentWorkPushVerification) -> String {
     switch verification.state {
-    case .notChecked: "Remote unchecked"
-    case .verified: isLocalProof(verification) ? "Local remote verified" : "Remote verified"
+    case .notChecked: "Remote not checked"
+    case .verified: isLocalProof(verification) ? "Pushed, to this Mac" : "Pushed"
     case .unavailable: "Remote unavailable"
     case .mismatch: "Remote differs"
     }

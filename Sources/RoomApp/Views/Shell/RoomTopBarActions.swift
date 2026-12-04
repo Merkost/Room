@@ -4,6 +4,7 @@ import SwiftUI
 /// The top bar's right end, one capsule: Go to with its shortcut, History, and the button for the Settings window.
 struct RoomTopBarActions: View {
     let model: RoomViewModel
+    let waitingBytes: Int64
     let destination: RoomDestination
     let openGoTo: () -> Void
     let show: (RoomDestination) -> Void
@@ -31,7 +32,7 @@ struct RoomTopBarActions: View {
             .accessibilityIdentifier("RoomGoTo")
             Rectangle().fill(RoomTokens.Surface.line)
                 .frame(width: 0.5, height: RoomTokens.Dock.barIcon / 2)
-            RoomHistoryButton(model: model) { show(.history) }
+            RoomHistoryButton(model: model, waitingBytes: waitingBytes) { show(.history) }
                 .buttonStyle(RoomHoverButtonStyle(cornerRadius: RoomTokens.Dock.barIcon / 2,
                                                   showsFeedback: destination != .history))
                 .background { if destination == .history { Circle().fill(accent.wash) } }
@@ -50,6 +51,6 @@ struct RoomTopBarActions: View {
             .accessibilityIdentifier("RoomNavigation-settings")
         }
         .padding(RoomTokens.Dock.barPadding)
-        .roomBarSurface(Capsule())
+        .roomBarSurface(Capsule(style: .circular))
     }
 }

@@ -19,35 +19,51 @@ nonisolated struct RoomMemoryWords: Equatable, Sendable {
         return RoomMemoryWords(headline: RoomHeadline(figure: figure, words: "of \(totalText) in use"), supporting: supporting)
     }
 
-    /// The four figures under the curve, in order. A reading that failed is nil, never zero.
-    static func figures(used: Int64, compressed: Int64, wired: Int64?, swap: Int64?) -> [(label: String, bytes: Int64?)] {
-        let measured = used > 0
-        let compressedBytes = max(0, min(used, compressed))
-        let wiredBytes = wired.map { max(0, $0) }
-        let app = wiredBytes.map { max(0, used - compressedBytes - $0) }
-        return [("App memory", measured ? app : nil), ("Wired", measured ? wiredBytes : nil),
-                ("Compressed", measured ? compressedBytes : nil), ("Swap used", swap.map { max(0, $0) })]
+    enum Part: Hashable, Sendable {
+        case apps, system, compressed, free
+
+        var title: String {
+            switch self {
+            case .apps: "Apps"
+            case .system: "System"
+            case .compressed: "Compressed"
+            case .free: "Available"
+            }
+        }
+
+        var hint: String {
+            switch self {
+            case .apps: "What your apps and their helpers use."
+            case .system: "Wired memory. macOS can’t compress it or move it to disk."
+            case .compressed: "Less used memory, squeezed to make space."
+            case .free: "Free, or holding files macOS drops when an app needs the space."
+            }
+        }
+    }
+
+    /// What fills the memory; together they are all of it. Without a reading there are none, never zeros, and without a
+    /// wired reading that part stays inside Apps.
+    static func parts(used: Int64, total: Int64, compressed: Int64, wired: Int64?) -> [(part: Part, bytes: Int64)] {
+        guard used > 0, total >= used else { return [] }
+        let compressed = max(0, min(used, compressed)), system = max(0, min(used - compressed, wired ?? 0))
+        return [(.apps, used - compressed - system), (.system, system), (.compressed, compressed), (.free, total - used)]
+            .filter { $0.1 > 0 }
     }
 }
 
 extension RoomTokens {
     enum Memory2 {
-        static let curveHeight: CGFloat = 80
+        static let curveHeight: CGFloat = 64
         static let curveStroke: CGFloat = 1.6
         static let nowDot: CGFloat = 9
         static let nowHalo: CGFloat = 4
-        static let figuresGap: CGFloat = 44
-        static let columnsGap: CGFloat = 34
-        static let columnsBreak: CGFloat = 560
         static let rowIcon: CGFloat = 20
-        static let rowHeight: CGFloat = 32
     }
 }
 
-/// Memory in use over the chosen range. It changes only when a reading arrives.
+/// Memory in use over the last readings, an hour at most. It changes only when a reading arrives.
 struct RoomMemoryCurve: View {
     let samples: [RoomMemorySampleRing.Sample]
-    let range: RoomMemoryRange
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomHide) private var hide
 
@@ -55,7 +71,7 @@ struct RoomMemoryCurve: View {
         Canvas { context, size in
             // Room for the now-dot's halo at the right edge.
             let inset = RoomTokens.Memory2.nowDot / 2 + RoomTokens.Memory2.nowHalo
-            let runs = RoomMemoryPage.runs(samples, range: range,
+            let runs = RoomMemoryPage.runs(samples,
                                            size: CGSize(width: max(0, size.width - inset), height: size.height))
             // Fewer than two readings is not a line yet: a planned baseline holds its place.
             if !runs.contains(where: { $0.count > 1 }) {
@@ -95,37 +111,45 @@ struct RoomMemoryCurve: View {
         }
         .opacity(hide.masksNow ? 0.35 : 1)
         .overlay {
-            if !RoomMemoryPage.hasLine(samples, range: range) {
+            if !RoomMemoryPage.hasLine(samples) {
                 Text("The line draws itself as Room takes readings")
                     .font(RoomTokens.Typography.caption)
                     .foregroundStyle(RoomTokens.Ink.secondary)
             }
         }
         .accessibilityElement()
-        .accessibilityLabel("Memory in use, \(range.title)")
-        .accessibilityValue(RoomMemoryPage.pressureSentence(RoomMemoryPage.window(samples, range: range)))
+        .accessibilityLabel("Memory in use")
+        .accessibilityValue(RoomMemoryPage.pressureSentence(RoomMemoryPage.recent(samples)))
     }
 }
 
-struct RoomMemoryFigures: View {
-    let report: MemoryReport
+/// All of the memory as rooms: what uses it, and what is available as rings.
+struct RoomMemoryRooms: View {
+    let parts: [(part: RoomMemoryWords.Part, bytes: Int64)]
     @Environment(\.roomHide) private var hide
 
     var body: some View {
-        let figures = RoomMemoryWords.figures(used: report.usedBytes, compressed: report.compressedBytes,
-                                              wired: report.wiredBytes,
-                                              swap: RoomMonitorPresentation.measuredSwap(report))
-        HStack(alignment: .top, spacing: RoomTokens.Memory2.figuresGap) {
-            ForEach(figures, id: \.label) { figure in
-                VStack(alignment: .leading, spacing: 2) {
-                    RoomMaskable(figure.bytes.map(RoomFormat.memory) ?? "—")
-                        .font(RoomTokens.Screen2.figure)
-                        .foregroundStyle(RoomTokens.Ink.graphite)
-                    Text(figure.label).font(RoomTokens.Screen2.listMeta).foregroundStyle(RoomTokens.Ink.secondary)
+        GeometryReader { area in
+            let frames = RoomCleanUpStage.frames(parts.map { RoomWeighted(id: $0.part, bytes: $0.bytes, isOther: $0.part == .free) },
+                                                 in: area.size, gap: RoomTokens.Screen2.planGap, hidden: hide.masksNow)
+            ZStack(alignment: .topLeading) {
+                ForEach(parts, id: \.part) { part, bytes in
+                    if let frame = frames[part] {
+                        RoomDotTile(name: part.title, value: RoomFormat.memory(bytes), color: color(part), size: frame.size,
+                                    rings: part == .free, lit: true, hint: part.hint)
+                            .offset(x: frame.minX, y: frame.minY)
+                    }
                 }
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("\(figure.label): \(RoomMemoryPage.appValue(figure.bytes, hidden: hide.masksNow))")
             }
+        }
+    }
+
+    private func color(_ part: RoomMemoryWords.Part) -> Color {
+        switch part {
+        case .apps: RoomTokens.Kind.developer.mark
+        case .system: RoomTokens.Kind.documents.mark
+        case .compressed: RoomTokens.Kind.media.mark
+        case .free: RoomTokens.Ink.tertiary
         }
     }
 }

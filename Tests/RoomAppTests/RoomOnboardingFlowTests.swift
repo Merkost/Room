@@ -89,7 +89,7 @@ struct RoomOnboardingFlowTests {
 
     // MARK: Effects: existing entry points only
 
-    private var mapFx: [RoomOnboardingEffect] { [.markSeen, .close, .navigate("overview"), .scanHome(confirmed: true)] }
+    private var mapFx: [RoomOnboardingEffect] { [.markSeen, .close, .navigate("overview"), .scanHome] }
 
     @Test func onc10_MapHomeLandsOnOverviewDirect() {
         #expect(RoomOnboardingFlow.effects(.mapHome, edition: .direct) == mapFx)
@@ -171,7 +171,7 @@ struct RoomOnboardingFlowTests {
     @Test func onc21_YourMacLeadNamesTheMeasuredFigures() {
         let lead = RoomOnboardingCopy.lead(.yourMac, plan: .make(capacityBytes: 494 * gb, freeBytes: 64 * gb), hidden: false, format: format)
         #expect(lead.strong == "This is your Mac: 64 GB free of 494 GB.")
-        #expect(lead.secondary == "Room draws only what it has measured.")
+        #expect(lead.secondary == "Room draws only what it has scanned.")
     }
 
     @Test func onc22_HideRemovesEveryDigit() throws {
@@ -199,21 +199,17 @@ struct RoomOnboardingFlowTests {
     }
 
     @Test func onc25_EllipsisOnlyWhenThePickerFollows() {
-        #expect(RoomOnboardingCopy.mapTitle(needsPicker: true) == "Map my home folder…")
-        #expect(RoomOnboardingCopy.mapTitle(needsPicker: false) == "Map my home folder")
+        #expect(RoomOnboardingCopy.mapTitle(needsPicker: true) == "Select your home folder…")
+        #expect(RoomOnboardingCopy.mapTitle(needsPicker: false) == "Scan your home folder")
     }
 
-    @Test func onc26_MapContextPerEditionAndPicker() {
-        #expect(RoomOnboardingCopy.mapContext(edition: .direct, needsPicker: true)
-                == "Next: macOS asks you to choose your home folder. Pictures and Music stay out.")
-        #expect(RoomOnboardingCopy.mapContext(edition: .store, needsPicker: false)
-                == "Room starts mapping right away. Pictures and Music stay out. Room reads sizes, never file contents.")
-        #expect(!RoomOnboardingCopy.mapContext(edition: .store, needsPicker: true).contains("Full Disk Access"))
+    @Test func onc26_MapContextSaysWhyInOneThought() {
+        #expect(RoomOnboardingCopy.mapContext == "See what takes up space. Room only reads sizes.")
     }
 
     @Test func onc27_StoreCachesCarriesEllipsis() {
-        #expect(RoomOnboardingCopy.cachesTitle(edition: .store) == "Check caches…")
-        #expect(RoomOnboardingCopy.cachesTitle(edition: .direct) == "Check caches")
+        #expect(RoomOnboardingCopy.cachesTitle(edition: .store) == "Find caches…")
+        #expect(RoomOnboardingCopy.cachesTitle(edition: .direct) == "Find caches")
     }
 
     @Test func onc28_PipsSpeakTheProgress() {
@@ -320,7 +316,7 @@ struct RoomOnboardingFlowTests {
         #expect(!RoomOnboardingCopyLint.violations("Map My Home Folder").isEmpty)
         #expect(!RoomOnboardingCopyLint.violations("Ready!").isEmpty)
         #expect(!RoomOnboardingCopyLint.violations("Room \u{2014} calm").isEmpty)
-        #expect(RoomOnboardingCopyLint.violations("Room draws only what it has measured. Room waits.").isEmpty)
+        #expect(RoomOnboardingCopyLint.violations("Room draws only what it has scanned. Room waits.").isEmpty)
     }
 
     /// ONV-6: ONC-38's rules over every `onboarding.v3.*` value in the String Catalogue, and the v2 keys are gone.
@@ -435,7 +431,7 @@ struct RoomOnboardingFlowTests {
     @Test func planAccessibilityNamesNotMapped() {
         let owner = RoomOnboardingPlanState.make(capacityBytes: 494 * gb, freeBytes: 64 * gb)
         #expect(RoomOnboardingCopy.planAccessibility(owner, hidden: false, format: format)
-                == "Your Mac: 64 GB free of 494 GB. 430 GB not mapped yet.")
+                == "Your Mac: 64 GB free of 494 GB. 430 GB not scanned yet.")
     }
 
     @Test func noScrollViewInSheet() throws {

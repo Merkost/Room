@@ -53,39 +53,10 @@ struct RoomInsightsAccessTests {
         insights.chooseHomeAccess()
         for _ in 0..<30 where picks.count == 0 { await Task.yield() }
         #expect(picks.count == 1)
-        #expect(picks.title == "Remember home folder access")
-        #expect(picks.message.contains("read-only"))
-        #expect(picks.message.contains("macOS may still protect"))
+        #expect(picks.title == "Select your home folder")
+        #expect(picks.message.contains("Nothing is changed"))
         #expect(access.folders.isEmpty && !insights.hasRememberedHomeAccess)
         #expect(!insights.isScanningDisk && insights.diskReport == nil)
-    }
-
-    @Test func cancellingTheHomeScopeConfirmationDoesNotRememberOrScanIt() async throws {
-        let suite = "RoomHomeConsent-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
-        defer { defaults.removePersistentDomain(forName: roomTestSuite(suite)) }
-        #if ROOM_APP_STORE
-        let home = try #require(RoomStoreEnvironment.userHome)
-        #else
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        #endif
-        let access = RoomFileAccess(defaults: defaults)
-        let calls = DiskPickerCalls()
-        let insights = RoomInsightsModel(access: access, folderPicker: { _, _, _, _ in home },
-            confirmHomeMap: {
-                calls.count += 1
-                return false
-            })
-
-        insights.scanHome()
-        #expect(insights.isChoosingDiskFolder && !insights.isScanningDisk)
-        let deadline = ContinuousClock.now + .seconds(5)
-        while insights.isChoosingDiskFolder && ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(calls.count == 1)
-        #expect(!insights.isChoosingDiskFolder && !insights.isScanningDisk)
-        #expect(access.folders.isEmpty && insights.diskMap.current == nil && insights.requestedDestination == nil)
     }
 
     @Test func openingAnUnmappedApprovalWaitsForExplicitMapAndAllowsRescan() async throws {
@@ -174,7 +145,7 @@ struct RoomInsightsAccessTests {
     }
 }
 
-@Suite("Onboarding: Map my home folder") @MainActor
+@Suite("Onboarding: Scan your home folder") @MainActor
 struct RoomOnboardingMapHomeTests {
     private var home: URL {
         get throws {
@@ -186,10 +157,10 @@ struct RoomOnboardingMapHomeTests {
         }
     }
 
-    /// D-ONV-8: the "Map your Home folder?" alert is skipped only when the person chose it in onboarding.
-    @Test func mapHomeSkipsSecondConfirmOnlyFromOnboarding() async throws {
+    @Test func selectingHomeStartsTheScanWithoutAskingAgain() async throws {
         let home = try home
-        for confirmed in [false, true] {
+        // With Full Disk Access there is nothing to select.
+        for everything in [false, true] {
             let suite = "RoomOnboardingMapHome-\(UUID().uuidString)"
             let defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
             let state = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
@@ -197,19 +168,17 @@ struct RoomOnboardingMapHomeTests {
                 defaults.removePersistentDomain(forName: roomTestSuite(suite))
                 try? FileManager.default.removeItem(at: state)
             }
-            let confirms = DiskPickerCalls()
             let picks = DiskPickerCalls()
             let insights = RoomInsightsModel(access: RoomFileAccess(defaults: defaults),
                 treeStore: RoomTreeStore(state: RoomStateStore(directory: state)),
-                folderPicker: { _, _, _, _ in picks.count += 1; return home },
-                confirmHomeMap: { confirms.count += 1; return false })
+                folderPicker: { title, _, _, _ in picks.count += 1; picks.title = title; return home },
+                readsEverything: { everything })
 
-            insights.scanHome(confirmed: confirmed)
+            insights.scanHome()
             #expect(await RoomTestWait.until { !insights.isChoosingDiskFolder })
-            #expect(picks.count == 1)
-            #expect(confirms.count == (confirmed ? 0 : 1))
-            #expect(insights.isScanningDisk == confirmed)
-            #expect(insights.isMappingHome == confirmed)
+            #expect(picks.count == (everything ? 0 : 1))
+            #expect(everything || picks.title == "Select your home folder")
+            #expect(insights.isScanningDisk && insights.isMappingHome)
             #expect(insights.requestedDestination == nil)
             insights.cancelDiskScan()
             #expect(await RoomTestWait.until(timeout: .seconds(10)) { !insights.isScanningDisk })
@@ -227,9 +196,9 @@ struct RoomOnboardingMapHomeTests {
             picks.count += 1
             picks.title = initial?.path ?? ""
             return nil
-        }, confirmHomeMap: { Issue.record("no second confirm"); return false })
+        })
 
-        insights.scanHome(confirmed: true)
+        insights.scanHome()
         #expect(await RoomTestWait.until { picks.count == 1 && !insights.isChoosingDiskFolder })
         #expect(picks.title == (try home).path)
         #expect(access.folders.isEmpty && !insights.isScanningDisk && insights.diskReport == nil)
@@ -247,7 +216,7 @@ struct RoomHomeRescanTests {
         let complete = try #require(insights.homeTree)
         #expect(!complete.cancelled)
 
-        insights.scanHome(confirmed: true)
+        insights.scanHome()
         insights.cancelDiskScan()
         #expect(await RoomTestWait.until(timeout: .seconds(10)) { !insights.isScanningDisk })
         #expect(insights.diskMap.current?.cancelled == true, "Disk Map shows what the stopped walk measured")
@@ -258,7 +227,7 @@ struct RoomHomeRescanTests {
 
         // The same after a relaunch, before anything has read the saved map.
         let relaunched = fixture.model()
-        relaunched.scanHome(confirmed: true)
+        relaunched.scanHome()
         relaunched.cancelDiskScan()
         #expect(await RoomTestWait.until(timeout: .seconds(10)) { !relaunched.isScanningDisk })
         #expect(relaunched.homeTree?.cancelled == false)
@@ -329,7 +298,7 @@ private struct HomeMapFixture {
     }
 
     func mapHome(_ insights: RoomInsightsModel) async throws {
-        insights.scanHome(confirmed: true)
+        insights.scanHome()
         #expect(await RoomTestWait.until(timeout: .seconds(10)) { !insights.isScanningDisk })
         await insights.treeStore.flush()
     }

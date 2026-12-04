@@ -16,7 +16,7 @@ nonisolated struct RoomDiskMapWords: Equatable, Sendable {
             ? RoomHeadline(figure: figure, words: "in your home")
             : RoomHeadline(figure: figure, words: "in \(levelName)", masksWords: true)
         let count = folders == 1 ? "1 folder" : "\(folders) folders"
-        let supporting = atRoot ? "\(count), mapped \(when(scannedAt, now: now))" : "\(count) inside"
+        let supporting = atRoot ? "\(count), scanned \(when(scannedAt, now: now))" : "\(count) inside"
         return RoomDiskMapWords(headline: headline, supporting: supporting)
     }
 
@@ -24,16 +24,16 @@ nonisolated struct RoomDiskMapWords: Equatable, Sendable {
     static func mapping(name: String?, stopped: Bool, measured: Int, total: Int?, files: Int, bytes: Int64,
                         hidden: Bool) -> RoomDiskMapWords {
         let headline: RoomHeadline = if stopped {
-            .words("Mapping stopped")
+            .words("Scan stopped")
         } else if let name {
-            RoomHeadline(figure: "Mapping", words: name, masksFigure: false, masksWords: true)
+            RoomHeadline(figure: "Scanning", words: name, masksFigure: false, masksWords: true)
         } else {
-            .words("Mapping your home")
+            .words("Scanning your home folder")
         }
         let folders = total.map { "\(measured) of \($0) folders" }
         let counted = "\(files.formatted()) files"
         let parts: [String?] = stopped
-            ? [folders.map { "\($0) measured" }, hidden ? nil : "\(RoomFormat.gb(bytes)) so far"]
+            ? [folders.map { "\($0) scanned" }, hidden ? nil : "\(RoomFormat.gb(bytes)) so far"]
             : [folders, hidden ? nil : counted, hidden ? nil : "\(RoomFormat.gb(bytes)) so far"]
         let line = parts.compactMap { $0 }.joined(separator: " · ")
         return RoomDiskMapWords(headline: headline, supporting: line.isEmpty ? "Reading folders" : line)

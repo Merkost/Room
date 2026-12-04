@@ -35,8 +35,10 @@ struct RoomMenuBarView: View {
             nextStep(content.action)
             VStack(spacing: 0) {
                 memoryRow(content.memory)
-                Rectangle().fill(RoomTokens.Surface.line).frame(height: 0.5)
-                roomRow(content.room, empty: content.roomIsEmpty)
+                if let room = content.room {
+                    Rectangle().fill(RoomTokens.Surface.line).frame(height: 0.5)
+                    roomRow(room)
+                }
             }
             .background(RoomTokens.Surface.group, in: RoundedRectangle(cornerRadius: RoomTokens.Radius.card))
             footer
@@ -46,11 +48,17 @@ struct RoomMenuBarView: View {
         .background(RoomTokens.Surface.canvas)
         .animation(motion.isFull ? RoomTokens.Motion.standard : nil, value: content.disk.value)
         .animation(motion.isFull ? RoomTokens.Motion.standard : nil, value: content.memory.value)
-        .animation(motion.isFull ? RoomTokens.Motion.standard : nil, value: content.room.accessory)
+        .animation(motion.isFull ? RoomTokens.Motion.standard : nil, value: content.room?.accessory)
         .task {
             insights.scanMemory()
             rooms.measureIfNeeded()
         }
+    }
+
+    /// How much of the disk the caches on the button are.
+    private var goingFraction: Double {
+        guard let bytes = cacheModel.cachesCheckStore.check?.bytes, insights.diskCapacityBytes > 0 else { return 0 }
+        return Double(bytes) / Double(insights.diskCapacityBytes)
     }
 
     /// The first thing read: how much is free, on no card, the largest figure in the popup.
@@ -59,15 +67,15 @@ struct RoomMenuBarView: View {
             VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
                 HStack(alignment: .firstTextBaseline, spacing: RoomTokens.Space.tight) {
                     RoomMaskable(disk.value)
-                        .font(RoomTokens.Typography.hero)
-                        .tracking(RoomTokens.Typography.heroTracking)
+                        .font(RoomTokens.Screen2.headlineCompact)
+                        .tracking(RoomTokens.Screen2.headlineTracking)
                         .monospacedDigit().contentTransition(.numericText()).lineLimit(1).fixedSize()
                     Spacer(minLength: 0)
                     maskedCaption(disk.caption)
                 }
                 if let used = disk.usedFraction {
-                    RoomPopoverDiskBar(usedFraction: used, goalFraction: disk.goalFraction, belowGoal: disk.belowGoal)
-                        // The bar's length is the size, so Hide takes it away and keeps its room.
+                    RoomDiskDots(usedFraction: used, goingFraction: goingFraction, belowGoal: disk.belowGoal)
+                        // The dots say the size, so Hide takes them away and keeps their room.
                         .opacity(hide.masksNow ? 0 : 1)
                         .accessibilityHidden(true)
                 }
@@ -129,22 +137,20 @@ struct RoomMenuBarView: View {
         .accessibilityIdentifier("RoomPopoverMemoryCard")
     }
 
-    private func roomRow(_ room: RoomPopoverPresentation.Card, empty: Bool) -> some View {
+    private func roomRow(_ room: RoomPopoverPresentation.Card) -> some View {
         Button(action: openPinnedRoom) {
             row {
                 VStack(alignment: .leading, spacing: 4) {
-                    if !empty {
-                        RoomMaskable(room.title, kind: .name).font(RoomTokens.Typography.bodyStrong)
-                            .lineLimit(1).truncationMode(.middle)
-                    }
+                    RoomMaskable(room.title, kind: .name).font(RoomTokens.Typography.bodyStrong)
+                        .lineLimit(1).truncationMode(.middle)
                     maskedCaption(room.caption)
                         .foregroundStyle(isUnreadableRoom ? accent.text : RoomTokens.Ink.secondary)
                 }
                 Spacer(minLength: RoomTokens.Space.row)
                 if let accessory = room.accessory {
                     RoomMaskable(accessory)
-                        .font(empty ? RoomTokens.Typography.body : RoomTokens.Typography.numeric)
-                        .foregroundStyle(empty ? accent.text : RoomTokens.Ink.graphite)
+                        .font(RoomTokens.Typography.numeric)
+                        .foregroundStyle(RoomTokens.Ink.graphite)
                         .contentTransition(.numericText()).fixedSize()
                 }
             }
@@ -227,27 +233,6 @@ struct RoomMenuBarView: View {
         }
         insights.requestedPinnedRoom = room.id
         openRoom()
-    }
-}
-
-private struct RoomPopoverDiskBar: View {
-    let usedFraction: Double
-    let goalFraction: Double?
-    let belowGoal: Bool
-
-    var body: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .leading) {
-                Capsule().fill(RoomTokens.Surface.track)
-                Capsule().fill(RoomTokens.Surface.used)
-                    .frame(width: geometry.size.width * usedFraction)
-                if let goalFraction {
-                    Rectangle().fill(belowGoal ? RoomTokens.Status.elevated : RoomTokens.Ink.graphite)
-                        .frame(width: 2, height: 11)
-                        .position(x: geometry.size.width * goalFraction, y: 4)
-                }
-            }
-        }.frame(height: 8)
     }
 }
 

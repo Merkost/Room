@@ -5,9 +5,10 @@ import Testing
 @MainActor
 struct RoomDockPlanTests {
     @Test func overviewScansThenStopsThenMakesRoom() {
-        #expect(RoomOverviewDock.make(scanning: false, makeRoomBytes: 0) == .init(main: .scan))
-        #expect(RoomOverviewDock.make(scanning: true, makeRoomBytes: 5) == .init(main: .stop))
-        #expect(RoomOverviewDock.make(scanning: false, makeRoomBytes: 5) == .init(main: .makeRoom(bytes: 5), rescan: true))
+        #expect(RoomOverviewDock.make(scanning: false, couldGo: 0) == .init(main: .scan))
+        #expect(RoomOverviewDock.make(scanning: false, couldGo: 0, waiting: 9) == .init(main: .trash, rescan: true))
+        #expect(RoomOverviewDock.make(scanning: true, couldGo: 5) == .init(main: .stop))
+        #expect(RoomOverviewDock.make(scanning: false, couldGo: 5) == .init(main: .makeRoom, rescan: true))
     }
 
     @Test func cachesOfferTheFolderPickerWhenNoApprovedFolderCanBeRead() {
@@ -35,11 +36,17 @@ struct RoomDockPlanTests {
         #expect(RoomCachesDock.make(input) == .init(main: .check), "nothing left to review after a move")
         input.reviewBytes = nil
         #expect(RoomCachesDock.make(input) == .init(main: .check))
+        input.waitingBytes = 33
+        #expect(RoomCachesDock.make(input) == .init(main: .trash, checkAgain: true), "the space still to get is in Trash")
+        input.reviewBytes = 7
+        #expect(RoomCachesDock.make(input) == .init(main: .review(bytes: 7), checkAgain: true), "something ticked comes first")
     }
 
     @Test func diskMapMapsThenRescansThenMovesWhatIsTicked() {
         var input = RoomDiskDock.Input()
         #expect(RoomDiskDock.make(input) == .init(main: .chooseFolder))
+        input.offersHome = true
+        #expect(RoomDiskDock.make(input) == .init(main: .scanHome), "the home folder first; any other folder is on the screen")
         input.pendingFolder = true
         #expect(RoomDiskDock.make(input) == .init(main: .mapPending, side: .chooseAnother))
         input.hasMap = true

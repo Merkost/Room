@@ -82,9 +82,7 @@ enum RoomTokens {
         static let sidebarGroup = Font.system(size: 11, weight: .semibold)
         static let navigationLabel = Font.system(size: 12, weight: .medium)
         static let captionNumeric = Font.system(size: 12, weight: .regular).monospacedDigit()
-        static let aboutHeading = Font.system(size: 22, weight: .semibold)
         static let emptyHeading = Font.system(size: 30, weight: .semibold)
-        static let aboutTagline = Font.system(size: 15, weight: .medium)
         static let madeRoom = Font.system(size: 28, weight: .regular).monospacedDigit()
         /// Functional text floor (DESIGN.md): ticks, key caps, plan labels. Never smaller.
         static let micro = Font.system(size: 11, weight: .regular)
@@ -234,7 +232,6 @@ enum RoomTokens {
         static let usedPoint: CGFloat = 1.4
         static let usedPointOpacity: Double = 0.4
         /// The step 2 example: three named rooms of filled dots, a Trash with Put back, and the three beats below.
-        static let exampleDot: CGFloat = 3.4
         static let examplePitch: CGFloat = 14
         static let exampleInset: CGFloat = 10
         static let exampleName = Font.system(size: 12, weight: .semibold)
@@ -251,7 +248,7 @@ enum RoomTokens {
         static let beatLink: CGFloat = 18
         static let beatFont = Font.system(size: 12.5, weight: .medium)
         static let beatNumber = Font.system(size: 11, weight: .semibold).monospacedDigit()
-        /// Step 3's rows: one filled (Map my home folder), two quiet.
+        /// Step 3's rows: one filled (Scan your home folder), two quiet.
         static let rowHeight: CGFloat = 92
         static let rowGap: CGFloat = 12
         /// Direct edition: the rows give up a little height so the Full Disk Access ask fits under them.
@@ -384,14 +381,15 @@ enum RoomTokens {
     /// The scan buttons and the scan animation.
     enum Scan {
         static let buttonHeight: CGFloat = 44
+        /// Buttons side by side in a sheet.
+        static let rowButtonHeight: CGFloat = 38
         static let buttonMinWidth: CGFloat = 150
         static let heroHeight: CGFloat = 60
         static let heroMinWidth: CGFloat = 240
         static let heroFont = Font.system(size: 17, weight: .semibold)
         static let boardMinHeight: CGFloat = 300
-        static let stripHeight: CGFloat = 58
-        static let segmentHeight: CGFloat = 10
-        static let maxSegments = 24
+        /// How small a room arrives once it is read.
+        static let roomFrom: CGFloat = 0.94
         /// A finished room's dots step back so the figure leads.
         static let restingDots = 0.45
         /// How long finished rooms stay before the page shows the result. A dwell time, not motion.
@@ -404,18 +402,13 @@ enum RoomTokens {
         static let nameColumnMax: CGFloat = 280
         /// What a row keeps beside the name for its bar and size.
         static let besideName: CGFloat = 190
-        /// Narrower than this, two columns have no room for bars beside readable names.
-        static let barsBreak: CGFloat = 840
-        static let actionSize: CGFloat = 28
-        /// The planned rooms shown before the first scan.
-        static let previewMinWidth: CGFloat = 156
-        static let previewHeight: CGFloat = 116
+        /// Narrower than this, a list has no room for bars beside readable names.
+        static let barsBreak: CGFloat = 400
     }
 
     enum Map {
         static let inspectorWidth: CGFloat = 260
         static let inspectorBreakpoint: CGFloat = 688
-        static let controlsHeight: CGFloat = 36
         /// The "What these are" panel; it takes less height when it has less to say.
         static let describeWidth: CGFloat = 320
         static let describeMaxHeight: CGFloat = 360
@@ -436,11 +429,7 @@ enum RoomTokens {
         static let labelPaddingY: CGFloat = 3
         static let hatchStroke: CGFloat = 1.5
         static let hatchPitch: CGFloat = 6.5
-        static let pendingTileOpacity = 0.34
         static let pendingGroupOpacity = 0.4
-        static let blueprintGridPitch: CGFloat = 12
-        static let blueprintGridDot: CGFloat = 1
-        static let blueprintWallStroke: CGFloat = 1
     }
 
     // MARK: Motion values (the environment value in RoomMotion folds in Gentle motion + Reduce Motion)
@@ -502,8 +491,6 @@ enum RoomTokens {
         static let quietLabels = 3                         // the three largest rooms keep a label
         static let quietLabelMinSize = CGSize(width: 64, height: 22)
         static let lampFalloff: CGFloat = 110              // label opacity 1.25 − d / 110
-        static let blueprintGridFactor: CGFloat = 0.5      // unmeasured grid at half pitch
-        static let blueprintWall: TimeInterval = 0.36, blueprintFill: TimeInterval = 0.30
     }
 
     // MARK: Performance budgets (18-BUILD-PLAN-AND-TESTS.md gate G7)
@@ -572,15 +559,20 @@ private struct RoomPressFeedback: ViewModifier {
 private struct RoomScreenPrimaryStyle: ButtonStyle {
     let accent: RoomTokens.Accent
     var hero = false
+    /// In a sheet's row of buttons, as tall as the quiet one beside it.
+    var inRow = false
     @Environment(\.isEnabled) private var enabled
     @State private var hovering = false
+
+    private var height: CGFloat {
+        inRow ? RoomTokens.Scan.rowButtonHeight : hero ? RoomTokens.Scan.heroHeight : RoomTokens.Scan.buttonHeight
+    }
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(hero ? RoomTokens.Scan.heroFont : RoomTokens.Typography.bodyStrong)
             .padding(.horizontal, hero ? RoomTokens.Space.breath1 : RoomTokens.Space.group + 2)
-            .frame(minWidth: hero ? RoomTokens.Scan.heroMinWidth : RoomTokens.Scan.buttonMinWidth,
-                   minHeight: hero ? RoomTokens.Scan.heroHeight : RoomTokens.Scan.buttonHeight)
+            .frame(minWidth: inRow ? nil : hero ? RoomTokens.Scan.heroMinWidth : RoomTokens.Scan.buttonMinWidth, minHeight: height)
             .foregroundStyle(enabled ? Color.white : RoomTokens.Ink.secondary)
             .background(enabled ? accent.fill : RoomTokens.Surface.track, in: Capsule())
             .brightness(hovering && enabled ? 0.05 : 0)
@@ -599,7 +591,7 @@ private struct RoomQuietStyle: ButtonStyle {
             .font(RoomTokens.Typography.bodyStrong)
             .padding(.horizontal, RoomTokens.Space.group)
             .frame(minWidth: hero ? RoomTokens.Scan.buttonMinWidth : nil,
-                   minHeight: hero ? RoomTokens.Scan.buttonHeight : RoomTokens.Overview.actionHeight)
+                   minHeight: hero ? RoomTokens.Scan.buttonHeight : RoomTokens.Scan.rowButtonHeight)
             .foregroundStyle(enabled ? RoomTokens.Ink.graphite : RoomTokens.Ink.tertiary)
             .background(RoomTokens.Surface.tile, in: Capsule())
             .contentShape(Capsule())
@@ -608,19 +600,28 @@ private struct RoomQuietStyle: ButtonStyle {
 }
 
 extension View {
-    /// The one filled button per context: native prominent glass in the accent fill.
+    /// The one filled button of a sheet or the popover.
     func roomPrimary(_ accent: RoomTokens.Accent) -> some View {
-        buttonStyle(.glassProminent).tint(accent.fill).controlSize(.large)
+        buttonStyle(RoomScreenPrimaryStyle(accent: accent, inRow: true))
     }
     /// `hero`: the large centre-stage form a scan button takes before a screen has anything to show.
     func roomScreenPrimary(_ accent: RoomTokens.Accent, hero: Bool = false) -> some View {
         buttonStyle(RoomScreenPrimaryStyle(accent: accent, hero: hero))
     }
+    /// The dock's own filled surface: the window's one filled button.
+    func roomDockFill(_ accent: RoomTokens.Accent, enabled: Bool) -> some View {
+        background {
+            Capsule(style: .circular).fill(enabled ? accent.fill : RoomTokens.Surface.track)
+                .shadow(color: RoomTokens.Surface.panelShadow, radius: RoomTokens.Nav.shadowRadius, y: RoomTokens.Nav.shadowY)
+        }
+    }
     /// The quiet pill beside a filled button (mockup `.quiet`: Cancel in a review).
     func roomQuiet(large: Bool = false) -> some View { buttonStyle(RoomQuietStyle(hero: large)) }
-    /// Secondary actions: ordinary, untinted glass. The scene root tints everything with the accent, and tinted glass
-    /// reads as a second filled button, so secondary buttons drop the tint (one filled button per screen).
-    func roomSecondary(_ size: ControlSize = .large) -> some View { buttonStyle(.glass).tint(nil).controlSize(size) }
+    /// Secondary actions: the quiet pill, as tall as the filled button beside it. Never tinted, so it does not read as
+    /// a second filled button.
+    func roomSecondary() -> some View { roomQuiet() }
+    /// Small controls inside a notice or a row: ordinary, untinted glass.
+    func roomSecondary(_ size: ControlSize) -> some View { buttonStyle(.glass).tint(nil).controlSize(size) }
     /// Quiet links ("See what is using space", "Your week ›"): plain, accent text step, 24 pt hit target.
     func roomLink(_ accent: RoomTokens.Accent) -> some View {
         buttonStyle(RoomPressStyle()).foregroundStyle(accent.text).frame(minHeight: 24).contentShape(Rectangle())

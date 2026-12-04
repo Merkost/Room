@@ -20,7 +20,7 @@ nonisolated struct RoomMapReadoutContent: Equatable {
                             hidden: hidden, format: format)
         }
         if showsHint && !showsCleanupTarget {
-            return Self(title: "Bigger tile, more space. Hover to read it. Click a folder header to step inside.",
+            return Self(title: "Bigger tile, more space. Hover to read it. Click a folder’s name to open it.",
                         detail: nil, isHint: true)
         }
         return measured(level.name, bytes: level.allocatedBytes, partial: level.isPartial, parent: nil,
@@ -144,16 +144,16 @@ struct RoomMapCleanupControl: View {
         Group {
             switch action {
             case .check:
-                button("Check Caches", symbol: "magnifyingglass")
-                    .help("Check for eligible caches in Room’s cache locations, then review items in this selection.")
+                button("Find Caches", symbol: "magnifyingglass")
+                    .help("Look for caches that can go, then review the ones in this selection.")
             case .checking:
-                ProgressView("Checking caches…").controlSize(.small)
+                ProgressView("Scanning caches…").controlSize(.small)
             case .review:
                 button("Review Cleanup", symbol: "checklist")
                     .help("Review the clearable cache items inside this selection.")
             case .empty:
-                button("Check Again", symbol: "arrow.clockwise")
-                    .help("The last check found no clearable caches here.")
+                button("Scan Again", symbol: "arrow.clockwise")
+                    .help("The last scan found no clearable caches here.")
             }
         }
         .font(RoomTokens.Typography.caption)

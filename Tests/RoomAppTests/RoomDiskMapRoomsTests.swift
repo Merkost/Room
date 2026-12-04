@@ -22,8 +22,26 @@ struct RoomDiskMapRoomsTests {
         #expect(!selection.contains("Library"))
         selection.toggle(rooms[2])
         #expect(selection.ticked == ["Downloads"], "a second tick unticks")
-        selection.keep(only: ["Developer"])
+        selection.keep { $0 == "Developer" }
         #expect(selection.isEmpty)
+    }
+
+    @Test func aTickedFolderTakesWhatIsInIt() {
+        var selection = RoomMapSelection()
+        selection.toggle(room("Movies/Trip/a.mov", 4))
+        selection.toggle(room("Movies 2", 1))
+        selection.toggle(room("Movies", 88))
+        #expect(selection.ticked == ["Movies 2", "Movies"], "the file inside is not counted beside its folder")
+        #expect(selection.isCovered("Movies/Trip/a.mov") && !selection.isCovered("Movies 2"))
+        selection.toggle(room("Movies/Trip", 10))
+        #expect(selection.ticked == ["Movies 2", "Movies"], "it already goes with the folder")
+    }
+
+    @Test func aRoomKnowsHowMuchInsideItIsTicked() {
+        let things = [room("Movies/a.mov", 12), room("Movies/Trip/b.mov", 4), room("Movies 2/c.mov", 1)]
+        var selection = RoomMapSelection()
+        things.forEach { selection.toggle($0) }
+        #expect(selection.inside(["Movies", "Documents"], of: things) == ["Movies": 16_000_000_000])
     }
 
     @Test func aTickNeverCarriesToAnotherMap() {
@@ -36,49 +54,39 @@ struct RoomDiskMapRoomsTests {
         #expect(selection.isEmpty, "B's data is another folder")
     }
 
-    @Test func columnsFollowTheMockup() {
-        #expect(RoomDiskRoomsLayout.columns(count: 7) == [[0], [1, 2], [3, 4], [5, 6]])
-        #expect(RoomDiskRoomsLayout.columns(count: 8) == [[0], [1, 2], [3, 4], [5, 6, 7]], "a lone last room joins the column before")
-        #expect(RoomDiskRoomsLayout.columns(count: 2) == [[0], [1]])
-        #expect(RoomDiskRoomsLayout.columns(count: 0).isEmpty)
+    @Test func roomsFillTheMapAndEachHasSpaceForItsName() {
+        let bytes: [Int64] = [120, 96, 88, 74, 30, 14, 8].map { $0 * 1_000_000_000 }
+        for size in [CGSize(width: 458, height: 300), CGSize(width: 620, height: 560)] {
+            let frames = RoomDiskRoomsLayout.frames(bytes, in: size, gap: 6)
+            #expect(frames.count == 7)
+            #expect(frames.allSatisfy { $0.minX >= 0 && $0.maxX <= size.width + 0.5 && $0.minY >= 0 && $0.maxY <= size.height + 0.5 })
+            #expect(frames.allSatisfy { $0.width >= 100 && $0.height >= 40 }, "every room can hold a label")
+            #expect(frames[0].minX == 0 && frames[0].minY == 0, "the largest room comes first")
+        }
     }
 
-    @Test func framesFillTheMapAndGiveZoomOrigins() {
-        let bytes: [Int64] = [120, 96, 88, 74, 30, 14, 8].map { $0 * 1_000_000_000 }
-        let size = CGSize(width: 800, height: 300)
-        let frames = RoomDiskRoomsLayout.frames(bytes, in: size, gap: 6, minimum: CGSize(width: 96, height: 34))
-        #expect(frames.count == 7)
-        #expect(frames.allSatisfy { $0.minX >= 0 && $0.maxX <= 800.5 && $0.minY >= 0 && $0.maxY <= 300.5 })
-        #expect(frames.allSatisfy { $0.width >= 95.9 && $0.height >= 33.9 }, "every room can hold a label")
-        #expect(abs(frames[0].height - 300) < 0.5, "the largest room has the first column")
-        let anchor = RoomDiskRoomsLayout.anchor(of: frames[0], in: size)
-        #expect(anchor.x < 0.25 && abs(anchor.y - 0.5) < 0.01, "stepping into the first room zooms from its centre")
+    @Test func hideMakesEveryRoomAsBigAsTheNext() {
+        let frames = RoomDiskRoomsLayout.frames([90, 5, 5, 1], in: CGSize(width: 400, height: 300), gap: 0, hidden: true)
+        #expect(frames.allSatisfy { abs($0.width * $0.height - 30_000) < 1 })
     }
 
-    @Test func arrowsMoveToTheRoomThatWayAndStopAtTheEdges() {
-        // Columns [[0], [1, 2], [3, 4], [5, 6]].
-        let bytes: [Int64] = [120, 96, 88, 74, 30, 14, 8].map { $0 * 1_000_000_000 }
-        let frames = RoomDiskRoomsLayout.frames(bytes, in: CGSize(width: 800, height: 300), gap: 6,
-                                                minimum: CGSize(width: 96, height: 34))
+    @Test func arrowsStopAtTheEdges() {
+        // Two columns: one room, then two.
+        let frames = [CGRect(x: 0, y: 0, width: 100, height: 206), CGRect(x: 106, y: 0, width: 100, height: 100),
+                      CGRect(x: 106, y: 106, width: 100, height: 100)]
         func move(_ index: Int, _ direction: RoomDiskRoomsLayout.Direction) -> Int {
             RoomDiskRoomsLayout.neighbour(of: index, in: frames, toward: direction)
         }
-        #expect(move(0, .right) == 1, "the next column, not one further on")
         #expect(move(1, .down) == 2 && move(2, .up) == 1)
         #expect(move(1, .left) == 0 && move(2, .left) == 0)
-        #expect(move(1, .right) == 3)
-        #expect(move(2, .right) == 4, "the room level with this one")
-        #expect(move(6, .left) == 4)
         #expect(move(0, .left) == 0 && move(0, .up) == 0 && move(0, .down) == 0)
-        #expect(move(2, .down) == 2, "down never jumps to another column")
-        #expect(move(5, .right) == 5)
+        #expect(move(2, .down) == 2 && move(1, .right) == 1)
     }
 
     @Test func arrowsReachEveryRoom() {
         for count in 1...RoomDiskRoomsLayout.maxRooms {
             let bytes = (0..<count).map { Int64(count - $0) * 1_000_000_000 }
-            let frames = RoomDiskRoomsLayout.frames(bytes, in: CGSize(width: 880, height: 300), gap: 6,
-                                                    minimum: RoomDiskRoomsLayout.minimumTile)
+            let frames = RoomDiskRoomsLayout.frames(bytes, in: CGSize(width: 520, height: 300), gap: 6)
             var reached: Set<Int> = [0]
             var queue = [0]
             while let index = queue.popLast() {
@@ -131,7 +139,8 @@ struct RoomDiskMapRoomsTests {
         #expect(review.bytes == 88_000_000_000)
         let receipt = try #require(await model.move(review))
         #expect(model.owns(receipt.id))
-        #expect(model.activity.first?.title == "1 item from Disk Map")
+        #expect(model.activity.first?.title == "Renders", "a receipt says what moved")
+        #expect(model.activity.first?.standing == .waiting(88_000_000_000))
         #expect(model.activity.first?.details.first?.source == "diskMap")
         #expect(model.lastMovedID == receipt.id)
         await model.restore(receipt.id)
@@ -168,7 +177,12 @@ struct RoomDiskMapRoomsTests {
 
         let receipt = try #require(await model.move(review.accepting(cautions)))
         #expect(receipt.movedCount == 2)
-        #expect(model.activity.first?.title == "2 items from Disk Map")
+        #expect(model.activity.first?.title == "com.example.app and setup.dmg")
+        for path in try FileManager.default.contentsOfDirectory(at: trash, includingPropertiesForKeys: nil) {
+            try FileManager.default.removeItem(at: path)
+        }
+        await model.look()
+        #expect(model.activity.first?.standing == .emptied, "nothing to restore once Trash is empty")
         #endif
     }
 
@@ -236,8 +250,98 @@ struct RoomDiskRoomsFoldTests {
         // Never more than nine rooms, Other included.
         #expect(RoomDiskRoomsLayout.kept(Array(repeating: gb(10), count: 20)) == RoomDiskRoomsLayout.maxRooms - 1)
         #expect(RoomDiskRoomsLayout.kept(Array(repeating: gb(10), count: 9)) == 9)
-        let frames = RoomDiskRoomsLayout.frames(Array(home.prefix(6)) + [gb(8)], in: CGSize(width: 880, height: 226),
-                                                gap: 6, minimum: RoomDiskRoomsLayout.minimumTile)
-        #expect(frames.allSatisfy { $0.width >= RoomDiskRoomsLayout.minimumTile.width - 0.1 })
+    }
+}
+
+struct RoomDiskBiggestTests {
+    private func node(_ path: String, _ gb: Int64 = 0, _ children: [RoomTreeNode] = [], folder: Bool = false) -> RoomTreeNode {
+        let bytes = max(gb * 1_000_000_000, children.reduce(0) { $0 + $1.allocatedBytes })
+        return RoomTreeNode(name: path.split(separator: "/").last.map(String.init) ?? "", relativePath: path, allocatedBytes: bytes,
+                            fileCount: 1, kindBytes: [:], isPartial: false, isDirectory: folder || !children.isEmpty,
+                            children: children, other: nil)
+    }
+
+    @Test func findsOneBigFileHoweverDeepAndKeepsAnEvenFolderWhole() {
+        let clips = (1...8).map { node("Movies/Clips/\($0).mov", 1) }
+        let home = [node("Movies", 0, [node("Movies/Trip", 0, [node("Movies/Trip/wedding.mov", 12), node("Movies/Trip/notes", 1)]),
+                                       node("Movies/Clips", 0, clips)]),
+                    node("old.dmg", 9)]
+        let found = RoomDiskBiggest.find(in: home, openFirst: true).map(\.relativePath)
+        #expect(found == ["Movies/Trip/wedding.mov", "old.dmg", "Movies/Clips", "Movies/Trip/notes"])
+    }
+
+    @Test func librariesAndAppsStayWhole() {
+        let library = node("Pictures/Photos.photoslibrary", 0, [node("Pictures/Photos.photoslibrary/originals", 40)])
+        #expect(RoomDiskBiggest.find(in: [library], openFirst: true).map(\.name) == ["Photos.photoslibrary"])
+    }
+
+    @Test func nothingListedHoldsAnythingElseListed() {
+        let deep = node("a", 0, [node("a/b", 0, [node("a/b/c", 0, [node("a/b/c/d", 30), node("a/b/c/e", 2)]), node("a/b/f", 8)])])
+        let found = RoomDiskBiggest.find(in: [deep, node("z", 3)], openFirst: false).map(\.relativePath)
+        #expect(!found.contains { one in found.contains { $0.hasPrefix(one + "/") } })
+        #expect(found.first == "a/b/c/d")
+        #expect(RoomDiskBiggest.find(in: [deep], openFirst: false, limit: 1).count == 1)
+    }
+
+    @Test func listsWhatIsUntouchedInThisFolderOnly() {
+        let movies = node("Movies", 0, [node("Movies/wedding.mov", 12), node("Movies/new.mov", 20)])
+        let tree = node("", 0, [movies, node("old.dmg", 30)])
+        let paths = ["/Users/me/Movies/wedding.mov", "/Users/me/old.dmg", "/Users/me/gone.zip", "/Volumes/other/old.dmg"]
+        #expect(RoomDiskBiggest.untouched(paths, root: "/Users/me", level: tree, tree: tree).map(\.relativePath) == ["old.dmg", "Movies/wedding.mov"])
+        #expect(RoomDiskBiggest.untouched(paths, root: "/Users/me", level: movies, tree: tree).map(\.name) == ["wedding.mov"])
+    }
+
+    @Test func saysWhereAThingIs() {
+        #expect(RoomDiskBiggest.place(of: "Movies/Trip/wedding.mov", in: "") == "Trip")
+        #expect(RoomDiskBiggest.place(of: "Movies/wedding.mov", in: "Movies") == nil)
+        #expect(RoomDiskBiggest.place(of: "old.dmg", in: "") == nil)
+    }
+}
+
+struct RoomLitDotsTests {
+    @Test func listedThingsLightTheRoomTheyAreIn() {
+        func thing(_ path: String, _ bytes: Int64) -> RoomMapSelection.Room {
+            .init(path: path, name: path, bytes: bytes, protection: nil)
+        }
+        let other = RoomDiskRoomsLayout.other
+        let shares = RoomDiskRoomsLayout.shares(
+            [thing("Movies/Wedding.mov", 12), thing("Movies/Old/Trip.mov", 3), thing("Movies2", 5), thing("Pictures", 7)],
+            in: ["Movies", "Pictures", other])
+        // "Movies2" is not inside "Movies": it has no room of its own, so it is in Other.
+        #expect(shares == ["Movies": 15, "Pictures": 7, other: 5])
+        #expect(RoomDiskRoomsLayout.shares([thing("Desktop/a", 1)], in: ["Movies"]).isEmpty)
+    }
+
+    @Test func pointingLightsOneThingAndTicksKeepTheirs() {
+        let wedding = RoomMapSelection.Room(path: "Movies/Wedding.mov", name: "Wedding.mov", bytes: 12, protection: nil)
+        let trip = RoomMapSelection.Room(path: "Movies/Trip.mov", name: "Trip.mov", bytes: 3, protection: nil)
+        let rooms = ["Movies", "Pictures"], about: [String: Int64] = ["Movies": 15, "Pictures": 7]
+        var selection = RoomMapSelection()
+        func lit(_ thing: RoomMapSelection.Room?, going: [String: Int64] = [:]) -> [String: Int64] {
+            RoomDiskRoomsLayout.lit(going: going, about: about, pointedAt: thing, selection: selection, in: rooms)
+        }
+        #expect(lit(nil) == about)
+        #expect(lit(wedding) == ["Movies": 12], "only what is pointed at")
+        _ = selection.toggle(wedding)
+        #expect(lit(nil, going: ["Movies": 12]) == ["Movies": 12])
+        #expect(lit(trip, going: ["Movies": 12]) == ["Movies": 15], "added to what is ticked")
+        #expect(lit(wedding, going: ["Movies": 12]) == ["Movies": 12], "a ticked thing is not counted twice")
+    }
+
+    @Test func aRowLightsOnlyWhatIsTicked() {
+        #expect(RoomDotBar.lit(0, of: 100, dots: 10) == 0)
+        #expect(RoomDotBar.lit(1, of: 100, dots: 10) == 1)
+        #expect(RoomDotBar.lit(30, of: 100, dots: 10) == 3)
+        #expect(RoomDotBar.lit(200, of: 100, dots: 10) == 10)
+    }
+
+    @Test func aReviewShowsTheDiskOnlyForWhatIsOnIt() {
+        let disk = RoomVolumeCapacity(capacityBytes: 100, freeBytes: 20)
+        #expect(RoomReviewGain.disk(disk, bytes: 5, hidden: false, paths: ["/Users/a/b"]) == disk)
+        #expect(RoomReviewGain.disk(disk, bytes: 5, hidden: true, paths: []) == nil)
+        #expect(RoomReviewGain.disk(disk, bytes: 0, hidden: false, paths: []) == nil)
+        #expect(RoomReviewGain.disk(disk, bytes: 5, hidden: false, paths: ["/Users/a", "/Volumes/Backup/b"]) == nil)
+        #expect(RoomReviewWords.body(.caches, pictured: true).hasSuffix("until you empty Trash."))
+        #expect(RoomReviewWords.body(.caches).contains("the space returns"))
     }
 }

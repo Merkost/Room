@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import RoomCore
 
-/// The Disk Map's multi-select, kept pure: which rooms are ticked, their total and share, and which rooms can't be.
+/// The Disk Map's multi-select, kept pure: what is ticked anywhere on the map, its total and share, and what can't be.
 nonisolated struct RoomMapSelection: Equatable, Sendable {
     struct Room: Equatable, Sendable {
         let path: String          // relative to the map root
@@ -19,12 +19,21 @@ nonisolated struct RoomMapSelection: Equatable, Sendable {
     var count: Int { ticked.count }
 
     /// Ticks or unticks a room. A protected room never ticks; the caller shows its sentence instead.
+    /// What goes with a ticked folder is never ticked beside it, so nothing is counted or moved twice.
     @discardableResult
     mutating func toggle(_ room: Room) -> FolderProtection? {
         if let protection = room.protection { return protection }
-        if let index = ticked.firstIndex(of: room.path) { ticked.remove(at: index) } else { ticked.append(room.path) }
+        if let index = ticked.firstIndex(of: room.path) {
+            ticked.remove(at: index)
+        } else if !isCovered(room.path) {
+            ticked.removeAll { $0.hasPrefix(room.path + "/") }
+            ticked.append(room.path)
+        }
         return nil
     }
+
+    /// Whether a folder it sits in is ticked.
+    func isCovered(_ path: String) -> Bool { ticked.contains { path.hasPrefix($0 + "/") } }
 
     mutating func clear() { ticked.removeAll() }
 
@@ -34,13 +43,21 @@ nonisolated struct RoomMapSelection: Equatable, Sendable {
         map = root
     }
 
-    /// Keeps only ticks that are still rooms on this level (a rescan or a step elsewhere drops the rest).
-    mutating func keep(only paths: Set<String>) { ticked.removeAll { !paths.contains($0) } }
+    /// Keeps only ticks on what is still there.
+    mutating func keep(where isThere: (String) -> Bool) { ticked.removeAll { !isThere($0) } }
 
     func contains(_ path: String) -> Bool { ticked.contains(path) }
 
     func bytes(in rooms: [Room]) -> Int64 {
         rooms.filter { ticked.contains($0.path) }.reduce(0) { $0 + $1.bytes }
+    }
+
+    /// How much is ticked inside each of `folders`, where anything is.
+    func inside(_ folders: [String], of rooms: [Room]) -> [String: Int64] {
+        folders.reduce(into: [:]) { found, folder in
+            let bytes = rooms.filter { contains($0.path) && $0.path.hasPrefix(folder + "/") }.reduce(Int64(0)) { $0 + $1.bytes }
+            if bytes > 0 { found[folder] = bytes }
+        }
     }
 
     /// "2 selected, 102 GB, 24% of your home".
@@ -64,11 +81,26 @@ final class RoomFolderTrashModel {
         /// nil for Disk Map folders; "developer" for project build folders.
         var origin: String?
         var isBuildFolders: Bool { origin == Self.developer }
-        /// Folders Caches sorted into a group and the person ticked there.
+        /// Folders Clean Up sorted into a group and the person ticked there.
         var isFound: Bool { origin == Self.found }
         static let developer = "developer"
         static let found = "caches"
+        /// Several sorts of things chosen together on Clean Up.
+        static let cleanUp = "cleanup"
+        var isCleanUp: Bool { origin == Self.cleanUp }
         var bytes: Int64 { requests.reduce(0) { $0 + $1.bytes } }
+
+        /// Several reviews as one. A single one stays what it was, so its own words still fit.
+        /// What was chosen and is in none of them is named as dropped, even when nothing is left to move.
+        static func joining(_ reviews: [Review?], chosen: [(url: URL, name: String)]) -> Review? {
+            let reviews = reviews.compactMap { $0 }
+            let requests = reviews.flatMap(\.requests)
+            let kept = Set(requests.map(\.url))
+            let dropped = chosen.filter { !kept.contains($0.url) }.map(\.name)
+            if reviews.isEmpty, dropped.isEmpty { return nil }
+            return Review(requests: requests, names: reviews.flatMap(\.names), dropped: dropped,
+                          origin: reviews.count == 1 ? reviews[0].origin : cleanUp)
+        }
 
         /// The same review with each item's cautions accepted, in the review's order.
         func accepting(_ cautions: [Set<FolderCaution>]) -> Review {
@@ -89,6 +121,7 @@ final class RoomFolderTrashModel {
     }
 
     private(set) var receipts: [FolderTrashReceipt] = []
+    private(set) var standings: [UUID: RoomTrashObservation] = [:]
     private(set) var isMoving = false
     private(set) var lastMovedID: UUID?
     private(set) var message: String?
@@ -109,7 +142,22 @@ final class RoomFolderTrashModel {
         engine = FolderTrashEngine(home: home, directory: receipts, records: records, trash: trash)
     }
 
-    func load() async { receipts = await engine.history() }
+    #if DEBUG
+    /// Screenshot fixture only.
+    static var debugInjected: RoomFolderTrashModel?
+    #endif
+
+    func load() async {
+        receipts = await engine.history()
+        await look()
+    }
+
+    /// Looks at what is still in Trash.
+    func look() async {
+        guard Self.isAvailable, !receipts.isEmpty else { return }
+        let seen = await engine.standings()
+        if seen != standings { standings = seen }
+    }
 
     var canMove: Bool { Self.isAvailable && !isMoving && !otherCleanupBusy() }
 
@@ -144,7 +192,7 @@ final class RoomFolderTrashModel {
         return requests.isEmpty ? nil : Review(requests: requests, names: names, dropped: dropped)
     }
 
-    /// Builds the review for what was ticked in Caches' groups: checked like anything chosen on the Disk Map, and
+    /// Builds the review for what was ticked in the sorted groups: checked like anything chosen on the Disk Map, and
     /// each is looked at again at the move for what made Room offer it.
     func review(found rows: [RoomFoundRow]) -> Review? {
         guard var found = review(rows.map { (url: $0.item.url, name: $0.item.name, bytes: $0.item.bytes) }) else { return nil }
@@ -157,6 +205,16 @@ final class RoomFolderTrashModel {
                                accepted: request.accepted, offer: offers[request.url.path])
         }
         return found
+    }
+
+    /// Builds the review for the person's own big files and folders. Each must still be untouched when it moves.
+    func review(untouched items: [UntouchedItem]) -> Review? {
+        guard var own = review(items.map { (url: $0.url, name: $0.url.lastPathComponent, bytes: $0.bytes) }) else { return nil }
+        own.origin = Review.cleanUp
+        own.requests = own.requests.map {
+            FolderTrashRequest(url: $0.url, bytes: $0.bytes, device: $0.device, inode: $0.inode, accepted: $0.accepted, offer: .untouched)
+        }
+        return own
     }
 
     /// Where the folders still in Trash came from.
@@ -200,6 +258,7 @@ final class RoomFolderTrashModel {
         if receipt.movedCount > 0 { receipts.insert(receipt, at: 0) }
         message = Self.summary(receipt)
         if receipt.canRestore { lastMovedID = receipt.id }
+        await look()
         return receipt
     }
 
@@ -231,6 +290,7 @@ final class RoomFolderTrashModel {
         defer { isMoving = false }
         guard let updated = await engine.restore(receiptID: id) else { return "Room could not read this receipt." }
         if let index = receipts.firstIndex(where: { $0.id == id }) { receipts[index] = updated }
+        await look()
         return Self.restoreOutcome(updated)
     }
 
@@ -249,7 +309,8 @@ final class RoomFolderTrashModel {
             RoomActivity(id: receipt.id, date: receipt.date, bytes: receipt.movedBytes,
                          itemCount: receipt.movedCount, restoredCount: receipt.restoredCount, errorCount: receipt.failedCount,
                          canRestore: receipt.canRestore, stranded: Self.stranded(receipt),
-                         title: Self.activityTitle(receipt),
+                         seen: standings[receipt.id],
+                         title: Self.activityTitle(receipt), namesFiles: receipt.origin != Review.developer,
                          details: receipt.items.filter { $0.status == .trashed || $0.status == .restored }.map { item in
                              RoomActivityItem(id: UUID(), name: (item.originalPath as NSString).lastPathComponent,
                                               path: item.originalPath, message: item.message ?? "", isRestored: item.status == .restored,
@@ -263,12 +324,9 @@ final class RoomFolderTrashModel {
 
     static func activityTitle(_ receipt: FolderTrashReceipt) -> String {
         let count = receipt.movedCount
-        if receipt.origin == Review.developer {
-            return count == 1 ? "1 build folder from Developer" : "\(count) build folders from Developer"
-        }
-        if receipt.origin == Review.found {
-            return count == 1 ? "1 item found in Caches" : "\(count) items found in Caches"
-        }
-        return count == 1 ? "1 item from Disk Map" : "\(count) items from Disk Map"
+        // Build folders share a handful of names, so those say nothing.
+        if receipt.origin == Review.developer { return count == 1 ? "1 build folder" : "\(count) build folders" }
+        let moved = receipt.items.filter { $0.status == .trashed || $0.status == .restored }
+        return RoomReceiptName.make(moved.map { (name: ($0.originalPath as NSString).lastPathComponent, bytes: $0.bytes) }) ?? ""
     }
 }

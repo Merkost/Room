@@ -3,7 +3,7 @@ import Testing
 @testable import RoomApp
 @testable import RoomCore
 
-/// Memory shows everything on one screen: a range, one pressure sentence, the curve, four figures, two lists.
+/// Memory shows everything on one screen: one pressure sentence, the memory as rooms, the curve and one list.
 struct RoomMemoryPageTests {
     private let end = Date(timeIntervalSince1970: 1_800_000_000)
 
@@ -11,12 +11,9 @@ struct RoomMemoryPageTests {
         .init(at: end.addingTimeInterval(-secondsAgo), bytes: 9_000_000_000, level: level)
     }
 
-    @Test func eachRangeKeepsOnlyItsOwnSamples() {
-        let samples = [sample(1_800), sample(600), sample(200), sample(0)]
-        #expect(RoomMemoryPage.window(samples, range: .now).count == 2)
-        #expect(RoomMemoryPage.window(samples, range: .quarter).count == 3)
-        #expect(RoomMemoryPage.window(samples, range: .hour).count == 4)
-        #expect(RoomMemoryPage.window([], range: .hour).isEmpty)
+    @Test func onlyTheLastHourCounts() {
+        #expect(RoomMemoryPage.recent([sample(5_000), sample(1_800), sample(0)]).count == 2)
+        #expect(RoomMemoryPage.recent([]).isEmpty)
     }
 
     @Test func pressureSentenceNamesTheWorstLevelAndTheTimeReallyCovered() {
@@ -34,14 +31,14 @@ struct RoomMemoryPageTests {
 
     @Test func curveSitsInTimeAndBreaksAcrossASleep() {
         let samples = [sample(300), sample(280), sample(20), sample(0)]
-        let runs = RoomMemoryPage.runs(samples, range: .now, size: CGSize(width: 300, height: 100))
+        let runs = RoomMemoryPage.runs(samples, size: CGSize(width: 300, height: 100))
         #expect(runs.count == 2, "a gap longer than three readings is not drawn across")
         #expect(runs.first?.first?.x == 0)
         #expect(runs.last?.last?.x == 300)
-        let short = RoomMemoryPage.runs([sample(20), sample(0)], range: .now, size: CGSize(width: 300, height: 100))
+        let short = RoomMemoryPage.runs([sample(20), sample(0)], size: CGSize(width: 300, height: 100))
         #expect(short.first?.first?.x == 280, "unmeasured time stays empty")
-        let longer = RoomMemoryPage.runs([sample(320), sample(280), sample(0)], range: .now, size: CGSize(width: 300, height: 100))
-        #expect(abs((longer.first?.first?.x ?? 0) + 20) < 0.001, "the reading before the range carries the line to the edge")
+        let longer = RoomMemoryPage.runs([sample(840), sample(800), sample(0)], size: CGSize(width: 300, height: 100))
+        #expect(longer.first?.first?.x == 0, "the first reading starts the line at the left edge")
     }
 
     @Test func backgroundIsEverythingThatCannotBeQuitHere() {
@@ -58,11 +55,12 @@ struct RoomMemoryPageTests {
     }
 
     @Test func aMissingReadingIsNeverZero() {
-        let measured = RoomMemoryWords.figures(used: 9, compressed: 1, wired: 2, swap: 0)
-        #expect(measured.map(\.bytes) == [6, 2, 1, 0])
-        let noSwap = RoomMemoryWords.figures(used: 9, compressed: 1, wired: nil, swap: nil)
-        #expect(noSwap.map(\.bytes) == [nil, nil, 1, nil])
-        #expect(RoomMemoryWords.figures(used: 0, compressed: 0, wired: nil, swap: nil).allSatisfy { $0.bytes == nil })
+        let measured = RoomMemoryWords.parts(used: 9, total: 16, compressed: 1, wired: 2)
+        #expect(measured.map(\.part) == [.apps, .system, .compressed, .free])
+        #expect(measured.map(\.bytes) == [6, 2, 1, 7])
+        let unwired = RoomMemoryWords.parts(used: 9, total: 16, compressed: 0, wired: nil)
+        #expect(unwired.map(\.part) == [.apps, .free] && unwired.map(\.bytes) == [9, 7])
+        #expect(RoomMemoryWords.parts(used: 0, total: 16, compressed: 0, wired: nil).isEmpty)
         #expect(RoomMemoryWords.make(usedBytes: 0, totalBytes: 16, pressureRaw: nil).headline.figure == nil)
     }
 

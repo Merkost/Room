@@ -49,6 +49,8 @@ public enum FolderOffer: Equatable, Sendable {
     case folder(FolderPlace)
     /// An installer that had sat unchanged.
     case installer
+    /// One of the person's own files or folders that nothing had changed in for months.
+    case untouched
 }
 
 /// One item chosen on the Disk Map, with the identity Room saw when the review opened.
@@ -381,6 +383,30 @@ public actor FolderTrashEngine {
             .sorted { $0.date > $1.date }
     }
 
+    /// Where each receipt's things are now. A receipt Room cannot be sure about is left out.
+    package func standings() -> [UUID: RoomTrashObservation] {
+        Dictionary(history().compactMap { receipt in Self.observation(receipt).map { (receipt.id, $0) } },
+                   uniquingKeysWith: { first, _ in first })
+    }
+
+    nonisolated static func observation(_ receipt: FolderTrashReceipt) -> RoomTrashObservation? {
+        RoomTrashPresence.observation(receipt.items.compactMap { item in
+            switch item.status {
+            case .restored: return (item.bytes, .putBack)
+            case .trashed: return item.trashPath.map { (item.bytes, presence(item, trashPath: $0)) }
+            case .pending, .failed: return nil
+            }
+        })
+    }
+
+    private nonisolated static func presence(_ item: FolderTrashItem, trashPath: String) -> RoomTrashItemState {
+        switch RoomTrashProbe.stat(URL(fileURLWithPath: trashPath)) {
+        case .failed: return .unknown
+        case .object(let device, let inode, _) where device == item.device && inode == item.inode: return .present
+        case .object, .missing: return isStillThere(item) ? .putBack : .gone
+        }
+    }
+
     /// An item still pending here was never answered for: Room quit during the move. Say what the disk shows.
     private nonisolated static func interrupted(_ receipt: FolderTrashReceipt) -> FolderTrashReceipt {
         var receipt = receipt
@@ -416,6 +442,8 @@ public actor FolderTrashEngine {
             return "Something changed inside it since the check, so it stays."
         case .installer where !OldInstallerFinder.isStillOld(resolved, now: now()):
             return "It changed since the check, so it stays."
+        case .untouched where !UntouchedFinder.isStillUntouched(resolved, now: now()):
+            return "Something in it changed since the check, so it stays."
         default: break
         }
         // Looking inside can take a while, so it happens once and the identity is checked after it, nearest the move.

@@ -11,6 +11,7 @@ struct RoomCleanupReviewSheet: View {
     var close: (() -> Void)? = nil
     @Environment(\.dismiss) private var systemDismiss
     @Environment(\.roomAccent) private var accent
+    @Environment(\.roomDisk) private var disk
     @Environment(\.roomMotion) private var motion
     @State private var committed: RoomCleanupReview?
     /// Held from the moment of the move, so the sheet's words do not change as the list empties.
@@ -50,6 +51,8 @@ struct RoomCleanupReviewSheet: View {
             : []
         let ticked = review.tickedRows(reported: saved)
         let kind: RoomReviewWords.Kind = mapCleanup == nil ? .caches : .cachesInFolder
+        let gain = RoomReviewGain.disk(disk, bytes: review.selectedBytes, hidden: hidden,
+                                       paths: mapCleanup.map { [$0.location.path] } ?? [])
         VStack(alignment: .leading, spacing: 0) {
             Text(verbatim: RoomReviewWords.title(review.selectedBytes, hidden: hidden))
                 .font(RoomTokens.Screen2.sheetTitle)
@@ -58,11 +61,12 @@ struct RoomCleanupReviewSheet: View {
                 .foregroundStyle(RoomTokens.Ink.graphite)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityLabel(hidden ? "Move selected items to Trash?" : RoomReviewWords.title(review.selectedBytes, hidden: false))
-            Text(RoomReviewWords.body(kind, comesBack: comesBack(review)))
+            Text(RoomReviewWords.body(kind, comesBack: comesBack(review), pictured: gain != nil))
                 .font(RoomTokens.Typography.body)
                 .foregroundStyle(RoomTokens.Ink.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, RoomTokens.Space.tight)
+            if let gain { RoomReviewGain(disk: gain, bytes: review.selectedBytes).padding(.top, RoomTokens.Space.group) }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(review.rows) { row in
@@ -117,7 +121,7 @@ struct RoomCleanupReviewSheet: View {
                         Text(commitLabel(review.commit))
                     }
                 }
-                .roomScreenPrimary(accent).keyboardShortcut(.defaultAction)
+                .roomPrimary(accent).keyboardShortcut(.defaultAction)
                 .disabled(!canCommit(review))
                 .accessibilityLabel(hidden && review.canCommit ? "Move selected items to Trash. Sizes hidden." : commitLabel(review.commit))
                 .accessibilityIdentifier("RoomReviewMoveButton")
@@ -187,7 +191,7 @@ struct RoomCleanupReviewSheet: View {
         if hidden { return "Reveal item names to review this Disk Map selection." }
         if !canAccessMapCleanup() { return "Disk Map changed. Close this review and select the item again." }
         if !model.isCurrentMapSelection(mapCleanup, entryIDs: review.selectedEntryIDs) {
-            return "The cache check changed. Close this review and check the selection again."
+            return "The scan changed. Close this review and scan again."
         }
         return nil
     }

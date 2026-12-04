@@ -10,7 +10,7 @@ struct RoomOverviewRoutingTests {
         #expect(numbered.map(\.destination) == [.overview, .disk, .clean, .developer, .memory, .history])
         #expect(numbered.compactMap(\.shortcut) == Array("123456"))
         #expect(numbered.first?.id == "overview")
-        #expect(numbered.first { $0.destination == .clean }?.title == "Caches")
+        #expect(numbered.first { $0.destination == .clean }?.title == "Clean Up")
     }
 
     @Test func storedActivityOpensOverview() throws {

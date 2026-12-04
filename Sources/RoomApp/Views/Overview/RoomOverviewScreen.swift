@@ -43,39 +43,35 @@ nonisolated struct RoomOverviewWords: Equatable, Sendable {
 
 /// What the dock offers on Overview: scan everything, stop the scan, or make room with a second way to scan again.
 nonisolated struct RoomOverviewDock: Equatable, Sendable {
-    enum Step: Equatable, Sendable { case scan, stop, makeRoom(bytes: Int64) }
+    enum Step: Equatable, Sendable { case scan, stop, makeRoom, trash }
     let main: Step
     var rescan = false
 
-    /// `makeRoomBytes` is what the review will open with.
-    static func make(scanning: Bool, makeRoomBytes: Int64) -> RoomOverviewDock {
+    /// `couldGo` is everything Clean Up would list.
+    /// `waiting` is what Room moved that is still in Trash, once a scan has found nothing else to pick.
+    static func make(scanning: Bool, couldGo: Int64, waiting: Int64 = 0) -> RoomOverviewDock {
         if scanning { return RoomOverviewDock(main: .stop) }
-        guard makeRoomBytes > 0 else { return RoomOverviewDock(main: .scan) }
-        return RoomOverviewDock(main: .makeRoom(bytes: makeRoomBytes), rescan: true)
+        guard couldGo > 0 else { return waiting > 0 ? RoomOverviewDock(main: .trash, rescan: true) : RoomOverviewDock(main: .scan) }
+        return RoomOverviewDock(main: .makeRoom, rescan: true)
     }
 }
 
-/// Overview: "64 GB free", the goal distance, this Mac's meter and a floor plan of kinds.
+/// Overview: "64 GB free", what more there is to have, a floor plan of kinds and the three ways to get space back.
 struct RoomOverviewScreen: View {
     let insights: RoomInsightsModel
     let navigate: (RoomDestination) -> Void
     let refresh: () -> Void
     var cacheModel: RoomViewModel? = nil
-    var developerBytes: Int64? = nil
+    /// Everything Clean Up would list.
+    var couldGo: [RoomCleanUpItem] = []
     var makeRoom: () -> Void = {}
     var scan: RoomScanEverything? = nil
-    var folderTrash: RoomFolderTrashModel? = nil
-    var reviewCaches: () -> Void = {}
-    var folderMoved: (FolderTrashReceipt) -> Void = { _ in }
     var openTrash: () -> Void = {}
+    /// What Room moved that is still in Trash.
+    var waitingBytes: Int64 = 0
 
     @State private var space = RoomSpaceModel()
-    @State private var sheet: Sheet?
-
-    private enum Sheet: String, Identifiable {
-        case space, plan
-        var id: String { rawValue }
-    }
+    @State private var showsSpace = false
 
     @AppStorage(RoomMenuBarSettings.goalBytesKey) private var storedGoal = Int(RoomMenuBarSettings.defaultGoalBytes)
     @AppStorage("RoomGoalEnabled") private var goalEnabled = true
@@ -86,11 +82,7 @@ struct RoomOverviewScreen: View {
 
     private var capacity: RoomVolumeCapacity? { insights.volumeCapacity }
     private var cachesChecked: Bool { cacheModel?.hasReport == true }
-    private var cachesBytes: Int64 { cachesChecked ? (cacheModel?.suggestedBytes ?? 0) : 0 }
-    private var makeRoomBytes: Int64 {
-        guard cachesBytes > 0, let model = cacheModel else { return 0 }
-        return model.selectedBytes > 0 ? model.selectedBytes : cachesBytes
-    }
+    private var couldGoBytes: Int64 { RoomCleanUpList.bytes(couldGo) }
 
     private var words: RoomOverviewWords {
         RoomOverviewWords.make(freeBytes: capacity?.freeBytes, capacityBytes: capacity?.capacityBytes,
@@ -102,23 +94,26 @@ struct RoomOverviewScreen: View {
     private var plan: RoomOverviewFloorPlan {
         let kinds = insights.homeKinds
         return RoomOverviewFloorPlan.make(kinds: kinds?.kinds, notMappedBytes: kinds?.notMappedBytes ?? 0,
-                                          freeBytes: capacity?.freeBytes ?? 0, capacityBytes: capacity?.capacityBytes ?? 0)
+                                          freeBytes: capacity?.freeBytes ?? 0, capacityBytes: capacity?.capacityBytes ?? 0,
+                                          couldGo: Dictionary(grouping: couldGo, by: \.kind.rawValue).mapValues(RoomCleanUpList.bytes))
     }
 
     private var isScanShowing: Bool { scan?.isPresented == true }
 
-    /// Found but never ticked, so it stays out of Make room's figure and is only pointed to.
-    @ViewBuilder private var lookThrough: some View {
-        let bytes = cacheModel?.lookThroughBytes(movable: { folderTrash?.protection(for: $0) == nil }) ?? 0
-        if cachesChecked, let line = RoomFoundList.overviewLine(bytes: bytes,
-                                                                format: RoomFormat.gb, hidden: hide.masksNow) {
-            Button(line) { navigate(.clean) }
-                .roomLink(accent)
-                .font(RoomTokens.Typography.body.weight(.medium))
-                .accessibilityHint("Nothing there is ticked for you")
-                .accessibilityIdentifier("RoomOverviewLookThrough")
+    /// What there is to have on top of what is free.
+    private var more: some View {
+        Button { navigate(.clean) } label: {
+            VStack(alignment: .trailing, spacing: 0) {
+                RoomMaskable("+\(RoomFormat.gb(couldGoBytes))").font(RoomTokens.Screen2.sheetTitle).foregroundStyle(accent.text)
+                Text("if you want it").font(RoomTokens.Typography.body).foregroundStyle(RoomTokens.Ink.secondary)
+            }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens Clean Up")
+        .accessibilityIdentifier("RoomOverviewMore")
     }
+
     /// What the last disk-filling notice named, for two days.
     @ViewBuilder private var grew: some View {
         #if !ROOM_APP_STORE
@@ -132,31 +127,19 @@ struct RoomOverviewScreen: View {
         #endif
     }
 
-    /// The two questions people come with: what is using the disk, and how to get some of it back.
-    private var questions: some View {
+    private var links: some View {
         HStack(spacing: RoomTokens.Space.group) {
-            Button("Where is my space ›") { sheet = .space }
+            Button("Where is my space ›") { showsSpace = true }
+                .roomLink(accent)
                 .accessibilityIdentifier("RoomOverviewSpace")
-            if cacheModel != nil {
-                Button("Free up space ›") { sheet = .plan }
-                    .accessibilityIdentifier("RoomOverviewPlan")
+            if waitingBytes > 0 {
+                Button { navigate(.history) } label: { RoomMaskable("\(RoomFormat.gb(waitingBytes)) in Trash ›") }
+                    .roomLink(accent)
+                    .accessibilityHint("Opens History")
+                    .accessibilityIdentifier("RoomOverviewTrash")
             }
         }
-        .roomLink(accent)
         .font(RoomTokens.Typography.body.weight(.medium))
-    }
-
-    @ViewBuilder private func content(_ sheet: Sheet) -> some View {
-        switch sheet {
-        case .space:
-            RoomSpaceSheet(insights: insights, space: space, navigate: navigate, openTrash: openTrash)
-        case .plan:
-            if let cacheModel {
-                RoomFreePlanSheet(model: cacheModel, folderTrash: folderTrash, freeBytes: capacity?.freeBytes ?? 0,
-                    goalBytes: goalEnabled ? RoomMenuBarSettings.clampGoalBytes(Int64(storedGoal)) : nil,
-                    reviewCaches: reviewCaches, openDeveloper: { navigate(.developer) }, folderMoved: folderMoved)
-            }
-        }
     }
 
     var body: some View {
@@ -167,20 +150,23 @@ struct RoomOverviewScreen: View {
                         supporting: isScanShowing ? RoomScanTile.progress(tiles) : words.supporting,
                         supportingMasked: !isScanShowing,
                         note: isScanShowing ? "A scan only reads. Nothing moves." : words.note,
-                        noteMasked: !isScanShowing && words.noteHasSize) {
+                        noteMasked: !isScanShowing && words.noteHasSize,
+                        noteAccessory: isScanShowing ? nil : AnyView(links),
+                        headlineAccessory: isScanShowing || couldGoBytes == 0 ? nil : AnyView(more)) {
             VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
                 if isScanShowing {
                     RoomScanBoard(tiles: tiles) { id in
                         if let destination = Self.destination(id) { navigate(destination) }
                     }
                     .transition(.opacity)
-                } else if let capacity {
-                    RoomVolumeMeter(freeBytes: capacity.freeBytes, capacityBytes: capacity.capacityBytes,
-                                    couldGoBytes: cachesBytes)
-                    RoomOverviewFloorPlanView(plan: plan, prompt: mapPrompt)
+                } else if capacity != nil {
+                    VStack(spacing: RoomTokens.Screen2.planGap) {
+                        RoomOverviewFloorPlanView(plan: plan, prompt: mapPrompt)
+                        if couldGoBytes > 0 {
+                            RoomOverviewWays(ways: RoomOverviewWays.ways(couldGo, dots: plan.dots)) { navigate(.clean) }
+                        }
+                    }
                     grew
-                    questions
-                    lookThrough
                 } else {
                     Button("Read free space again", action: retryCapacity).roomLink(accent)
                 }
@@ -189,10 +175,12 @@ struct RoomOverviewScreen: View {
             EmptyView()
         }
         .roomDock(dockMain(running: running), side: dockSide(running: running))
-        .sheet(item: $sheet) { content($0) }
+        .sheet(isPresented: $showsSpace) {
+            RoomSpaceSheet(insights: insights, space: space, navigate: navigate, openTrash: openTrash)
+        }
         .onChange(of: insights.requestedSpace, initial: true) { _, requested in
             guard requested else { return }
-            sheet = .space
+            showsSpace = true
             insights.requestedSpace = false
         }
         .animation(motion.animation(RoomTokens.Motion.page, fallback: RoomTokens.Motion.fade), value: isScanShowing)
@@ -211,38 +199,42 @@ struct RoomOverviewScreen: View {
         .onDisappear { insights.setOverviewActive(false) }
     }
 
-    /// The Used room, unmapped, holds the way to fill it.
+    /// Before the home folder is scanned the used space is one room. The dock's scan looks into it; once that has run
+    /// without the home folder, the room offers it itself.
     private var mapPrompt: RoomOverviewFloorPlanView.Prompt? {
         guard insights.homeKinds == nil else { return nil }
-        if insights.isScanningDisk {
-            return .init(headline: "Mapping your home folder", detail: "Rooms appear when it finishes.")
-        }
-        return .init(headline: "Not looked at yet", detail: "Room draws one room per kind of file once your home folder is mapped.",
-                     title: "Map home folder", disabled: insights.isChoosingDiskFolder) { insights.scanHome() }
+        if insights.isScanningDisk { return .init(title: "Scanning your home folder") }
+        guard couldGoBytes > 0 else { return .init(title: "Not scanned yet") }
+        return .init(title: "See what fills it ›", disabled: insights.isChoosingDiskFolder) { insights.scanHome() }
+    }
+
+    private func dock(running: Bool) -> RoomOverviewDock {
+        .make(scanning: running, couldGo: isScanShowing ? 0 : couldGoBytes, waiting: isScanShowing || !cachesChecked ? 0 : waitingBytes)
     }
 
     private func dockMain(running: Bool) -> RoomDockAction {
-        switch RoomOverviewDock.make(scanning: running, makeRoomBytes: isScanShowing ? 0 : makeRoomBytes).main {
+        switch dock(running: running).main {
         case .stop:
             let asked = (scan?.tiles ?? []).filter { $0.state != .skipped }
-            return RoomDockAction(title: "Stop", filled: false, identifier: "RoomOverviewScanButton",
+            return RoomDockAction(title: "Stop", filled: false, stops: true, identifier: "RoomOverviewScanButton",
                                   progress: .init(done: asked.filter { $0.state == .done }.count, total: asked.count)) {
                 scan?.stop()
             }
         case .scan:
-            return RoomDockAction(title: "Scan everything", symbol: "magnifyingglass", hint: "A scan only reads",
+            return RoomDockAction(title: "Scan your Mac", symbol: "magnifyingglass", hint: "A scan only reads",
                                   identifier: "RoomOverviewScanButton", perform: scanEverything)
-        case .makeRoom(let bytes):
-            return RoomDockAction(title: "Make room \(RoomCachesVisibility.figure(RoomFormat.gb(bytes), hidden: hide.masksNow))",
-                                  enabled: cacheModel?.isScanning != true && cacheModel?.isWorking != true,
-                                  hint: "Opens a review before anything moves",
+        case .makeRoom:
+            return RoomDockAction(title: "Clean Up", enabled: cacheModel?.isWorking != true,
+                                  hint: "Opens Clean Up, where you pick what goes",
                                   identifier: "RoomOverviewMakeRoom", perform: makeRoom)
+        case .trash:
+            return .trash(openTrash)
         }
     }
 
     private func dockSide(running: Bool) -> RoomDockAction? {
-        guard RoomOverviewDock.make(scanning: running, makeRoomBytes: isScanShowing ? 0 : makeRoomBytes).rescan else { return nil }
-        return RoomDockAction(title: "Scan everything", identifier: "RoomOverviewScanButton", perform: scanEverything)
+        guard dock(running: running).rescan else { return nil }
+        return RoomDockAction(title: "Scan again", identifier: "RoomOverviewScanButton", perform: scanEverything)
     }
 
     static func destination(_ tile: String) -> RoomDestination? {

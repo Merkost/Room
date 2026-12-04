@@ -17,6 +17,12 @@ import Testing
         #expect(page.parts.isEmpty && page.headline.figure == nil && page.supporting == "1 project")
     }
 
+    @Test func theListOpenIsTheChosenRoomWhileItIsThere() {
+        let page = RoomDeveloperPage.make(headline: .init(devices: 5_000_000_000), worktreesBytes: 0, projects: 2)
+        #expect(page.rooms.map(\.kind) == [.devices, .projects], "projects keep a room: versions and other folders are in its list")
+        #expect(page.shown(nil) == .devices && page.shown(.projects) == .projects && page.shown(.worktrees) == .devices)
+    }
+
     @Test func chipsCountProjectsPerVersionAndFlagUnusedOnes() {
         let projects = [
             DeveloperProject(root: "/p/a", name: "a", gradle: ("8.7", "bin"), kotlin: "2.0"),

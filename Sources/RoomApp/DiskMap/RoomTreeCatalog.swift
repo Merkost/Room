@@ -119,7 +119,7 @@ nonisolated enum RoomHomeMap {
     enum Refusal: Error, Equatable, Sendable { case noHomeMap, stoppedMap, otherVolume, unknownVolume, exceedsUsedSpace, overlappingRoots }
 
     /// `roots` are maps the Overview may sum: the account home and, in Direct, /Applications. They must not nest.
-    /// Kinds are what those walks measured; everything else in capacity − free stays Not mapped yet (no dots).
+    /// Kinds are what those walks measured; everything else in capacity − free stays Not scanned yet (no dots).
     static func kinds(roots: [(path: String, map: RoomStoredTree)], capacityBytes: Int64, freeBytes: Int64,
                       capacityVolumeUUID: String?) -> Result<RoomHomeKinds, Refusal> {
         guard !roots.isEmpty else { return .failure(.noHomeMap) }

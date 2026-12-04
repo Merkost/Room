@@ -5,6 +5,8 @@ import SwiftUI
 /// Nothing is freed until Trash is emptied, so it says where the files went.
 nonisolated struct RoomMadeToastState: Equatable, Sendable {
     let receiptID: UUID
+    /// The caches that went in the same review as the files and folders.
+    var alsoReceiptID: UUID?
     let bytes: Int64
     var restored = false
     /// What Restore actually did, once it finished ("Put back", "1 of 2 put back. …"); nil while it runs.

@@ -200,7 +200,7 @@ struct RoomOverviewModelTests {
 
     @Test("OVC-33_HideAXHasNoRawSizes") func hideAXHasNoRawSizes() {
         let hidden = snapshot(input(caches: caches(partial: true), hidden: true))
-        #expect(hidden.accessibilityAnswer == "Free space and goal hidden." && hidden.accessibilityAction == "Make room. Opens Caches. Sizes hidden.")
+        #expect(hidden.accessibilityAnswer == "Free space and goal hidden." && hidden.accessibilityAction == "Make room. Opens Clean Up. Sizes hidden.")
     }
 
     @Test("OVC-34_HidePreservesGeometry") func hidePreservesGeometry() {

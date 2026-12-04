@@ -258,6 +258,8 @@ struct CacheDiscoveryTests {
         #expect(recorded.first?.completedRoots == 0)
         #expect(recorded.last?.completedRoots == recorded.last?.totalRoots)
         #expect(fixture.moves.withLock { $0 } == 0)
+        #expect(recorded.first?.found.isEmpty == true)
+        #expect(recorded.last?.found == Set(report.eligibleEntries.map(\.id)), "what was found so far is what is offered")
     }
 
     @Test("Cancelling from partial progress preserves measurements and revokes every cleanup ID")

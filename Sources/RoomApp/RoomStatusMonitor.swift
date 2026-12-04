@@ -44,14 +44,14 @@ final class RoomStatusMonitor: NSObject, NSPopoverDelegate {
         updateButton()
     }
 
-    /// Debug builds only: open `popover` or `settings[:menubar|:folders|:about]` shortly after launch.
+    /// Debug builds only: open `popover` or `settings[:alerts|:menubar|:folders|:about]` shortly after launch.
     private func applyDebugLaunchRequest() {
         guard let request = ProcessInfo.processInfo.environment["ROOM_DEBUG_OPEN"] else { return }
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(3))
             switch request {
             case "popover": self?.showMonitor()
-            case "settings", "settings:menubar", "settings:folders", "settings:about":
+            case "settings", "settings:alerts", "settings:menubar", "settings:folders", "settings:about":
                 let rawTab = request.split(separator: ":").dropFirst().first.map(String.init) ?? "general"
                 guard let tab = RoomSettingsTab(rawValue: rawTab), let self else { return }
                 self.insights.requestedSettingsTab = tab

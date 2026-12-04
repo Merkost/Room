@@ -163,7 +163,7 @@ final class RoomDeveloperModel {
     /// True while the one scan runs: the folder parts, then any worktrees still being read.
     private var isScanningResources = false
     private(set) var isChoosingFolder = false
-    /// The agent worktree review (Direct edition), also opened from Caches' worktree line.
+    /// The agent worktree review (Direct edition), also opened from Clean Up's worktree line.
     var showingWorktrees = false
     private var resourceProgress = ""
     /// The parts of the running (or last) scan, for the scan animation.
@@ -315,7 +315,7 @@ final class RoomDeveloperModel {
         isChoosingFolder = true
         Task { [weak self] in
             defer { self?.isChoosingFolder = false }
-            guard let selected = await RoomNativeFolderPicker.shared.choose(title: "Allow your home folder",
+            guard let selected = await RoomNativeFolderPicker.shared.choose(title: "Select your home folder",
                 message: "Room finds your projects and build tools inside it. It only reads sizes and version files.",
                 prompt: "Allow", initialURL: home) else { return }
             guard let self else { return }

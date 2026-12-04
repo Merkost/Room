@@ -84,7 +84,7 @@ struct RoomRoomsCatalogTests {
         check("DMR-C29_TrendSinceLastWeekReadsThisWeek", trend == .change(deltaBytes: 3_200_000_000, since: "Monday")
               && trend.text(format: format).emphasis == "+3.2 GB" && trend.text(format: format).rest == " this week")
         check("DMR-C30_NoPointThisWeekSaysNotMeasured", RoomRoomTrend.make(log([(date(2026, 11, 10), 5 * gb, false)]), now: now, calendar: cal) == .notMeasuredThisWeek)
-        check("DMR-C31_NoLogNotMeasuredYet", RoomRoomTrend.make(nil, now: now, calendar: cal).text(format: format).rest == "Not measured yet")
+        check("DMR-C31_NoLogNotMeasuredYet", RoomRoomTrend.make(nil, now: now, calendar: cal).text(format: format).rest == "Not scanned yet")
         let midweek = RoomRoomTrend.make(log([(date(2026, 11, 17), 5 * gb, false), (date(2026, 11, 19), 7 * gb, false)]), now: now, calendar: cal)
         check("DMR-C32_FirstPointThisWeekNamesItsDay", midweek.text(format: format).rest == " since Tuesday")
         check("DMR-C33_PartialHidesDelta", RoomRoomTrend.make(log([(date(2026, 11, 13), 5 * gb, false), (now, 7 * gb, true)]), now: now, calendar: cal) == .partial)

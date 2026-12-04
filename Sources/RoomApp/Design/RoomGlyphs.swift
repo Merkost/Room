@@ -12,11 +12,14 @@ nonisolated enum RoomGlyph: String, CaseIterable, Sendable {
 
     fileprivate var parts: [RoomGlyphPart] {
         switch self {
-        case .overview: [.rect(2.5, 3.5, 13, 11, 2), .path("M9 3.5v5.5M2.5 9h6.5M9 11.5v3")]
-        case .diskMap: [.rect(2.5, 3.5, 13, 11, 2), .path("M2.5 8.5h7M9.5 3.5v11M9.5 11h6")]
-        case .caches: [.rect(3.5, 2.5, 11, 13, 2), .path("M3.5 7h11M3.5 11h11")]
-        case .developer: [.path("M2.5 7.5h13M4.5 7.5v7M13.5 7.5v7M4.5 11h9M6.5 4h5v3.5")]
-        case .memory: [.rect(2.5, 3.5, 13, 11, 2), .path("M5 10.5l2.2-3 2.3 4 2-2.5h1.5")]
+        // A house, the folders as blocks, a broom, a terminal and a chip. The first part is the body, filled when open.
+        case .overview: [.path("M3 8.1L9 3l6 5.1V13.2q0 1.8-1.8 1.8H4.8Q3 15 3 13.2z"), .path("M7.2 15v-3.1q0-1.4 1.8-1.4t1.8 1.4V15")]
+        case .diskMap: [.rect(2.5, 3, 6.9, 12, 2.1), .rect(11.5, 3, 4, 4.6, 1.7), .rect(11.5, 9.8, 4, 5.2, 1.7)]
+        case .caches: [.path("M4.8 9.8L3.4 15.4H14.6L13.2 9.8z"), .path("M5.6 7.2H12.4Q13.2 7.2 13.2 8V9.8H4.8V8Q4.8 7.2 5.6 7.2z"),
+                       .path("M9 2.5V7.2M7.4 12.8V15.2M10.6 12.8V15.2")]
+        case .developer: [.rect(2.5, 3.5, 13, 11, 2.6), .path("M5.6 7l2.2 2-2.2 2M9.8 11.2h2.6")]
+        case .memory: [.rect(4.5, 4.5, 9, 9, 2.2), .rect(7.3, 7.3, 3.4, 3.4, 0.9),
+                       .path("M7.2 2.4v2.1M10.8 2.4v2.1M7.2 13.5v2.1M10.8 13.5v2.1M2.4 7.2h2.1M2.4 10.8h2.1M13.5 7.2h2.1M13.5 10.8h2.1")]
         case .history: [.path("M4 2.5h10v13l-1.7-1.2-1.6 1.2L9 14.3l-1.7 1.2-1.6-1.2L4 15.5z"),
                         .path("M6.8 6.5h4.4M6.8 9.5h4.4")]
         case .settings: [.path("M2.5 6h3M9.5 6h6M2.5 12h6M12.5 12h3"), .circle(7.5, 6, 2), .circle(10.5, 12, 2)]
@@ -54,6 +57,13 @@ nonisolated enum RoomGlyph: String, CaseIterable, Sendable {
     var path: Path {
         var path = Path()
         for part in parts { part.add(to: &path) }
+        return path
+    }
+
+    /// The part that is softly filled when the glyph stands for the open place.
+    var body: Path {
+        var path = Path()
+        parts.first?.add(to: &path)
         return path
     }
 
@@ -162,9 +172,10 @@ nonisolated enum RoomGlyphPathParser {
 /// A glyph scaled into its frame. The stroke stays the mockup's weight at 18 pt and scales with the frame.
 nonisolated struct RoomGlyphShape: Shape {
     let glyph: RoomGlyph
+    var bodyOnly = false
     func path(in rect: CGRect) -> Path {
         let scale = min(rect.width, rect.height) / RoomGlyph.viewBox
-        return glyph.path.applying(CGAffineTransform(scaleX: scale, y: scale)
+        return (bodyOnly ? glyph.body : glyph.path).applying(CGAffineTransform(scaleX: scale, y: scale)
             .concatenating(CGAffineTransform(translationX: rect.minX, y: rect.minY)))
     }
 }
@@ -173,10 +184,12 @@ struct RoomGlyphView: View {
     let glyph: RoomGlyph
     var size: CGFloat = RoomTokens.Nav.glyph
     var weight: CGFloat = RoomTokens.Nav.glyphStroke
+    var filled = false
 
     var body: some View {
         RoomGlyphShape(glyph: glyph)
             .stroke(style: StrokeStyle(lineWidth: weight * size / RoomGlyph.viewBox, lineCap: .round, lineJoin: .round))
+            .background { if filled { RoomGlyphShape(glyph: glyph, bodyOnly: true).opacity(RoomTokens.Nav.glyphFill) } }
             .frame(width: size, height: size)
             .accessibilityHidden(true)
     }

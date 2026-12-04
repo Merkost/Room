@@ -1,3 +1,4 @@
+import AppKit
 import RoomCore
 import SwiftUI
 
@@ -18,7 +19,9 @@ struct RoomCachesPlaces: View {
     let inspect: (RoomSource) -> Void
     var neverSuggest: ((RoomSource) -> Void)?
     var folderTrash: RoomFolderTrashModel? = nil
-    var folderMoved: (FolderTrashReceipt) -> Void = { _ in }
+    /// Old builds and big untouched files, after the caches.
+    var others: [RoomCleanUpItem] = []
+    var toggle: (RoomCleanUpItem) -> Void = { _ in }
 
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomMotion) private var motion
@@ -81,9 +84,17 @@ struct RoomCachesPlaces: View {
                      first: safe.isEmpty && model.recentRows.isEmpty && model.offeredRows.isEmpty)
                 ForEach(model.inUseRows) { waitingRow($0) }
             }
-            RoomCachesLeft(model: model, first: safe.isEmpty && model.recentRows.isEmpty
-                           && model.offeredRows.isEmpty && model.inUseRows.isEmpty,
-                           folderTrash: folderTrash, moved: folderMoved)
+            let noCaches = safe.isEmpty && model.recentRows.isEmpty && model.offeredRows.isEmpty && model.inUseRows.isEmpty
+            ForEach([RoomCleanUpItem.Part.builds, .untouched], id: \.self) { part in
+                let items = others.filter { $0.part == part }
+                if !items.isEmpty {
+                    head(part.title, bytes: RoomCleanUpList.bytes(items),
+                         hint: items.allSatisfy(\.tickable) ? part == .builds ? "your tools make these again" : "yours to tick" : "",
+                         first: noCaches && items.first == others.first)
+                    ForEach(items) { otherRow($0) }
+                }
+            }
+            RoomCachesLeft(model: model, first: noCaches && others.isEmpty, folderTrash: folderTrash)
         }
         .animation(motion.animation(RoomTokens.Motion.ui, fallback: RoomTokens.Motion.fade), value: keys)
         .onKeyPress(.upArrow) { move(-1) }
@@ -131,6 +142,35 @@ struct RoomCachesPlaces: View {
                 if let neverSuggest { Button("Don’t Suggest Again") { neverSuggest(source) } }
             }
         }
+    }
+
+    /// Where this edition can't move it, pressing the row shows it in Finder.
+    private func otherRow(_ item: RoomCleanUpItem) -> some View {
+        Button {
+            if item.tickable { toggle(item) } else { reveal(item) }
+        } label: {
+            RoomEvidenceRow(name: item.name, meta: hide.masksNow ? "Details hidden" : item.note, bytes: item.bytes,
+                            barColor: accent.text, dimmed: !item.isTicked, nameColumn: RoomTokens.Screen2.listNameColumnLoss) {
+                HStack(spacing: RoomTokens.Space.row) {
+                    if item.tickable { RoomTick(on: item.isTicked) }
+                    RoomThingIcon(path: item.url?.path, name: hide.masksNow ? nil : item.name, fallback: .box)
+                }
+            }
+            .padding(.horizontal, RoomTokens.Space.row)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(RoomHoverButtonStyle(cornerRadius: RoomTokens.Radius.row))
+        .padding(.horizontal, -RoomTokens.Space.row)
+        .disabled(item.tickable && !model.canEditSelection)
+        .accessibilityLabel(RoomCachesPlaceWords.label(item.name, note: item.note, hidden: hide.masksNow))
+        .accessibilityValue("\(hide.masksNow ? "size hidden" : RoomFormat.gb(item.bytes)), \(item.isTicked ? "chosen" : "not chosen")")
+        .accessibilityAddTraits(item.isTicked ? [.isSelected] : [])
+        .accessibilityHint(item.tickable ? "Toggles this in the review" : "Shows it in Finder")
+        .contextMenu { Button("Show in Finder") { reveal(item) } }
+    }
+
+    private func reveal(_ item: RoomCleanUpItem) {
+        if let url = item.url { NSWorkspace.shared.activateFileViewerSelecting([url]) }
     }
 
     /// Not a button: there is nothing to tick until its app is closed.
@@ -198,11 +238,11 @@ struct RoomCachesHead: View {
 struct RoomTick: View {
     let on: Bool
     var partial = false
+    var size = RoomTokens.Screen2.tick
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomMotion) private var motion
 
     var body: some View {
-        let size = RoomTokens.Screen2.tick
         ZStack {
             Circle().fill(on ? accent.text : Color.clear)
             Circle().strokeBorder(on ? Color.clear : RoomTokens.Ink.tertiary, lineWidth: 1.5)

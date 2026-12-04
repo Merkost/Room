@@ -45,7 +45,7 @@ struct RoomPlaceTile: View {
                     .stroke(accent.text, style: StrokeStyle(lineWidth: RoomTokens.Nav.ringStroke, lineCap: .round))
                     .animation(motion.animation(RoomTokens.Motion.ring, fallback: nil), value: activity.fraction)
             }
-            RoomGlyphView(glyph: glyph)
+            RoomGlyphView(glyph: glyph, size: RoomTokens.Dock.glyph, filled: selected)
                 .foregroundStyle(glyphColor)
                 .opacity(activity.showsCheck ? 0 : 1)
                 .scaleEffect(activity.showsCheck && motion.isFull ? 0.7 : 1)

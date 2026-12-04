@@ -1,12 +1,28 @@
 import RoomCore
 import SwiftUI
 
+/// Caches that go in the same review as files and folders. Their own engine moves them.
+struct RoomReviewedCaches {
+    struct Row: Identifiable {
+        let id: String
+        let name: String
+        let path: String?
+        let bytes: Int64
+    }
+
+    let rows: [Row]
+    /// Moves them and says how much went.
+    let move: () async -> Int64
+    var bytes: Int64 { rows.reduce(0) { $0 + $1.bytes } }
+}
+
 /// The review in front of every Disk Map move: "Move 102 GB to Trash?", the folders with their real icons, and the
 /// plain line that these are the person's own folders, not caches. Trash only; History keeps a receipt.
 /// Return never confirms here (Cancel is the default); the move needs a click on Move to Trash.
 struct RoomFolderReviewSheet: View {
     let review: RoomFolderTrashModel.Review
     let model: RoomFolderTrashModel
+    var caches: RoomReviewedCaches? = nil
     /// Asked at the move, for what only the screen behind can know.
     var stillAllowed: () -> Bool = { true }
     let finished: (FolderTrashReceipt?) -> Void
@@ -18,31 +34,28 @@ struct RoomFolderReviewSheet: View {
     @State private var cautions: [Set<FolderCaution>]?
     @State private var accepted = false
     @State private var changed = false
+    @State private var movedCaches: Int64 = 0
     @Environment(\.dismiss) private var dismiss
     @Environment(\.roomAccent) private var accent
+    @Environment(\.roomDisk) private var disk
     @Environment(\.roomHide) private var hide
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(verbatim: title)
-                .font(RoomTokens.Screen2.sheetTitle)
-                .tracking(-0.5)
-                .monospacedDigit()
-                .foregroundStyle(RoomTokens.Ink.graphite)
-                .accessibilityAddTraits(.isHeader)
-            Text(subtitle)
-                .font(RoomTokens.Typography.body)
-                .foregroundStyle(RoomTokens.Ink.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, RoomTokens.Space.tight)
+            RoomSheetHeading(title: title, subtitle: subtitle)
+            if let gain { RoomReviewGain(disk: gain, bytes: bytes).padding(.top, RoomTokens.Space.group) }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(review.requests.enumerated()), id: \.offset) { index, request in
-                        row(index: index, request: request)
-                    }
+                    let (own, rebuilt) = parts
+                    if hasParts { part("May be your only copy") }
+                    ForEach(own, id: \.self) { row(index: $0, request: review.requests[$0]) }
+                    if hasParts { part("Your apps and tools make these again").padding(.top, RoomTokens.Space.row) }
+                    ForEach(rebuilt, id: \.self) { row(index: $0, request: review.requests[$0]) }
+                    ForEach(caches?.rows ?? []) { cacheRow($0) }
                 }
             }
-            .frame(maxHeight: 240)
+            .frame(maxHeight: 320)
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.top, RoomTokens.Space.group)
             if !review.dropped.isEmpty, phase == .reviewing {
                 Text(Self.droppedLine(review))
@@ -81,9 +94,9 @@ struct RoomFolderReviewSheet: View {
                     Button("Cancel") { dismiss() }
                         .roomSecondary().keyboardShortcut(.defaultAction)
                         .disabled(phase == .moving)
-                    Button(phase == .moving ? "Moving to Trash" : "Move to Trash", action: move)
+                    Button(phase == .moving ? "Moving to Trash" : moveTitle, action: move)
                         .roomPrimary(accent)
-                        .disabled(phase != .reviewing || hide.masksNow || !model.canMove
+                        .disabled(phase != .reviewing || isEmpty || hide.masksNow || !model.canMove
                             || !Self.canMove(cautions: cautions, accepted: accepted))
                         .help(hide.masksNow ? "Show names to review folders before moving them." : "")
                         .accessibilityIdentifier("RoomFolderReviewMove")
@@ -101,6 +114,29 @@ struct RoomFolderReviewSheet: View {
         .task(id: review.id) { cautions = await model.cautions(for: review) }
     }
 
+    /// The person's own things, then what comes back by itself.
+    private var parts: (own: [Int], rebuilt: [Int]) {
+        let all = Array(review.requests.indices)
+        return (all.filter { review.requests[$0].project == nil }, all.filter { review.requests[$0].project != nil })
+    }
+
+    private var hasParts: Bool { !parts.own.isEmpty && (!parts.rebuilt.isEmpty || caches != nil) }
+
+    private func part(_ title: String) -> some View {
+        Text(title).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+            .frame(minHeight: 24).accessibilityAddTraits(.isHeader)
+    }
+
+    private var bytes: Int64 { review.bytes + (caches?.bytes ?? 0) }
+
+    /// Gone once the move is over: what could not move would make it wrong.
+    private var gain: RoomVolumeCapacity? {
+        if case .outcome = phase { return nil }
+        return RoomReviewGain.disk(disk, bytes: bytes, hidden: hide.masksNow, paths: review.requests.map(\.url.path))
+    }
+
+    private var isEmpty: Bool { review.requests.isEmpty && caches == nil }
+
     /// Move waits for the look inside, and for the person to accept anything it found.
     static func canMove(cautions: [Set<FolderCaution>]?, accepted: Bool) -> Bool {
         guard let cautions else { return false }
@@ -115,15 +151,35 @@ struct RoomFolderReviewSheet: View {
 
     private var title: String {
         if case .outcome(let receipt) = phase {
-            guard let receipt, receipt.movedCount > 0 else { return "Nothing moved" }
-            return hide.masksNow ? "Moved to Trash" : "Moved \(RoomFormat.gb(receipt.movedBytes)) to Trash"
+            let moved = (receipt?.movedBytes ?? 0) + movedCaches
+            guard receipt?.movedCount ?? 0 > 0 || movedCaches > 0 else { return "Nothing moved" }
+            return hide.masksNow ? "Moved to Trash" : "Moved \(RoomFormat.gb(moved)) to Trash"
         }
-        return RoomReviewWords.title(review.bytes, hidden: hide.masksNow)
+        if isEmpty { return "Nothing to move" }
+        return RoomReviewWords.title(bytes, hidden: hide.masksNow)
     }
 
     private var subtitle: String {
         if case .outcome = phase { return "What could not move is where it was." }
-        return RoomReviewWords.body(review.isBuildFolders ? .buildFolders : review.isFound ? .foundFolders : .ownFolders)
+        if review.isCleanUp || caches != nil {
+            return RoomReviewWords.body(.cleanUp, comesBack: parts.own.isEmpty, named: hasParts, pictured: gain != nil)
+        }
+        return RoomReviewWords.body(review.isBuildFolders ? .buildFolders : review.isFound ? .foundFolders : .ownFolders, pictured: gain != nil)
+    }
+
+    private var moveTitle: String {
+        isEmpty || hide.masksNow ? "Move to Trash" : "Move \(RoomFormat.gb(bytes)) to Trash"
+    }
+
+    private func cacheRow(_ row: RoomReviewedCaches.Row) -> some View {
+        HStack(spacing: RoomTokens.Space.row) {
+            RoomThingIcon(path: row.path, name: hide.masksNow ? nil : row.name, fallback: .box, size: RoomTokens.Screen2.iconSmall)
+            RoomMaskable(row.name, kind: .name).lineLimit(1)
+            Spacer(minLength: RoomTokens.Space.row)
+            RoomMaskable(RoomFormat.gb(row.bytes)).foregroundStyle(RoomTokens.Ink.secondary)
+        }
+        .frame(minHeight: 30)
+        .accessibilityElement(children: .combine)
     }
 
     private func row(index: Int, request: FolderTrashRequest) -> some View {
@@ -161,6 +217,10 @@ struct RoomFolderReviewSheet: View {
         guard stillAllowed() else { changed = true; return }
         phase = .moving
         Task {
+            // One cleanup at a time: the caches are done before the folders start.
+            movedCaches = await caches?.move() ?? 0
+            // Everything else dropped out of the review, so there is no folder receipt to write.
+            if review.requests.isEmpty { return close(nil) }
             let receipt = await model.move(review.accepting(cautions))
             if let receipt, receipt.failedCount == 0, !receipt.receiptWriteFailed, RoomFolderTrashModel.stranded(receipt) == nil {
                 close(receipt)

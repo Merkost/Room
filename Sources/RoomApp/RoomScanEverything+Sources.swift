@@ -12,7 +12,7 @@ extension RoomScanEverything {
     private static func caches(_ model: RoomViewModel) -> Source {
         Source(unavailable: {
             #if ROOM_APP_STORE
-            if model.approvedStoreFolderCount == 0 { return "Choose a folder in Caches" }
+            if model.approvedStoreFolderCount == 0 { return "Choose a folder in Clean Up" }
             #endif
             return model.isScanning || model.canScan ? nil : "Busy right now"
         }, start: model.scan, stop: model.cancelScan, read: { _ in
@@ -29,7 +29,7 @@ extension RoomScanEverything {
 
     private static func disk(_ insights: RoomInsightsModel) -> Source {
         Source(unavailable: {
-            if insights.isScanningDisk { return insights.isMappingHome ? nil : "Mapping another folder" }
+            if insights.isScanningDisk { return insights.isMappingHome ? nil : "Scanning another folder" }
             return insights.canChooseDiskLocation ? nil : "Busy right now"
         }, start: { if !insights.isScanningDisk { insights.scanHome() } },
            stop: { if insights.isMappingHome { insights.cancelDiskScan() } }, read: { since in
@@ -42,7 +42,7 @@ extension RoomScanEverything {
             return Reading(
                 running: insights.isScanningDisk && insights.isMappingHome, pending: insights.isChoosingDiskFolder && !insights.isScanningDisk,
                 finished: fresh, fraction: total > 0 ? Double(measured) / Double(total) : nil,
-                detail: total > 0 ? "\(measured) of \(total) folders" : "Mapping",
+                detail: total > 0 ? "\(measured) of \(total) folders" : "Scanning",
                 figure: report.map { RoomFormat.gb($0.allocatedBytes) })
         })
     }

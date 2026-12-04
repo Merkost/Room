@@ -1,13 +1,16 @@
+import RoomCore
 import SwiftUI
 
-/// Overview's floor plan (nav-v3): one room per kind, sized by GB, with the kind's glyph and data colour; Free as
-/// rings. Pure, so the numbers and order are tested.
+/// Overview's floor plan: one room per kind, sized by GB and filled with dots in the kind's colour. The dots that could
+/// go are bright, the rest step back; Free is rings. Pure, so the numbers and order are tested.
 nonisolated struct RoomOverviewFloorPlan: Equatable, Sendable {
     struct Room: Equatable, Sendable, Identifiable {
         enum Fill: Equatable, Sendable { case kind(String), other, notMapped, free }
         let fill: Fill
         let title: String
         let bytes: Int64
+        /// How much of it could go.
+        var couldGo: Int64 = 0
         var id: String {
             switch fill { case .kind(let raw): raw; case .other: "other"; case .notMapped: "not-mapped"; case .free: "free" }
         }
@@ -21,17 +24,19 @@ nonisolated struct RoomOverviewFloorPlan: Equatable, Sendable {
 
     /// `kinds` are StorageKind raw values with decimal GB (RoomHomeKinds). Without a home map the used space is one
     /// quiet "Used" room: Room never guesses what is inside.
-    static func make(kinds: [(String, Double)]?, notMappedBytes: Int64, freeBytes: Int64, capacityBytes: Int64) -> RoomOverviewFloorPlan {
+    static func make(kinds: [(String, Double)]?, notMappedBytes: Int64, freeBytes: Int64, capacityBytes: Int64,
+                     couldGo: [String: Int64] = [:]) -> RoomOverviewFloorPlan {
         var rooms: [Room] = []
         if let kinds, !kinds.isEmpty {
             let sorted = kinds.map { (raw: $0.0, bytes: Int64($0.1 * 1e9)) }.filter { $0.bytes > 0 }.sorted { $0.bytes > $1.bytes }
             for kind in sorted.prefix(maxKinds) {
-                rooms.append(Room(fill: .kind(kind.raw), title: title(kind.raw), bytes: kind.bytes))
+                rooms.append(Room(fill: .kind(kind.raw), title: title(kind.raw), bytes: kind.bytes,
+                                  couldGo: min(kind.bytes, couldGo[kind.raw] ?? 0)))
             }
             let rest = sorted.dropFirst(maxKinds).reduce(Int64(0)) { $0 + $1.bytes }
             if rest > 0 { rooms.append(Room(fill: .other, title: "Other", bytes: rest)) }
             if capacityBytes > 0, Double(notMappedBytes) / Double(capacityBytes) >= 0.05 {
-                rooms.append(Room(fill: .notMapped, title: "Not mapped", bytes: notMappedBytes))
+                rooms.append(Room(fill: .notMapped, title: "Not scanned", bytes: notMappedBytes))
             }
         } else if capacityBytes > freeBytes {
             rooms.append(Room(fill: .notMapped, title: "Used", bytes: capacityBytes - freeBytes))
@@ -65,31 +70,35 @@ nonisolated struct RoomOverviewFloorPlan: Equatable, Sendable {
         }
     }
 
-    /// Widths for a row of rooms: proportional to bytes, Free boosted so it reads, nobody under `minimum`. With Hide on
-    /// every room is as wide as the next, since a width would say how big it is.
-    static func widths(_ rooms: [Room], total width: CGFloat, gap: CGFloat, minimum: CGFloat, freeBoostGB: Double,
-                       hidden: Bool = false) -> [CGFloat] {
-        guard !rooms.isEmpty else { return [] }
-        let usable = max(0, width - gap * CGFloat(rooms.count - 1))
-        if hidden { return Array(repeating: usable / CGFloat(rooms.count), count: rooms.count) }
-        let weights = rooms.map { max(0.5, Double($0.bytes) / 1e9 + ($0.isFree ? freeBoostGB : 0)) }
-        var widths = Array(repeating: minimum, count: rooms.count)
-        var flexible = Array(rooms.indices)
-        var remaining = usable
-        // Give each room its share; rooms that fall under the minimum keep the minimum and leave the pool. Every pass
-        // judges all rooms against the same pool, so the widths never depend on the order they are looked at.
-        while !flexible.isEmpty {
-            let pool = flexible.reduce(0) { $0 + weights[$1] }
-            let short = flexible.filter { remaining * CGFloat(weights[$0] / pool) < minimum }
-            if short.isEmpty {
-                for index in flexible { widths[index] = remaining * CGFloat(weights[index] / pool) }
-                break
-            }
-            remaining -= minimum * CGFloat(short.count)
-            flexible.removeAll(where: short.contains)
-        }
-        return widths
+    /// A treemap with Free last. Every room also gets space for its name, so the dots fill large and small rooms alike. With Hide on every room is as big as
+    /// the next, since an area would say how big it is.
+    static func frames(_ rooms: [Room], in size: CGSize, gap: CGFloat, hidden: Bool = false) -> [String: CGRect] {
+        let words = rooms.reduce(Int64(0)) { $0 + $1.bytes } / 16
+        let weighted = rooms.map { RoomWeighted(id: $0.id, bytes: hidden ? 1 : $0.bytes + words, isOther: $0.isFree) }
+        let bounds = CGRect(x: 0, y: 0, width: size.width + gap, height: size.height + gap)
+        return Dictionary(RoomSquarify.layout(weighted, in: bounds).map { placed in
+            (placed.id, CGRect(x: placed.rect.minX, y: placed.rect.minY, width: max(1, placed.rect.width - gap),
+                               height: max(1, placed.rect.height - gap)))
+        }, uniquingKeysWith: { first, _ in first })
     }
+
+    /// What one dot stands for, so the whole Mac is a few hundred of them.
+    var unit: Int64 { RoomCleanUpStage.unit(for: capacityBytes) }
+
+    /// One spacing for the whole plan, since every dot stands for the same amount.
+    @MainActor func pitch(_ frames: [String: CGRect]) -> CGFloat {
+        let pad = RoomTokens.Screen2.planPad
+        // Used space nobody has looked into is still space: alone, it has its dots too.
+        return rooms.filter { $0.fill != .notMapped || rooms.count == 2 }.compactMap { room in
+            frames[room.id].map { frame in
+                RoomCleanUpStage.pitch(dots(room.bytes), in: CGSize(width: frame.width - pad * 2,
+                                                                    height: frame.height - RoomTokens.Screen2.planDotsTop - pad),
+                                       range: RoomCleanUpStage.Metrics().pitch)
+            }
+        }.min() ?? RoomTokens.Screen2.planPitch
+    }
+
+    func dots(_ bytes: Int64) -> Int { bytes <= 0 ? 0 : max(1, Int((bytes + unit / 2) / unit)) }
 
     func percent(of room: Room) -> Int {
         capacityBytes > 0 ? Int((Double(room.bytes) / Double(capacityBytes) * 100).rounded()) : 0
@@ -99,13 +108,11 @@ nonisolated struct RoomOverviewFloorPlan: Equatable, Sendable {
 /// The plan drawn: kind rooms with dots in their data colour, Free as rings. No motion at rest; a change in size
 /// eases on the slow room spring.
 struct RoomOverviewFloorPlanView: View {
-    /// What the unmapped Used room says, and offers, instead of standing empty.
+    /// What the Used room says in its corner while nothing has looked inside it, and the way to look where there is one.
     struct Prompt {
-        let headline: String
-        let detail: String
-        var title: String? = nil
+        let title: String
         var disabled = false
-        var action: () -> Void = {}
+        var action: (() -> Void)? = nil
     }
 
     let plan: RoomOverviewFloorPlan
@@ -119,13 +126,14 @@ struct RoomOverviewFloorPlanView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let widths = RoomOverviewFloorPlan.widths(plan.rooms, total: geometry.size.width, gap: RoomTokens.Screen2.planGap,
-                                                      minimum: RoomTokens.Screen2.planMinFreeWidth,
-                                                      freeBoostGB: RoomTokens.Screen2.planFreeBoost, hidden: hide.masksNow)
-            HStack(spacing: RoomTokens.Screen2.planGap) {
-                ForEach(Array(plan.rooms.enumerated()), id: \.element.id) { index, room in
-                    roomView(room)
-                        .frame(width: widths.indices.contains(index) ? widths[index] : 0)
+            let frames = RoomOverviewFloorPlan.frames(plan.rooms, in: geometry.size, gap: RoomTokens.Screen2.planGap,
+                                                      hidden: hide.masksNow)
+            let pitch = hide.masksNow ? RoomTokens.Screen2.planPitch : plan.pitch(frames)
+            ZStack(alignment: .topLeading) {
+                ForEach(plan.rooms) { room in
+                    let frame = frames[room.id] ?? .zero
+                    roomView(room, pitch: pitch)
+                        .frame(width: frame.width, height: frame.height)
                         // Pointing at a room tints that room and nothing else, so the page never shifts or flashes.
                         .overlay {
                             RoundedRectangle(cornerRadius: RoomTokens.Screen2.planRadius)
@@ -135,9 +143,10 @@ struct RoomOverviewFloorPlanView: View {
                         }
                         .onHover { inside in hovered = inside ? room.id : (hovered == room.id ? nil : hovered) }
                         .help(share(room))
+                        .offset(x: frame.minX, y: frame.minY)
                 }
             }
-            .animation(motion.animation(RoomTokens.Motion.room, fallback: nil), value: widths)
+            .animation(motion.animation(RoomTokens.Motion.room, fallback: nil), value: frames)
         }
         // At least the mockup's 226 pt; a taller window gives the plan the extra room instead of an empty band.
         .frame(minHeight: RoomTokens.Screen2.planHeight, maxHeight: .infinity)
@@ -151,21 +160,24 @@ struct RoomOverviewFloorPlanView: View {
         return hide.masksNow ? name : "\(name) is \(plan.percent(of: room))% of this Mac"
     }
 
-    private func roomView(_ room: RoomOverviewFloorPlan.Room) -> some View {
+    private func roomView(_ room: RoomOverviewFloorPlan.Room, pitch: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: RoomTokens.Screen2.planRadius)
         return ZStack(alignment: .topLeading) {
             if room.isFree {
                 shape.strokeBorder(RoomTokens.Surface.line, lineWidth: 1)
-            } else if room.fill == .notMapped {
+            } else if room.fill == .notMapped, prompt == nil {
                 // Planned walls, as before a scan: Room has not looked inside.
                 RoomScanOutline(cornerRadius: RoomTokens.Screen2.planRadius, reading: false, done: false)
             } else {
-                shape.fill(RoomTokens.Surface.tile)
+                shape.fill(dotColor(room).opacity(RoomTokens.CleanUp.wash))
             }
-            RoomPlanDots(color: dotColor(room), rings: room.isFree, ringOpacity: RoomContrast.ringOpacity(contrast))
+            // With Hide on the count would say how big it is, so the dots only fill the room.
+            RoomPlanDots(color: dotColor(room), rings: room.isFree, ringOpacity: RoomContrast.ringOpacity(contrast),
+                         count: hide.masksNow ? nil : plan.dots(room.bytes), pitch: pitch, bright: hide.masksNow ? 0 : plan.dots(room.couldGo),
+                         dims: !room.isFree)
                 .padding(.top, RoomTokens.Screen2.planDotsTop)
                 .padding([.horizontal, .bottom], RoomTokens.Screen2.planPad)
-                .opacity(room.fill == .notMapped ? 0 : 1)
+                .opacity(room.fill == .notMapped && prompt == nil ? 0 : 1)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     if case .kind(let raw) = room.fill {
@@ -180,49 +192,37 @@ struct RoomOverviewFloorPlanView: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                 }
-                RoomMaskable(RoomFormat.gb(room.bytes))
-                    .font(RoomTokens.Typography.captionNumeric)
-                    .foregroundStyle(RoomTokens.Ink.secondary)
-                    .lineLimit(1)
+                HStack(spacing: RoomTokens.Space.row) {
+                    RoomMaskable(RoomFormat.gb(room.bytes)).foregroundStyle(RoomTokens.Ink.secondary)
+                    if room.couldGo > 0 {
+                        Spacer(minLength: 0)
+                        RoomMaskable(RoomFormat.gb(room.couldGo)).fontWeight(.semibold).foregroundStyle(dotColor(room))
+                    }
+                }
+                .font(RoomTokens.Typography.captionNumeric)
+                .lineLimit(1)
             }
             .padding(RoomTokens.Screen2.planPad)
             if room.fill == .notMapped, let prompt {
-                promptView(prompt)
-                    .padding(RoomTokens.Screen2.planPad)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Group {
+                    if let action = prompt.action {
+                        Button(prompt.title, action: action).buttonStyle(RoomPressStyle()).foregroundStyle(accent.text)
+                            .disabled(prompt.disabled)
+                    } else {
+                        Text(prompt.title).foregroundStyle(RoomTokens.Ink.secondary)
+                    }
+                }
+                .font(RoomTokens.Typography.body.weight(.medium))
+                .padding(RoomTokens.Screen2.planPad)
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
         .clipShape(shape)
         // The room reads as one thing, except where it also holds its words and the way to fill it.
         .accessibilityElement(children: room.fill == .notMapped && prompt != nil ? .contain : .ignore)
         .accessibilityLabel(room.title)
-        .accessibilityValue(hide.masksNow ? "size hidden" : RoomFormat.gb(room.bytes))
-    }
-
-    /// Centred in the Used room; a narrow or short room keeps only the way to fill it.
-    private func promptView(_ prompt: Prompt) -> some View {
-        ViewThatFits(in: .vertical) {
-            VStack(spacing: RoomTokens.Space.tight) {
-                Text(prompt.headline).font(RoomTokens.Typography.section).foregroundStyle(RoomTokens.Ink.graphite)
-                Text(prompt.detail)
-                    .font(RoomTokens.Typography.body)
-                    .foregroundStyle(RoomTokens.Ink.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: RoomTokens.Screen2.promptWidth)
-                promptButton(prompt).padding(.top, RoomTokens.Space.tight)
-            }
-            promptButton(prompt)
-        }
-        .multilineTextAlignment(.center)
-    }
-
-    @ViewBuilder private func promptButton(_ prompt: Prompt) -> some View {
-        if let title = prompt.title {
-            Button(title, action: prompt.action)
-                .roomLink(accent)
-                .font(RoomTokens.Typography.bodyStrong)
-                .disabled(prompt.disabled)
-        }
+        .accessibilityValue(hide.masksNow ? "size hidden" : RoomFormat.gb(room.bytes)
+            + (room.couldGo > 0 ? ", \(RoomFormat.gb(room.couldGo)) could go" : ""))
     }
 
     private func kindColor(_ raw: String) -> Color {
@@ -242,22 +242,31 @@ struct RoomPlanDots: View {
     let color: Color
     var rings = false
     var ringOpacity: Double = 1
+    /// Nil fills the space.
+    var count: Int? = nil
+    var pitch: CGFloat = RoomTokens.Screen2.planPitch
+    /// The first dots, which could go.
+    var bright = 0
+    /// Or the share of them that is going, where the view does not count them itself.
+    var brightShare: Double?
+    var dims = false
 
     var body: some View {
         Canvas { context, size in
-            let pitch = RoomTokens.Screen2.planPitch, d = RoomTokens.Screen2.planDot
-            let columns = max(1, Int((size.width + pitch - d) / pitch))
-            let rows = max(1, Int((size.height + pitch - d) / pitch))
-            let spareX = (size.width - (CGFloat(columns - 1) * pitch + d)) / 2
-            for row in 0..<rows {
-                for column in 0..<columns {
-                    let rect = CGRect(x: spareX + CGFloat(column) * pitch, y: CGFloat(row) * pitch, width: d, height: d)
-                    if rings {
-                        context.stroke(Path(ellipseIn: rect.insetBy(dx: 0.6, dy: 0.6)), with: .color(color.opacity(ringOpacity)),
-                                       lineWidth: RoomTokens.Dots.freeRingStroke)
-                    } else {
-                        context.fill(Path(ellipseIn: rect), with: .color(color))
-                    }
+            let d = pitch * RoomCleanUpStage.fill * 2
+            let (columns, rows) = RoomCleanUpStage.grid(size, pitch: pitch)
+            // A full row reaches both edges.
+            let across = columns > 1 ? (size.width - d) / CGFloat(columns - 1) : pitch
+            let total = min(count ?? .max, rows * columns)
+            let bright = brightShare.map { max(1, Int(($0 * Double(total)).rounded())) } ?? bright
+            for index in 0..<total {
+                let rect = CGRect(x: CGFloat(index % columns) * across, y: CGFloat(index / columns) * pitch, width: d, height: d)
+                if rings {
+                    context.stroke(Path(ellipseIn: rect.insetBy(dx: 0.6, dy: 0.6)), with: .color(color.opacity(ringOpacity)),
+                                   lineWidth: RoomTokens.Dots.freeRingStroke)
+                } else {
+                    let shown = dims && index >= bright ? color.opacity(RoomTokens.CleanUp.staying) : color
+                    context.fill(Path(ellipseIn: rect), with: .color(shown))
                 }
             }
         }

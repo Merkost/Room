@@ -18,8 +18,8 @@ struct RoomSpaceTests {
 
     @Test func itSaysHowMuchMacOSCallsSystemDataAndWhatItCanClearItself() {
         let words = RoomSpaceWords.make(report: report(), snapshots: 3, hasHomeMap: true, format: format)
-        #expect(words.headline == "440 GB used of 500 GB")
-        #expect(words.systemData == "About 3 GB of what Room measured is what macOS usually calls System Data.")
+        #expect(words.headline == RoomHeadline(figure: "440 GB", words: "used"))
+        #expect(words.systemData == "About 3 GB of this is what macOS usually calls System Data.")
         #expect(words.notes == [
             "macOS can clear about 10 GB more by itself when something needs the room.",
             "3 local Time Machine snapshots. macOS removes them itself as space runs short.",
@@ -100,5 +100,29 @@ struct RoomSpaceTests {
         #expect(RoomSpaceWords.action(for: "backups") == nil, "removed in Finder with the device, which Room can't open to")
         #expect(RoomSpaceWords.actionLabel(.mail, part: "mail", title: "Mail", hidden: false) == "Open Mail")
         #expect(RoomSpaceWords.action(for: SpaceReport.unexplainedID) == nil)
+    }
+
+    @Test func everyPartHasOneGroupAndTheSmallOnesShareARoom() {
+        let places = ["applications", "appData", "sandboxed", "assets", "otherLibrary", "librarySupport"].enumerated().map { index, id in
+            SpacePlace(id: id, title: id, note: "", bytes: Int64(20 - index) * gb)
+        }
+        let report = SpaceReport.make(capacity: 500 * gb, free: 60 * gb, importantFree: 60 * gb,
+            volumes: VolumeSpace(system: 2 * gb, preboot: 0, recovery: 0, vm: 1 * gb, data: 400 * gb), home: nil,
+            places: places + [SpacePlace(id: "temporary", title: "Temporary files", note: "", bytes: 1 * gb),
+                              SpacePlace(id: "shared", title: "Shared folder", note: "", bytes: 2 * gb)])
+        let columns = RoomSpaceGroup.columns(report.parts, format: format)
+        #expect(columns.map(\.group) == [.tools, .yours, .apps, .unseen])
+        #expect(columns.reduce(0) { $0 + $1.bytes } == report.parts.reduce(0) { $0 + $1.bytes }, "nothing is lost")
+        let last = columns[2].parts.last
+        #expect(last?.title == "3 smaller" && last?.note == "librarySupport 15 GB, macOS 2 GB, and Swap and sleep files 1 GB.")
+    }
+
+    @Test func lengthsFollowTheSizesAboveAMinimum() {
+        let lengths = RoomSpaceGroup.lengths([300 * gb, 100 * gb, gb], in: 620, gap: 10, minimum: 100, hidden: false)
+        #expect(lengths.map { $0.rounded() } == [375, 125, 100])
+        #expect(Set(RoomSpaceGroup.lengths([300 * gb, gb], in: 610, gap: 10, minimum: 100, hidden: true)) == [300],
+                "with Hide on a width would say how big it is")
+        #expect(RoomSpaceGroup.lengths([], in: 100, gap: 10, minimum: 10, hidden: false).isEmpty)
+        #expect(RoomSpaceGroup.lengths([gb, gb], in: 0, gap: 10, minimum: 10, hidden: false) == [0, 0])
     }
 }

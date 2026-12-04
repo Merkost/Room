@@ -14,9 +14,9 @@ Room reads sizes, draws them so you can follow the space to the folder, and move
 
 ## What it does
 
-- **Overview** shows free space against your goal. *Where is my space* lists what is used under names you know, including what macOS calls System Data, and says what it cannot explain. *Free up space* lists what could go, cheapest to lose first.
-- **Disk Map** turns folders into rooms sized by what they hold. Step inside, find large and hidden files, compare scans, save views, and move around with the keyboard.
-- **Caches** lists what it found by what you can do with it, and says what removing each one would cost.
+- **Overview** shows free space and how much more you could have. *Where is my space* shows what is used in four groups, with names you know, and says what it can’t see.
+- **Disk Map** turns folders into rooms sized by what they hold. See the biggest files at once however deep they sit, step inside, compare scans, save views, and move around with the keyboard.
+- **Clean Up** draws everything that could go in one picture: caches, old build folders, and big files you haven't changed for months. Press one and its dots move into the space you get back. It also says what removing each one would cost.
 - **Developer** sizes project build folders, simulators, Android images, Gradle storage and what AI tools keep, on one screen.
 - **Memory** shows pressure over time, compression, swap, and what uses the most.
 - **History** keeps a receipt for every move, so unchanged items can be put back until you empty Trash.

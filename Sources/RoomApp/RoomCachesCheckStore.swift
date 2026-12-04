@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// Keeps the last completed scan separate from the in-progress Caches review.
+/// Keeps the last completed scan separate from the in-progress Clean Up review.
 @Observable @MainActor
 final class RoomCachesCheckStore {
     private var savedCheck: RoomCachesCheck?

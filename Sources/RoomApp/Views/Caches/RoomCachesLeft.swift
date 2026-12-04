@@ -35,13 +35,11 @@ struct RoomCachesLeft: View {
     var first = false
     /// Nil in the App Store edition, which names the groups and offers no tick.
     var folderTrash: RoomFolderTrashModel? = nil
-    var moved: (FolderTrashReceipt) -> Void = { _ in }
 
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomHide) private var hide
     @State private var showsAll: Set<String> = []
     @State private var open: String?
-    @State private var review: RoomFolderTrashModel.Review?
 
     static let collapsedRows = 5
 
@@ -57,7 +55,13 @@ struct RoomCachesLeft: View {
                 ForEach(Array(junk.enumerated()), id: \.element.id) { index, group in
                     section(group, first: first && index == 0)
                 }
-                if !junk.isEmpty { junkFooter(groups) }
+                if !junk.isEmpty, descriptions.hasModelWords {
+                    Text(RoomCachesLeftCopy.foundNote)
+                        .font(RoomTokens.Typography.caption)
+                        .foregroundStyle(RoomTokens.Ink.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, RoomTokens.Space.row)
+                }
                 if let left = groups.first(where: { $0.category == nil }) {
                     section(left, first: first && junk.isEmpty)
                 }
@@ -67,18 +71,6 @@ struct RoomCachesLeft: View {
         .onAppear { descriptions.isOnScreen = true }
         .onDisappear { descriptions.isOnScreen = false }
         .onChange(of: Set(groups.flatMap(\.rows).filter(\.tickable).map(\.id))) { _, tickable in model.found.keep(tickable) }
-        .sheet(item: $review) { review in
-            if let folderTrash {
-                // Asked again at the move: an app may have been opened, or a folder re-sorted, since the tick.
-                RoomFolderReviewSheet(review: review, model: folderTrash, stillAllowed: {
-                    RoomFoundList.stillTickable(review.requests.map(\.url), in: self.groups)
-                }) { receipt in
-                    guard let receipt, receipt.movedCount > 0 else { return }
-                    model.found.clear()
-                    moved(receipt)
-                }
-            }
-        }
     }
 
     @ViewBuilder private func section(_ group: RoomFoundGroup, first: Bool) -> some View {
@@ -152,28 +144,6 @@ struct RoomCachesLeft: View {
         }
     }
 
-    private func junkFooter(_ groups: [RoomFoundGroup]) -> some View {
-        let chosen = model.found.chosen(in: groups)
-        return VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
-            if descriptions.hasModelWords {
-                Text(RoomCachesLeftCopy.foundNote).fixedSize(horizontal: false, vertical: true)
-            }
-            if !chosen.isEmpty {
-                let bytes = chosen.reduce(Int64(0)) { $0 + $1.item.bytes }
-                Button(hide.masksNow ? "Review ticked folders…" : "Review \(chosen.count) ticked, \(RoomFormat.gb(bytes))…") {
-                    review = folderTrash?.review(found: chosen)
-                }
-                .roomLink(accent)
-                .font(RoomTokens.Typography.body.weight(.medium))
-                .disabled(folderTrash?.canMove != true || !model.canEditSelection)
-                .accessibilityIdentifier("RoomCachesReviewFound")
-            }
-        }
-        .font(RoomTokens.Typography.caption)
-        .foregroundStyle(RoomTokens.Ink.secondary)
-        .padding(.top, RoomTokens.Space.row)
-    }
-
     private func details(_ item: RoomLeftItem) -> some View {
         let said = descriptions.description(of: item)
         return RoomFolderDetails(item: item, description: said, described: descriptions.describedDate(of: item),
@@ -208,7 +178,7 @@ struct RoomCachesLeft: View {
 }
 
 extension RoomViewModel {
-    /// The folders Caches sorted into groups, as they stand now: used by Caches and by the plan toward a goal.
+    /// The folders Clean Up sorted into groups, as they stand now.
     func foundGroups(_ folderTrash: RoomFolderTrashModel?) -> [RoomFoundGroup] {
         // What was moved from here is gone until it is put back.
         let trashed = folderTrash?.trashedPaths ?? []

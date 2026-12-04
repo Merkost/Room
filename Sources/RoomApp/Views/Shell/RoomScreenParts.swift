@@ -6,6 +6,8 @@ struct RoomDotBar: View {
     let bytes: Int64
     var color: Color = RoomTokens.Ink.secondary
     var dimmed = false
+    /// How much of it is ticked; the rest is dim. Nil lights all of it.
+    var going: Int64?
     @Environment(\.roomHide) private var hide
 
     /// With Hide on there are no dots: counting them would give the size away.
@@ -15,14 +17,20 @@ struct RoomDotBar: View {
         return min(RoomTokens.Screen2.dotBarMax, max(bytes > 0 ? 1 : 0, gb))
     }
 
+    nonisolated static func lit(_ going: Int64, of bytes: Int64, dots: Int) -> Int {
+        guard going > 0, bytes > 0 else { return 0 }
+        return min(dots, max(1, Int((Double(going) / Double(bytes) * Double(dots)).rounded())))
+    }
+
     var body: some View {
         let n = Self.count(bytes, hidden: hide.masksNow)
         Canvas { context, size in
             let pitch = RoomTokens.Screen2.dotBarPitch, d = RoomTokens.Screen2.dotBarDot
             let fit = min(n, Int(size.width / pitch))
+            let lit = going.map { Self.lit($0, of: bytes, dots: fit) } ?? fit
             for i in 0..<fit {
                 let rect = CGRect(x: CGFloat(i) * pitch + (pitch - d) / 2, y: (size.height - d) / 2, width: d, height: d)
-                context.fill(Path(ellipseIn: rect), with: .color(color))
+                context.fill(Path(ellipseIn: rect), with: .color(i < lit ? color : color.opacity(RoomTokens.CleanUp.staying)))
             }
         }
         .frame(height: RoomTokens.Screen2.dotBarPitch)
@@ -138,6 +146,7 @@ struct RoomEvidenceRow<Icon: View, Trailing: View>: View {
     var masksName = true
     var barColor: Color = RoomTokens.Ink.secondary
     var dimmed = false
+    var going: Int64?
     var nameColumn: CGFloat = RoomTokens.Screen2.listNameColumn
     /// Off where there is no room for both a readable name and an honest bar.
     var showsBar = true
@@ -169,7 +178,7 @@ struct RoomEvidenceRow<Icon: View, Trailing: View>: View {
             .frame(maxWidth: showsBar ? nameColumn : .infinity, alignment: .leading)
             .layoutPriority(namesFirst ? 1 : 0)
             if showsBar {
-                RoomDotBar(bytes: bytes, color: barColor, dimmed: dimmed)
+                RoomDotBar(bytes: bytes, color: barColor, dimmed: dimmed, going: going)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             RoomMaskable(value ?? RoomFormat.gb(bytes))
@@ -185,11 +194,11 @@ struct RoomEvidenceRow<Icon: View, Trailing: View>: View {
 
 extension RoomEvidenceRow where Trailing == EmptyView {
     init(name: String, meta: String? = nil, metaMask: RoomMaskKind? = nil, bytes: Int64, value: String? = nil, masksName: Bool = true,
-         barColor: Color = RoomTokens.Ink.secondary, dimmed: Bool = false,
+         barColor: Color = RoomTokens.Ink.secondary, dimmed: Bool = false, going: Int64? = nil,
          nameColumn: CGFloat = RoomTokens.Screen2.listNameColumn, showsBar: Bool = true, namesFirst: Bool = false,
          @ViewBuilder icon: @escaping () -> Icon) {
         self.init(name: name, meta: meta, metaMask: metaMask, bytes: bytes, value: value, masksName: masksName, barColor: barColor, dimmed: dimmed,
-                  nameColumn: nameColumn, showsBar: showsBar, namesFirst: namesFirst, icon: icon, trailing: { EmptyView() })
+                  going: going, nameColumn: nameColumn, showsBar: showsBar, namesFirst: namesFirst, icon: icon, trailing: { EmptyView() })
     }
 }
 

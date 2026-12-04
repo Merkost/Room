@@ -7,7 +7,6 @@ nonisolated struct RoomPopoverPresentation: Equatable, Sendable {
         let caption: String
         let goalCaption: String?
         let usedFraction: Double?
-        let goalFraction: Double?
         let belowGoal: Bool
         let accessibilityLabel: String
     }
@@ -32,7 +31,7 @@ nonisolated struct RoomPopoverPresentation: Equatable, Sendable {
         let accessibilityLabel: String
     }
 
-    /// The popup's one next step. It opens Caches and starts nothing.
+    /// The popup's one next step. It opens Clean Up and starts nothing.
     nonisolated struct Action: Equatable, Sendable {
         let title: String
         let caption: String
@@ -46,9 +45,8 @@ nonisolated struct RoomPopoverPresentation: Equatable, Sendable {
     let disk: Disk
     let action: Action
     let memory: Memory
-    let room: Card
-    /// Nothing is pinned yet, so the folder row is only the offer.
-    let roomIsEmpty: Bool
+    /// The pinned folder. Without one there is no row for it; the Disk Map offers pinning.
+    let room: Card?
 
     /// What the popup says, in the order it is read: free space, the next step, memory, the folder, the footer.
     var strings: [String] {
@@ -57,9 +55,7 @@ nonisolated struct RoomPopoverPresentation: Equatable, Sendable {
         strings += [action.title, action.caption, memory.value, memory.caption]
         if let status = memory.status { strings.append(status) }
         if let swap = memory.swapCaption { strings.append(swap) }
-        if !roomIsEmpty { strings.append(room.title) }
-        strings.append(room.caption)
-        if let accessory = room.accessory { strings.append(accessory) }
+        if let room { strings += [room.title, room.caption, room.accessory].compactMap { $0 } }
         return strings + [Self.openRoomTitle, Self.settingsTitle, Self.quitTitle]
     }
 
@@ -71,8 +67,7 @@ nonisolated struct RoomPopoverPresentation: Equatable, Sendable {
         Self(disk: disk(input: input, capacity: diskCapacityBytes, format: format.disk),
              action: action(caches, now: now, calendar: calendar, format: formatSize),
              memory: memory(input: input, swapBytes: swapBytes, showSwap: showSwap, format: format.memory),
-             room: roomCard(room, now: now, calendar: calendar, format: formatSize),
-             roomIsEmpty: { if case .empty = room { true } else { false } }())
+             room: roomCard(room, now: now, calendar: calendar, format: formatSize))
     }
 
     private static func action(_ check: RoomCachesCheck?, now: Date, calendar: Calendar,
@@ -82,15 +77,15 @@ nonisolated struct RoomPopoverPresentation: Equatable, Sendable {
             title = "Review \(check.partial ? "≥ " : "")\(format(check.bytes)) of caches"
             caption = check.caption(now: now, calendar: calendar)
         } else if let check {
-            title = "Open Caches"
+            title = "Open Clean Up"
             caption = "Nothing to clear · \(lowercasingFirst(check.caption(now: now, calendar: calendar)))"
         } else {
             title = "Find space to free"
-            caption = "Caches not checked yet"
+            caption = "Not scanned yet"
         }
         let spokenTitle = title.replacingOccurrences(of: "≥ ", with: "at least ")
         return Action(title: title, caption: caption,
-                      accessibilityLabel: "\(spoken(spokenTitle)), \(lowercasingFirst(caption)). Opens Caches.")
+                      accessibilityLabel: "\(spoken(spokenTitle)), \(lowercasingFirst(caption)). Opens Clean Up.")
     }
 
     private static func disk(input: RoomMenuBarInput, capacity: Int64, format: (Int64) -> String) -> Disk {
@@ -101,15 +96,14 @@ nonisolated struct RoomPopoverPresentation: Equatable, Sendable {
             : "Goal: keep \(format(input.goalBytes)) free"
         guard capacity > 0, let measuredFree = input.diskFreeBytes else {
             return Disk(value: "—", caption: "Free space unavailable", goalCaption: goalCaption,
-                        usedFraction: nil, goalFraction: nil, belowGoal: false,
+                        usedFraction: nil, belowGoal: false,
                         accessibilityLabel: "Free space unavailable. Open Disk Map.")
         }
         let free = max(0, min(capacity, measuredFree))
-        let goalFraction = hasGoal ? max(0, min(1, 1 - Double(input.goalBytes) / Double(capacity))) : nil
         let goalSpoken = hasGoal ? ", goal \(number(in: format(input.goalBytes)))" : ""
         return Disk(value: "\(format(free)) free", caption: "of \(format(capacity))", goalCaption: goalCaption,
                     usedFraction: max(0, min(1, 1 - Double(free) / Double(capacity))),
-                    goalFraction: goalFraction, belowGoal: hasGoal && free < input.goalBytes,
+                    belowGoal: hasGoal && free < input.goalBytes,
                     accessibilityLabel: "Free space, \(spoken(format(free))) of \(number(in: format(capacity)))\(goalSpoken). Open Disk Map.")
     }
 
@@ -138,11 +132,10 @@ nonisolated struct RoomPopoverPresentation: Equatable, Sendable {
     }
 
     private static func roomCard(_ state: RoomRoomsModel.State, now: Date, calendar: Calendar,
-                                 format: (Int64) -> String) -> Card {
+                                 format: (Int64) -> String) -> Card? {
         switch state {
         case .empty:
-            return Card(title: "Pin a folder", caption: "Track a folder’s size by week", accessory: "Pin a Folder…",
-                        accessibilityLabel: "Pin a folder. See how much it grows each week.")
+            return nil
         case let .measuring(room):
             return measuring(room)
         case .unavailable:

@@ -30,6 +30,7 @@ extension RoomTokens {
         static let tileRadius: CGFloat = 9
         static let glyph: CGFloat = 18
         static let glyphStroke: CGFloat = 1.4
+        static let glyphFill: Double = 0.28
         static let ringInset: CGFloat = 1
         static let ringRadius: CGFloat = 8.5
         static let ringStroke: CGFloat = 2
@@ -56,10 +57,6 @@ extension RoomTokens {
         static let sparkStroke: CGFloat = 1.3
         static let sparkDot: CGFloat = 4
         // Footer nameplate
-        static let plateName = Font.custom(RoomDS.displayFamilyName, fixedSize: 15).weight(.medium)
-        static let plateLine = Font.system(size: 11.5, weight: .regular).monospacedDigit()
-        static let meterHeight: CGFloat = 4
-        static let meterGap: CGFloat = 2
         // Go to field
         static let goHeight: CGFloat = 30
         static let goRadius: CGFloat = 9
@@ -81,35 +78,45 @@ extension RoomTokens {
     enum Dock {
         static let margin: CGFloat = 12
         static let padding: CGFloat = 5
-        /// Concentric with the items inside: item radius plus padding.
-        static let radius: CGFloat = itemRadius + padding
-        static let itemWidth: CGFloat = 78
-        static let itemHeight: CGFloat = 58
-        static let itemRadius: CGFloat = 19
+        static let itemWidth: CGFloat = 50
+        static let glyph: CGFloat = 22
+        /// The open place also says its name. One width for every name, so the dock itself never changes size.
+        static let openWidth: CGFloat = 126
+        static let itemHeight: CGFloat = 46
+        static let itemRadius: CGFloat = itemHeight / 2
         static let itemGap: CGFloat = 2
         /// Between the places and the screen's next step.
         static let pieceGap: CGFloat = 10
-        static let figureHeight: CGFloat = 14
-        /// The mark under a place with nothing measured yet: never a zero.
-        static let noFigure = CGSize(width: 10, height: 1.5)
         static let hoverLift: CGFloat = 2
         /// How long the pointer rests on a place before its summary shows.
-        static let peekDelay: Duration = .milliseconds(400)
+        static let peekDelay: Duration = .milliseconds(200)
         /// Both pieces share one height: the places, the next step's button and the round second action.
         static let actionHeight: CGFloat = itemHeight + padding * 2
         static let sideSize: CGFloat = actionHeight
         static let sideGap: CGFloat = 8
         /// The action slot's fixed width, so the places never move. The button fills it, less the second action.
-        static let slotWidth: CGFloat = 264
+        static let slotWidth: CGFloat = 272
         static let mainFont = Font.system(size: 14, weight: .semibold)
-        /// The padding the button styles put round their label.
-        static let mainInset: CGFloat = 18
+        /// The amount beside the button's verb, in the headline's type.
+        static let mainFigure = Font.custom(RoomDS.displayFamilyName, fixedSize: 20).weight(.medium)
+        static let mainInset: CGFloat = 16
+        /// The round end of the main button: what pressing it does, as a symbol.
+        static let well: CGFloat = 40
+        static let wellInset: CGFloat = (actionHeight - well) / 2
+        static let wellFill: Double = 0.16
+        static let wellSymbol = Font.system(size: 14, weight: .bold)
+        static let wellStroke: CGFloat = 3
+        static let wellStop: CGFloat = 11
+        static let wellStopRadius: CGFloat = 3
+        /// How far a forward arrow leans towards where it leads when pointed at.
+        static let wellLean: CGFloat = 2
+        static let waitingDash: [CGFloat] = [4, 4]
         static let barIcon: CGFloat = 28
         static let barPadding: CGFloat = 3
         static let barText = Font.system(size: 12.5, weight: .medium)
         static let barShortcut = Font.system(size: 11, weight: .medium)
-        static let title = Font.system(size: 11.5, weight: .medium)
-        static let titleSelected = Font.system(size: 11.5, weight: .semibold)
+        static let title = Font.system(size: 13, weight: .semibold)
+        static let mark: CGFloat = 8
         /// What screens leave free at the bottom so nothing hides behind the dock.
         static let reserve: CGFloat = margin + actionHeight + 8
         /// Clears the window's close, minimise and zoom buttons in the top bar.
@@ -125,6 +132,7 @@ extension RoomTokens {
         static let supporting = Font.system(size: 15, weight: .regular)
         static let headlineTop: CGFloat = 26
         static let supportingGap: CGFloat = 3
+        static let supportingLine: CGFloat = 19
         static let evidenceGap: CGFloat = 32
         static let footerGap: CGFloat = 18
         static let listRow: CGFloat = 40
@@ -133,7 +141,7 @@ extension RoomTokens {
         static let listValue = Font.system(size: 13, weight: .semibold).monospacedDigit()
         static let listNameColumn: CGFloat = 250
         static let listNameColumnWide: CGFloat = 330
-        /// Caches says what is lost before what a place holds, so its rows need the longer column.
+        /// Clean Up says what is lost before what a place holds, so its rows need the longer column.
         static let listNameColumnLoss: CGFloat = 480
         static let icon: CGFloat = 26
         static let iconSmall: CGFloat = 22
@@ -148,18 +156,14 @@ extension RoomTokens {
         static let factValue = Font.system(size: 13.5, weight: .medium)
         static let figure = Font.custom(RoomDS.displayFamilyName, fixedSize: 22).weight(.medium)
         static let planHeight: CGFloat = 226
-        /// The unmapped room's words stay a readable column.
-        static let promptWidth: CGFloat = 300
         /// The shortest the Disk Map may get when notices and chips share a small window with it.
         static let mapMinHeight: CGFloat = 140
         static let planGap: CGFloat = 6
         static let planRadius: CGFloat = 14
         static let planPad: CGFloat = 12
-        static let planDot: CGFloat = 6.6
         static let planPitch: CGFloat = 15
         static let planDotsTop: CGFloat = 56
         static let planMinFreeWidth: CGFloat = 104
-        static let planFreeBoost: Double = 26
         static let mapTileRadius: CGFloat = 12
         static let toastHeight: CGFloat = 40
         static let toastBottom: CGFloat = Dock.reserve + 6
@@ -177,6 +181,7 @@ extension RoomTokens {
         static let commandTop: CGFloat = 92
         static let commandField = Font.system(size: 17, weight: .regular)
         static let commandRow: CGFloat = 36
+        static let commandIcon: CGFloat = 18
         static let commandListMax: CGFloat = 300
         static let scrim = 0.16
         static let scrimDark = 0.4
@@ -282,4 +287,72 @@ extension RoomTokens.Surface {
     static let toastGlass = Color.room(RoomDS.Swatch("color.product.toastGlass",
         light: .init(0xFFFFFF, 0.92), dark: .init(0x34383B, 0.94),
         lightHC: .init(0xFFFFFF, 1), darkHC: .init(0x34383B, 1)), name: "room.toast.glass")
+}
+
+extension RoomTokens {
+    /// Clean Up's picture: rooms of dots, and the dots that fly into the space you get back.
+    enum CleanUp {
+        static let flight: TimeInterval = 0.62
+        /// Between one dot leaving and the next.
+        static let flightStep: TimeInterval = 0.0022
+        static let flightCurve = UnitCurve.bezier(startControlPoint: UnitPoint(x: 0.23, y: 1), endControlPoint: UnitPoint(x: 0.32, y: 1))
+        static let flightLift: CGFloat = 18
+        static let flightLiftStep: CGFloat = 7
+        /// How near its place a returning dot starts to fade.
+        static let fade: CGFloat = 60
+        /// What stays is drawn back, so what could go leads.
+        static let staying: Double = 0.3
+        static let trashPitch: ClosedRange<CGFloat> = 5...20
+        static let wash: Double = 0.13
+        static let washHover: Double = 0.22
+        /// Clean Up's rooms: what is staying sits back, what is ticked comes forward.
+        static let washIdle: Double = 0.07
+        static let washTicked: Double = 0.2
+        static let tick: CGFloat = 14
+        static let dash: [CGFloat] = [5, 5]
+        static let minHeight: CGFloat = 220
+        static let switchWidth: CGFloat = 210
+        static let readout: CGFloat = 22
+        static let places: CGFloat = 380
+        static let wayGlyph: CGFloat = 40
+        static let wayDot: CGFloat = 4.6
+        static let wayHeight: CGFloat = 64
+    }
+
+    /// A picture beside its list, and the rooms shown before a first scan.
+    enum ListPane {
+        static let pictureShare: CGFloat = 0.42
+        static let pictureMax: CGFloat = 460
+        /// Disk Map's picture is also the way around, so it gets more of the width.
+        static let mapShare: CGFloat = 0.52
+        static let mapMax: CGFloat = 620
+        /// What a row's size takes at its end.
+        static let besideSize: CGFloat = 76
+        static let previewMinWidth: CGFloat = 172
+    }
+
+    /// The menu-bar popup's disk, as rows of small dots.
+    enum Popover {
+        static let pitch: CGFloat = 9
+        static let dots: CGFloat = 31
+    }
+
+    /// What a room of dots needs before it says its name, and its size under it.
+    enum DotTile {
+        static let nameWidth: CGFloat = 88
+        static let nameHeight: CGFloat = 30
+        static let valueHeight: CGFloat = 48
+        static let inlineDotsTop: CGFloat = 36
+    }
+
+    /// Where is my space: three or four groups side by side, and one line about the part that is chosen.
+    enum SpaceSheet {
+        static let width: CGFloat = 820
+        static let picture: CGFloat = 340
+        static let groupMinimum: CGFloat = 150
+        static let roomMinimum: CGFloat = 32
+        static let detail: CGFloat = 76
+        /// The used space as dots; a low room shows as many of its own as fit.
+        static let dots = 380
+    }
 }

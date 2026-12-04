@@ -3,10 +3,16 @@ import SwiftUI
 /// One button in the dock's action slot, as the open screen describes it.
 struct RoomDockAction: Equatable {
     var title: String
+    /// The amount this step is about ("33 GB"), set in the headline's type. Nil while Hide is on.
+    var figure: String? = nil
     var symbol: String? = nil
     /// Filled when it is the screen's real next step, plain otherwise.
     var filled = true
     var enabled = true
+    /// Nothing is ticked yet: an empty outline that says what to do, until there is something to press.
+    var waiting = false
+    /// Stops the running work; its ring fills with `progress`.
+    var stops = false
     var hint: String? = nil
     var identifier: String
     /// Whatever the closure captured by value (ticked rooms, a batch). A new stamp replaces the old closure.
@@ -15,8 +21,18 @@ struct RoomDockAction: Equatable {
     var progress: RoomDockProgress? = nil
     var perform: () -> Void
 
+    /// The last step to the space: Room never empties Trash itself.
+    static func trash(_ perform: @escaping () -> Void) -> RoomDockAction {
+        RoomDockAction(title: "Open Trash", symbol: "trash",
+                       hint: "Empty it in Finder to get the space. Finder can also do it by itself after 30 days: Finder > Settings > Advanced.",
+                       identifier: "RoomOpenTrash", perform: perform)
+    }
+
+    var spoken: String { figure.map { "\(title) \($0)" } ?? title }
+
     static func == (a: Self, b: Self) -> Bool {
-        a.title == b.title && a.symbol == b.symbol && a.filled == b.filled && a.enabled == b.enabled
+        a.title == b.title && a.figure == b.figure && a.symbol == b.symbol && a.filled == b.filled
+            && a.enabled == b.enabled && a.waiting == b.waiting && a.stops == b.stops
             && a.hint == b.hint && a.identifier == b.identifier && a.stamp == b.stamp && a.progress == b.progress
     }
 }

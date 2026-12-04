@@ -9,6 +9,7 @@ struct RoomAboutSettingsView: View {
     @Bindable var insights: RoomInsightsModel
     @Environment(\.openWindow) private var openWindow
     @Environment(\.roomMotion) private var motion
+    @Environment(\.roomAccent) private var accent
     private let information = RoomAboutInformation()
     private let links = RoomAppLinks()
 
@@ -32,18 +33,15 @@ struct RoomAboutSettingsView: View {
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: RoomTokens.Space.inner) {
                         VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
-                            Text("Room").font(RoomTokens.Typography.aboutHeading)
+                            Text("Room").font(RoomTokens.Screen2.headlineCompact).foregroundStyle(RoomTokens.Ink.graphite)
                                 .accessibilityAddTraits(.isHeader)
-                            Text(version).font(RoomTokens.Typography.caption).foregroundStyle(.secondary)
+                            Text(version).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
                                 .lineLimit(1)
                                 .accessibilityIdentifier("RoomAboutVersion")
                         }
-                        Text("Room to breathe. Storage, clearly.")
-                            .font(RoomTokens.Typography.aboutTagline)
                         Link(destination: links.website) {
                             HStack(spacing: RoomTokens.Space.row) {
-                                Text("Merkost").font(RoomTokens.Typography.bodyStrong)
-                                Text("room.merkost.dev").foregroundStyle(RoomTokens.Ink.secondary)
+                                Text("room.merkost.dev").font(RoomTokens.Typography.bodyStrong)
                                 Image(systemName: "arrow.up.right")
                                     .font(RoomTokens.Typography.caption)
                                     .accessibilityHidden(true)
@@ -64,6 +62,7 @@ struct RoomAboutSettingsView: View {
                         }
                         .font(RoomTokens.Typography.caption)
                     }
+                    .foregroundStyle(accent.text)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
@@ -77,21 +76,16 @@ struct RoomAboutSettingsView: View {
             }
 
             Section {
-                VStack(alignment: .leading, spacing: RoomTokens.Space.inner) {
-                    Button("Welcome to Room") {
-                        insights.requestedWelcome = true
-                        openWindow(id: "room")
-                        NSApp.activate()
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("RoomReplayOnboarding")
-                    Text("History shows what moved to Trash and which items Room can restore.")
-                        .font(RoomTokens.Typography.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button("Open Trash") { model.openTrash() }.buttonStyle(.glass).tint(nil)
+                Button("See the welcome again") {
+                    insights.requestedWelcome = true
+                    openWindow(id: "room")
+                    NSApp.activate()
                 }
+                .buttonStyle(.plain).foregroundStyle(accent.text)
+                .accessibilityIdentifier("RoomReplayOnboarding")
             }
         }
+        .tint(accent.text)
         .formStyle(.grouped).scrollDisabled(true)
         .fixedSize(horizontal: false, vertical: true)
         .animation(motion.animation(RoomTokens.Motion.standard), value: madeRoom != nil)

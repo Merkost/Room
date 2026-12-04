@@ -6,7 +6,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Check caches"
+            "value": "Scan"
           }
         }
       }
@@ -16,7 +16,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose Folder & Check"
+            "value": "Choose a folder…"
           }
         }
       }

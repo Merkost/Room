@@ -21,6 +21,9 @@ struct RoomOnboardingExample: View {
 
     private typealias Onboarding = RoomTokens.Onboarding
 
+    /// Old builds, Downloads and caches, in the colours their kinds have everywhere else.
+    private static let colors = [RoomTokens.Kind.developer.mark, RoomTokens.Kind.archives.mark, RoomTokens.Kind.developer.mark]
+
     /// The example plan, in stage points (600 x 320): three rooms on the left, the Trash on the right.
     private static let rooms: [CGRect] = [
         CGRect(x: 32, y: 56, width: 184, height: 116),
@@ -113,7 +116,7 @@ struct RoomOnboardingExample: View {
         return Button {
             send(index)
         } label: {
-            roomDrawing(rect.size, name: RoomOnboardingCopy.exampleRoomNames[index], lifted: lifted)
+            roomDrawing(rect.size, name: RoomOnboardingCopy.exampleRoomNames[index], color: Self.colors[index], lifted: lifted)
         }
         .buttonStyle(.plain)
         .disabled(holding)
@@ -155,32 +158,19 @@ struct RoomOnboardingExample: View {
             }
     }
 
-    private func roomDrawing(_ size: CGSize, name: String, lifted: Bool) -> some View {
+    private func roomDrawing(_ size: CGSize, name: String, color: Color, lifted: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: RoomTokens.Radius.card)
-        let pitch = Onboarding.examplePitch
         return ZStack {
-            shape.fill(RoomTokens.Surface.group)
+            shape.fill(color.opacity(lifted ? RoomTokens.CleanUp.washHover : RoomTokens.CleanUp.wash))
             VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
                 Text(verbatim: name)
                     .font(Onboarding.exampleName)
                     .foregroundStyle(RoomTokens.Ink.graphite)
                     .lineLimit(1)
-                Canvas { context, size in
-                    let columns = max(Int(size.width / pitch), 1), rows = max(Int(size.height / pitch), 1)
-                    let x0 = (size.width - CGFloat(columns - 1) * pitch) / 2, y0 = (size.height - CGFloat(rows - 1) * pitch) / 2
-                    var dots = Path()
-                    for row in 0..<rows {
-                        for column in 0..<columns {
-                            let r = Onboarding.exampleDot
-                            dots.addEllipse(in: CGRect(x: x0 + CGFloat(column) * pitch - r,
-                                                       y: y0 + CGFloat(row) * pitch - r, width: 2 * r, height: 2 * r))
-                        }
-                    }
-                    context.fill(dots, with: .color(RoomTokens.Ink.secondary.opacity(lifted ? 0.85 : 0.45)))
-                }
+                RoomPlanDots(color: color.opacity(lifted ? 1 : 0.7), pitch: Onboarding.examplePitch)
             }
             .padding(Onboarding.exampleInset)
-            shape.strokeBorder(lifted ? accent.text : RoomTokens.Surface.line, lineWidth: lifted ? 1.5 : 1)
+            shape.strokeBorder(color.opacity(lifted ? 1 : 0), lineWidth: 1.5)
         }
         .frame(width: size.width, height: size.height)
         .contentShape(shape)
