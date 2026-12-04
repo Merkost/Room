@@ -19,6 +19,7 @@ struct RoomDiskThing: Identifiable, Equatable {
 struct RoomDiskList<Trailing: View>: View {
     let title: String
     var masksTitle = false
+    var tabs: [RoomListTab] = []
     let things: [RoomDiskThing]
     /// False where this edition can only show them.
     let ticks: Bool
@@ -32,7 +33,7 @@ struct RoomDiskList<Trailing: View>: View {
 
     var body: some View {
         let own = ticks ? things.filter(\.tickable) : things, kept = ticks ? things.filter { !$0.tickable } : []
-        RoomListPane(title: masksTitle && hide.masksNow ? "This folder" : title, trailing: trailing) {
+        RoomListPane(title: masksTitle && hide.masksNow ? "This folder" : title, tabs: tabs, trailing: trailing) {
             if things.isEmpty {
                 Text("Nothing here stands out.").font(RoomTokens.Typography.body).foregroundStyle(RoomTokens.Ink.secondary)
                     .padding(.top, RoomTokens.Space.row)

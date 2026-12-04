@@ -139,7 +139,8 @@ struct RoomDiskMapRoomsTests {
         #expect(review.bytes == 88_000_000_000)
         let receipt = try #require(await model.move(review))
         #expect(model.owns(receipt.id))
-        #expect(model.activity.first?.title == "1 item from Disk Map")
+        #expect(model.activity.first?.title == "Renders", "a receipt says what moved")
+        #expect(model.activity.first?.standing == .waiting(88_000_000_000))
         #expect(model.activity.first?.details.first?.source == "diskMap")
         #expect(model.lastMovedID == receipt.id)
         await model.restore(receipt.id)
@@ -176,7 +177,12 @@ struct RoomDiskMapRoomsTests {
 
         let receipt = try #require(await model.move(review.accepting(cautions)))
         #expect(receipt.movedCount == 2)
-        #expect(model.activity.first?.title == "2 items from Disk Map")
+        #expect(model.activity.first?.title == "com.example.app and setup.dmg")
+        for path in try FileManager.default.contentsOfDirectory(at: trash, includingPropertiesForKeys: nil) {
+            try FileManager.default.removeItem(at: path)
+        }
+        await model.look()
+        #expect(model.activity.first?.standing == .emptied, "nothing to restore once Trash is empty")
         #endif
     }
 
@@ -275,6 +281,14 @@ struct RoomDiskBiggestTests {
         #expect(!found.contains { one in found.contains { $0.hasPrefix(one + "/") } })
         #expect(found.first == "a/b/c/d")
         #expect(RoomDiskBiggest.find(in: [deep], openFirst: false, limit: 1).count == 1)
+    }
+
+    @Test func listsWhatIsUntouchedInThisFolderOnly() {
+        let movies = node("Movies", 0, [node("Movies/wedding.mov", 12), node("Movies/new.mov", 20)])
+        let tree = node("", 0, [movies, node("old.dmg", 30)])
+        let paths = ["/Users/me/Movies/wedding.mov", "/Users/me/old.dmg", "/Users/me/gone.zip", "/Volumes/other/old.dmg"]
+        #expect(RoomDiskBiggest.untouched(paths, root: "/Users/me", level: tree, tree: tree).map(\.relativePath) == ["old.dmg", "Movies/wedding.mov"])
+        #expect(RoomDiskBiggest.untouched(paths, root: "/Users/me", level: movies, tree: tree).map(\.name) == ["wedding.mov"])
     }
 
     @Test func saysWhereAThingIs() {

@@ -53,6 +53,7 @@ struct RoomDiskMapView: View {
     var folderMoved: (FolderTrashReceipt) -> Void = { _ in }
     /// The person's own big things nothing has changed in for months, by path, with the date of the last change.
     var untouched: [String: Date] = [:]
+    @AppStorage("RoomDiskMapUntouched") private var showsUntouched = false
     @Environment(\.openSettings) private var openSettings
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomHide) private var privacy
@@ -627,8 +628,14 @@ struct RoomDiskMapView: View {
     /// The biggest things in the room being looked at, or in everything on the map.
     private func list(_ level: RoomTreeNode) -> some View {
         let picked = model.selectedPath.flatMap { path in diskRooms(level).first { $0.id == path } }
-        let things = things(level, in: picked)
-        return RoomDiskList(title: picked?.room.name ?? "Biggest", masksTitle: picked != nil, things: things, ticks: ticksAvailable,
+        let old = picked == nil ? things(untouchedNodes(level), from: level.relativePath, isUntouched: true) : []
+        let showsOld = showsUntouched && !old.isEmpty
+        let things = showsOld ? old : things(level, in: picked)
+        return RoomDiskList(title: picked?.room.name ?? "Biggest", masksTitle: picked != nil,
+                            tabs: old.isEmpty ? [] : [
+                                RoomListTab(title: "Biggest", isOn: !showsOld) { showsUntouched = false },
+                                RoomListTab(title: "Untouched", isOn: showsOld) { showsUntouched = true }
+                            ], things: things, ticks: ticksAvailable,
                             selection: selection,
                             toggle: { tick($0.room) }, open: { stepInside($0.id, from: .center) }, reveal: { reveal($0.id) },
                             pin: rooms.map { rooms in { thing in if let url = thing.url { rooms.pin(url: url) } } }) {
@@ -641,12 +648,16 @@ struct RoomDiskMapView: View {
                 Text("Tick what can go")
             }
         }
-        .id(level.relativePath + "|" + (picked?.id ?? ""))
+        .id(level.relativePath + "|" + (picked?.id ?? "") + (showsOld ? "|old" : ""))
+    }
+
+    private func untouchedNodes(_ level: RoomTreeNode) -> [RoomTreeNode] {
+        guard !untouched.isEmpty, let tree = model.current?.tree, let root = model.rootURL?.standardizedFileURL.path else { return [] }
+        return RoomDiskBiggest.untouched(untouched.keys, root: root, level: level, tree: tree)
     }
 
     private func things(_ level: RoomTreeNode, in picked: RoomDiskRoom?) -> [RoomDiskThing] {
         let visible = visibleChildren(level)
-        let trashed = trashedPaths
         let found: [RoomTreeNode] = if let picked, picked.isOther {
             RoomDiskBiggest.find(in: Array(visible.dropFirst(diskRooms(level).count - 1)), openFirst: false)
         } else if let picked, let node = visible.first(where: { $0.relativePath == picked.id }) {
@@ -655,14 +666,22 @@ struct RoomDiskMapView: View {
             RoomDiskBiggest.find(in: visible, openFirst: model.levelPath.isEmpty)
         }
         let base = picked.map { $0.isOther ? level.relativePath : $0.id } ?? level.relativePath
-        return found.compactMap { node in
+        return things(found, from: base)
+    }
+
+    /// A list of untouched things only has to say for how long.
+    private func things(_ nodes: [RoomTreeNode], from base: String, isUntouched: Bool = false) -> [RoomDiskThing] {
+        let trashed = trashedPaths
+        return nodes.compactMap { node in
             let url = model.url(for: node.relativePath), path = url?.standardizedFileURL.path
             if let path, trashed.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) { return nil }
             let protection = folderTrash.map { $0.protection(for: url) } ?? .unverified
             // What needs a warning, and code, is ticked on the map after a look inside rather than offered here.
             let risky = folderTrash.flatMap { trash in url.map { !FolderTrashEngine.pathCautions(for: $0, home: trash.home).isEmpty } } ?? true
             let kind = StorageKind.dominant(node.kindBytes)
-            let age = path.flatMap { untouched[$0] }.map { RoomCacheRow.unchangedNote(newest: $0, now: Date()) }
+            let age = path.flatMap { untouched[$0] }.map {
+                isUntouched ? RoomCacheRow.age(newest: $0, now: Date()) : RoomCacheRow.unchangedNote(newest: $0, now: Date())
+            }
             return RoomDiskThing(room: .init(path: node.relativePath, name: node.name, bytes: node.allocatedBytes, protection: protection),
                                  url: url,
                                  note: age ?? RoomDiskBiggest.place(of: node.relativePath, in: base), noteIsName: age == nil,

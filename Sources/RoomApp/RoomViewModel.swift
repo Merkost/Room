@@ -1054,6 +1054,16 @@ final class RoomViewModel {
     }
     #endif
 
+    private static func receiptTitle(_ receipt: ActivityReceipt) -> String {
+        let moved = receipt.items.filter { $0.status == .trashed || $0.status == .restored }
+        return RoomReceiptName.make(moved.map { (name: source($0), bytes: $0.byteCount) }) ?? "Cleanup needs review"
+    }
+
+    private static func source(_ item: ActivityItem) -> String {
+        familyTitle(familyID(item.rootID), fallback: item.rootID.hasPrefix(CacheRoot.appCachePrefix)
+            ? item.originalURL.lastPathComponent : item.originalURL.deletingLastPathComponent().lastPathComponent)
+    }
+
     func refreshHistory() async {
         #if DEBUG
         if let debugActivity { activity = debugActivity; return }
@@ -1071,13 +1081,12 @@ final class RoomViewModel {
                 bytes: receipt.items.filter { $0.status == .trashed || $0.status == .restored }.reduce(0) { $0 + $1.byteCount },
                 itemCount: receipt.items.count, restoredCount: restored,
                 errorCount: max(failed, receipt.issues.count), canRestore: receipt.canRestore,
-                title: restored == receipt.items.count && restored > 0 ? "Restored" : receipt.trashedCount > 0 ? "Moved to Trash" : "Cleanup needs review",
+                title: Self.receiptTitle(receipt),
                 details: receipt.items.map {
                     RoomActivityItem(id: $0.id, name: $0.originalURL.lastPathComponent, path: $0.originalURL.path,
                         message: $0.message ?? ($0.status == .trashed ? "In Trash" : $0.status == .restored ? "Restored" : "Not moved"),
                         isRestored: $0.status == .restored, canRestore: $0.status == .trashed, bytes: $0.byteCount,
-                        source: Self.familyTitle(Self.familyID($0.rootID), fallback: $0.rootID.hasPrefix(CacheRoot.appCachePrefix)
-                            ? $0.originalURL.lastPathComponent : $0.originalURL.deletingLastPathComponent().lastPathComponent))
+                        source: Self.source($0))
                 }
             )
         }

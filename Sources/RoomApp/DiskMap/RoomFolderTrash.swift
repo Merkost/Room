@@ -121,6 +121,7 @@ final class RoomFolderTrashModel {
     }
 
     private(set) var receipts: [FolderTrashReceipt] = []
+    private(set) var standings: [UUID: RoomTrashObservation] = [:]
     private(set) var isMoving = false
     private(set) var lastMovedID: UUID?
     private(set) var message: String?
@@ -146,7 +147,17 @@ final class RoomFolderTrashModel {
     static var debugInjected: RoomFolderTrashModel?
     #endif
 
-    func load() async { receipts = await engine.history() }
+    func load() async {
+        receipts = await engine.history()
+        await look()
+    }
+
+    /// Looks at what is still in Trash.
+    func look() async {
+        guard Self.isAvailable, !receipts.isEmpty else { return }
+        let seen = await engine.standings()
+        if seen != standings { standings = seen }
+    }
 
     var canMove: Bool { Self.isAvailable && !isMoving && !otherCleanupBusy() }
 
@@ -247,6 +258,7 @@ final class RoomFolderTrashModel {
         if receipt.movedCount > 0 { receipts.insert(receipt, at: 0) }
         message = Self.summary(receipt)
         if receipt.canRestore { lastMovedID = receipt.id }
+        await look()
         return receipt
     }
 
@@ -278,6 +290,7 @@ final class RoomFolderTrashModel {
         defer { isMoving = false }
         guard let updated = await engine.restore(receiptID: id) else { return "Room could not read this receipt." }
         if let index = receipts.firstIndex(where: { $0.id == id }) { receipts[index] = updated }
+        await look()
         return Self.restoreOutcome(updated)
     }
 
@@ -296,7 +309,8 @@ final class RoomFolderTrashModel {
             RoomActivity(id: receipt.id, date: receipt.date, bytes: receipt.movedBytes,
                          itemCount: receipt.movedCount, restoredCount: receipt.restoredCount, errorCount: receipt.failedCount,
                          canRestore: receipt.canRestore, stranded: Self.stranded(receipt),
-                         title: Self.activityTitle(receipt),
+                         seen: standings[receipt.id],
+                         title: Self.activityTitle(receipt), namesFiles: receipt.origin != Review.developer,
                          details: receipt.items.filter { $0.status == .trashed || $0.status == .restored }.map { item in
                              RoomActivityItem(id: UUID(), name: (item.originalPath as NSString).lastPathComponent,
                                               path: item.originalPath, message: item.message ?? "", isRestored: item.status == .restored,
@@ -310,12 +324,9 @@ final class RoomFolderTrashModel {
 
     static func activityTitle(_ receipt: FolderTrashReceipt) -> String {
         let count = receipt.movedCount
-        if receipt.origin == Review.developer {
-            return count == 1 ? "1 build folder from Developer" : "\(count) build folders from Developer"
-        }
-        if receipt.origin == Review.found || receipt.origin == Review.cleanUp {
-            return count == 1 ? "1 item from Clean Up" : "\(count) items from Clean Up"
-        }
-        return count == 1 ? "1 item from Disk Map" : "\(count) items from Disk Map"
+        // Build folders share a handful of names, so those say nothing.
+        if receipt.origin == Review.developer { return count == 1 ? "1 build folder" : "\(count) build folders" }
+        let moved = receipt.items.filter { $0.status == .trashed || $0.status == .restored }
+        return RoomReceiptName.make(moved.map { (name: ($0.originalPath as NSString).lastPathComponent, bytes: $0.bytes) }) ?? ""
     }
 }

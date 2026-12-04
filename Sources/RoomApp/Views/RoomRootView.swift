@@ -83,7 +83,11 @@ struct RoomRootView: View {
     }
 
     /// Every receipt: cache moves and, in Direct, folders moved from the Disk Map.
-    private var allActivity: [RoomActivity] { (model.activity + folderTrash.activity).sorted { $0.date > $1.date } }
+    /// Every receipt, with what is still in Trash of it.
+    private var allActivity: [RoomActivity] {
+        (model.activity.map { $0.seen(model.makeRoomStore?.entry(for: $0.id)) } + folderTrash.activity).sorted { $0.date > $1.date }
+    }
+    private var waitingBytes: Int64 { allActivity.reduce(0) { $0 + $1.waitingBytes } }
     @State private var toastTask: Task<Void, Never>?
 
     private var isMakingRoom: Bool { model.isWorking && !model.cleanupProgress.isEmpty }
@@ -125,7 +129,7 @@ struct RoomRootView: View {
                                cachesReclaimableBytes: model.clearableBytes,
                                developerBytes: developerHeadlineBytes,
                                memoryUsedBytes: insights.memoryReport?.usedBytes,
-                               receipts: allActivity.count)
+                               receipts: allActivity.count, waitingBytes: waitingBytes)
     }
 
     /// The Developer row shows the figure the Developer screen's headline shows.
@@ -338,7 +342,7 @@ struct RoomRootView: View {
     private var topBar: some View {
         HStack(spacing: RoomTokens.Space.row) {
             statusChip
-            RoomTopBarActions(model: model, destination: destination,
+            RoomTopBarActions(model: model, waitingBytes: waitingBytes, destination: destination,
                               openGoTo: { openGoTo(keyboard: RoomSelectionOrigin.controlActivation == .keyboard) },
                               show: { navigation.select(.screen($0), origin: RoomSelectionOrigin.controlActivation) })
         }
@@ -415,7 +419,7 @@ struct RoomRootView: View {
                                                       folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil,
                                                       home: insights.suggestedHome),
                                makeRoom: startMakeRoom, scan: scanEverything,
-                               openTrash: model.openTrash)
+                               openTrash: model.openTrash, waitingBytes: waitingBytes)
         case .clean:
             RoomCachesView(model: model, review: { openReview(.caches) },
                 inspect: { sheet = .source($0) }, showHidden: { sheet = .protectedSources },
@@ -423,7 +427,7 @@ struct RoomRootView: View {
                 agentWorktreeBytes: heavyAgentWorktreeBytes, reviewWorktrees: reviewAgentWorktrees,
                 cleanUp: cleanUp, developer: developer, insights: insights,
                 folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil, check: checkCleanUp,
-                moved: showMoved)
+                moved: showMoved, waiting: allActivity.filter { $0.waitingBytes > 0 })
                 .roomPanelArrival(enabled: navigation.selectionOrigin == .pointer, from: RoomTokens.Space.tight)
         case .memory:
             RoomMemoryView(insights: insights, memoryActions: memoryActions)
@@ -455,7 +459,9 @@ struct RoomRootView: View {
                               })
             #endif
         case .history:
-            RoomHistoryScreen(model: model, restore: restoreReceipt, extraActivity: folderTrash.activity)
+            RoomHistoryScreen(model: model, activity: allActivity, freeBytes: insights.volumeCapacity?.freeBytes,
+                              restore: restoreReceipt,
+                              cleanUp: { navigation.select(.screen(.clean), origin: .controlActivation) })
         }
     }
 
@@ -530,6 +536,9 @@ struct RoomRootView: View {
     /// type checker keeps up in both editions.
     private func observeNavigation<Content: View>(_ content: Content) -> some View {
         content
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await folderTrash.look() }
+        }
             .task {
             // One cleanup at a time: folder moves wait for cache moves and restores, and the other way round.
             folderTrash.otherCleanupBusy = { [model] in model.working }

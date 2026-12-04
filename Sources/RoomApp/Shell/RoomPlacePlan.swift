@@ -63,6 +63,7 @@ nonisolated enum RoomPlaceValue: Equatable, Sendable {
         var developerBytes: Int64?
         var memoryUsedBytes: Int64?
         var receipts = 0
+        var waitingBytes: Int64 = 0
     }
 
     static func make(_ place: RoomDestination, _ input: Input) -> RoomPlaceValue {
@@ -84,6 +85,7 @@ nonisolated enum RoomPlaceValue: Equatable, Sendable {
             guard let used = input.memoryUsedBytes, used > 0 else { return .none }
             return .size(RoomFormat.memory(used))
         case .history:
+            if input.waitingBytes > 0 { return .size(RoomFormat.gb(input.waitingBytes)) }
             guard input.receipts > 0 else { return .none }
             return .words(input.receipts == 1
                 ? String(localized: "nav.value.receipt", defaultValue: "1 receipt", bundle: RoomCopy.bundle)

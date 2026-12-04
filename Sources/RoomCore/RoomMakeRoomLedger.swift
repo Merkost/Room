@@ -4,7 +4,7 @@
 // reuses its RoomTrashObservation unchanged. Pure value types; the app's @Observable store owns one array.
 import Foundation
 
-package nonisolated struct RoomTrashObservation: Sendable {
+package nonisolated struct RoomTrashObservation: Equatable, Sendable {
     package var presentBytes: Int64
     package var goneBytes: Int64
     package var restoredBytes: Int64

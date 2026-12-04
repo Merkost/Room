@@ -76,6 +76,7 @@ nonisolated struct RoomCachesWords: Equatable, Sendable {
         var unreadable = 0
         var rememberedBytes: Int64?
         var needsFolder = false
+        var waitingBytes: Int64 = 0
     }
 
     let headline: RoomHeadline
@@ -117,7 +118,9 @@ nonisolated struct RoomCachesWords: Equatable, Sendable {
                                        supporting: "Start a new scan to see what can go.", note: note)
             }
             return RoomCachesWords(headline: .words("All clear"),
-                                   supporting: "Nothing needs clearing right now",
+                                   supporting: i.waitingBytes > 0
+                                       ? RoomCleanUpList.supporting(going: i.waitingBytes, freeBytes: i.freeBytes)
+                                       : "Nothing needs clearing right now",
                                    note: note)
         }
         if let remembered = i.rememberedBytes, remembered > 0 {

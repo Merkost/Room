@@ -21,6 +21,18 @@ nonisolated enum RoomDiskBiggest {
         return Array(found.prefix(limit).filter { $0.allocatedBytes > 0 })
     }
 
+    /// The untouched things inside `level`, largest first. `paths` and `root` are places on disk.
+    static func untouched(_ paths: some Sequence<String>, root: String, level: RoomTreeNode, tree: RoomTreeNode) -> [RoomTreeNode] {
+        let inside = level.relativePath.isEmpty ? "" : level.relativePath + "/"
+        var found = paths.compactMap { path -> RoomTreeNode? in
+            guard path.hasPrefix(root + "/") else { return nil }
+            let relative = String(path.dropFirst(root.count + 1))
+            return relative.hasPrefix(inside) ? tree.descendant(at: relative) : nil
+        }
+        sort(&found)
+        return found
+    }
+
     /// The folder a thing sits in, seen from `level`. Nil when it is right there.
     static func place(of path: String, in level: String) -> String? {
         let parent = path.split(separator: "/").dropLast()

@@ -139,20 +139,25 @@ struct RoomScreenHierarchyTests {
         #expect(stopped.supporting == "4 of 11 folders scanned · 86 GB so far")
     }
 
-    @Test func historyCountsThisMonthAndGroupsByMonth() {
+    @Test func historySaysWhatIsStillInTrash() {
         let calendar = Calendar(identifier: .gregorian)
-        let now = calendar.date(from: DateComponents(year: 2026, month: 11, day: 25))!
         let a = UUID(), b = UUID(), c = UUID()
+        func receipt(_ id: UUID, _ month: Int, _ day: Int, gb: Int64, gone: Int64 = 0, restored: Bool = false) -> RoomActivity {
+            RoomActivity(id: id, date: calendar.date(from: DateComponents(year: 2026, month: month, day: day))!, bytes: gb * 1_000_000_000,
+                         itemCount: 1, restoredCount: restored ? 1 : 0, errorCount: 0, canRestore: !restored,
+                         seen: RoomTrashObservation(presentBytes: (gb - gone) * 1_000_000_000, goneBytes: gone * 1_000_000_000,
+                                                    restoredBytes: 0, canObserve: true),
+                         title: "", details: [])
+        }
         let presentation = RoomHistoryPresentation.make([
-            (id: a, date: calendar.date(from: DateComponents(year: 2026, month: 11, day: 24))!, bytes: 14_000_000_000, canRestore: true, restoredAll: false),
-            (id: b, date: calendar.date(from: DateComponents(year: 2026, month: 11, day: 3))!, bytes: 14_000_000_000, canRestore: true, restoredAll: false),
-            (id: c, date: calendar.date(from: DateComponents(year: 2026, month: 10, day: 20))!, bytes: 6_000_000_000, canRestore: false, restoredAll: true)
-        ], now: now, calendar: calendar)
-        #expect(presentation.headline == RoomHeadline(figure: "28 GB", words: "moved this month"))
-        #expect(presentation.months.count == 2)
-        #expect(presentation.months[0].receiptIDs == [a, b])
-        #expect(presentation.supporting == "3 receipts, 2 still in Trash")
-        #expect(RoomHistoryPresentation.make([], now: now).headline == .words("Nothing moved yet"))
+            receipt(a, 11, 24, gb: 14), receipt(b, 11, 3, gb: 14, gone: 14), receipt(c, 10, 20, gb: 6, restored: true)
+        ], calendar: calendar)
+        #expect(presentation.headline == RoomHeadline(figure: "14 GB", words: "in Trash"), "emptied and restored things wait for nothing")
+        #expect(presentation.months.map(\.receiptIDs) == [[a, b], [c]])
+        #expect(presentation.supporting(freeBytes: 64_000_000_000) == "64 GB free becomes 78 GB once Trash is emptied")
+        #expect(RoomHistoryScreen.settledWord(receipt(b, 11, 3, gb: 14, gone: 14)) == "Emptied")
+        #expect(RoomHistoryPresentation.make([receipt(b, 11, 3, gb: 14, gone: 14)]).headline == .words("Nothing left in Trash"))
+        #expect(RoomHistoryPresentation.make([]).headline == .words("Nothing moved yet"))
     }
 
     @Test func hideMasksHeadlineFiguresAndNamesInSpeech() {

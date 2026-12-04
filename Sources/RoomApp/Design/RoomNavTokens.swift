@@ -300,6 +300,7 @@ extension RoomTokens {
         static let vacatedStroke: CGFloat = 1.1
         /// What stays is drawn back, so what could go leads.
         static let staying: Double = 0.3
+        static let trashPitch: ClosedRange<CGFloat> = 5...20
         static let wash: Double = 0.13
         static let washHover: Double = 0.22
         static let washTicked: Double = 0.07

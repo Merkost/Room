@@ -162,6 +162,8 @@ struct StoreScreenshotFixture: View {
     /// `--empty`: nothing has been scanned yet, as on a first run.
     static var empty: Bool { CommandLine.arguments.contains("--empty") }
     /// `--scanning` holds the scene's scan part-way; `--stopped` shows a stopped map.
+    /// Everything that could go has gone, and waits in Trash.
+    static var cleared: Bool { CommandLine.arguments.contains("--cleared") }
     static var scanning: Bool { CommandLine.arguments.contains("--scanning") }
     static var stopped: Bool { CommandLine.arguments.contains("--stopped") }
     static func option(_ name: String) -> String? {
@@ -243,16 +245,17 @@ struct StoreScreenshotFixture: View {
                 return Self.developerReport(workspace: sampleHome.appendingPathComponent("Studio Projects"))
             })
         if Self.scanning { RoomDeveloperModel.debugInjected = developer }
+        // Never the receipts of whoever takes the pictures.
+        RoomFolderTrashModel.debugInjected = RoomFolderTrashModel(home: workspace, directory: directory.appendingPathComponent("Folder receipts"))
         if Self.rich, !Self.empty {
             developer.debugInstall(review: Self.richReview(workspace: workspace), devices: Self.richDevices(home: sampleHome),
                                    storage: Self.richStorage(home: sampleHome), aiTools: Self.richAI(home: sampleHome))
-            developer.debugInstall(projects: Self.richBuildFolders(workspace: workspace))
+            if !Self.cleared { developer.debugInstall(projects: Self.richBuildFolders(workspace: workspace)) }
             developer.debugRemember(workspace, role: .project)
             RoomDeveloperModel.debugInjected = developer
             let cleanUp = RoomCleanUpModel()
-            cleanUp.debugInstall(Self.richUntouched(home: workspace))
+            if !Self.cleared { cleanUp.debugInstall(Self.richUntouched(home: workspace)) }
             RoomCleanUpModel.debugInjected = cleanUp
-            RoomFolderTrashModel.debugInjected = RoomFolderTrashModel(home: workspace, directory: directory.appendingPathComponent("Folder receipts"))
             caches.debugActivity = Self.richReceipts()
             insights.debugSeedMemory(Self.memoryCurve())
             #if !ROOM_APP_STORE
@@ -511,7 +514,7 @@ struct StoreScreenshotFixture: View {
         }
         if screen == .diskMap { Self.standIns(for: map.tree, in: workspace) }
         insights.diskMap.install(map, url: workspace, isHome: true)
-        caches.debugInstall(Self.richCaches(home: workspace))
+        caches.debugInstall(Self.cleared ? Self.sampleReport(home: workspace, groups: []) : Self.richCaches(home: workspace))
         insights.scanMemory()
         await caches.refreshHistory()
         if screen == .monitor {
@@ -693,9 +696,9 @@ struct StoreScreenshotFixture: View {
             room("Developer", .developer, [("atlas", 38), ("sketchbook", 21), ("lantern", 17), ("studio-site", 16), ("chess-club", 14), ("recipes-app", 14)]),
             room("Library", .apps, [("Application Support", 41), ("Caches", 22), ("Containers", 19), ("Preferences", 14)]),
             room("Movies", .media, [("Screen recordings", 24), ("Old renders", 32)]),
-            room("Documents", .documents, [("Work", 40), ("Scans", 20), ("Letters", 14)]),
-            room("Pictures", .documents, [("Photos Library.photoslibrary", 26), ("Exports", 4)]),
-            room("Downloads", .archives, [("Archives", 5)]),
+            room("Documents", .documents, [("Work", 40), ("Scans", 20), ("Letters", 12), ("Thesis scans", 2)]),
+            room("Pictures", .documents, [("Photos Library.photoslibrary", 24), ("Spring raw photos", 6)]),
+            room("Downloads", .archives, [("Course videos", 4), ("Archives", 1)]),
             room("Desktop", .documents, [("Screenshots", 5)]),
             room("Music", .media, [("Logic", 3)])])
         return RoomStoredTree(rootID: "sample-home", displayPath: "~", scannedAt: Date().addingTimeInterval(-3 * 86_400),
@@ -727,12 +730,14 @@ struct StoreScreenshotFixture: View {
             (19, "npm downloads", 0.24, "caches"), (34, "npm downloads", 0.46, "caches")]
         #else
         let rows: [(Double, String, Double, String)] = [
-            (0.1, "Developer builds", 14, "caches"), (3, "Caches", 8, "caches"), (12, "Caches", 6, "caches"),
-            (27, "Movies", 18, "diskMap"), (39, "Caches", 11, "caches")]
+            (0.1, "Xcode, Gradle and 3 more", 14, "caches"), (3, "Old laptop.dmg", 8, "diskMap"), (12, "npm and Yarn", 6, "caches"),
+            (27, "Wedding export.mov", 18, "diskMap"), (39, "Xcode", 11, "caches")]
         #endif
         return rows.map { daysAgo, title, size, source in
             RoomActivity(id: UUID(), date: Date().addingTimeInterval(-daysAgo * 86_400), bytes: gb(size), itemCount: 4,
-                restoredCount: 0, errorCount: 0, canRestore: true, title: title,
+                restoredCount: 0, errorCount: 0, canRestore: true,
+                seen: daysAgo > 20 ? RoomTrashObservation(presentBytes: 0, goneBytes: gb(size), restoredBytes: 0, canObserve: true) : nil,
+                title: title, namesFiles: source == "diskMap",
                 details: [RoomActivityItem(id: UUID(), name: title, path: "/", message: "", isRestored: false,
                     canRestore: true, bytes: gb(size), source: source)])
         }
@@ -768,7 +773,7 @@ struct StoreScreenshotFixture: View {
     private static func richUntouched(home: URL) -> [UntouchedItem] {
         let samples: [(String, Double, Double, Bool, Int, String)] = [
             ("Movies/Wedding export.mov", 12.4, 14, false, 1, "media"),
-            ("Documents/Old laptop.dmg", 8.6, 24, false, 1, "archives"),
+            ("Downloads/Old laptop.dmg", 8.6, 24, false, 1, "archives"),
             ("Pictures/Spring raw photos", 6.1, 8, true, 212, "media"),
             ("Downloads/Course videos", 4.2, 11, true, 38, "media"),
             ("Documents/Thesis scans", 1.8, 19, true, 640, "documents")]

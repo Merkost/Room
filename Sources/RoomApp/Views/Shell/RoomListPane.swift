@@ -19,17 +19,38 @@ struct RoomPictureAndList<Picture: View, List: View>: View {
     }
 }
 
+/// One of several lists that share a place.
+struct RoomListTab: Identifiable {
+    let title: String
+    let isOn: Bool
+    let show: () -> Void
+    var id: String { title }
+}
+
 /// A list with its name, the one thing that can be done with it, and rows that scroll under them.
 struct RoomListPane<Trailing: View, Rows: View>: View {
     let title: String
+    /// Stands in for the title where there is more than one list to choose from.
+    var tabs: [RoomListTab] = []
     @ViewBuilder let trailing: () -> Trailing
     @ViewBuilder let rows: () -> Rows
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: RoomTokens.Space.row) {
-                Text(title).font(RoomTokens.Screen2.figure).foregroundStyle(RoomTokens.Ink.graphite)
-                    .accessibilityAddTraits(.isHeader)
+                if tabs.isEmpty {
+                    Text(title).font(RoomTokens.Screen2.figure).foregroundStyle(RoomTokens.Ink.graphite)
+                        .accessibilityAddTraits(.isHeader)
+                } else {
+                    ForEach(tabs) { tab in
+                        Button(tab.title, action: tab.show)
+                            .buttonStyle(.plain)
+                            .font(RoomTokens.Screen2.figure)
+                            .foregroundStyle(tab.isOn ? RoomTokens.Ink.graphite : RoomTokens.Ink.tertiary)
+                            .accessibilityAddTraits(tab.isOn ? .isSelected : [])
+                            .padding(.trailing, RoomTokens.Space.tight)
+                    }
+                }
                 Spacer(minLength: 0)
                 trailing().font(RoomTokens.Typography.caption.weight(.medium)).foregroundStyle(RoomTokens.Ink.secondary)
             }

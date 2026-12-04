@@ -145,7 +145,7 @@ struct RoomFoundListTests {
         #expect(review.isFound)
         #expect(RoomReviewWords.body(.foundFolders).contains("can be wrong"))
         let receipt = try #require(await model.move(review.accepting(await model.cautions(for: review))))
-        #expect(model.activity.first?.title == "1 item from Clean Up")
+        #expect(model.activity.first?.title == "blob")
         #expect(model.trashedPaths == [cache.path])
         await model.restore(receipt.id)
         #expect(model.trashedPaths.isEmpty, "put back, so it is listed again")

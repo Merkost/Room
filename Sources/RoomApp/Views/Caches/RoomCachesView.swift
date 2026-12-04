@@ -22,7 +22,7 @@ nonisolated enum RoomCachesReadyCopy {
 
 /// What the dock offers on Clean Up: stop, check (or choose the folder to check), or review with a second way to check.
 nonisolated struct RoomCachesDock: Equatable, Sendable {
-    enum Step: Equatable, Sendable { case stop, check, chooseFolder, review(bytes: Int64), none }
+    enum Step: Equatable, Sendable { case stop, check, chooseFolder, review(bytes: Int64), trash, none }
     let main: Step
     var checkAgain = false
 
@@ -37,6 +37,8 @@ nonisolated struct RoomCachesDock: Equatable, Sendable {
         /// nil when the hero offers no review.
         var reviewBytes: Int64?
         var movedWithNothingLeft = false
+        /// What Room moved that is still in Trash: with nothing left to pick, the space still to get.
+        var waitingBytes: Int64 = 0
     }
 
     static func make(_ input: Input) -> RoomCachesDock {
@@ -47,6 +49,9 @@ nonisolated struct RoomCachesDock: Equatable, Sendable {
         if input.afterRestore || input.partial { return RoomCachesDock(main: start) }
         if let bytes = input.reviewBytes, !(input.movedWithNothingLeft && bytes == 0) {
             return RoomCachesDock(main: .review(bytes: bytes), checkAgain: !input.needsFolder)
+        }
+        if input.waitingBytes > 0, !input.needsFolder {
+            return RoomCachesDock(main: .trash, checkAgain: true)
         }
         return RoomCachesDock(main: start)
     }
@@ -71,6 +76,8 @@ struct RoomCachesView: View {
     let check: () -> Void
     /// The folders' receipt, and the caches' when both went in one review.
     var moved: (FolderTrashReceipt, UUID?) -> Void = { _, _ in }
+    /// Receipts of what is still in Trash.
+    var waiting: [RoomActivity] = []
 
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomMotion) private var motion
@@ -94,6 +101,8 @@ struct RoomCachesView: View {
         #endif
     }
 
+    private var waitingBytes: Int64 { waiting.reduce(0) { $0 + $1.waitingBytes } }
+
     private var hero: RoomCachesHero {
         #if ROOM_APP_STORE
         let store = true, hasFolders = model.approvedStoreFolderCount > 0
@@ -116,7 +125,7 @@ struct RoomCachesView: View {
             // Unreadable caches are not the whole answer once something else was found.
             measured: items.isEmpty ? model.measuredSourceCount : 0, readable: model.readableSourceCount, checked: model.scannedLocationCount, toCheck: model.scanLocationCount,
             unreadable: model.scanIssues.count, rememberedBytes: model.cachesCheckStore.check?.bytes,
-            needsFolder: needsFolderApproval))
+            needsFolder: needsFolderApproval, waitingBytes: waitingBytes))
     }
 
     private var items: [RoomCleanUpItem] {
@@ -128,11 +137,12 @@ struct RoomCachesView: View {
         let shown = items.isEmpty ? cleanUp.foundSoFar(model) : items
         let words = words(shown)
         let starts = shown.isEmpty && !model.hasReport && (model.isScanning || !model.isPartialScan)
+        let cleared = allClear && shown.isEmpty && !model.isAfterRestore && !waiting.isEmpty
         let draws = !shown.isEmpty && (mode != .list || model.isScanning) && !model.isAfterRestore
         RoomScreenFrame(headline: words.headline, supporting: words.supporting, supportingMasked: true,
                         note: draws ? nil : footerNote(words), noteAccessory: draws ? AnyView(readout(shown)) : starts && !model.isScanning ? AnyView(placesLink) : AnyView(accessLink),
                         headlineAccessory: items.isEmpty || model.isAfterRestore ? nil : AnyView(viewSwitch),
-                        scrollsEvidence: !draws && !starts,
+                        scrollsEvidence: !draws && !starts && !cleared,
                         entersEvidence: !(model.hasReport || model.isScanning || model.isPartialScan)) {
             if draws {
                 VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
@@ -145,6 +155,12 @@ struct RoomCachesView: View {
                 }
             } else if starts {
                 RoomPreviewRooms(parts: Self.preview, reading: model.isScanning)
+            } else if cleared {
+                RoomPictureAndList {
+                    RoomTrashRoom(receipts: waiting, pointed: nil)
+                } list: { _ in
+                    ScrollView { list(items).padding(.top, -RoomTokens.Space.group).frame(maxWidth: .infinity, alignment: .topLeading) }.roomScrollFade()
+                }
             } else {
                 list(items)
             }
@@ -314,7 +330,9 @@ struct RoomCachesView: View {
         return .make(.init(scanning: model.isScanning, needsFolder: needsFolderApproval,
                            unreadableFolders: hero.primary == .chooseFolderAndCheck && items.isEmpty, hasReport: model.hasReport,
                            partial: model.isPartialScan, afterRestore: model.isAfterRestore, reviewBytes: reviewBytes,
-                           movedWithNothingLeft: model.movedReceipt != nil))
+                           movedWithNothingLeft: model.movedReceipt != nil,
+                           // Where nothing could be read, reading again comes first.
+                           waitingBytes: model.hasReport && hero.primary != .check ? waitingBytes : 0))
     }
 
     private func dockMain(_ items: [RoomCleanUpItem]) -> RoomDockAction? {
@@ -340,6 +358,8 @@ struct RoomCachesView: View {
                                   enabled: model.canEditSelection && folderTrash?.isMoving != true,
                                   waiting: bytes <= 0, hint: bytes > 0 ? "Nothing moves before you confirm." : nil,
                                   identifier: "RoomCachesReview", perform: reviewChosen)
+        case .trash:
+            return .trash(model.openTrash)
         case .none:
             return nil
         }

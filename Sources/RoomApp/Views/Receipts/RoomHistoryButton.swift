@@ -5,16 +5,23 @@ struct RoomHistoryButton: View {
     @Environment(\.roomHide) private var hide
     private var hidden: Bool { hide.masksNow }
     let model: RoomViewModel
+    /// What Room moved that is still in Trash.
+    let waitingBytes: Int64
     let show: () -> Void
 
     @Environment(\.roomMotion) private var motion
+    @Environment(\.roomAccent) private var accent
     /// The latest receipt that arrived; only a new one pulses the button (clearing the receipt does not).
     @State private var arrivedReceipt: UUID?
+
+    private var waiting: String? {
+        guard waitingBytes > 0 else { return nil }
+        return hidden ? "Something is still in Trash" : "\(RoomFormat.gb(waitingBytes)) still in Trash"
+    }
 
     private enum Pulse: CaseIterable { case rest, lift, settle }
 
     var body: some View {
-        let badge = model.makeRoomStore?.summary.badge ?? 0
         Button(action: show) {
             Image(systemName: "clock")
                 // One pulse when a receipt pill arrives (Reduce Motion: a brief brighten, no scale).
@@ -29,17 +36,18 @@ struct RoomHistoryButton: View {
                     }
                 }
                 .overlay(alignment: .topTrailing) {
-                    if let label = RoomHistorySummary.badgeText(badge) {
-                        Text(RoomCachesVisibility.figure(label, hidden: hidden)).font(RoomTokens.Typography.micro)
-                            .padding(.horizontal, 3).background(.thinMaterial, in: Capsule()).offset(x: 7, y: -5)
+                    if waitingBytes > 0 {
+                        Circle().fill(accent.text)
+                            .frame(width: RoomTokens.Nav.dot, height: RoomTokens.Nav.dot)
+                            .offset(x: RoomTokens.Nav.dot / 2, y: -RoomTokens.Nav.dot / 2)
                     }
                 }
                 .frame(width: RoomTokens.Dock.barIcon, height: RoomTokens.Dock.barIcon)
                 .contentShape(Circle())
         }
-        .help("History (⌘Y)")
+        .help(waiting.map { "\($0). History (⌘Y)" } ?? "History (⌘Y)")
         .accessibilityLabel("History")
-        .accessibilityValue(hidden ? "Receipt count hidden" : "\(badge) receipts still in Trash")
+        .accessibilityValue(waiting ?? "")
         .onChange(of: model.movedReceiptID) { _, new in if let new { arrivedReceipt = new } }
     }
 }
