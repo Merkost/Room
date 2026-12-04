@@ -297,14 +297,17 @@ extension RoomTokens {
         static let flightCurve = UnitCurve.bezier(startControlPoint: UnitPoint(x: 0.23, y: 1), endControlPoint: UnitPoint(x: 0.32, y: 1))
         static let flightLift: CGFloat = 18
         static let flightLiftStep: CGFloat = 7
-        static let vacated: Double = 0.4
-        static let vacatedStroke: CGFloat = 1.1
+        /// How near its place a returning dot starts to fade.
+        static let fade: CGFloat = 60
         /// What stays is drawn back, so what could go leads.
         static let staying: Double = 0.3
         static let trashPitch: ClosedRange<CGFloat> = 5...20
         static let wash: Double = 0.13
         static let washHover: Double = 0.22
-        static let washTicked: Double = 0.07
+        /// Clean Up's rooms: what is staying sits back, what is ticked comes forward.
+        static let washIdle: Double = 0.07
+        static let washTicked: Double = 0.2
+        static let tick: CGFloat = 14
         static let dash: [CGFloat] = [5, 5]
         static let minHeight: CGFloat = 220
         static let switchWidth: CGFloat = 210

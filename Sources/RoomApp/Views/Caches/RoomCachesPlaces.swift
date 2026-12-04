@@ -238,11 +238,11 @@ struct RoomCachesHead: View {
 struct RoomTick: View {
     let on: Bool
     var partial = false
+    var size = RoomTokens.Screen2.tick
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomMotion) private var motion
 
     var body: some View {
-        let size = RoomTokens.Screen2.tick
         ZStack {
             Circle().fill(on ? accent.text : Color.clear)
             Circle().strokeBorder(on ? Color.clear : RoomTokens.Ink.tertiary, lineWidth: 1.5)

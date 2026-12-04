@@ -28,6 +28,7 @@ struct RoomDiskList<Trailing: View>: View {
     let open: (RoomDiskThing) -> Void
     let reveal: (RoomDiskThing) -> Void
     var pin: ((RoomDiskThing) -> Void)?
+    let glance: RoomDiskGlance
     @ViewBuilder let trailing: () -> Trailing
     @Environment(\.roomHide) private var hide
 
@@ -51,6 +52,9 @@ struct RoomDiskList<Trailing: View>: View {
                         covered: selection.isCovered(thing.id),
                         toggle: { toggle(thing) }, open: { open(thing) }, reveal: { reveal(thing) },
                         pin: pin.map { pin in { pin(thing) } })
+            .onHover { inside in
+                if inside { glance.thing = thing.room } else if glance.thing == thing.room { glance.thing = nil }
+            }
     }
 }
 

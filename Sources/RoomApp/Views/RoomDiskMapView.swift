@@ -79,6 +79,7 @@ struct RoomDiskMapView: View {
     @State private var protectionNote: String?
     @State private var zoomAnchor = UnitPoint.center
     @State private var zoomInward = true
+    @State private var glance = RoomDiskGlance()
 
     private struct SavedViewDraft: Identifiable {
         let id = UUID()
@@ -612,25 +613,31 @@ struct RoomDiskMapView: View {
 
     private func mapAndList(_ level: RoomTreeNode) -> some View {
         let rooms = diskRooms(level)
+        let picked = pickedRoom(level)
+        let old = picked == nil ? things(untouchedNodes(level), from: level.relativePath, isUntouched: true) : []
         return RoomPictureAndList(share: RoomTokens.ListPane.mapShare, most: RoomTokens.ListPane.mapMax) {
             RoomDiskRoomsView(level: level.relativePath,
                               transition: RoomDiskZoom.transition(inward: zoomInward, anchor: zoomAnchor, motion: motion),
                               rooms: rooms, picked: model.selectedPath, selection: selection,
                               going: selection.inside(rooms.map(\.id), of: tickedRooms),
+                              about: showsUntouched ? RoomDiskRoomsLayout.shares(old.map(\.room), in: rooms.map(\.id)) : [:],
+                              glance: glance,
                               ticksAvailable: ticksAvailable, pick: { model.select($0); protectionNote = nil },
                               toggle: toggleTick, stepInside: { stepInside($0, from: $1) })
         } list: { _ in
-            list(level)
+            list(level, picked: picked, old: old)
+        }
+    }
+
+    private func pickedRoom(_ level: RoomTreeNode) -> RoomDiskRoom? {
+        model.selectedPath.flatMap { path in
+            // One too small for a room of its own can still be what was asked for.
+            diskRooms(level).first { $0.id == path } ?? visibleChildren(level).first { $0.relativePath == path }.map(diskRoom)
         }
     }
 
     /// The biggest things in the room being looked at, or in everything on the map.
-    private func list(_ level: RoomTreeNode) -> some View {
-        let picked = model.selectedPath.flatMap { path in
-            // One too small for a room of its own can still be what was asked for.
-            diskRooms(level).first { $0.id == path } ?? visibleChildren(level).first { $0.relativePath == path }.map(diskRoom)
-        }
-        let old = picked == nil ? things(untouchedNodes(level), from: level.relativePath, isUntouched: true) : []
+    private func list(_ level: RoomTreeNode, picked: RoomDiskRoom?, old: [RoomDiskThing]) -> some View {
         let showsOld = showsUntouched && !old.isEmpty
         let things = showsOld ? old : things(level, in: picked)
         return RoomDiskList(title: picked?.room.name ?? "Biggest", masksTitle: picked != nil,
@@ -640,11 +647,16 @@ struct RoomDiskMapView: View {
                             ], things: things, ticks: ticksAvailable,
                             selection: selection,
                             toggle: { tick($0.room) }, open: { stepInside($0.id, from: .center) }, reveal: { reveal($0.id) },
-                            pin: rooms.map { rooms in { thing in if let url = thing.url { rooms.pin(url: url) } } }) {
+                            pin: rooms.map { rooms in { thing in if let url = thing.url { rooms.pin(url: url) } } }, glance: glance) {
             if let picked {
                 HStack(spacing: RoomTokens.Space.inner) {
                     if picked.canStepInside { Button("Open") { stepInside(picked.id, from: .center) }.roomLink(accent) }
                     Button("Show all") { model.select(nil) }.roomLink(accent)
+                }
+            } else if showsOld {
+                HStack(spacing: RoomTokens.Space.tight) {
+                    RoomMaskable(RoomFormat.gb(old.reduce(0) { $0 + $1.room.bytes })).foregroundStyle(accent.text)
+                    Text("in all")
                 }
             } else if things.contains(where: \.tickable) {
                 Text("Tick what can go")
@@ -716,7 +728,7 @@ struct RoomDiskMapView: View {
         var rooms = visible.prefix(max(1, limit)).map(diskRoom)
         let folded = visible.dropFirst(max(1, limit)).reduce(Int64(0)) { $0 + $1.allocatedBytes } + (level.other?.allocatedBytes ?? 0)
         if folded > 0 {
-            rooms.append(RoomDiskRoom(room: .init(path: level.relativePath + "\u{0}other", name: "Other", bytes: folded,
+            rooms.append(RoomDiskRoom(room: .init(path: level.relativePath + RoomDiskRoomsLayout.other, name: "Other", bytes: folded,
                                                   protection: .unverified),
                                       kind: nil, canStepInside: false, isOther: true))
         }
@@ -980,9 +992,9 @@ struct RoomDiskMapView: View {
     }
 
     private func activate(_ path: String, _ open: Bool, _ pointer: Bool) {
-        if path.hasSuffix("\u{0}other") {
+        if path.hasSuffix(RoomDiskRoomsLayout.other) {
             if open {
-                let parent = path.dropLast("\u{0}other".count)
+                let parent = path.dropLast(RoomDiskRoomsLayout.other.count)
                 otherDetails = model.current?.tree.descendant(at: String(parent)).flatMap { filtered($0).other }
                 showsOther = true
             }

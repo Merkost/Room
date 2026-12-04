@@ -37,11 +37,13 @@ struct RoomFolderReviewSheet: View {
     @State private var movedCaches: Int64 = 0
     @Environment(\.dismiss) private var dismiss
     @Environment(\.roomAccent) private var accent
+    @Environment(\.roomDisk) private var disk
     @Environment(\.roomHide) private var hide
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             RoomSheetHeading(title: title, subtitle: subtitle)
+            if let gain { RoomReviewGain(disk: gain, bytes: bytes).padding(.top, RoomTokens.Space.group) }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     let (own, rebuilt) = parts
@@ -125,6 +127,14 @@ struct RoomFolderReviewSheet: View {
             .frame(minHeight: 24).accessibilityAddTraits(.isHeader)
     }
 
+    private var bytes: Int64 { review.bytes + (caches?.bytes ?? 0) }
+
+    /// Gone once the move is over: what could not move would make it wrong.
+    private var gain: RoomVolumeCapacity? {
+        if case .outcome = phase { return nil }
+        return RoomReviewGain.disk(disk, bytes: bytes, hidden: hide.masksNow, paths: review.requests.map(\.url.path))
+    }
+
     private var isEmpty: Bool { review.requests.isEmpty && caches == nil }
 
     /// Move waits for the look inside, and for the person to accept anything it found.
@@ -146,19 +156,19 @@ struct RoomFolderReviewSheet: View {
             return hide.masksNow ? "Moved to Trash" : "Moved \(RoomFormat.gb(moved)) to Trash"
         }
         if isEmpty { return "Nothing to move" }
-        return RoomReviewWords.title(review.bytes + (caches?.bytes ?? 0), hidden: hide.masksNow)
+        return RoomReviewWords.title(bytes, hidden: hide.masksNow)
     }
 
     private var subtitle: String {
         if case .outcome = phase { return "What could not move is where it was." }
         if review.isCleanUp || caches != nil {
-            return RoomReviewWords.body(.cleanUp, comesBack: parts.own.isEmpty, named: hasParts)
+            return RoomReviewWords.body(.cleanUp, comesBack: parts.own.isEmpty, named: hasParts, pictured: gain != nil)
         }
-        return RoomReviewWords.body(review.isBuildFolders ? .buildFolders : review.isFound ? .foundFolders : .ownFolders)
+        return RoomReviewWords.body(review.isBuildFolders ? .buildFolders : review.isFound ? .foundFolders : .ownFolders, pictured: gain != nil)
     }
 
     private var moveTitle: String {
-        isEmpty || hide.masksNow ? "Move to Trash" : "Move \(RoomFormat.gb(review.bytes + (caches?.bytes ?? 0))) to Trash"
+        isEmpty || hide.masksNow ? "Move to Trash" : "Move \(RoomFormat.gb(bytes)) to Trash"
     }
 
     private func cacheRow(_ row: RoomReviewedCaches.Row) -> some View {

@@ -8,7 +8,7 @@ final class RoomCleanUpPointer {
     var item: RoomCleanUpItem?
 }
 
-/// Everything that could go, as rooms of dots. Pressing a room sends its dots into the space you get back.
+/// Everything that could go, as rooms of dots. A ticked room is lit, and its dots are counted in the space you get back.
 struct RoomCleanUpStageView: View {
     let items: [RoomCleanUpItem]
     let mode: RoomCleanUpStage.Mode
@@ -98,21 +98,26 @@ struct RoomCleanUpStageView: View {
     }
 
     private func draw(in context: inout GraphicsContext, at now: Date, byID: [String: RoomCleanUpItem]) {
-        func circle(_ dot: RoomCleanUpStage.Dot, inset: CGFloat = 0) -> Path {
-            let r = max(0.5, dot.radius - inset)
-            return Path(ellipseIn: CGRect(x: dot.x - r, y: dot.y - r, width: r * 2, height: r * 2))
+        func fill(_ dot: RoomCleanUpStage.Dot, _ color: Color) {
+            let box = CGRect(x: dot.x - dot.radius, y: dot.y - dot.radius, width: dot.radius * 2, height: dot.radius * 2)
+            context.fill(Path(ellipseIn: box), with: .color(color))
         }
+        let staying = RoomTokens.CleanUp.staying
+        // What is going is lit where it lives, as everywhere else in Room. A running scan lights all it has found.
         for tile in stage.tiles {
             let color = color(byID[tile.id])
-            for dot in tile.home.prefix(tile.going) {
-                context.stroke(circle(dot, inset: 0.5), with: .color(color.opacity(RoomTokens.CleanUp.vacated)),
-                               lineWidth: RoomTokens.CleanUp.vacatedStroke)
+            let lit = left == nil ? tile.going : tile.home.count
+            for (index, dot) in tile.home.enumerated() { fill(dot, index < lit ? color : color.opacity(staying)) }
+        }
+        // And counted again in the space you get back. A dot on its way home fades into its place.
+        for tile in stage.tiles {
+            let color = color(byID[tile.id])
+            for (index, home) in tile.home.enumerated() {
+                let dot = position(of: index, in: tile, at: now)
+                let away = hypot(dot.x - home.x, dot.y - home.y)
+                guard away > 0.5 else { continue }
+                fill(dot, index < tile.going ? color : color.opacity(min(1, away / RoomTokens.CleanUp.fade)))
             }
-        }
-        for tile in stage.tiles {
-            let color = color(byID[tile.id])
-            let shown = byID[tile.id]?.tickable == false ? color.opacity(RoomTokens.CleanUp.staying) : color
-            for index in tile.home.indices { context.fill(circle(position(of: index, in: tile, at: now)), with: .color(shown)) }
         }
     }
 
@@ -122,8 +127,8 @@ struct RoomCleanUpStageView: View {
 
     @ViewBuilder private func tileView(_ tile: RoomCleanUpStage.Tile, item: RoomCleanUpItem?) -> some View {
         let shape = RoundedRectangle(cornerRadius: RoomTokens.Screen2.planRadius)
-        let wash = item?.isTicked == true ? RoomTokens.CleanUp.washTicked
-            : hovered == tile.id ? RoomTokens.CleanUp.washHover : RoomTokens.CleanUp.wash
+        let wash = item?.isTicked == true || left != nil ? RoomTokens.CleanUp.washTicked
+            : hovered == tile.id ? RoomTokens.CleanUp.wash : RoomTokens.CleanUp.washIdle
         Button {
             guard let item else { return showList() }
             if item.tickable { toggle(item) } else if let url = item.url { reveal(url) }
@@ -159,7 +164,8 @@ struct RoomCleanUpStageView: View {
         if mode == .age {
             // Under its cluster; the small ones say their name in the line below the picture.
             if !tile.isSmall {
-                RoomMaskable(text, kind: .name).font(RoomTokens.Typography.micro).foregroundStyle(RoomTokens.Ink.secondary)
+                RoomMaskable(text, kind: .name).font(RoomTokens.Typography.micro)
+                    .foregroundStyle(item?.isTicked == true ? RoomTokens.Ink.graphite : RoomTokens.Ink.secondary)
                     .lineLimit(1).truncationMode(.middle)
                     .frame(width: max(tile.frame.width, RoomTokens.Screen2.planMinFreeWidth))
                     .offset(y: RoomTokens.Space.group)
@@ -175,6 +181,10 @@ struct RoomCleanUpStageView: View {
                     RoomMaskable(RoomFormat.gb(tile.bytes)).font(RoomTokens.Typography.captionNumeric)
                         .foregroundStyle(RoomTokens.Ink.secondary).lineLimit(1)
                 }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .bottomTrailing) {
+                if let item, item.tickable, !tile.isSmall, left == nil { RoomTick(on: item.isTicked, size: RoomTokens.CleanUp.tick) }
             }
             .padding(.horizontal, tile.isSmall ? RoomTokens.Space.row : RoomTokens.Screen2.planPad)
             .padding(.top, tile.isSmall ? RoomTokens.Space.tight : RoomTokens.Space.row)
@@ -240,7 +250,7 @@ struct RoomCleanUpReadout: View {
     @Environment(\.roomHide) private var hide
 
     private static let own = RoomFolderTrashModel.isAvailable ? "Click anything to add it or leave it out."
-        : "Dim ones are yours to move. Press one to see it in Finder."
+        : "Rooms without a tick are yours to move. Press one to see it in Finder."
 
     var body: some View {
         Group {

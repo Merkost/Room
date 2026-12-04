@@ -147,25 +147,27 @@ nonisolated enum RoomReviewWords {
         return parts.joined(separator: ", ")
     }
 
+    /// `pictured`: the sheet already shows what comes back, and when.
     /// `named`: the list itself says which of them may be an only copy.
     /// `comesBack` matters to cache reviews only: logs and diagnostics are gone for good once Trash is emptied.
-    static func body(_ kind: Kind, comesBack: Bool = false, named: Bool = false) -> String {
-        switch kind {
+    static func body(_ kind: Kind, comesBack: Bool = false, named: Bool = false, pictured: Bool = false) -> String {
+        let end = pictured ? " until you empty Trash." : " until you empty Trash, which is when the space returns."
+        return switch kind {
         case .caches:
             (comesBack ? "Rebuildable caches. " : "")
-                + "History can put all of it back, and the space returns once you empty Trash."
+                + "History can put all of it back" + end
         case .cachesInFolder:
             (comesBack ? "Rebuildable caches inside the folder you picked. " : "From inside the folder you picked. ")
-                + "History can put them back, and the space returns once you empty Trash."
+                + "History can put them back" + end
         case .foundFolders:
-            "Room picked these out from their names, sizes and dates, and can be wrong. History can put them back, and the space returns once you empty Trash."
+            "Room picked these out from their names, sizes and dates, and can be wrong. History can put them back" + end
         case .ownFolders:
-            "These are your own files and folders, not caches. History can put them back, and the space returns once you empty Trash."
+            "These are your own files and folders, not caches. History can put them back" + end
         case .cleanUp:
             (named ? "" : comesBack ? "Caches and build folders. " : "Some of these may be your only copy. ")
-                + "History can put all of it back, and the space returns once you empty Trash."
+                + "History can put all of it back" + end
         case .buildFolders:
-            "Folders your project tools make again when you install or build. History can put them back, and the space returns once you empty Trash."
+            "Folders your project tools make again when you install or build. History can put them back" + end
         }
     }
 }

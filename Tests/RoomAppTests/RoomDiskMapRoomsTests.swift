@@ -297,3 +297,35 @@ struct RoomDiskBiggestTests {
         #expect(RoomDiskBiggest.place(of: "old.dmg", in: "") == nil)
     }
 }
+
+struct RoomLitDotsTests {
+    @Test func listedThingsLightTheRoomTheyAreIn() {
+        func thing(_ path: String, _ bytes: Int64) -> RoomMapSelection.Room {
+            .init(path: path, name: path, bytes: bytes, protection: nil)
+        }
+        let other = RoomDiskRoomsLayout.other
+        let shares = RoomDiskRoomsLayout.shares(
+            [thing("Movies/Wedding.mov", 12), thing("Movies/Old/Trip.mov", 3), thing("Movies2", 5), thing("Pictures", 7)],
+            in: ["Movies", "Pictures", other])
+        // "Movies2" is not inside "Movies": it has no room of its own, so it is in Other.
+        #expect(shares == ["Movies": 15, "Pictures": 7, other: 5])
+        #expect(RoomDiskRoomsLayout.shares([thing("Desktop/a", 1)], in: ["Movies"]).isEmpty)
+    }
+
+    @Test func aRowLightsOnlyWhatIsTicked() {
+        #expect(RoomDotBar.lit(0, of: 100, dots: 10) == 0)
+        #expect(RoomDotBar.lit(1, of: 100, dots: 10) == 1)
+        #expect(RoomDotBar.lit(30, of: 100, dots: 10) == 3)
+        #expect(RoomDotBar.lit(200, of: 100, dots: 10) == 10)
+    }
+
+    @Test func aReviewShowsTheDiskOnlyForWhatIsOnIt() {
+        let disk = RoomVolumeCapacity(capacityBytes: 100, freeBytes: 20)
+        #expect(RoomReviewGain.disk(disk, bytes: 5, hidden: false, paths: ["/Users/a/b"]) == disk)
+        #expect(RoomReviewGain.disk(disk, bytes: 5, hidden: true, paths: []) == nil)
+        #expect(RoomReviewGain.disk(disk, bytes: 0, hidden: false, paths: []) == nil)
+        #expect(RoomReviewGain.disk(disk, bytes: 5, hidden: false, paths: ["/Users/a", "/Volumes/Backup/b"]) == nil)
+        #expect(RoomReviewWords.body(.caches, pictured: true).hasSuffix("until you empty Trash."))
+        #expect(RoomReviewWords.body(.caches).contains("the space returns"))
+    }
+}

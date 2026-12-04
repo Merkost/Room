@@ -247,6 +247,8 @@ struct RoomPlanDots: View {
     var pitch: CGFloat = RoomTokens.Screen2.planPitch
     /// The first dots, which could go.
     var bright = 0
+    /// Or the share of them that is going, where the view does not count them itself.
+    var brightShare: Double?
     var dims = false
 
     var body: some View {
@@ -255,7 +257,9 @@ struct RoomPlanDots: View {
             let (columns, rows) = RoomCleanUpStage.grid(size, pitch: pitch)
             // A full row reaches both edges.
             let across = columns > 1 ? (size.width - d) / CGFloat(columns - 1) : pitch
-            for index in 0..<min(count ?? .max, rows * columns) {
+            let total = min(count ?? .max, rows * columns)
+            let bright = brightShare.map { max(1, Int(($0 * Double(total)).rounded())) } ?? bright
+            for index in 0..<total {
                 let rect = CGRect(x: CGFloat(index % columns) * across, y: CGFloat(index / columns) * pitch, width: d, height: d)
                 if rings {
                     context.stroke(Path(ellipseIn: rect.insetBy(dx: 0.6, dy: 0.6)), with: .color(color.opacity(ringOpacity)),

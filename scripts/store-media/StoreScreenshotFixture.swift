@@ -300,7 +300,6 @@ struct StoreScreenshotFixture: View {
         fixtureContent
             .modifier(RoomMotionRoot())
             .modifier(RoomAccentRoot())
-            .modifier(RoomHideRoot())
             .environment(\.roomActivityCenter, activity)
             // A view's own bitmap cannot hold Liquid Glass.
             .environment(\.roomSolidBars, Self.option("--shot") != nil)
@@ -309,6 +308,8 @@ struct StoreScreenshotFixture: View {
             .roomSheetOverlay(isPresented: showReview, animated: CommandLine.arguments.contains("--tour")) {
                 RoomCleanupReviewSheet(model: caches, close: { showReview = false })
             }
+            .environment(\.roomDisk, insights.volumeCapacity)
+            .modifier(RoomHideRoot())
     }
 
     @ViewBuilder private var fixtureContent: some View {

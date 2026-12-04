@@ -212,7 +212,8 @@ struct RoomDeveloperView: View {
                 ForEach(page.rooms) { part in
                     if let frame = frames[part.kind] {
                         RoomDotTile(name: part.kind.title, value: part.bytes > 0 ? RoomFormat.gb(part.bytes) : "", glyph: part.kind.glyph,
-                                    color: part.kind.color, size: frame.size, dots: part.bytes > 0 ? nil : 0, selected: part.kind == shown) { chosen = part.kind }
+                                    color: part.kind.color, size: frame.size, dots: part.bytes > 0 ? nil : 0,
+                                    selected: part.kind == shown, going: part.kind == .projects ? goingShare(part) : nil) { chosen = part.kind }
                             .offset(x: frame.minX, y: frame.minY)
                     }
                 }
@@ -220,6 +221,12 @@ struct RoomDeveloperView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Developer files")
+    }
+
+    /// What is ticked lights its own share of Projects.
+    private func goingShare(_ part: RoomDeveloperPage.Part) -> Double? {
+        let going = canTick ? model.selectedBuildBytes : 0
+        return going > 0 && part.bytes > 0 ? min(1, Double(going) / Double(part.bytes)) : nil
     }
 
     private func rows(_ kind: RoomDeveloperPage.Kind) -> [RoomDeveloperLargestRow] {
@@ -239,19 +246,22 @@ struct RoomDeveloperView: View {
 
     private func list(_ kind: RoomDeveloperPage.Kind, width: CGFloat) -> some View {
         let rows = rows(kind)
-        // Once any row has a tick, every row keeps the tick's room so icons and names line up.
+        // What can be ticked comes first; what the tools keep elsewhere is cleared with their caches.
         let ticking = kind == .projects && canTick && rows.contains { $0.buildBytes > 0 }
         return RoomListPane(title: kind.title) { beside(kind, ticking: ticking) } rows: {
             if rows.isEmpty {
                 Text("Nothing here.").font(RoomTokens.Typography.body).foregroundStyle(RoomTokens.Ink.secondary)
                     .padding(.top, RoomTokens.Space.row)
             }
-            ForEach(rows) { row in
-                if ticking, row.buildBytes > 0 {
-                    tickRow(row, kind: kind, width: width)
-                } else {
-                    plainRow(row, kind: kind, width: width, reservesTick: ticking)
+            if ticking {
+                ForEach(rows.filter { $0.buildBytes > 0 }) { tickRow($0, kind: kind, width: width) }
+                let elsewhere = rows.filter { $0.buildBytes <= 0 }
+                if !elsewhere.isEmpty {
+                    RoomListPart(title: "Kept by Gradle and Xcode").padding(.top, RoomTokens.Space.group)
+                    ForEach(elsewhere) { plainRow($0, kind: kind, width: width, dim: true) }
                 }
+            } else {
+                ForEach(rows) { plainRow($0, kind: kind, width: width) }
             }
             if kind == .projects {
                 versions.padding(.top, RoomTokens.Space.group)
@@ -282,20 +292,18 @@ struct RoomDeveloperView: View {
         min(RoomTokens.Developer.nameColumnMax, max(RoomTokens.Developer.nameColumnMin, width - RoomTokens.Developer.besideName))
     }
 
-    private func evidence<Leading: View>(_ row: RoomDeveloperLargestRow, kind: RoomDeveloperPage.Kind, width: CGFloat, dimmed: Bool = false,
+    private func evidence<Leading: View>(_ row: RoomDeveloperLargestRow, kind: RoomDeveloperPage.Kind, width: CGFloat, going: Int64? = nil,
                                          @ViewBuilder leading: @escaping () -> Leading) -> some View {
-        RoomEvidenceRow(name: row.name, meta: row.meta, metaMask: row.metaMask, bytes: row.bytes, barColor: kind.color, dimmed: dimmed,
+        RoomEvidenceRow(name: row.name, meta: row.meta, metaMask: row.metaMask, bytes: row.bytes, barColor: kind.color, going: going,
                         nameColumn: Self.nameColumn(width: width),
                         showsBar: width >= RoomTokens.Developer.barsBreak,
                         namesFirst: true, icon: leading)
     }
 
-    private func plainRow(_ row: RoomDeveloperLargestRow, kind: RoomDeveloperPage.Kind, width: CGFloat, reservesTick: Bool = false) -> some View {
-        evidence(row, kind: kind, width: width) {
-            HStack(spacing: RoomTokens.Space.row) {
-                if reservesTick { Color.clear.frame(width: RoomTokens.Screen2.tick, height: RoomTokens.Screen2.tick) }
-                RoomThingIcon(path: row.path, name: row.name, fallback: row.glyph, project: row.project)
-            }
+    private func plainRow(_ row: RoomDeveloperLargestRow, kind: RoomDeveloperPage.Kind, width: CGFloat, dim: Bool = false) -> some View {
+        // Beside rows that can go, one with nothing to tick stays dim.
+        evidence(row, kind: kind, width: width, going: dim ? 0 : nil) {
+            RoomThingIcon(path: row.path, name: row.name, fallback: row.glyph, project: row.project)
         }
         .padding(.horizontal, RoomTokens.Space.row)
         .roomRowHover()
@@ -309,7 +317,7 @@ struct RoomDeveloperView: View {
         let project = model.projectScan?.projects.first { $0.id == row.id }
         let folders = project?.buildFolders ?? []
         return Button { model.toggleBuildFolders(row.id) } label: {
-            evidence(row, kind: kind, width: width, dimmed: !on) {
+            evidence(row, kind: kind, width: width, going: on ? row.buildBytes : 0) {
                 HStack(spacing: RoomTokens.Space.row) {
                     RoomTick(on: on)
                     RoomThingIcon(path: row.path, name: row.name, fallback: row.glyph, project: row.project)

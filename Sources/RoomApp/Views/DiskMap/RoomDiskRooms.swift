@@ -43,6 +43,17 @@ nonisolated enum RoomDiskRoomsLayout {
         return bytes.map { max(1, Int((Double($0) / each).rounded())) }
     }
 
+    static let other = "\u{0}other"
+
+    /// How much of each room `things` make up. What has no room of its own is in Other.
+    static func shares(_ things: [RoomMapSelection.Room], in rooms: [String]) -> [String: Int64] {
+        things.reduce(into: [:]) { found, thing in
+            guard let room = rooms.first(where: { thing.path == $0 || thing.path.hasPrefix($0 + "/") })
+                ?? rooms.first(where: { $0.hasSuffix(other) }) else { return }
+            found[room, default: 0] += thing.bytes
+        }
+    }
+
     /// Where a step inside zooms from: the room's centre in the map's unit space.
     static func anchor(of frame: CGRect, in size: CGSize) -> UnitPoint {
         guard size.width > 0, size.height > 0 else { return .center }
@@ -74,6 +85,12 @@ nonisolated enum RoomDiskRoomsLayout {
     }
 }
 
+/// The row under the pointer in the list. Only the map reads it, so moving down the list redraws nothing else.
+@Observable @MainActor
+final class RoomDiskGlance {
+    var thing: RoomMapSelection.Room?
+}
+
 /// One room on the map, as the view needs it.
 struct RoomDiskRoom: Identifiable, Equatable {
     let room: RoomMapSelection.Room
@@ -95,6 +112,9 @@ struct RoomDiskRoomsView: View {
     let selection: RoomMapSelection
     /// How much of each room is ticked, where something inside it is.
     let going: [String: Int64]
+    /// What the list beside the map is about, lit until something is ticked.
+    var about: [String: Int64] = [:]
+    let glance: RoomDiskGlance
     let ticksAvailable: Bool
     let pick: (String) -> Void
     let toggle: (RoomDiskRoom) -> Void
@@ -138,11 +158,13 @@ struct RoomDiskRoomsView: View {
         GeometryReader { geometry in
             let frames = roomFrames(in: geometry.size)
             let dots = RoomDiskRoomsLayout.dots(rooms.map(\.room.bytes), in: frames)
+            let lit = lit
             ZStack(alignment: .topLeading) {
                 ForEach(Array(rooms.enumerated()), id: \.element.id) { index, room in
                     if frames.indices.contains(index) {
                         tile(room, small: frames[index].height < RoomTokens.Screen2.planDotsTop + RoomTokens.Space.group,
-                             dots: hide.masksNow ? nil : dots[index], anchor: RoomDiskRoomsLayout.anchor(of: frames[index], in: geometry.size))
+                             dots: hide.masksNow ? nil : dots[index],
+                             lit: lit[room.id], anchor: RoomDiskRoomsLayout.anchor(of: frames[index], in: geometry.size))
                             .frame(width: frames[index].width, height: frames[index].height)
                             .offset(x: frames[index].minX, y: frames[index].minY)
                     }
@@ -201,7 +223,7 @@ struct RoomDiskRoomsView: View {
         return .handled
     }
 
-    private func tile(_ room: RoomDiskRoom, small: Bool, dots: Int?, anchor: UnitPoint) -> some View {
+    private func tile(_ room: RoomDiskRoom, small: Bool, dots: Int?, lit: Int64?, anchor: UnitPoint) -> some View {
         let isPicked = picked == room.id
         let isTicked = selection.contains(room.id)
         let atKeyboard = focused && showsRing && cursorID == room.id
@@ -210,10 +232,12 @@ struct RoomDiskRoomsView: View {
         let shape = RoundedRectangle(cornerRadius: RoomTokens.Screen2.mapTileRadius)
         let color = Self.color(room)
         return ZStack(alignment: .topLeading) {
-            shape.fill(color.opacity(RoomTokens.CleanUp.wash))
-            // A folder lights up while it is pointed at, looked at or ticked; what is ticked inside it lights its own share.
+            // A room too low for dots says it with its colour.
+            shape.fill(color.opacity(small && lit != nil && !hide.masksNow ? RoomTokens.CleanUp.washHover : RoomTokens.CleanUp.wash))
+            // A folder lights up while it is pointed at, looked at or ticked; what is ticked or pointed at inside it lights its own share.
             if !small {
-                RoomPlanDots(color: color, count: dots, bright: bright(room, of: dots, whole: isTicked || isPicked || hovered == room.id), dims: true)
+                RoomPlanDots(color: color, count: dots, bright: bright(room, of: dots, lit: lit,
+                                                                                 whole: isTicked || isPicked || hovered == room.id), dims: true)
                     .padding(.top, RoomTokens.Screen2.planDotsTop)
                     .padding([.horizontal, .bottom], RoomTokens.Space.row)
             }
@@ -303,9 +327,18 @@ struct RoomDiskRoomsView: View {
         }
     }
 
-    private func bright(_ room: RoomDiskRoom, of dots: Int?, whole: Bool) -> Int {
-        guard !selection.contains(room.id), let dots, let going = going[room.id] else { return whole ? .max : 0 }
-        return max(1, Int((Double(dots) * Double(going) / Double(max(1, room.room.bytes))).rounded()))
+    /// What is ticked, or what the list is about while nothing is; and whatever the pointer is on in the list.
+    private var lit: [String: Int64] {
+        let ids = rooms.map(\.id)
+        guard let thing = glance.thing, !selection.contains(thing.path), !selection.isCovered(thing.path) else {
+            return selection.isEmpty ? about : going
+        }
+        return going.merging(RoomDiskRoomsLayout.shares([thing], in: ids), uniquingKeysWith: +)
+    }
+
+    private func bright(_ room: RoomDiskRoom, of dots: Int?, lit: Int64?, whole: Bool) -> Int {
+        guard !selection.contains(room.id), let dots, let lit else { return whole ? .max : 0 }
+        return max(1, Int((Double(dots) * Double(lit) / Double(max(1, room.room.bytes))).rounded()))
     }
 
     private func press(_ room: RoomDiskRoom) {

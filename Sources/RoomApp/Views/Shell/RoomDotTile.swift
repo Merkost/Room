@@ -17,6 +17,8 @@ struct RoomDotTile: View {
     var rings = false
     var lit = false
     var selected = false
+    /// The share of it that is ticked, lit instead of all of it.
+    var going: Double?
     /// What the pointer is told, when the name alone doesn't say it.
     var hint: String?
     var choose: (() -> Void)?
@@ -54,7 +56,8 @@ struct RoomDotTile: View {
                 shape.fill(color.opacity(isLit && !lit ? RoomTokens.CleanUp.washHover : RoomTokens.CleanUp.wash))
             }
             if hasDots {
-                RoomPlanDots(color: color, rings: rings, count: dots, bright: isLit ? .max : 0, dims: true)
+                RoomPlanDots(color: color, rings: rings, count: dots, bright: isLit ? .max : 0,
+                             brightShare: hide.masksNow ? nil : going, dims: true)
                     .padding(.top, dotsTop)
                     .padding([.horizontal, .bottom], RoomTokens.Space.row + 2)
             }
