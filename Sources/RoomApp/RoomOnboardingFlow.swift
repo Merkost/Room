@@ -24,7 +24,7 @@ nonisolated enum RoomOnboardingEffect: Equatable, Sendable {
     case markSeen                       // RoomOnboardingVersion = RoomOnboardingFlow.version
     case close
     case navigate(String)               // RoomDestination raw value
-    case scanHome(confirmed: Bool)      // RoomInsightsModel.scanHome(confirmed:): picker only if no remembered home scope
+    case scanHome                       // RoomInsightsModel.scanHome(): picker only if Room can't read it yet
     case chooseStoreCachesFolder        // Store: RoomViewModel.chooseStoreFolder(scanAfterApproval: true)
     case startCachesCheck               // Direct: RoomViewModel.scan()
     case enableMenuBar                  // RoomMenuBarEnabled = true
@@ -75,7 +75,7 @@ nonisolated enum RoomOnboardingFlow {
 
     static func effects(_ choice: RoomOnboardingChoice, edition: RoomOnboardingEdition) -> [RoomOnboardingEffect] {
         switch (choice, edition) {
-        case (.mapHome, _): [.markSeen, .close, .navigate("overview"), .scanHome(confirmed: true)]
+        case (.mapHome, _): [.markSeen, .close, .navigate("overview"), .scanHome]
         case (.checkCaches, .store): [.markSeen, .close, .navigate("clean"), .chooseStoreCachesFolder]
         case (.checkCaches, .direct): [.markSeen, .close, .navigate("clean"), .startCachesCheck]
         case (.menuBar, _): [.markSeen, .close, .enableMenuBar, .showMonitorOnce]
@@ -246,7 +246,7 @@ nonisolated enum RoomOnboardingCopy {
             if case .tooLarge = plan {
                 return .init(strong: strong, secondary: tooLarge)
             }
-            return .init(strong: strong, secondary: T.string("onboarding.v3.step1.honest", "Room draws only what it has measured."))
+            return .init(strong: strong, secondary: T.string("onboarding.v3.step1.honest", "Room draws only what it has scanned."))
         }
     }
 
@@ -272,43 +272,31 @@ nonisolated enum RoomOnboardingCopy {
 
     /// The ellipsis means "more input follows": the folder picker opens before anything is read.
     static func mapTitle(needsPicker: Bool) -> String {
-        needsPicker ? T.string("onboarding.v3.map.picker", "Map my home folder…") : T.string("onboarding.v3.map", "Map my home folder")
+        needsPicker ? T.string("onboarding.v3.map.picker", "Select your home folder…") : T.string("onboarding.v3.map", "Scan your home folder")
     }
 
-    static func mapContext(edition: RoomOnboardingEdition, needsPicker: Bool) -> String {
-        let first = needsPicker ? T.string("onboarding.v3.map.next", "Next: macOS asks you to choose your home folder.")
-                                : T.string("onboarding.v3.map.now", "Room starts mapping right away.")
-        let second = edition == .store
-            ? T.string("onboarding.v3.map.store", "Pictures and Music stay out. Room reads sizes, never file contents.")
-            : T.string("onboarding.v3.map.direct", "Pictures and Music stay out.")
-        return "\(first) \(second)"
+    static var mapContext: String {
+        T.string("onboarding.v3.map.why", "See what takes up space. Room only reads sizes.")
     }
-
-    static var fullDiskTitle: String { T.string("onboarding.v3.fda.title", "Full Disk Access") }
-    static var fullDiskDetail: String {
-        T.string("onboarding.v3.fda.detail", "Optional. Lets Room size Mail, Messages and other protected folders.")
-    }
-    static var fullDiskGranted: String { T.string("onboarding.v3.fda.granted", "On. Protected folders are sized too.") }
-    static var fullDiskAllow: String { T.string("onboarding.v3.fda.allow", "Allow…") }
 
     static func cachesTitle(edition: RoomOnboardingEdition) -> String {
-        edition == .store ? T.string("onboarding.v3.caches.store", "Check caches…") : T.string("onboarding.v3.caches", "Check caches")
+        edition == .store ? T.string("onboarding.v3.caches.store", "Find caches…") : T.string("onboarding.v3.caches", "Find caches")
     }
     static func cachesHint(edition: RoomOnboardingEdition) -> String {
-        edition == .store ? T.string("onboarding.v3.a11y.caches.store", "Opens Caches and asks for a folder.")
-                          : T.string("onboarding.v3.a11y.caches", "Opens Caches and starts a check.")
+        edition == .store ? T.string("onboarding.v3.a11y.caches.store", "Opens Clean Up and asks for a folder.")
+                          : T.string("onboarding.v3.a11y.caches", "Opens Clean Up and starts a scan.")
     }
 
     static func cachesDetail(edition: RoomOnboardingEdition) -> String {
         edition == .store
             ? T.string("onboarding.v3.caches.detail.store", "Choose a folder. Room finds its caches. You review first.")
-            : T.string("onboarding.v3.caches.detail", "Finds caches that rebuild themselves. You review first.")
+            : T.string("onboarding.v3.caches.detail", "Files apps can make again. You review before anything moves.")
     }
 
     static var menuBarDetail: String {
         T.string("onboarding.v3.menuBar.detail", "Free space and memory pressure in the menu bar.")
     }
-    static var menuBarTitle: String { T.string("onboarding.v3.menuBar", "Watch memory") }
+    static var menuBarTitle: String { T.string("onboarding.v3.menuBar", "Add to menu bar") }
     static var menuBarHint: String { T.string("onboarding.v3.a11y.menuBar", "Adds Room to the menu bar.") }
     static var busy: String { T.string("onboarding.v3.busy", "Room is finishing up. One moment.") }
     /// The example's chip and its tooltip: honesty as a glyph, the sentence only on hover and for VoiceOver.
@@ -345,7 +333,7 @@ nonisolated enum RoomOnboardingCopy {
             return T.string("onboarding.v3.a11y.plan.unavailable", "Your Mac. Free space not available yet.")
         }
         if hidden { return T.string("onboarding.v3.a11y.plan.hidden", "Your Mac. Sizes hidden.") }
-        return T.format("onboarding.v3.a11y.plan", "Your Mac: %1$@ free of %2$@. %3$@ not mapped yet.",
+        return T.format("onboarding.v3.a11y.plan", "Your Mac: %1$@ free of %2$@. %3$@ not scanned yet.",
                         format(m.free), format(m.capacity), format(m.capacity - m.free))
     }
     static func captionAccessibility(_ plan: RoomOverviewPlanInput, hidden: Bool, format: (Int64) -> String) -> String {
@@ -380,7 +368,7 @@ nonisolated enum RoomOnboardingCopy {
             }
         }
         for e in [RoomOnboardingEdition.direct, .store] {
-            for n in [false, true] { out += [mapTitle(needsPicker: n), mapContext(edition: e, needsPicker: n)] }
+            for n in [false, true] { out += [mapTitle(needsPicker: n), mapContext] }
             out += [cachesTitle(edition: e), cachesHint(edition: e), cachesDetail(edition: e)]
         }
         out += [menuBarTitle, menuBarHint, busy, exampleChip, exampleOnly, putBack, exampleRoom, exampleRoomHint, exampleLead,
@@ -395,9 +383,9 @@ nonisolated enum RoomOnboardingCopy {
 
 /// Copy rules from 16 §1 and the brief: no exclamation marks, no em dash, sentence case (proper nouns allowed).
 nonisolated enum RoomOnboardingCopyLint {
-    /// "Put" (the Put back button) and "Caches" (the screen) are names in the example rail and the VoiceOver hints.
+    /// "Put" (the Put back button) and "Clean Up" (the screen) are names in the example rail and the VoiceOver hints.
     static let properNouns: Set<String> = ["Room", "Mac", "macOS", "Trash", "History", "Overview", "Pictures", "Music",
-                                           "Full", "Disk", "Access", "TB", "GB", "Xcode", "DerivedData", "Put", "Caches", "Mail", "Messages"]
+                                           "Full", "Disk", "Access", "TB", "GB", "Xcode", "DerivedData", "Put", "Clean", "Up", "Mail", "Messages"]
     static func violations(_ s: String) -> [String] {
         var v: [String] = []
         if s.contains("!") { v.append("exclamation") }

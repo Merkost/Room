@@ -1,0 +1,262 @@
+import AppKit
+import RoomCore
+import SwiftUI
+
+/// What the pointer or the keyboard is on. Read only by the line under the picture, so moving across it redraws one line.
+@Observable @MainActor
+final class RoomCleanUpPointer {
+    var item: RoomCleanUpItem?
+}
+
+/// Everything that could go, as rooms of dots. Pressing a room sends its dots into the space you get back.
+struct RoomCleanUpStageView: View {
+    let items: [RoomCleanUpItem]
+    let mode: RoomCleanUpStage.Mode
+    let pointer: RoomCleanUpPointer
+    let enabled: Bool
+    /// Places a running scan has still to read. Nil once it is done.
+    var left: Int? = nil
+    let toggle: (RoomCleanUpItem) -> Void
+    let showList: () -> Void
+
+    @Environment(\.roomHide) private var hide
+    @Environment(\.roomMotion) private var motion
+    @Environment(\.roomAccent) private var accent
+    @State private var size = CGSize.zero
+    @State private var stage = RoomCleanUpStage()
+    @State private var flight: Flight?
+    @State private var hovered: String?
+
+    /// Dots on their way: where each one was when the picture last changed.
+    private struct Flight: Equatable {
+        let from: [String: [RoomCleanUpStage.Dot]]
+        let start: Date
+        let length: TimeInterval
+    }
+
+    private struct Key: Equatable {
+        let items: [RoomCleanUpItem]
+        let mode: RoomCleanUpStage.Mode
+        let size: CGSize
+        let hidden: Bool
+    }
+
+    var body: some View {
+        let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        ZStack(alignment: .topLeading) {
+            ForEach(stage.tiles) { tile in
+                tileView(tile, item: byID[tile.id])
+                    .frame(width: tile.frame.width, height: tile.frame.height)
+                    .offset(x: tile.frame.minX, y: tile.frame.minY)
+            }
+            .animation(motion.animation(RoomTokens.Motion.ui, fallback: nil), value: stage.tiles.map(\.frame))
+            if mode == .age { axis }
+            bag
+            TimelineView(.animation(paused: flight == nil)) { tick in
+                Canvas { context, _ in draw(in: &context, at: tick.date, byID: byID) }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(minHeight: RoomTokens.CleanUp.minHeight)
+        .onGeometryChange(for: CGSize.self, of: { $0.size }, action: { size = $0 })
+        .onChange(of: Key(items: items, mode: mode, size: size, hidden: hide.masksNow), initial: true) { old, new in
+            lay(new, flies: motion.isFull && !stage.tiles.isEmpty && old.size == new.size)
+        }
+        .task(id: flight) {
+            guard let flight else { return }
+            do { try await Task.sleep(for: .seconds(flight.length)) } catch { return }
+            self.flight = nil
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("What could go")
+    }
+
+    private func lay(_ key: Key, flies: Bool) {
+        let now = Date()
+        let from = Dictionary(stage.tiles.map { tile in
+            (tile.id, tile.home.indices.map { position(of: $0, in: tile, at: now) })
+        }, uniquingKeysWith: { first, _ in first })
+        stage = .make(items: key.items, mode: key.mode, size: key.size, now: now, hidden: key.hidden)
+        guard flies else { return flight = nil }
+        let most = stage.tiles.map(\.home.count).max() ?? 0
+        flight = Flight(from: from, start: now,
+                        length: RoomTokens.CleanUp.flight + Double(most) * RoomTokens.CleanUp.flightStep)
+    }
+
+    private func position(of index: Int, in tile: RoomCleanUpStage.Tile, at now: Date) -> RoomCleanUpStage.Dot {
+        let to = tile.target(index)
+        guard let flight, let dots = flight.from[tile.id], dots.indices.contains(index) else { return to }
+        let from = dots[index]
+        guard from != to else { return to }
+        let elapsed = now.timeIntervalSince(flight.start) - Double(index) * RoomTokens.CleanUp.flightStep
+        let part = CGFloat(RoomTokens.CleanUp.flightCurve.value(at: min(1, max(0, elapsed / RoomTokens.CleanUp.flight))))
+        let lift = RoomTokens.CleanUp.flightLift + CGFloat(index % 7) * RoomTokens.CleanUp.flightLiftStep
+        return .init(x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part - sin(.pi * part) * lift,
+                     radius: from.radius + (to.radius - from.radius) * part)
+    }
+
+    private func draw(in context: inout GraphicsContext, at now: Date, byID: [String: RoomCleanUpItem]) {
+        func circle(_ dot: RoomCleanUpStage.Dot, inset: CGFloat = 0) -> Path {
+            let r = max(0.5, dot.radius - inset)
+            return Path(ellipseIn: CGRect(x: dot.x - r, y: dot.y - r, width: r * 2, height: r * 2))
+        }
+        for tile in stage.tiles {
+            let color = color(byID[tile.id])
+            for dot in tile.home.prefix(tile.going) {
+                context.stroke(circle(dot, inset: 0.5), with: .color(color.opacity(RoomTokens.CleanUp.vacated)),
+                               lineWidth: RoomTokens.CleanUp.vacatedStroke)
+            }
+        }
+        for tile in stage.tiles {
+            let color = color(byID[tile.id])
+            let shown = byID[tile.id]?.tickable == false ? color.opacity(RoomTokens.CleanUp.staying) : color
+            for index in tile.home.indices { context.fill(circle(position(of: index, in: tile, at: now)), with: .color(shown)) }
+        }
+    }
+
+    private func color(_ item: RoomCleanUpItem?) -> Color {
+        item.map { (RoomTokens.Kind(rawValue: $0.kind.rawValue) ?? .system).mark } ?? RoomTokens.Ink.tertiary
+    }
+
+    @ViewBuilder private func tileView(_ tile: RoomCleanUpStage.Tile, item: RoomCleanUpItem?) -> some View {
+        let shape = RoundedRectangle(cornerRadius: RoomTokens.Screen2.planRadius)
+        let wash = item?.isTicked == true ? RoomTokens.CleanUp.washTicked
+            : hovered == tile.id ? RoomTokens.CleanUp.washHover : RoomTokens.CleanUp.wash
+        Button {
+            guard let item else { return showList() }
+            if item.tickable { toggle(item) } else if let url = item.url { reveal(url) }
+        } label: {
+            ZStack(alignment: mode == .age ? .bottom : .topLeading) {
+                if mode == .rooms { shape.fill(color(item).opacity(wash)) } else { Color.clear }
+                name(tile, item: item)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(shape)
+        }
+        .buttonStyle(RoomStillStyle())
+        .disabled(!enabled && item?.tickable == true)
+        .animation(motion.animation(RoomTokens.Motion.quick, fallback: nil), value: wash)
+        .onHover { inside in
+            hovered = inside ? tile.id : (hovered == tile.id ? nil : hovered)
+            if inside { pointer.item = item } else if pointer.item == item { pointer.item = nil }
+        }
+        .contextMenu {
+            if let url = item?.url { Button("Show in Finder") { reveal(url) } }
+        }
+        .accessibilityLabel(label(tile, item: item))
+        .accessibilityValue(item.map { item in
+            let size = hide.masksNow ? "size hidden" : RoomFormat.gb(item.bytes)
+            return item.tickable ? "\(size), \(item.isTicked ? "chosen" : "not chosen")" : size
+        } ?? "")
+        .accessibilityAddTraits(item?.isTicked == true ? .isSelected : [])
+        .accessibilityHint(item.map { hide.masksNow ? "" : $0.note } ?? "Opens the list")
+    }
+
+    @ViewBuilder private func name(_ tile: RoomCleanUpStage.Tile, item: RoomCleanUpItem?) -> some View {
+        let text = item?.name ?? "\(tile.count) smaller"
+        if mode == .age {
+            // Under its cluster; the small ones say their name in the line below the picture.
+            if !tile.isSmall {
+                RoomMaskable(text, kind: .name).font(RoomTokens.Typography.micro).foregroundStyle(RoomTokens.Ink.secondary)
+                    .lineLimit(1).truncationMode(.middle)
+                    .frame(width: max(tile.frame.width, RoomTokens.Screen2.planMinFreeWidth))
+                    .offset(y: RoomTokens.Space.group)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 1) {
+                Group { if item == nil { Text(text) } else { RoomMaskable(text, kind: .name) } }
+                    .font(tile.isSmall ? RoomTokens.Typography.micro : RoomTokens.Typography.bodyStrong)
+                    .foregroundStyle(RoomTokens.Ink.graphite)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                if !tile.isSmall {
+                    RoomMaskable(RoomFormat.gb(tile.bytes)).font(RoomTokens.Typography.captionNumeric)
+                        .foregroundStyle(RoomTokens.Ink.secondary).lineLimit(1)
+                }
+            }
+            .padding(.horizontal, tile.isSmall ? RoomTokens.Space.row : RoomTokens.Screen2.planPad)
+            .padding(.top, tile.isSmall ? RoomTokens.Space.tight : RoomTokens.Space.row)
+        }
+    }
+
+    private func label(_ tile: RoomCleanUpStage.Tile, item: RoomCleanUpItem?) -> String {
+        guard let item else { return "\(tile.count) smaller things" }
+        return hide.masksNow ? "Name hidden" : item.name
+    }
+
+    private var axis: some View {
+        let area = CGRect(x: 0, y: 0, width: max(1, stage.bag.minX), height: size.height)
+        return ForEach(RoomCleanUpStage.months, id: \.0) { months, title in
+            Text(title).font(RoomTokens.Typography.micro).foregroundStyle(RoomTokens.Ink.tertiary)
+                .fixedSize()
+                .position(x: RoomCleanUpStage.x(months: Double(months), in: area, metrics: .init()),
+                          y: size.height - RoomTokens.Space.row)
+        }
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var bag: some View {
+        if let left {
+            RoomScanRest(left: left == 1 ? "1 place" : "\(left) places", reading: true)
+                .frame(width: stage.bag.width, height: stage.bag.height)
+                .offset(x: stage.bag.minX, y: stage.bag.minY)
+                .allowsHitTesting(false)
+        } else {
+            chosen
+        }
+    }
+
+    private var chosen: some View {
+        let going = RoomCleanUpList.goingBytes(items)
+        let shape = RoundedRectangle(cornerRadius: RoomTokens.Screen2.planRadius)
+        return VStack(alignment: .leading, spacing: 1) {
+            if going > 0 { RoomMaskable(RoomFormat.gb(going)).font(RoomTokens.Screen2.figure).foregroundStyle(accent.text) }
+            Text(going > 0 ? "you get back" : "Nothing chosen yet").font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+        }
+        .lineLimit(1)
+        .padding(RoomTokens.Screen2.planPad)
+        .frame(width: stage.bag.width, height: stage.bag.height, alignment: .topLeading)
+        .background { shape.strokeBorder(RoomTokens.Ink.tertiary, style: StrokeStyle(lineWidth: 1.5, dash: RoomTokens.CleanUp.dash)) }
+        .offset(x: stage.bag.minX, y: stage.bag.minY)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func reveal(_ url: URL) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+}
+
+/// A room's dots are drawn over it, so it neither shrinks when pressed nor greys out while a scan runs.
+private struct RoomStillStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label }
+}
+
+/// The one line under the picture: what the thing pointed at is, and what happens if it goes.
+struct RoomCleanUpReadout: View {
+    let pointer: RoomCleanUpPointer
+    let unit: Int64
+    var scanning = false
+    @Environment(\.roomHide) private var hide
+
+    private static let own = RoomFolderTrashModel.isAvailable ? "Click anything to add it or leave it out."
+        : "Dim ones are yours to move. Press one to see it in Finder."
+
+    var body: some View {
+        Group {
+            if let item = pointer.item, !hide.masksNow {
+                Text("\(Text(verbatim: item.name).foregroundStyle(RoomTokens.Ink.graphite).fontWeight(.medium))  \(Text(verbatim: item.note))")
+            } else if scanning {
+                Text("A scan only reads. Nothing moves.")
+            } else {
+                Text(hide.masksNow ? "Nothing moves without a review." : "\(Self.own) Each dot is \(RoomFormat.gb(unit)).")
+            }
+        }
+        .font(RoomTokens.Typography.body)
+        .foregroundStyle(RoomTokens.Ink.secondary)
+        .lineLimit(1)
+        .truncationMode(.tail)
+        .frame(maxWidth: .infinity, minHeight: RoomTokens.CleanUp.readout, alignment: .leading)
+        .accessibilityHidden(pointer.item != nil)
+    }
+}

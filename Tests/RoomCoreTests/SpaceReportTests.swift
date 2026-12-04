@@ -106,7 +106,7 @@ struct SpaceReportTests {
     @Test func theSystemDataShareIsTheSumOfWhatMacOSUsuallyCountsThere() {
         let report = report(home: home, volumes: volumes)
         // caches 9, app data 9, sandboxed 6, hidden 9, other Library 3, developer 20, swap 3. The 50 Room can't
-        // explain may well be someone's photo library, which the map leaves out.
+        // explain may well be someone's photo library, which the scan leaves out.
         #expect(report.systemDataBytes == 59 * gb)
     }
 

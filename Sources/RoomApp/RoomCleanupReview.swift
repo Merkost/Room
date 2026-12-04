@@ -128,7 +128,7 @@ nonisolated enum RoomStoreGrantPlan {
 
 /// The review sheet's words (nav-v3): "Move 22 GB to Trash?" and one plain line about what happens next.
 nonisolated enum RoomReviewWords {
-    enum Kind: Sendable { case caches, cachesInFolder, ownFolders, foundFolders, buildFolders }
+    enum Kind: Sendable { case caches, cachesInFolder, ownFolders, foundFolders, buildFolders, cleanUp }
 
     static func title(_ bytes: Int64, hidden: Bool) -> String {
         hidden ? "Move ••• to Trash?" : "Move \(RoomFormat.gb(bytes)) to Trash?"
@@ -147,8 +147,9 @@ nonisolated enum RoomReviewWords {
         return parts.joined(separator: ", ")
     }
 
+    /// `named`: the list itself says which of them may be an only copy.
     /// `comesBack` matters to cache reviews only: logs and diagnostics are gone for good once Trash is emptied.
-    static func body(_ kind: Kind, comesBack: Bool = false) -> String {
+    static func body(_ kind: Kind, comesBack: Bool = false, named: Bool = false) -> String {
         switch kind {
         case .caches:
             (comesBack ? "Rebuildable caches. " : "")
@@ -160,6 +161,9 @@ nonisolated enum RoomReviewWords {
             "Room picked these out from their names, sizes and dates, and can be wrong. History can put them back, and the space returns once you empty Trash."
         case .ownFolders:
             "These are your own files and folders, not caches. History can put them back, and the space returns once you empty Trash."
+        case .cleanUp:
+            (named ? "" : comesBack ? "Caches and build folders. " : "Some of these may be your only copy. ")
+                + "History can put all of it back, and the space returns once you empty Trash."
         case .buildFolders:
             "Folders your project tools make again when you install or build. History can put them back, and the space returns once you empty Trash."
         }

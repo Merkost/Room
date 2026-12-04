@@ -29,7 +29,7 @@ struct RoomOverviewPresentationTests {
         model.update(capacity: sample, goalBytes: nil, caches: check, invalidatedAt: date)
         #expect(model.snapshot.action == .checkCaches)
         #expect(!model.snapshot.sentence.contains("8.4"))
-        #expect(model.cacheCaption == "Checked just now")
+        #expect(model.cacheCaption == "Scanned just now")
     }
 
     @Test func overviewHideTitleAndShortcut() throws {

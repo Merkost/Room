@@ -27,7 +27,6 @@ nonisolated struct RoomBlueprint: Sendable {
     private(set) var drawn: [Room] = []                    // measured rooms the layout uses now
     private(set) var pending: [Room] = []                  // finished, waiting for the next re-flow
     private(set) var lastReflow: Date?
-    private(set) var beforeLastReflow: [Room] = []
     private(set) var files = 0
     private(set) var bytesSoFar: Int64 = 0
     private(set) var phase: Phase = .scanning
@@ -68,7 +67,6 @@ nonisolated struct RoomBlueprint: Sendable {
     mutating func finish(at now: Date) { guard phase == .scanning else { return }; if !pending.isEmpty { commit(now) }; phase = .done }
 
     private mutating func commit(_ now: Date) {
-        beforeLastReflow = rooms
         for room in pending {
             if let i = drawn.firstIndex(where: { $0.name == room.name }) { drawn[i] = room } else { drawn.append(room) }
         }
@@ -97,10 +95,10 @@ nonisolated struct RoomBlueprint: Sendable {
         "\(formatFiles(files)) files · \(formatBytes(bytesSoFar)) so far"
     }
 
-    /// DM-25 pill and readout after Stop: "Scan stopped · 7 of 12 rooms measured" (count unknown: "7 rooms measured").
+    /// DM-25 pill and readout after Stop: "Scan stopped · 7 of 12 rooms scanned" (count unknown: "7 rooms scanned").
     var stoppedSummary: String {
-        if let total = topLevelTotal { return "Scan stopped · \(measuredCount) of \(total) rooms measured" }
-        return "Scan stopped · \(measuredCount) rooms measured"
+        if let total = topLevelTotal { return "Scan stopped · \(measuredCount) of \(total) rooms scanned" }
+        return "Scan stopped · \(measuredCount) rooms scanned"
     }
 }
 
@@ -108,25 +106,5 @@ nonisolated extension RoomBlueprint.Room {
     var isEarlier: Bool {
         if case .earlier = state { return true }
         return false
-    }
-}
-
-nonisolated extension RoomBlueprint {
-    static func tree(rooms: [Room], maximumTiles: Int) -> RoomTreeNode {
-        let ordered = rooms.filter { $0.bytes > 0 }.sorted {
-            $0.bytes != $1.bytes ? $0.bytes > $1.bytes : $0.name < $1.name
-        }
-        let keep = ordered.count > maximumTiles ? max(0, maximumTiles - 1) : maximumTiles
-        let hidden = ordered.dropFirst(keep)
-        let children = ordered.prefix(keep).map { room in
-            RoomTreeNode(name: room.name, relativePath: room.name, allocatedBytes: room.bytes, fileCount: 0,
-                         kindBytes: room.kind.map { [$0: room.bytes] } ?? [:], isPartial: room.isPartial, isDirectory: true,
-                         children: [], other: nil)
-        }
-        let other: RoomTreeNode.OtherGroup? = hidden.isEmpty ? nil : .init(itemCount: hidden.count,
-            allocatedBytes: hidden.reduce(0) { $0 + $1.bytes }, isPartial: hidden.contains(where: \.isPartial))
-        return RoomTreeNode(name: "", relativePath: "", allocatedBytes: ordered.reduce(0) { $0 + $1.bytes },
-                            fileCount: 0, kindBytes: [:], isPartial: true, isDirectory: true,
-                            children: children, other: other)
     }
 }

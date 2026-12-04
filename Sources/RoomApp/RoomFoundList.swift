@@ -7,7 +7,7 @@ nonisolated struct RoomRunningApp: Equatable, Sendable {
     let name: String
 }
 
-/// One folder Room has no cleanup rule for, as Caches lists it.
+/// One folder Room has no cleanup rule for, as Clean Up lists it.
 nonisolated struct RoomFoundRow: Identifiable, Equatable, Sendable {
     var id: String { item.id }
     let item: RoomLeftItem
@@ -75,21 +75,6 @@ nonisolated enum RoomFoundList {
             return names.contains(identifier) || names.contains(app.name.lowercased())
                 || maker.map(names.contains) == true
         }?.name
-    }
-
-    /// What sits in the groups a person could tick from. Open apps aren't asked about: this is only a total to look at.
-    static func reviewableBytes(items: [RoomLeftItem], words: (RoomLeftItem) -> FolderDescription?,
-                                subject: (RoomLeftItem) -> FolderSubject?, installers: [RoomLeftItem],
-                                protected: [String], movable: (URL) -> Bool = { _ in true }) -> Int64 {
-        make(items: items, words: words, subject: subject, installers: installers, protected: protected,
-             running: [], canMove: true, movable: movable)
-            .filter { $0.category != nil }.reduce(0) { $0 + $1.bytes }
-    }
-
-    /// Overview's line about them, or nil when there is nothing to look through.
-    static func overviewLine(bytes: Int64, format: (Int64) -> String, hidden: Bool) -> String? {
-        guard bytes > 0 else { return nil }
-        return hidden ? "More to look through in Caches" : "\(format(bytes)) more to look through in Caches"
     }
 
     /// Whether every one of these may still be ticked, asked again just before they move.

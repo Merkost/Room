@@ -33,7 +33,7 @@ nonisolated enum RoomMapDescribeCopy {
             let labelling = "Labelling \(localItems) \(localItems == 1 ? "item" : "items")"
             return brief ? labelling : "\(labelling) with the local model. This can take minutes."
         }
-        return "Reading the map"
+        return "Reading the scan"
     }
 }
 

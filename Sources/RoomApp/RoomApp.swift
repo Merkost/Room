@@ -6,7 +6,13 @@ import SwiftUI
 struct RoomApp: App {
     @NSApplicationDelegateAdaptor(RoomApplicationDelegate.self) private var delegate
     @State private var model: RoomViewModel
-    @State private var insights = RoomInsightsModel(volumeHistory: .shared, pressureWriter: .shared, activityCenter: .shared,
+    @State private var insights = RoomInsightsModel(readsEverything: {
+        #if ROOM_APP_STORE
+        false
+        #else
+        RoomFullDiskAccess.status() == .granted
+        #endif
+    }, volumeHistory: .shared, pressureWriter: .shared, activityCenter: .shared,
         mapDescriptions: RoomDescribeModel(library: .shared, automatic: false))
     @State private var navigation = RoomWindowNavigation()
     @State private var memoryActions = MemoryActionsModel()
@@ -287,6 +293,9 @@ final class RoomApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
+        #if !ROOM_APP_STORE
+        RoomFullDiskAccess.shared.refresh()
+        #endif
         insights?.recordCapacityOnActivation()
     }
 

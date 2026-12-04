@@ -55,7 +55,7 @@ struct RoomPopoverPresentationTests {
                           room: .measured(pinned, history))
         #expect(output.strings == [
             "312 GB free", "of 994 GB", "Goal: keep 50 GB free",
-            "Review 8.4 GB of caches", "Checked yesterday",
+            "Review 8.4 GB of caches", "Scanned yesterday",
             "16.2 GB", "of 32 GB memory", "Normal", "Work", "+3.2 GB since Monday", "74.3 GB",
             "Open Room", "Settings", "Quit"
         ])
@@ -68,16 +68,14 @@ struct RoomPopoverPresentationTests {
                           room: .measured(pinned, history))
         #expect(output.disk.accessibilityLabel == "Free space, 312 gigabytes of 994, goal 50. Open Disk Map.")
         #expect(output.memory.accessibilityLabel == "Memory, 16.2 gigabytes of 32, Normal pressure. Open Memory.")
-        #expect(output.action.accessibilityLabel == "Review 8.4 gigabytes of caches, checked yesterday. Opens Caches.")
-        #expect(output.room.accessibilityLabel == "Work, 74.3 gigabytes, plus 3.2 gigabytes since Monday. Open in Disk Map.")
+        #expect(output.action.accessibilityLabel == "Review 8.4 gigabytes of caches, scanned yesterday. Opens Clean Up.")
+        #expect(output.room?.accessibilityLabel == "Work, 74.3 gigabytes, plus 3.2 gigabytes since Monday. Open in Disk Map.")
     }
 
-    @Test func diskBarFillsUsedSpaceAndPlacesTheGoalAtCapacityMinusGoal() throws {
+    @Test func diskDotsFillTheUsedSpace() throws {
         let disk = make().disk
         let used = try #require(disk.usedFraction)
-        let goal = try #require(disk.goalFraction)
         #expect(abs(used - 682.0 / 994.0) < 1e-12)
-        #expect(abs(goal - 944.0 / 994.0) < 1e-12)
         #expect(!disk.belowGoal)
     }
 
@@ -89,7 +87,7 @@ struct RoomPopoverPresentationTests {
         #expect(!make(input: below).disk.belowGoal)
         below.goalBytes = 0
         let withoutGoal = make(input: below).disk
-        #expect(withoutGoal.goalCaption == nil && withoutGoal.goalFraction == nil && !withoutGoal.belowGoal)
+        #expect(withoutGoal.goalCaption == nil && !withoutGoal.belowGoal)
         #expect(withoutGoal.accessibilityLabel == "Free space, 50 gigabytes of 994. Open Disk Map.")
     }
 
@@ -98,12 +96,12 @@ struct RoomPopoverPresentationTests {
         values.diskFreeBytes = -gb
         values.goalBytes = 2_000 * gb
         let low = make(input: values).disk
-        #expect(low.value == "0 GB free" && low.usedFraction == 1 && low.goalFraction == 0)
+        #expect(low.value == "0 GB free" && low.usedFraction == 1)
         values.diskFreeBytes = 2_000 * gb
         values.goalBytes = -gb
         let high = make(input: values).disk
         #expect(high.value == "994 GB free" && high.usedFraction == 0)
-        #expect(high.goalCaption == nil && high.goalFraction == nil && !high.belowGoal)
+        #expect(high.goalCaption == nil && !high.belowGoal)
     }
 
     @Test func missingDiskShowsUnavailableAndRetainsOnlyTheKnownGoal() {
@@ -111,7 +109,7 @@ struct RoomPopoverPresentationTests {
         values.diskFreeBytes = nil
         let disk = make(input: values).disk
         #expect(disk.value == "—" && disk.caption == "Free space unavailable")
-        #expect(disk.usedFraction == nil && disk.goalFraction == nil && !disk.belowGoal)
+        #expect(disk.usedFraction == nil && !disk.belowGoal)
         #expect(disk.goalCaption == "Goal: keep 50 GB free")
         #expect(disk.accessibilityLabel == "Free space unavailable. Open Disk Map.")
         #expect(make(capacity: 0).disk.value == "—")
@@ -171,12 +169,12 @@ struct RoomPopoverPresentationTests {
 
     @Test func thereIsAlwaysOneNextStepAndItSaysWhatRoomKnows() {
         let unchecked = make().action
-        #expect(unchecked.title == "Find space to free" && unchecked.caption == "Caches not checked yet")
+        #expect(unchecked.title == "Find space to free" && unchecked.caption == "Not scanned yet")
         let found = make(caches: RoomCachesCheck(at: now, bytes: 8_400_000_000, partial: true)).action
-        #expect(found.title == "Review ≥ 8.4 GB of caches" && found.caption == "Checked just now")
-        #expect(found.accessibilityLabel == "Review at least 8.4 gigabytes of caches, checked just now. Opens Caches.")
+        #expect(found.title == "Review ≥ 8.4 GB of caches" && found.caption == "Scanned just now")
+        #expect(found.accessibilityLabel == "Review at least 8.4 gigabytes of caches, scanned just now. Opens Clean Up.")
         let nothing = make(caches: RoomCachesCheck(at: now, bytes: 0, partial: false)).action
-        #expect(nothing.title == "Open Caches" && nothing.caption == "Nothing to clear · checked just now")
+        #expect(nothing.title == "Open Clean Up" && nothing.caption == "Nothing to clear · scanned just now")
     }
 
     @Test func underTheGoalSaysByHowMuch() {
@@ -185,43 +183,39 @@ struct RoomPopoverPresentationTests {
         #expect(make(input: below).disk.goalCaption == "3 GB under your 50 GB goal")
     }
 
-    @Test func anEmptyPinIsOneQuietLine() {
-        let strings = make().strings
-        #expect(!strings.contains("Pin a folder"), "the link says it once")
-        #expect(strings.contains("Pin a Folder…"))
+    @Test func withoutAPinnedFolderThereIsNoRowForOne() {
+        #expect(make().room == nil)
+        #expect(Array(make().strings.suffix(4)) == ["Normal", "Open Room", "Settings", "Quit"])
     }
 
-    @Test func emptyMeasuringAndUnavailableRoomsHaveTheirSpecifiedStates() {
-        let empty = make().room
-        #expect(empty.title == "Pin a folder" && empty.caption == "Track a folder’s size by week" && empty.accessory == "Pin a Folder…")
-        #expect(empty.accessibilityLabel == "Pin a folder. See how much it grows each week.")
+    @Test func measuringAndUnavailableRoomsHaveTheirSpecifiedStates() {
         let measuring = make(room: .measuring(pinned)).room
-        #expect(measuring.title == "Work" && measuring.caption == "Measuring…" && measuring.accessory == "—")
-        #expect(measuring.accessibilityLabel == "Work, measuring. Open in Disk Map.")
+        #expect(measuring?.title == "Work" && measuring?.caption == "Measuring…" && measuring?.accessory == "—")
+        #expect(measuring?.accessibilityLabel == "Work, measuring. Open in Disk Map.")
         let unavailable = make(room: .unavailable(pinned)).room
-        #expect(unavailable.title == "Room can't read this folder" && unavailable.caption == "Pin it again" && unavailable.accessory == nil)
-        #expect(unavailable.accessibilityLabel == "Room can't read this folder. Pin it again.")
+        #expect(unavailable?.title == "Room can't read this folder" && unavailable?.caption == "Pin it again" && unavailable?.accessory == nil)
+        #expect(unavailable?.accessibilityLabel == "Room can't read this folder. Pin it again.")
     }
 
     @Test func firstMeasurementTracksFromTodayAndFirstPartialResultNeverClaimsCompleteMeasurement() {
         let first = log([(date(2026, 11, 17, 9), 74_300_000_000, false)])
         let tracked = make(room: .measured(pinned, first)).room
-        #expect(tracked.title == "Work" && tracked.accessory == "74.3 GB" && tracked.caption == "Tracking from today")
+        #expect(tracked?.title == "Work" && tracked?.accessory == "74.3 GB" && tracked?.caption == "Tracking from today")
         let partial = log([(date(2026, 11, 17, 9), 74_300_000_000, true)])
         let incomplete = make(room: .measured(pinned, partial)).room
-        #expect(incomplete.accessory == "≥ 74.3 GB" && incomplete.caption == "Some folders could not be read")
-        #expect(incomplete.accessibilityLabel == "Work, at least 74.3 gigabytes, some folders could not be read. Open in Disk Map.")
+        #expect(incomplete?.accessory == "≥ 74.3 GB" && incomplete?.caption == "Some folders could not be read")
+        #expect(incomplete?.accessibilityLabel == "Work, at least 74.3 gigabytes, some folders could not be read. Open in Disk Map.")
     }
 
     @Test func partialBaselineSuppressesTheDeltaAndLossesUseSpokenMinus() {
         let partial = log([(date(2026, 11, 15, 20), 71_100_000_000, true),
                            (date(2026, 11, 17, 9), 74_300_000_000, false)])
         let incomplete = make(room: .measured(pinned, partial)).room
-        #expect(incomplete.caption == "Some folders could not be read" && incomplete.accessory == "≥ 74.3 GB")
+        #expect(incomplete?.caption == "Some folders could not be read" && incomplete?.accessory == "≥ 74.3 GB")
         let loss = log([(date(2026, 11, 15, 20), 75_400_000_000, false),
                         (date(2026, 11, 17, 9), 74_300_000_000, false)])
         let shrinking = make(room: .measured(pinned, loss)).room
-        #expect(shrinking.caption == "−1.1 GB since Monday")
-        #expect(shrinking.accessibilityLabel == "Work, 74.3 gigabytes, minus 1.1 gigabytes since Monday. Open in Disk Map.")
+        #expect(shrinking?.caption == "−1.1 GB since Monday")
+        #expect(shrinking?.accessibilityLabel == "Work, 74.3 gigabytes, minus 1.1 gigabytes since Monday. Open in Disk Map.")
     }
 }

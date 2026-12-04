@@ -10,7 +10,7 @@ final class RoomDescriptionLibrary {
     /// The one the app's screens use.
     static let shared = RoomDescriptionLibrary(writer: .shared)
 
-    /// Whether Caches describes by itself after a check, and whether answers are kept between launches.
+    /// Whether Clean Up describes by itself after a check, and whether answers are kept between launches.
     private(set) var isOn: Bool
     /// The model's answers this session, by path.
     private(set) var said: [String: FolderDescription] = [:]

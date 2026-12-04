@@ -38,5 +38,20 @@ import Testing
         #expect(!probes.isEmpty)
         #expect(probes.allSatisfy { $0.path.hasPrefix("/Users/someone/Library/") })
     }
+
+    @MainActor @Test func aTripToSystemSettingsEndsInAReopenUntilAccessIsOn() {
+        var status = RoomFullDiskAccess.Status.notGranted
+        var opened: [URL] = []
+        let access = RoomFullDiskAccess(read: { status }, open: { opened.append($0) })
+        #expect(access.step == .off)
+        access.openSettings()
+        #expect(opened.count == 1 && access.step == .reopen)
+        status = .granted
+        access.refresh()
+        #expect(access.step == .on)
+        status = .notGranted
+        access.refresh()
+        #expect(access.step == .off, "switched off again later")
+    }
 }
 #endif

@@ -96,7 +96,8 @@ final class RoomInsightsModel {
     @ObservationIgnored private let storageAI: StorageAIEngine
     @ObservationIgnored private let fileAccess: RoomFileAccess
     @ObservationIgnored private let folderPicker: @MainActor (String, String, String, URL?) async -> URL?
-    @ObservationIgnored private let confirmHomeMap: @MainActor () async -> Bool
+    /// Full Disk Access already covers every folder, so there is nothing to select.
+    @ObservationIgnored private let readsEverything: @MainActor () -> Bool
     @ObservationIgnored private let diskFallbackConfiguration: (@MainActor ([URL], URL) async -> CacheConfiguration)?
     @ObservationIgnored private var memoryTask: Task<Void, Never>?
     @ObservationIgnored private var diskTask: Task<Void, Never>?
@@ -120,7 +121,7 @@ final class RoomInsightsModel {
     init(access: RoomFileAccess = .shared,
          treeStore: RoomTreeStore = .shared,
          folderPicker: (@MainActor (String, String, String, URL?) async -> URL?)? = nil,
-         confirmHomeMap: (@MainActor () async -> Bool)? = nil,
+         readsEverything: @escaping @MainActor () -> Bool = { false },
          volumeHistory: RoomVolumeHistory = .init(),
          capacityReader: @escaping @MainActor () throws -> RoomVolumeCapacity? = RoomVolumeCapacity.read,
          waitForCapacityTick: @escaping @MainActor () async throws -> Void = {
@@ -156,7 +157,7 @@ final class RoomInsightsModel {
             await RoomNativeFolderPicker.shared.choose(title: title, message: message, prompt: prompt,
                 initialURL: initial, treatsFilePackagesAsDirectories: true)
         }
-        self.confirmHomeMap = confirmHomeMap ?? Self.askToMapHome
+        self.readsEverything = readsEverything
         self.diskFallbackConfiguration = diskFallbackConfiguration
         if let pressureWriter {
             pressureLoad = Task { [weak self] in
@@ -335,7 +336,10 @@ final class RoomInsightsModel {
         pressureWriter?.discardPending(for: .pressure)
     }
 
-    private var suggestedHome: URL {
+    /// The folders macOS lets Room read.
+    var readableFolders: [URL] { fileAccess.folders.map(\.url) }
+
+    var suggestedHome: URL {
         if let injectedHome { return injectedHome }
         #if ROOM_APP_STORE
         return RoomStoreEnvironment.userHome ?? FileManager.default.homeDirectoryForCurrentUser
@@ -365,7 +369,7 @@ final class RoomInsightsModel {
             guard let self else { return }
             defer { self.isChoosingDiskFolder = false }
             guard let approved = await self.folderPicker("Renew folder access",
-                "Choose the original folder to reconnect its Room and saved maps.", "Renew Access", expected) else { return }
+                "Choose the same folder again to reconnect it.", "Renew Access", expected) else { return }
             do {
                 try self.fileAccess.renew(id: folder.id, approvedURL: approved)
                 await self.updateTreeApprovals()
@@ -402,27 +406,20 @@ final class RoomInsightsModel {
         #else
         let home = suggestedHome
         #endif
-        presentFolderPicker(initialURL: home, mapAfterApproval: false, homeApproval: true)
+        presentFolderPicker(initialURL: home, mapAfterApproval: false, selectsHome: true)
     }
 
     private enum DiskPickerNavigation { case unchanged, diskMap, diskMapForNonHome }
 
-    /// `homeConfirmed`: the person already chose to map their home folder (onboarding), so the
-    /// "Map your Home folder?" alert is not asked a second time (D-ONV-8).
-    private func presentFolderPicker(initialURL: URL, mapAfterApproval: Bool, homeApproval: Bool = false,
-                                     homeConfirmed: Bool = false, navigation: DiskPickerNavigation = .unchanged) {
+    private func presentFolderPicker(initialURL: URL, mapAfterApproval: Bool, selectsHome: Bool = false,
+                                     navigation: DiskPickerNavigation = .unchanged) {
         guard !isChoosingDiskFolder, !mapAfterApproval || canChooseDiskLocation else { return }
         isChoosingDiskFolder = true
         Task { [weak self] in
             guard let self else { return }
             defer { self.isChoosingDiskFolder = false }
-            let title = homeApproval ? "Remember home folder access" : "Allow Room to inspect a folder"
-            let message = homeApproval
-                ? "Choose your home folder to remember read-only access to accessible files and hidden folders inside it. macOS may still protect some locations. Other volumes need their own folder approval. Changes always require a separate reviewed write approval."
-                : "Choose a folder to inspect. Room remembers read-only access, including accessible descendants. Supported changes require a separate review and approval."
-            guard let url = await self.folderPicker(title, message,
-                mapAfterApproval ? "Allow & Map" : "Remember Folder", initialURL) else { return }
-            if mapAfterApproval, self.isHomeFolder(url), !homeConfirmed, !(await self.confirmHomeMap()) { return }
+            guard let url = await self.folderPicker(selectsHome ? "Select your home folder" : "Choose a folder",
+                "Room looks at names and sizes. Nothing is changed or deleted.", "Select", initialURL) else { return }
             let approved: URL
             do {
                 approved = try self.fileAccess.remember(url)
@@ -440,28 +437,23 @@ final class RoomInsightsModel {
         }
     }
 
-    func scanHome() { scanHome(confirmed: false) }
-
-    /// `confirmed`: chosen as "Map my home folder" in onboarding; every other route still asks "Map your Home folder?".
-    func scanHome(confirmed: Bool) {
+    func scanHome() {
         guard canChooseDiskLocation else { return }
         let home = suggestedHome
-        if fileAccess.scope(for: home) != nil { scanDisk(url: home, homeConfirmed: confirmed) }
+        if readsEverything() || fileAccess.scope(for: home) != nil { scanDisk(url: home) }
         else {
-            presentFolderPicker(initialURL: home, mapAfterApproval: true, homeConfirmed: confirmed,
-                                navigation: .diskMapForNonHome)
+            presentFolderPicker(initialURL: home, mapAfterApproval: true, selectsHome: true, navigation: .diskMapForNonHome)
         }
     }
 
-    func scanDisk(url: URL) { scanDisk(url: url, homeConfirmed: false) }
-
-    private func scanDisk(url: URL, homeConfirmed: Bool) {
+    func scanDisk(url: URL) {
         guard canChooseDiskLocation else { return }
+        if mappingScope(for: url) == nil, readsEverything() { _ = try? fileAccess.remember(url) }
         guard let scope = mappingScope(for: url) else {
-            presentFolderPicker(initialURL: url, mapAfterApproval: true, homeConfirmed: homeConfirmed)
+            presentFolderPicker(initialURL: url, mapAfterApproval: true, selectsHome: isHomeFolder(url))
             return
         }
-        startApprovedDiskScan(url: url, scope: scope, homeConfirmed: homeConfirmed)
+        scanAuthorizedDisk(url: url, scope: scope)
     }
 
     private var homeMediaFolders: [URL] {
@@ -478,35 +470,6 @@ final class RoomInsightsModel {
            !RoomFileAccess.contains(parent: folder, child: scope) { return nil }
         if DiskScanPolicy.isMediaLibrary(url), scope.standardizedFileURL.path != url.standardizedFileURL.path { return nil }
         return scope
-    }
-
-    private func startApprovedDiskScan(url: URL, scope: URL, homeConfirmed: Bool = false) {
-        guard isHomeFolder(url), !homeConfirmed else {
-            scanAuthorizedDisk(url: url, scope: scope)
-            return
-        }
-        isChoosingDiskFolder = true
-        Task { [weak self] in
-            guard let self else { return }
-            defer { self.isChoosingDiskFolder = false }
-            guard await self.confirmHomeMap(), self.mappingScope(for: url) == scope else { return }
-            self.scanAuthorizedDisk(url: url, scope: scope)
-        }
-    }
-
-    private static func askToMapHome() async -> Bool {
-        let alert = NSAlert()
-        alert.messageText = "Map your Home folder?"
-        alert.informativeText = "Room leaves Pictures, Music and media libraries out of a Home map. Choose those folders separately to measure them. macOS may ask about other protected locations."
-        alert.addButton(withTitle: "Map Home")
-        alert.addButton(withTitle: "Cancel")
-        guard let window = NSApp.windows.first(where: { $0.identifier?.rawValue == "RoomPrimaryWindow" && $0.isVisible })
-                ?? NSApp.keyWindow else { return alert.runModal() == .alertFirstButtonReturn }
-        return await withCheckedContinuation { continuation in
-            alert.beginSheetModal(for: window) {
-                continuation.resume(returning: $0 == .alertFirstButtonReturn)
-            }
-        }
     }
 
     private func scanAuthorizedDisk(url: URL, scope: URL, spliceAt: String? = nil) {
@@ -623,7 +586,7 @@ final class RoomInsightsModel {
             self.analysisReport = StorageAnalyzer.analyze(report: result, configuration: configuration)
             self.finishDiskScan()
             if !Task.isCancelled { self.recordCapacityAfterScan() }
-            if result.cancelled { self.statusMessage = "Scan stopped. The map shows only the files measured so far." }
+            if result.cancelled { self.statusMessage = "Scan stopped. You see only what was scanned so far." }
         }
     }
 
@@ -632,8 +595,8 @@ final class RoomInsightsModel {
         guard isReviewingCompletedDiskScan, let diskReport else { return }
         finishDiskScan()
         let message = diskReport.isPartial
-            ? "Source review stopped. The map keeps the items measured so far."
-            : "Source review stopped. The map is complete."
+            ? "Source review stopped. What was scanned so far is kept."
+            : "Source review stopped. The scan is complete."
         analysisStatus = message
         analysisReport = StorageAnalyzer.analyze(report: diskReport,
             configuration: cacheConfiguration ?? baseDiskConfiguration)
@@ -683,7 +646,7 @@ final class RoomInsightsModel {
             }
             fallback = await withTaskCancellationHandler { await lookup.value } onCancel: { lookup.cancel() }
             #else
-            // Expanded Direct discovery belongs to the explicit Caches check.
+            // Expanded Direct discovery belongs to the explicit Clean Up check.
             fallback = baseDiskConfiguration
             #endif
         }
@@ -733,7 +696,7 @@ final class RoomInsightsModel {
             var result = baseline
             var note: String?
             if baseline.findings.isEmpty {
-                note = "No measured items were available to describe."
+                note = "There was nothing to describe."
             } else if mapDescriptions.availability == .ready {
                 note = folders.isEmpty ? "Room’s own rules already cover every large folder here." : mapDescriptions.note
             } else {
@@ -753,7 +716,7 @@ final class RoomInsightsModel {
             }
             guard let self else { return }
             self.analysisReport = self.described(result)
-            let parts = [scanned == nil ? "Described the saved map." : nil, note].compactMap { $0 }
+            let parts = [scanned == nil ? "Described the saved scan." : nil, note].compactMap { $0 }
             self.analysisStatus = parts.isEmpty ? nil : parts.joined(separator: " ")
         }
     }
@@ -835,11 +798,6 @@ final class RoomInsightsModel {
         }
     }
 
-    func openPrivacySettings() {
-        guard let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles") else { return }
-        NSWorkspace.shared.open(url)
-    }
-
     func openAppleIntelligenceSettings() {
         guard let url = URL(string: "x-apple.systempreferences:com.apple.Siri-Settings.extension") else { return }
         NSWorkspace.shared.open(url)
@@ -916,15 +874,6 @@ final class RoomInsightsModel {
             await treeStore.open(rootID)
             return result
         }
-
-        if isHomeFolder(rootURL) {
-            isChoosingDiskFolder = true
-            let approved = await confirmHomeMap()
-            isChoosingDiskFolder = false
-            guard approved, !Task.isCancelled, diskOpenGeneration == generation else { return .unavailable }
-        }
-        guard accessFolders.contains(where: { $0.id == folder.id && $0.url == folder.url }),
-              mappingScope(for: rootURL) == scope else { return .needsAccess }
 
         scanAuthorizedDisk(url: rootURL, scope: scope)
         let scan = diskTask

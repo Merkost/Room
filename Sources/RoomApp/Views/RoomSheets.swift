@@ -1,153 +1,94 @@
 import AppKit
 import SwiftUI
 
+/// One cache: what can go, item by item, then what stays and why.
 struct RoomSourceSheet: View {
     @Environment(\.roomHide) private var hide
+    @Environment(\.roomAccent) private var accent
     private var hidden: Bool { hide.masksNow }
     let source: RoomSource
     @Bindable var model: RoomViewModel
     @Environment(\.dismiss) private var dismiss
     @State private var itemQuery = ""
 
-    private var heldBytes: Int64 { max(0, source.bytes - source.eligibleBytes) }
-    private func measured(_ bytes: Int64) -> String {
-        (source.isPartial ? "≥ " : "") + RoomCachesVisibility.bytes(bytes, hidden: hidden)
+    private func size(_ bytes: Int64) -> String { RoomCachesVisibility.bytes(bytes, hidden: hidden) }
+
+    private var stayingBytes: Int64 { max(0, source.bytes - source.eligibleBytes) }
+
+    private var figures: String {
+        let going = source.eligibleBytes > 0 ? "\(size(source.eligibleBytes)) can go" : "Nothing can go right now"
+        return stayingBytes > 0 ? "\(going), \(source.isPartial ? "at least " : "")\(size(stayingBytes)) stays" : going
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            RoomSheetHeading(title: hidden ? "Name hidden" : source.name,
-                             subtitle: hidden ? "Details hidden" : source.subtitle)
-
-            HStack(alignment: .firstTextBaseline, spacing: 24) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(RoomCachesVisibility.bytes(source.eligibleBytes, hidden: hidden))
-                        .font(RoomType.figure(34))
-                        .tracking(-1)
-                    Text("Clearable").font(RoomTokens.Typography.body).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-                VStack(alignment: .trailing, spacing: 5) {
-                    Text(measured(source.bytes)).font(RoomType.figure(22))
-                    Text("Found").font(RoomTokens.Typography.body).foregroundStyle(.secondary)
-                }
-                VStack(alignment: .trailing, spacing: 5) {
-                    Text(measured(heldBytes)).font(RoomType.figure(22))
-                    Text("Held").font(RoomTokens.Typography.body).foregroundStyle(.secondary)
-                }
-            }
-            .monospacedDigit()
-            .accessibilityElement(children: .combine)
-
+        VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
+            RoomSheetHeading(title: hidden ? "Name hidden" : source.name, subtitle: figures)
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    if source.isPartial {
-                        Label("Partial measurement. Unverified items stay held.", systemImage: "info.circle")
-                            .font(RoomTokens.Typography.body)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    if !model.cleanupCandidates(for: source.id).isEmpty {
-                        candidateSelection
-                    }
-
-                    if !source.largestEntries.isEmpty {
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack {
-                                Text("Largest measured items").font(RoomTokens.Typography.bodyStrong)
-                                Spacer()
-                                if source.entryCount > source.largestEntries.count {
-                                    Text("\(source.largestEntries.count) of \(source.entryCount)")
-                                        .font(RoomTokens.Typography.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                            ForEach(source.largestEntries, id: \.path) { entry in
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack(alignment: .firstTextBaseline, spacing: 16) {
-                                        Text(hidden ? "Item name hidden" : entry.name)
-                                            .font(RoomTokens.Typography.bodyStrong)
-                                            .lineLimit(1)
-                                            .truncationMode(.middle)
-                                        Spacer(minLength: 0)
-                                        Text(RoomCachesVisibility.bytes(entry.bytes, hidden: hidden))
-                                            .font(RoomTokens.Typography.body).monospacedDigit()
-                                            .foregroundStyle(.secondary)
-                                            .fixedSize()
-                                    }
-                                    // A reason can name the app that is open.
-                                    Text(hidden ? "Details hidden"
-                                         : entry.reason ?? (source.isPartial ? "Measured; verification incomplete" : "Clearable after review"))
-                                        .font(RoomTokens.Typography.caption).foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                                .help(hidden ? "Location hidden" : entry.path + (entry.reason.map { "\n" + $0 } ?? ""))
-                                .accessibilityElement(children: .combine)
-                            }
-                        }
-                    }
-
-                    if !source.heldReasons.isEmpty {
-                        DisclosureGroup("Why items are held") {
-                            VStack(alignment: .leading, spacing: 12) {
-                                ForEach(source.heldReasons, id: \.reason) { held in
-                                    HStack(alignment: .top, spacing: 16) {
-                                        Text(hidden ? "Reason hidden" : held.reason)
-                                            .font(RoomTokens.Typography.body)
-                                            .fixedSize(horizontal: false, vertical: true)
-                                        Spacer(minLength: 0)
-                                        VStack(alignment: .trailing, spacing: 3) {
-                                            Text(RoomCachesVisibility.bytes(held.bytes, hidden: hidden)).monospacedDigit()
-                                            Text("\(held.count) \(held.count == 1 ? "item" : "items")").foregroundStyle(.secondary)
-                                        }
-                                        .font(RoomTokens.Typography.caption)
-                                        .fixedSize()
-                                    }
-                                }
-                            }
-                            .padding(.top, 10)
-                        }
-                        .font(RoomTokens.Typography.bodyStrong)
-                    }
-
-                    DisclosureGroup("Locations") {
-                        Text(hidden ? "Location hidden" : source.path)
-                            .font(RoomTokens.Typography.caption)
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.top, 10)
-                    }
-                    .font(RoomTokens.Typography.bodyStrong)
-
-                    DisclosureGroup("Cleanup rules") {
-                        Text(hidden ? "Review details hidden" : source.notes)
-                            .font(RoomTokens.Typography.body)
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.top, 10)
-                    }
-                    .font(RoomTokens.Typography.bodyStrong)
+                VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
+                    if model.cleanupCandidates(for: source.id).isEmpty { largest } else { candidateSelection }
+                    staying
+                    details
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(16)
             }
-            .frame(maxHeight: 310)
-            .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 16))
-
+            .frame(maxHeight: 380)
+            .fixedSize(horizontal: false, vertical: true)
             HStack {
-                Button { model.reveal(source: source) } label: { Label("Show in Finder", systemImage: "folder") }
-                    .buttonStyle(.glass).tint(nil)
+                Button("Show in Finder") { model.reveal(source: source) }.roomLink(accent)
                 Spacer()
-                Button("Done") { dismiss() }
-                    .buttonStyle(.glassProminent)
-                    .keyboardShortcut(.defaultAction)
+                Button("Done") { dismiss() }.roomSecondary().keyboardShortcut(.defaultAction)
             }
-            .controlSize(.large)
         }
-        .padding(28)
-        .frame(width: 580)
+        .font(RoomTokens.Typography.body)
+        .padding(RoomTokens.Space.breath1)
+        .frame(width: 560)
+    }
+
+    @ViewBuilder private var largest: some View {
+        if !source.largestEntries.isEmpty {
+            VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
+                RoomListPart(title: "Largest items")
+                ForEach(source.largestEntries, id: \.path) { entry in
+                    line(hidden ? "Item name hidden" : entry.name, size(entry.bytes))
+                        .help(hidden ? "Location hidden" : entry.path + (entry.reason.map { "\n" + $0 } ?? ""))
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var staying: some View {
+        if !source.heldReasons.isEmpty {
+            VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
+                RoomListPart(title: "What stays")
+                // A reason can name the app that is open.
+                ForEach(source.heldReasons, id: \.reason) { held in
+                    line(hidden ? "Reason hidden" : held.reason, size(held.bytes))
+                }
+            }
+        }
+    }
+
+    private var details: some View {
+        DisclosureGroup("Details") {
+            VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
+                Text(hidden ? "Location hidden" : source.path).font(RoomTokens.Typography.caption)
+                Text(hidden ? "Details hidden" : source.notes).fixedSize(horizontal: false, vertical: true)
+            }
+            .foregroundStyle(RoomTokens.Ink.secondary)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, RoomTokens.Space.row)
+        }
+        .font(RoomTokens.Typography.bodyStrong)
+    }
+
+    private func line(_ text: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: RoomTokens.Space.group) {
+            Text(text).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Text(value).monospacedDigit().foregroundStyle(RoomTokens.Ink.secondary).fixedSize()
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private var candidateSelection: some View {
@@ -158,11 +99,12 @@ struct RoomSourceSheet: View {
         }
         return VStack(alignment: .leading, spacing: RoomTokens.Space.inner) {
             HStack {
-                Text("Choose clearable items").font(RoomTokens.Typography.section)
+                RoomListPart(title: "What can go")
                 Spacer()
-                Text("\(RoomCachesVisibility.bytes(model.selectedBytes(for: source.id), hidden: hidden)) selected")
-                    .font(RoomTokens.Typography.caption)
-                    .foregroundStyle(RoomTokens.Ink.secondary)
+                let chosen = model.selectedBytes(for: source.id)
+                if chosen != source.eligibleBytes {
+                    Text("\(size(chosen)) chosen").font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+                }
             }
             if !hidden, candidates.count > 6 {
                 TextField("Filter items", text: $itemQuery)
@@ -193,37 +135,73 @@ struct RoomSourceSheet: View {
 }
 
 struct RoomScanIssuesSheet: View {
-    let issues: [String]
+    struct Issue {
+        var place: URL?
+        let reason: String
+    }
+
+    let issues: [Issue]
+    /// Full Disk Access is the way past these.
+    var offersAccess = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.roomHide) private var hide
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            RoomSheetHeading(title: "A few scan notes.", subtitle: "The rest of your results are still available.")
+        VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
+            RoomSheetHeading(title: "What Room couldn’t read", subtitle: "Everything else was counted.")
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    ForEach(Array(issues.enumerated()), id: \.offset) { _, issue in
-                        Text(issue).font(RoomTokens.Typography.body).textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
+                VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
+                    ForEach(Array(issues.enumerated()), id: \.offset) { row($0.element) }
                 }
             }
             .frame(maxHeight: 340)
-            HStack { Spacer(); Button("Done") { dismiss() }.buttonStyle(.glassProminent).keyboardShortcut(.defaultAction) }
-                .controlSize(.large)
+            .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                #if !ROOM_APP_STORE
+                if offersAccess { RoomFullDiskAccessLink() }
+                #endif
+                Spacer()
+                Button("Done") { dismiss() }.roomSecondary().keyboardShortcut(.defaultAction)
+            }
         }
-        .padding(32)
-        .frame(width: 570)
+        .font(RoomTokens.Typography.body)
+        .padding(RoomTokens.Space.breath1)
+        .frame(width: 560)
+    }
+
+    private func row(_ issue: Issue) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            if let place = issue.place {
+                RoomMaskable((place.path as NSString).abbreviatingWithTildeInPath, kind: .name)
+                    .lineLimit(1).truncationMode(.middle)
+            }
+            // A system's own words can name the file.
+            if issue.place == nil || !hide.masksNow {
+                Text(issue.reason)
+                    .font(issue.place == nil ? RoomTokens.Typography.body : RoomTokens.Typography.caption)
+                    .foregroundStyle(issue.place == nil ? RoomTokens.Ink.graphite : RoomTokens.Ink.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 }
 
+/// How every sheet starts: what it is about, and one line on what to know first.
 struct RoomSheetHeading: View {
     let title: String
-    let subtitle: String
+    var subtitle: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text(title).font(RoomType.heading(24))
-            Text(subtitle).font(RoomTokens.Typography.body).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
+            Text(title).font(RoomTokens.Screen2.sheetTitle).foregroundStyle(RoomTokens.Ink.graphite)
+                .accessibilityAddTraits(.isHeader)
+            if let subtitle {
+                Text(subtitle).font(RoomTokens.Typography.body).foregroundStyle(RoomTokens.Ink.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }

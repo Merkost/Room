@@ -247,10 +247,10 @@ struct RoomOverviewStorageMap: View {
 
     private var mappingMenu: some View {
         Menu {
-            Button("Map Home Again", systemImage: "arrow.clockwise", action: mapHome)
-            Button("Map Another Folder…", systemImage: "folder.badge.plus", action: mapAnotherFolder)
+            Button("Scan Home Again", systemImage: "arrow.clockwise", action: mapHome)
+            Button("Scan Another Folder…", systemImage: "folder.badge.plus", action: mapAnotherFolder)
         } label: {
-            Label("Map again", systemImage: "arrow.clockwise")
+            Label("Scan again", systemImage: "arrow.clockwise")
         }
         .roomDropdown()
         .disabled(isMapping || isChoosingFolder)

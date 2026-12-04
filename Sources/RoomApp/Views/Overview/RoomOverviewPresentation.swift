@@ -27,9 +27,9 @@ nonisolated struct RoomOverviewPlanPresentation {
         let captionText: String
         if let homeKinds = plan.homeKinds {
             let day = homeKinds.mappedAt.formatted(.dateTime.day().month())
-            captionText = String(localized: "plan.mapped", defaultValue: "\(scale) · mapped \(day)")
+            captionText = String(localized: "plan.mapped", defaultValue: "\(scale) · scanned \(day)")
         } else if plan.notMappedBytes > 0, !solidKinds {
-            captionText = String(localized: "plan.measuredOnly", defaultValue: "\(scale) · only what is measured gets dots",
+            captionText = String(localized: "plan.measuredOnly", defaultValue: "\(scale) · only what is scanned gets dots",
                                  table: "Overview", bundle: RoomCopy.bundle)
         } else {
             captionText = scale
@@ -49,7 +49,7 @@ nonisolated struct RoomOverviewPlanPresentation {
             let name: String
             switch id {
             case .free: name = String(localized: "plan.free", defaultValue: "Free")
-            case .notMapped: name = String(localized: "plan.notMapped", defaultValue: "Not mapped yet")
+            case .notMapped: name = String(localized: "plan.notMapped", defaultValue: "Not scanned yet")
             case .kind(let kind): name = StorageKind(rawValue: kind)?.title ?? kind
             }
             let size = format(bytes)

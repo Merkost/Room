@@ -136,7 +136,7 @@ public actor CacheEngine {
             if Task.isCancelled || activeScan != scanID { break }
             if let progress {
                 let update = CacheScanProgress(completedRoots: completedRoots, totalRoots: totalRoots,
-                    currentPath: root.url.path, partialReport: report(incomplete: true))
+                    currentPath: root.url.path, partialReport: report(incomplete: true), found: Set(pendingCandidates.keys))
                 await progress(update)
             }
             if Task.isCancelled || activeScan != scanID { break }
@@ -251,7 +251,7 @@ public actor CacheEngine {
             issues.append(contentsOf: groupIssues)
             if let progress {
                 let update = CacheScanProgress(completedRoots: completedRoots, totalRoots: totalRoots,
-                    currentPath: root.url.path, partialReport: report(incomplete: true))
+                    currentPath: root.url.path, partialReport: report(incomplete: true), found: Set(pendingCandidates.keys))
                 await progress(update)
             }
         }
@@ -260,7 +260,7 @@ public actor CacheEngine {
             if Task.isCancelled || activeScan != scanID { break }
             if let progress {
                 let update = CacheScanProgress(completedRoots: completedRoots, totalRoots: totalRoots,
-                    currentPath: location.url.path, partialReport: report(incomplete: true))
+                    currentPath: location.url.path, partialReport: report(incomplete: true), found: Set(pendingCandidates.keys))
                 await progress(update)
             }
             completedRoots += 1
@@ -285,7 +285,7 @@ public actor CacheEngine {
         }
         if !Task.isCancelled, activeScan == scanID, let progress {
             let update = CacheScanProgress(completedRoots: completedRoots, totalRoots: totalRoots,
-                currentPath: "", partialReport: report(incomplete: true))
+                currentPath: "", partialReport: report(incomplete: true), found: Set(pendingCandidates.keys))
             await progress(update)
         }
         let cancelled = Task.isCancelled || activeScan != scanID

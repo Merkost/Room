@@ -1,0 +1,105 @@
+import Foundation
+import Testing
+@testable import RoomCore
+
+struct UntouchedFinderTests {
+    private let later = Date().addingTimeInterval(200 * 86_400)
+
+    private func makeHome() throws -> URL {
+        let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent("untouched-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        return home
+    }
+
+    @discardableResult private func write(_ path: String, in home: URL, changed: Date? = nil) throws -> URL {
+        let url = home.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: url)
+        if let changed { try FileManager.default.setAttributes([.modificationDate: changed], ofItemAtPath: url.path) }
+        return url
+    }
+
+    private func node(_ path: String, gb: Double, directory: Bool = false, _ children: [RoomTreeNode] = []) -> RoomTreeNode {
+        RoomTreeNode(name: (path as NSString).lastPathComponent, relativePath: path, allocatedBytes: Int64(gb * 1e9),
+                     fileCount: 1, kindBytes: ["media": 5, "documents": 2], isPartial: false, isDirectory: directory,
+                     children: children, other: nil)
+    }
+
+    private func names(_ home: URL, _ children: [RoomTreeNode], excluding: Set<String> = []) -> [String] {
+        UntouchedFinder.find(in: node("", gb: 100, directory: true, children), root: home, excluding: excluding, now: later)
+            .map { $0.url.path.replacingOccurrences(of: home.path + "/", with: "") }
+    }
+
+    @Test func listsBigOldFilesLargestFirstAndOnlyFromPersonalFolders() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        for path in ["Movies/wedding.mov", "Downloads/old.zip", "Downloads/small.zip", "Library/big.db"] {
+            try write(path, in: home)
+        }
+        let found = names(home, [
+            node("Movies", gb: 9, directory: true, [node("Movies/wedding.mov", gb: 9)]),
+            node("Downloads", gb: 12, directory: true, [node("Downloads/old.zip", gb: 11), node("Downloads/small.zip", gb: 0.1)]),
+            node("Library", gb: 50, directory: true, [node("Library/big.db", gb: 50)])])
+        #expect(found == ["Downloads/old.zip", "Movies/wedding.mov"])
+    }
+
+    @Test func aFolderWithOneRecentFileIsOpenedInsteadOfOffered() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        try write("Pictures/trip/raw.dng", in: home)
+        try write("Pictures/trip/today.txt", in: home, changed: later)
+        try write("Pictures/scans/a.tiff", in: home)
+        let found = names(home, [node("Pictures", gb: 9, directory: true, [
+            node("Pictures/trip", gb: 5, directory: true, [node("Pictures/trip/raw.dng", gb: 4)]),
+            node("Pictures/scans", gb: 3, directory: true, [node("Pictures/scans/a.tiff", gb: 3)])])])
+        #expect(found == ["Pictures/trip/raw.dng", "Pictures/scans"])
+    }
+
+    @Test func projectsLibrariesHiddenAndListedThingsAreLeftOut() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        try write("Documents/app/package.json", in: home)
+        try write("Documents/app/video.mov", in: home)
+        try write("Documents/holds/photos.photoslibrary/a", in: home)
+        try write("Documents/Photos.photoslibrary/a", in: home)
+        try write("Documents/.secret/a", in: home)
+        let listed = try write("Documents/listed/tool.dmg", in: home)
+        let found = names(home, [node("Documents", gb: 60, directory: true, [
+            node("Documents/app", gb: 9, directory: true, [node("Documents/app/video.mov", gb: 9)]),
+            node("Documents/holds", gb: 9, directory: true),
+            node("Documents/Photos.photoslibrary", gb: 9, directory: true),
+            node("Documents/.secret", gb: 9, directory: true),
+            node("Documents/listed", gb: 9, directory: true, [node("Documents/listed/tool.dmg", gb: 9)])])],
+            excluding: [listed.path])
+        #expect(found.isEmpty)
+    }
+
+    @Test func finderLookingAtAFolderDoesNotMakeItRecent() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let file = try write("Desktop/shoot/a.mov", in: home)
+        try write("Desktop/shoot/.DS_Store", in: home, changed: later)
+        let folder = file.deletingLastPathComponent()
+        #expect(UntouchedFinder.isStillUntouched(folder, now: later))
+        try write("Desktop/shoot/new.mov", in: home, changed: later)
+        #expect(!UntouchedFinder.isStillUntouched(folder, now: later))
+        #expect(!UntouchedFinder.isStillUntouched(file, now: Date()), "nothing is old yet")
+        #expect(!UntouchedFinder.isStillUntouched(home.appendingPathComponent("gone"), now: later))
+    }
+
+    @Test func somethingThatChangedSinceTheCheckStaysWhereItIs() async throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let file = try write("Movies/a.mov", in: home)
+        let identity = try #require(FolderTrashEngine.identity(of: file))
+        func move(now: Date) async throws -> FolderTrashReceipt {
+            let engine = FolderTrashEngine(home: home, directory: home.appendingPathComponent("Library/receipts"),
+                                           trash: { $0 }, now: { now })
+            return try await engine.move([FolderTrashRequest(url: file, bytes: 1, device: identity.device,
+                                                             inode: identity.inode, offer: .untouched)])
+        }
+        #expect(try await move(now: Date()).movedCount == 0)
+        #expect(try await move(now: later).movedCount == 1)
+    }
+}

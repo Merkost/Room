@@ -117,7 +117,7 @@ struct RoomCleanupReviewSheet: View {
                         Text(commitLabel(review.commit))
                     }
                 }
-                .roomScreenPrimary(accent).keyboardShortcut(.defaultAction)
+                .roomPrimary(accent).keyboardShortcut(.defaultAction)
                 .disabled(!canCommit(review))
                 .accessibilityLabel(hidden && review.canCommit ? "Move selected items to Trash. Sizes hidden." : commitLabel(review.commit))
                 .accessibilityIdentifier("RoomReviewMoveButton")
@@ -187,7 +187,7 @@ struct RoomCleanupReviewSheet: View {
         if hidden { return "Reveal item names to review this Disk Map selection." }
         if !canAccessMapCleanup() { return "Disk Map changed. Close this review and select the item again." }
         if !model.isCurrentMapSelection(mapCleanup, entryIDs: review.selectedEntryIDs) {
-            return "The cache check changed. Close this review and check the selection again."
+            return "The scan changed. Close this review and scan again."
         }
         return nil
     }

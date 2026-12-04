@@ -18,7 +18,7 @@ struct RoomActivityBoardTests {
 
     @Test func pauseNeverRevivesAlreadyExpiredPosts() {
         var board = RoomActivityBoard()
-        board.post(.ok(sentence: "Caches checked"), from: .caches, at: now)
+        board.post(.ok(sentence: "Caches scanned"), from: .caches, at: now)
         let after = now.addingTimeInterval(4)
         board.pause(at: after)
         #expect(board.visible(now: after, idle: idle) == idle)
@@ -28,7 +28,7 @@ struct RoomActivityBoardTests {
     @Test func postsDuringPauseReceiveOnlyTheirRemainingHold() {
         var board = RoomActivityBoard()
         board.pause(at: now)
-        board.post(.ok(sentence: "Caches checked"), from: .caches, at: now.addingTimeInterval(5))
+        board.post(.ok(sentence: "Caches scanned"), from: .caches, at: now.addingTimeInterval(5))
         let resume = now.addingTimeInterval(10)
         board.resume(at: resume)
         #expect(board.nextExpiry(now: resume) == resume.addingTimeInterval(2.6))

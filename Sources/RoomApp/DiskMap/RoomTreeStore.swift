@@ -136,7 +136,7 @@ actor RoomTreeStore {
         publish(id)
     }
 
-    /// "Rescan this folder": the fresh sizes go into the saved map in place. It stays the same scan of the whole
+    /// "Scan this folder again": the fresh sizes go into the saved map in place. It stays the same scan of the whole
     /// root, so its date and the earlier map it is compared with stay as they were.
     func splice(rootID: String, at path: String, with fresh: RoomTreeNode) async -> RoomStoredTree? {
         guard let loadedMap = await payload(rootID), index.roots[rootID] != nil else { return nil }

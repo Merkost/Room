@@ -1,12 +1,13 @@
 import SwiftUI
 
-/// The scan animation, in two sizes. A room's walls trace while it is read, dots (or a wash) rise only as far as the
+/// The scan animation. A room's walls trace while it is read, dots (or a wash) rise only as far as the
 /// engine has counted, and the figure appears when it is done. Nothing moves once the scan ends.
 
-/// Overview's version: large rooms that fill with counted dots.
+/// Overview and Developer: large rooms that fill with counted dots.
 struct RoomScanBoard: View {
     let tiles: [RoomScanTile]
-    let open: (String) -> Void
+    /// Nil where the rooms are parts of the screen they are on.
+    var open: ((String) -> Void)?
 
     @Environment(\.roomMotion) private var motion
     @Environment(\.roomAccent) private var accent
@@ -33,7 +34,7 @@ struct RoomScanBoard: View {
     private func room(_ tile: RoomScanTile) -> some View {
         let shape = RoundedRectangle(cornerRadius: RoomTokens.Screen2.planRadius)
         let done = tile.state == .done
-        return Button { open(tile.id) } label: {
+        return Button { open?(tile.id) } label: {
             ZStack(alignment: .topLeading) {
                 shape.fill(done || tile.isReading ? RoomTokens.Surface.tile : Color.clear)
                 flood(tile)
@@ -65,17 +66,19 @@ struct RoomScanBoard: View {
             .clipShape(shape)
         }
         .buttonStyle(RoomPressStyle())
+        .allowsHitTesting(open != nil)
+        .focusable(open != nil)
         .animation(motion.animation(RoomTokens.Motion.room, fallback: RoomTokens.Motion.fade), value: tile)
         .accessibilityLabel(tile.title)
         .accessibilityValue(spoken(tile))
-        .accessibilityHint("Opens \(tile.title)")
+        .accessibilityHint(open == nil ? "" : "Opens its screen")
     }
 
     /// Dots rising from the floor to the counted fraction.
     private func flood(_ tile: RoomScanTile) -> some View {
         GeometryReader { geometry in
             // Whole rows only, rounded down, so a room never reads fuller than the count or cuts a dot in half.
-            let pitch = RoomTokens.Screen2.planPitch, gap = pitch - RoomTokens.Screen2.planDot
+            let pitch = RoomTokens.Screen2.planPitch, gap = pitch * (1 - RoomCleanUpStage.fill * 2)
             let rows = max(0, ((geometry.size.height + gap) / pitch).rounded(.down))
             RoomPlanDots(color: accent.text)
                 .frame(height: max(0, rows * pitch - gap + 0.5))   // the half point keeps the last row
@@ -95,72 +98,30 @@ struct RoomScanBoard: View {
     }
 }
 
-/// The smaller version for Developer: one short room per part, washed in as each is read.
-struct RoomScanStrip: View {
-    let tiles: [RoomScanTile]
-
-    @Environment(\.roomMotion) private var motion
-    @Environment(\.roomAccent) private var accent
+/// What a scan has not read yet: an empty room whose wall is traced while the scan runs, and a count of what is left.
+struct RoomScanRest: View {
+    var title: String? = nil
+    /// "11 folders". Nil while nothing has been counted.
+    let left: String?
+    let reading: Bool
+    var cornerRadius = RoomTokens.Screen2.planRadius
 
     var body: some View {
-        HStack(spacing: RoomTokens.Screen2.planGap) {
-            ForEach(tiles) { tile in room(tile) }
-        }
-        .frame(height: RoomTokens.Scan.stripHeight)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Scan progress")
-    }
-
-    private func room(_ tile: RoomScanTile) -> some View {
-        let shape = RoundedRectangle(cornerRadius: RoomTokens.Radius.card)
-        let done = tile.state == .done
-        return ZStack(alignment: .topLeading) {
-            shape.fill(done ? accent.wash : tile.isReading ? RoomTokens.Surface.tile : Color.clear)
+        ZStack(alignment: .topLeading) {
+            RoomScanOutline(cornerRadius: cornerRadius, reading: reading, done: false)
             VStack(alignment: .leading, spacing: 2) {
-                Text(tile.title).font(RoomTokens.Typography.bodyStrong).foregroundStyle(RoomTokens.Ink.graphite)
-                Group {
-                    if done, let value = tile.value { RoomMaskable(value) } else { Text(tile.detail) }
+                Text(title ?? (reading ? "Reading" : "Not read"))
+                    .font(RoomTokens.Typography.bodyStrong).foregroundStyle(RoomTokens.Ink.graphite)
+                if let left {
+                    Text(left).font(RoomTokens.Typography.captionNumeric).foregroundStyle(RoomTokens.Ink.secondary)
+                        .contentTransition(.numericText())
                 }
-                .font(RoomTokens.Typography.captionNumeric)
-                .foregroundStyle(RoomTokens.Ink.secondary)
-                .contentTransition(.opacity)
             }
             .lineLimit(1)
-            .minimumScaleFactor(0.8)
-            .padding(RoomTokens.Space.row)
-            RoomScanOutline(cornerRadius: RoomTokens.Radius.card, reading: tile.isReading, done: done)
+            .padding(.horizontal, RoomTokens.Screen2.planPad)
+            .padding(.top, RoomTokens.Space.row)
         }
-        .frame(maxWidth: .infinity)
-        .animation(motion.animation(RoomTokens.Motion.room, fallback: RoomTokens.Motion.fade), value: tile)
         .accessibilityElement(children: .combine)
-    }
-}
-
-/// The smallest version, for a scan that only counts places (Caches, Disk Map): one wall segment per place.
-struct RoomScanSegments: View {
-    let done: Int
-    let total: Int
-
-    @Environment(\.roomMotion) private var motion
-    @Environment(\.roomAccent) private var accent
-
-    var body: some View {
-        // Past this many places the segments would be hairlines, so they stand for equal shares instead.
-        let count = min(total, RoomTokens.Scan.maxSegments)
-        let filled = total > 0 ? done * count / total : 0
-        HStack(spacing: 3) {
-            ForEach(0..<max(0, count), id: \.self) { index in
-                ZStack {
-                    RoundedRectangle(cornerRadius: RoomTokens.Radius.scanSegment).fill(index < filled ? accent.text : RoomTokens.Surface.track)
-                    if index == filled { RoomScanOutline(cornerRadius: RoomTokens.Radius.scanSegment, reading: true, done: false) }
-                }
-            }
-        }
-        .frame(height: RoomTokens.Scan.segmentHeight)
-        .animation(motion.animation(RoomTokens.Motion.room, fallback: RoomTokens.Motion.fade), value: filled)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Scan progress")
-        .accessibilityValue("\(done) of \(total)")
     }
 }
 

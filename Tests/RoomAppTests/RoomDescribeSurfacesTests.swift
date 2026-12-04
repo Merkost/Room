@@ -54,7 +54,7 @@ struct RoomDescribeSafetyTests {
         let model = insights.mapDescriptions
         #expect(model.words(at: findings[1].item.url.path)?.line == "Likely Maker’s cache · comes back on its own")
         #expect(!model.isOn, "asking on the map leaves the Caches setting alone")
-        #expect(insights.analysisStatus?.contains("saved map") == true)
+        #expect(insights.analysisStatus?.contains("saved scan") == true)
     }
 
     @Test func stoppingAMapKeepsWhatWasDescribed() async throws {

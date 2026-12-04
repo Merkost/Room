@@ -5,9 +5,9 @@ import Testing
 @MainActor
 struct RoomDockPlanTests {
     @Test func overviewScansThenStopsThenMakesRoom() {
-        #expect(RoomOverviewDock.make(scanning: false, makeRoomBytes: 0) == .init(main: .scan))
-        #expect(RoomOverviewDock.make(scanning: true, makeRoomBytes: 5) == .init(main: .stop))
-        #expect(RoomOverviewDock.make(scanning: false, makeRoomBytes: 5) == .init(main: .makeRoom(bytes: 5), rescan: true))
+        #expect(RoomOverviewDock.make(scanning: false, couldGo: 0) == .init(main: .scan))
+        #expect(RoomOverviewDock.make(scanning: true, couldGo: 5) == .init(main: .stop))
+        #expect(RoomOverviewDock.make(scanning: false, couldGo: 5) == .init(main: .makeRoom, rescan: true))
     }
 
     @Test func cachesOfferTheFolderPickerWhenNoApprovedFolderCanBeRead() {
@@ -40,6 +40,8 @@ struct RoomDockPlanTests {
     @Test func diskMapMapsThenRescansThenMovesWhatIsTicked() {
         var input = RoomDiskDock.Input()
         #expect(RoomDiskDock.make(input) == .init(main: .chooseFolder))
+        input.offersHome = true
+        #expect(RoomDiskDock.make(input) == .init(main: .scanHome), "the home folder first; any other folder is on the screen")
         input.pendingFolder = true
         #expect(RoomDiskDock.make(input) == .init(main: .mapPending, side: .chooseAnother))
         input.hasMap = true

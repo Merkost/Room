@@ -19,7 +19,7 @@ struct RoomCommandBarTests {
 
     @Test func emptyQueryShowsTheSevenPlaces() {
         let results = RoomCommandBar().results(in: items)
-        #expect(results.map(\.title) == ["Overview", "Disk Map", "Caches", "Developer", "Memory", "History", "Settings"])
+        #expect(results.map(\.title) == ["Overview", "Disk Map", "Clean Up", "Developer", "Memory", "History", "Settings"])
         #expect(results.first?.value == .size("64 GB"), "values go through the formatter and Hide masks them in the view")
     }
 

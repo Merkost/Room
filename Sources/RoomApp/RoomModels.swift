@@ -65,7 +65,7 @@ struct RoomSource: Identifiable, Sendable {
     var isAvailable: Bool { eligibleBytes > 0 && selectableCount > 0 }
 }
 
-/// A place on Caches that is not ticked for you: used recently (tickable) or open right now (not yet).
+/// A place on Clean Up that is not ticked for you: used recently (tickable) or open right now (not yet).
 struct RoomCacheRow: Identifiable, Sendable, Equatable {
     /// A selection key for recent rows, so a place's old and recent parts are ticked separately.
     let id: String
@@ -82,7 +82,7 @@ struct RoomCacheRow: Identifiable, Sendable, Equatable {
     /// Rows Room never ticks, whatever was ticked last time or by "choose recommended".
     static func isHandPicked(_ key: String) -> Bool { isRecentKey(key) || isOfferedKey(key) }
 
-    static func unchangedNote(newest: Date, now: Date) -> String {
+    nonisolated static func unchangedNote(newest: Date, now: Date) -> String {
         let days = max(0, Int(now.timeIntervalSince(newest) / 86_400))
         if days >= 730 { return "unchanged for \(days / 365) years" }
         if days >= 60 { return "unchanged for \(days / 30) months" }

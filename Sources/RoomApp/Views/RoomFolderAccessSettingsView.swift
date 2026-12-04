@@ -20,31 +20,21 @@ struct RoomFolderAccessSettingsView: View {
     @State private var accessRevision = 0
     @Environment(\.roomMotion) private var motion
     @Environment(\.roomHide) private var hide
+    @Environment(\.roomAccent) private var accent
 
     private var folders: [RoomSettingsFolder] {
-        var result = insights.accessFolders.map {
-            RoomSettingsFolder(name: $0.name, url: $0.url, savedID: $0.id)
-        }
-        #if !ROOM_APP_STORE
-        var paths = Set(result.map(\.id))
-        for root in CacheConfiguration.standard.roots where root.scope != .singleFile {
-            let path = root.url.standardizedFileURL.path
-            var isDirectory: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
-                  isDirectory.boolValue, paths.insert(path).inserted else { continue }
-            result.append(RoomSettingsFolder(name: root.title, url: root.url, savedID: nil))
-        }
-        #endif
-        return result
+        insights.accessFolders.map { RoomSettingsFolder(name: $0.name, url: $0.url, savedID: $0.id) }
     }
 
     var body: some View {
         let folders = self.folders
         Form {
+            #if !ROOM_APP_STORE
+            Section { RoomFullDiskAccessSettingsRow() }
+            #endif
             Section {
                 if folders.isEmpty && insights.unavailableAccessFolders.isEmpty {
-                    Text("Choose folders Room can revisit.")
-                        .font(RoomTokens.Typography.body).foregroundStyle(.secondary)
+                    Text("None yet").foregroundStyle(.secondary)
                 } else if !folders.isEmpty {
                     ScrollView {
                         LazyVStack(spacing: 0) {
@@ -62,6 +52,30 @@ struct RoomFolderAccessSettingsView: View {
                         CGFloat(folders.count) * RoomTokens.Settings.folderRowHeight))
                     .animation(motion.animation(RoomTokens.Motion.standard), value: folders.map(\.id))
                 }
+                HStack(spacing: RoomTokens.Space.row) {
+                    Button("Add folder…") { insights.chooseAccessFolder() }
+                    Spacer(minLength: 0)
+                    #if ROOM_APP_STORE
+                    if insights.hasRememberedHomeAccess {
+                        Text("Home folder added").foregroundStyle(.secondary)
+                    } else {
+                        Button("Select home folder…") { insights.chooseHomeAccess() }
+                            .accessibilityIdentifier("RoomRememberHomeFolderButton")
+                    }
+                    #endif
+                }
+                .buttonStyle(.plain).foregroundStyle(accent.text)
+            } header: {
+                Text("Folders you added")
+            } footer: {
+                VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
+                    note("Room can look inside folders you add, including hidden files. To change anything, it asks again.")
+                    #if ROOM_APP_STORE
+                    note("Adding a folder covers everything inside it. Other disks need adding separately.")
+                    #endif
+                    if let accessNote = insights.accessNote { note(accessNote) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             if !insights.unavailableAccessFolders.isEmpty {
@@ -91,33 +105,6 @@ struct RoomFolderAccessSettingsView: View {
                         String(localized: "confirm.removeAccess.done", defaultValue: "Room no longer reads %@.", bundle: RoomCopy.bundle),
                         RoomFolderAccessWords.name("", hidden: true)))
                 }
-            }
-
-            Section {
-                HStack(spacing: RoomTokens.Space.row) {
-                    Button("Add folder…") { insights.chooseAccessFolder() }
-                    Spacer(minLength: 0)
-                    #if ROOM_APP_STORE
-                    if insights.hasRememberedHomeAccess {
-                        Text("Home folder access remembered").foregroundStyle(.secondary)
-                    } else {
-                        Button("Remember home folder") { insights.chooseHomeAccess() }
-                            .accessibilityIdentifier("RoomRememberHomeFolderButton")
-                    }
-                    #else
-                    Button("Open Full Disk Access…") { insights.openPrivacySettings() }
-                        .accessibilityIdentifier("RoomFullDiskAccessButton")
-                    #endif
-                }
-                .buttonStyle(.glass).tint(nil)
-            }
-
-            Section {
-                note("Room can look inside folders you add, including hidden files. To change anything, it asks again.")
-                #if ROOM_APP_STORE
-                note("One read approval covers accessible subfolders and hidden files. macOS can still protect locations; other volumes need separate approval. Changes require a reviewed write grant.")
-                #endif
-                if let accessNote = insights.accessNote { note(accessNote) }
             }
         }
         .formStyle(.grouped).scrollDisabled(true)
@@ -149,7 +136,7 @@ struct RoomFolderAccessSettingsView: View {
                     #if ROOM_APP_STORE
                     insights.chooseAccessFolder()
                     #else
-                    insights.openPrivacySettings()
+                    RoomFullDiskAccess.shared.openSettings()
                     #endif
                 }
                 .accessibilityLabel("Allow access to \(RoomFolderAccessWords.name(folder.name, hidden: hide.masksNow))")

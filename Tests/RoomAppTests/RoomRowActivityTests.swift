@@ -83,7 +83,9 @@ struct RoomRowActivityTests {
         tracker.update([.clean: working(1, of: 2)], open: .overview)
         tracker.update([.clean: .idle.with(done: "Found 2 GB")], open: .overview)
         #expect(tracker.row(.clean).phase == .finished)
-        try await Task.sleep(for: .milliseconds(200))
+        // The whole suite shares the main actor, so this waits for the timer rather than guessing how late it runs.
+        let deadline = ContinuousClock.now + .seconds(10)
+        while tracker.row(.clean).phase != .idle, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
         #expect(tracker.row(.clean).phase == .idle)
         #expect(tracker.row(.clean).unseen)
         tracker.open(.clean)
@@ -92,7 +94,7 @@ struct RoomRowActivityTests {
 
     @Test func sentencesUseTheFormatter() {
         let caches = RoomRowSignals.caches(isScanning: true, checked: 3, of: 11, clearableBytes: 22_400_000_000, unreadable: 0)
-        #expect(caches.sentence == "Checking 4 of 11 places")
+        #expect(caches.sentence == "Scanning 4 of 11 places")
         #expect(caches.doneSentence == "Found 22 GB")
         #expect(RoomRowSignals.caches(isScanning: false, checked: 0, of: 0, clearableBytes: 0, unreadable: 2).failure
                 == "Could not read 2 places")
@@ -105,7 +107,7 @@ struct RoomRowActivityTests {
                                                  projects: 48, error: nil)
         #expect(developer.doneSentence == "120 GB in 48 projects")
         let map = RoomRowSignals.diskMap(isScanning: true, mapped: 2, of: 12)
-        #expect(map.sentence == "Mapping 3 of 12 folders")
+        #expect(map.sentence == "Scanning 3 of 12 folders")
     }
 }
 

@@ -173,7 +173,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Caches"
+            "value": "Clean Up"
           }
         }
       }
@@ -393,7 +393,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pin Folder as a Room…"
+            "value": "Pin a Folder…"
           }
         }
       }
@@ -437,7 +437,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Check Caches Again"
+            "value": "Scan Clean Up Again"
           }
         }
       }
@@ -448,7 +448,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Rescan Developer"
+            "value": "Scan Developer Again"
           }
         }
       }
@@ -459,7 +459,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Rescan Disk Map"
+            "value": "Scan Disk Map Again"
           }
         }
       }
@@ -525,7 +525,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Caches"
+            "value": "Clean Up"
           }
         }
       }
@@ -646,7 +646,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Not measured yet"
+            "value": "Not scanned yet"
           }
         }
       }
@@ -767,7 +767,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Room draws only what it has measured."
+            "value": "Room draws only what it has scanned."
           }
         }
       }
@@ -1009,7 +1009,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Finds caches that rebuild themselves. You review first."
+            "value": "Files apps can make again. You review before anything moves."
           }
         }
       }
@@ -1036,57 +1036,13 @@
         }
       }
     },
-    "onboarding.v3.fda.allow": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Allow…"
-          }
-        }
-      }
-    },
-    "onboarding.v3.fda.detail": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Optional. Lets Room size Mail, Messages and other protected folders."
-          }
-        }
-      }
-    },
-    "onboarding.v3.fda.granted": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "On. Protected folders are sized too."
-          }
-        }
-      }
-    },
-    "onboarding.v3.fda.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Full Disk Access"
-          }
-        }
-      }
-    },
     "onboarding.v3.map": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Map my home folder"
+            "value": "Scan your home folder"
           }
         }
       }
@@ -1097,51 +1053,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Map my home folder…"
-          }
-        }
-      }
-    },
-    "onboarding.v3.map.next": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Next: macOS asks you to choose your home folder."
-          }
-        }
-      }
-    },
-    "onboarding.v3.map.now": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Room starts mapping right away."
-          }
-        }
-      }
-    },
-    "onboarding.v3.map.direct": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pictures and Music stay out."
-          }
-        }
-      }
-    },
-    "onboarding.v3.map.store": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pictures and Music stay out. Room reads sizes, never file contents."
+            "value": "Select your home folder…"
           }
         }
       }
@@ -1152,7 +1064,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Check caches"
+            "value": "Find caches"
           }
         }
       }
@@ -1163,7 +1075,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Check caches…"
+            "value": "Find caches…"
           }
         }
       }
@@ -1174,7 +1086,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Watch memory"
+            "value": "Add to menu bar"
           }
         }
       }
@@ -1196,7 +1108,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your Mac: %1$@ free of %2$@. %3$@ not mapped yet."
+            "value": "Your Mac: %1$@ free of %2$@. %3$@ not scanned yet."
           }
         }
       }
@@ -1240,7 +1152,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Opens Caches and starts a check."
+            "value": "Opens Clean Up and starts a scan."
           }
         }
       }
@@ -1251,7 +1163,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Opens Caches and asks for a folder."
+            "value": "Opens Clean Up and asks for a folder."
           }
         }
       }
@@ -1374,29 +1286,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Room keeps its history on this Mac, in Room's own folder. It stores sizes, dates and the names of folders you mapped, to show changes over time. It never stores file contents, never sends anything anywhere, and has no account or analytics. Settings › General › Forget history removes it."
-          }
-        }
-      }
-    },
-    "settings.general.weekly": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tell me when caches grow by more than %@ in a week"
-          }
-        }
-      }
-    },
-    "settings.general.weekly.help": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A notification, never an automatic cleanup."
+            "value": "Room keeps sizes, dates and folder names, on this Mac only. It never stores what is in a file, and has no account or analytics."
           }
         }
       }
@@ -1551,6 +1441,127 @@
           "stringUnit": {
             "state": "translated",
             "value": "The rest waits on Overview."
+          }
+        }
+      }
+    },
+    "onboarding.v3.map.why": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "See what takes up space. Room only reads sizes."
+          }
+        }
+      }
+    },
+    "access.full.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full Disk Access"
+          }
+        }
+      }
+    },
+    "access.full.off": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Optional. Turn it on once and macOS stops asking folder by folder."
+          }
+        }
+      }
+    },
+    "access.full.reopen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turned Room on? It counts once Room reopens."
+          }
+        }
+      }
+    },
+    "access.full.on": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On. Mail, Messages and other protected folders are counted too."
+          }
+        }
+      }
+    },
+    "access.full.turnOn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn On…"
+          }
+        }
+      }
+    },
+    "access.full.reopenButton": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reopen Room"
+          }
+        }
+      }
+    },
+    "access.full.manage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manage…"
+          }
+        }
+      }
+    },
+    "access.full.link": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on Full Disk Access"
+          }
+        }
+      }
+    },
+    "access.full.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opens System Settings. Turn on Room in the list."
+          }
+        }
+      }
+    },
+    "access.full.settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System Settings…"
           }
         }
       }

@@ -133,7 +133,7 @@ struct StoreScreenshotEntry {
 struct StoreScreenshotFixture: View {
     private enum Screen: String {
         case overview, diskMap = "disk-map", cachesReview = "caches-review", developer, aiTools = "ai-tools", memory, monitor
-        case caches, history, onboarding, space, plan, tools
+        case caches, history, onboarding, space, tools, part
     }
     /// `--light` captures the light appearance (the nav-v3 mockup frames are light).
     private static var light: Bool { CommandLine.arguments.contains("--light") }
@@ -218,7 +218,7 @@ struct StoreScreenshotFixture: View {
         case .memory: navigation.select(.memory)
         case .caches: navigation.select(.clean)
         case .history: navigation.select(.history)
-        case .onboarding, .space, .plan, .tools: navigation.select(.overview)
+        case .onboarding, .space, .tools, .part: navigation.select(.overview)
         }
         let approvedCaches: [URL]
         if screen == .cachesReview || screen == .caches {
@@ -232,7 +232,8 @@ struct StoreScreenshotFixture: View {
             activityDirectory: directory.appendingPathComponent("Activity"),
             processProvider: { [] }, fixtureTrashDirectory: sampleHome.appendingPathComponent(".Trash"),
             trashProvider: { _ in throw CocoaError(.fileWriteNoPermission) })
-        caches = RoomViewModel(engine: engine, cachesCheckStore: RoomCachesCheckStore(defaults: sampleDefaults), activityCenter: activity)
+        caches = RoomViewModel(engine: engine, cachesCheckStore: RoomCachesCheckStore(defaults: sampleDefaults), activityCenter: activity,
+                               ignoreStore: RoomIgnoreStore(state: state))
         if Self.scanning, screen == .overview { RoomScanEverything.debugInjected = Self.heldBoard() }
         let developerEngine = DeveloperResourcesEngine()
         developer = RoomDeveloperModel(access: access, defaults: sampleDefaults,
@@ -248,6 +249,10 @@ struct StoreScreenshotFixture: View {
             developer.debugInstall(projects: Self.richBuildFolders(workspace: workspace))
             developer.debugRemember(workspace, role: .project)
             RoomDeveloperModel.debugInjected = developer
+            let cleanUp = RoomCleanUpModel()
+            cleanUp.debugInstall(Self.richUntouched(home: workspace))
+            RoomCleanUpModel.debugInjected = cleanUp
+            RoomFolderTrashModel.debugInjected = RoomFolderTrashModel(home: workspace, directory: directory.appendingPathComponent("Folder receipts"))
             caches.debugActivity = Self.richReceipts()
             insights.debugSeedMemory(Self.memoryCurve())
             #if !ROOM_APP_STORE
@@ -276,9 +281,9 @@ struct StoreScreenshotFixture: View {
 
     var windowSize: CGSize {
         if screen == .monitor { return CGSize(width: 340, height: 440) }
-        if screen == .space { return CGSize(width: 560, height: 680) }
-        if screen == .plan { return CGSize(width: 560, height: 660) }
+        if screen == .space { return CGSize(width: RoomTokens.SpaceSheet.width, height: 620) }
         if screen == .tools { return CGSize(width: 560, height: 620) }
+        if screen == .part { return CGSize(width: 760, height: 640) }
         if screen == .onboarding { return CGSize(width: RoomTokens.Onboarding.width, height: RoomTokens.Onboarding.height) }
         if let raw = Self.option("--size"), case let parts = raw.split(separator: "x").compactMap({ Double($0) }), parts.count == 2 {
             return CGSize(width: parts[0], height: parts[1])
@@ -327,17 +332,14 @@ struct StoreScreenshotFixture: View {
             RoomSpaceSheet(insights: insights, space: Self.sampleSpace(), navigate: { _ in }, openTrash: {})
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(RoomTokens.Surface.canvas)
+        } else if screen == .part {
+            part.frame(maxWidth: .infinity, maxHeight: .infinity).background(RoomTokens.Surface.canvas)
         } else if screen == .tools {
             #if !ROOM_APP_STORE
             RoomToolHandoffSheet(model: Self.sampleTools())
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(RoomTokens.Surface.canvas)
             #endif
-        } else if screen == .plan {
-            RoomFreePlanSheet(model: caches, freeBytes: 64_000_000_000, goalBytes: 94_000_000_000,
-                              reviewCaches: {}, openDeveloper: {})
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(RoomTokens.Surface.canvas)
         } else {
             #if ROOM_APP_STORE
             RoomRootView(model: caches, insights: insights, memoryActions: memoryActions, rooms: rooms, navigation: navigation)
@@ -345,6 +347,51 @@ struct StoreScreenshotFixture: View {
             RoomRootView(model: caches, insights: insights, memoryActions: memoryActions, rooms: rooms, navigation: navigation,
                          agentWork: agentWork)
             #endif
+        }
+    }
+
+    /// `part --part <name>`: one sheet or overlay on its own.
+    @ViewBuilder private var part: some View {
+        switch Self.option("--part") {
+        case "general": RoomSettingsView(model: caches, insights: insights, rooms: rooms, isWorking: { false })
+        case "alerts": RoomAlertSettingsView().frame(width: RoomTokens.Settings.width)
+        case "menubar": RoomMenuBarSettingsControls(insights: insights, rooms: rooms, enabled: .constant(true)).frame(width: RoomTokens.Settings.width)
+        case "folders": RoomFolderAccessSettingsView(insights: insights, rooms: rooms, isWorking: { false }).frame(width: RoomTokens.Settings.width)
+        case "about": RoomAboutSettingsView(model: caches, insights: insights).frame(width: RoomTokens.Settings.width)
+        case "review":
+            let home = URL(fileURLWithPath: NSHomeDirectory())
+            let chosen: [(String, Double)] = [("Wedding export.mov", 12.0), ("Old laptop.dmg", 9), ("Spring raw photos", 6)]
+            RoomFolderReviewSheet(review: .init(requests: chosen.map { name, size in
+                FolderTrashRequest(url: home.appendingPathComponent(name), bytes: Self.gb(size), device: 0, inode: 0)
+            }, names: chosen.map(\.0), origin: RoomFolderTrashModel.Review.cleanUp), model: RoomFolderTrashModel(),
+                                  caches: .init(rows: [.init(id: "xcode", name: "Xcode", path: "/Applications/Xcode.app", bytes: Self.gb(9)),
+                                                       .init(id: "npm", name: "npm", path: nil, bytes: Self.gb(4))], move: { 0 })) { _ in }
+        case "source":
+            if let source = caches.sources.first { RoomSourceSheet(source: source, model: caches) }
+        case "issues":
+            RoomScanIssuesSheet(issues: ["Mail", "Messages"].map {
+                .init(place: URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/" + $0),
+                      reason: "This folder could not be read: Operation not permitted.")
+            }, offersAccess: true)
+        case "hidden":
+            RoomWhatStaysSheet(model: caches).task {
+                guard !CommandLine.arguments.contains("--empty") else { return }
+                let home = URL(fileURLWithPath: NSHomeDirectory())
+                _ = try? await caches.ignoreStore?.add([(home.appendingPathComponent("Library/Caches/Figma"), nil),
+                                                        (home.appendingPathComponent("Developer/web-shop"), nil)])
+            }
+        case "goto": RoomCommandBarView(items: RoomCommandBar.items(values: .init(freeBytes: Self.gb(64), capacityBytes: Self.gb(494),
+            mappedBytes: Self.gb(184), cachesChecked: true, cachesReclaimableBytes: Self.gb(22), developerBytes: Self.gb(250),
+            memoryUsedBytes: 9_400_000_000, receipts: 6)), close: {}, run: { _, _ in })
+        case "toast": RoomMadeToast(state: .init(receiptID: UUID(), bytes: Self.gb(33)), canRestore: true, restore: {})
+        #if !ROOM_APP_STORE
+        case "quit":
+            MemoryQuitReviewSheet(review: .init(id: UUID(), applications: memoryActions.applications, scannedAt: .now),
+                                  isApplying: false, cancel: {}, request: {})
+                .onAppear { memoryActions.refresh(from: Self.memoryReport()) }
+        case "worktrees": RoomAgentWorkView(model: agentWork, memoryReport: nil).padding(24)
+        #endif
+        default: EmptyView()
         }
     }
 
@@ -398,7 +445,7 @@ struct StoreScreenshotFixture: View {
             caches.scan()
             while caches.isScanning, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(30)) }
             caches.selectRecommended()
-        case .history, .onboarding, .space, .plan, .tools:
+        case .history, .onboarding, .space, .tools, .part:
             break
         case .memory, .monitor:
             if screen == .monitor {
@@ -462,6 +509,7 @@ struct StoreScreenshotFixture: View {
             await treeStore.record(map, location: RoomTreeLocation(approvalID: approvalID, relativePath: ""), isHome: true)
             await insights.refreshHomeMap()
         }
+        if screen == .diskMap { Self.standIns(for: map.tree, in: workspace) }
         insights.diskMap.install(map, url: workspace, isHome: true)
         caches.debugInstall(Self.richCaches(home: workspace))
         insights.scanMemory()
@@ -475,6 +523,7 @@ struct StoreScreenshotFixture: View {
         switch screen {
         case .diskMap:
             if let inside = Self.option("--inside") { _ = insights.diskMap.go(to: inside) }
+            if let picked = Self.option("--pick") { insights.diskMap.select(picked) }
         case .cachesReview:
             #if ROOM_APP_STORE
             // The Store review asks for write access to folders the engine found itself, so check the sample npm cache.
@@ -622,25 +671,45 @@ struct StoreScreenshotFixture: View {
     }
 
     private static func homeMap() -> RoomStoredTree {
+        func file(_ path: String, _ size: Int64, _ kind: StorageKind) -> RoomTreeNode {
+            leaf((path as NSString).lastPathComponent, path: path, size: size, kind: kind)
+        }
+        // Big files a few folders down, so the list has something to find.
+        let deep = [
+            directory("Trips", path: "Movies/Trips", children: [
+                directory("Iceland", path: "Movies/Trips/Iceland", children: [
+                    file("Movies/Trips/Iceland/Drone master.mov", 16, .media), leaf("Clips", path: "Movies/Trips/Iceland/Clips", size: 4, kind: .media, directory: true)])]),
+            file("Movies/Wedding export.mov", 12, .media), file("Downloads/Old laptop.dmg", 9, .archives),
+        ]
         func room(_ name: String, _ kind: StorageKind, _ parts: [(String, Double)], extra: [String: Double] = [:]) -> RoomTreeNode {
             let kids = parts.map { leaf($0.0, path: name + "/" + $0.0, size: Int64($0.1), kind: kind, directory: true) }
-            var node = directory(name, path: name, children: kids)
+            var node = directory(name, path: name, children: kids + deep.filter { $0.relativePath.hasPrefix(name + "/") })
             if !extra.isEmpty {
                 node.kindBytes = extra.mapValues { gb($0) }
             }
             return node
         }
         let tree = directory("Home", path: "", children: [
-            room("Developer", .developer, [("atlas", 38), ("sketchbook", 21), ("lantern", 17), ("Other projects", 44)]),
+            room("Developer", .developer, [("atlas", 38), ("sketchbook", 21), ("lantern", 17), ("studio-site", 16), ("chess-club", 14), ("recipes-app", 14)]),
             room("Library", .apps, [("Application Support", 41), ("Caches", 22), ("Containers", 19), ("Preferences", 14)]),
-            room("Movies", .media, [("Final Cut", 52), ("Screen recordings", 24), ("Clips", 12)]),
+            room("Movies", .media, [("Screen recordings", 24), ("Old renders", 32)]),
             room("Documents", .documents, [("Work", 40), ("Scans", 20), ("Letters", 14)]),
-            room("Pictures", .documents, [("Photos Library", 26), ("Exports", 4)]),
-            room("Downloads", .archives, [("Installers", 9), ("Archives", 5)]),
+            room("Pictures", .documents, [("Photos Library.photoslibrary", 26), ("Exports", 4)]),
+            room("Downloads", .archives, [("Archives", 5)]),
             room("Desktop", .documents, [("Screenshots", 5)]),
             room("Music", .media, [("Logic", 3)])])
         return RoomStoredTree(rootID: "sample-home", displayPath: "~", scannedAt: Date().addingTimeInterval(-3 * 86_400),
             cancelled: false, volumeUUID: "sample-volume", issueCount: 0, tree: tree)
+    }
+
+    /// Empty files and folders where the sample map says they are, so each has its own icon and can be ticked.
+    private static func standIns(for node: RoomTreeNode, in root: URL) {
+        for child in node.children {
+            let url = root.appendingPathComponent(child.relativePath)
+            if child.isDirectory { try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+            else { FileManager.default.createFile(atPath: url.path, contents: nil) }
+            standIns(for: child, in: root)
+        }
     }
 
     /// Thirteen minutes of memory between 9 and 12 GB, so the curve has a shape.
@@ -693,6 +762,21 @@ struct StoreScreenshotFixture: View {
                   bytes: gb(1.6), partial: false)]
         return DeveloperResourcesReport(id: UUID(), scannedAt: Date(), androidDevices: [], gradleResources: [],
             projectWrappers: [], projects: projects, toolchains: toolchains, issues: [], cancelled: false, isPartial: false)
+    }
+
+    /// Big things of the person's own that nothing has changed in for months.
+    private static func richUntouched(home: URL) -> [UntouchedItem] {
+        let samples: [(String, Double, Double, Bool, Int, String)] = [
+            ("Movies/Wedding export.mov", 12.4, 14, false, 1, "media"),
+            ("Documents/Old laptop.dmg", 8.6, 24, false, 1, "archives"),
+            ("Pictures/Spring raw photos", 6.1, 8, true, 212, "media"),
+            ("Downloads/Course videos", 4.2, 11, true, 38, "media"),
+            ("Documents/Thesis scans", 1.8, 19, true, 640, "documents")]
+        return samples.map { path, size, months, directory, files, kind in
+            UntouchedItem(url: home.appendingPathComponent(path), bytes: gb(size),
+                          changedAt: Date().addingTimeInterval(-months * 30.4 * 86_400), isDirectory: directory,
+                          fileCount: files, kind: kind)
+        }
     }
 
     /// Sample projects of several kinds and their build folders; some untouched for months, some from this week.

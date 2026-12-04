@@ -36,15 +36,27 @@ struct RoomScreenHierarchyTests {
         #expect(unmapped.rooms.map(\.title) == ["Used", "Free"], "no map: Room does not guess what is inside")
     }
 
-    @Test func floorPlanWidthsAreProportionalWithAFloor() {
-        let rooms = [RoomOverviewFloorPlan.Room(fill: .kind("developer"), title: "Developer", bytes: 120_000_000_000),
-                     RoomOverviewFloorPlan.Room(fill: .kind("apps"), title: "Apps", bytes: 1_000_000_000),
-                     RoomOverviewFloorPlan.Room(fill: .free, title: "Free", bytes: 64_000_000_000)]
-        let widths = RoomOverviewFloorPlan.widths(rooms, total: 812, gap: 6, minimum: 72, freeBoostGB: 26)
-        #expect(widths.count == 3)
-        #expect(abs(widths.reduce(0, +) - 800) < 0.5, "fills the row minus the gaps")
-        #expect(widths[1] == 72, "a tiny room keeps the minimum width")
-        #expect(widths[0] > widths[2])
+    @Test func floorPlanRoomsFillThePlanWithFreeLastAndNoneTooSmall() {
+        let gigabytes: [Int64] = [120, 109, 96, 91, 1]
+        let rooms = gigabytes.enumerated().map { index, size in
+            RoomOverviewFloorPlan.Room(fill: .kind("kind-\(index)"), title: "Kind \(index)", bytes: size * 1_000_000_000)
+        } + [RoomOverviewFloorPlan.Room(fill: .free, title: "Free", bytes: 64_000_000_000)]
+        for size in [CGSize(width: 650, height: 240), CGSize(width: 1046, height: 360)] {
+            let frames = RoomOverviewFloorPlan.frames(rooms, in: size, gap: 6)
+            #expect(frames.count == 6)
+            #expect(frames.values.allSatisfy { $0.width > 50 && $0.height > 50 }, "\(frames)")
+            #expect(frames.values.allSatisfy { CGRect(origin: .zero, size: size).insetBy(dx: -0.5, dy: -0.5).contains($0) })
+            #expect(frames["free"].map { abs($0.maxX - size.width) < 0.5 && abs($0.maxY - size.height) < 0.5 } == true)
+        }
+    }
+
+    @Test func whatCouldGoNeverExceedsItsRoom() {
+        let plan = RoomOverviewFloorPlan.make(kinds: [("developer", 10), ("media", 88)], notMappedBytes: 0,
+                                              freeBytes: 64_000_000_000, capacityBytes: 494_000_000_000,
+                                              couldGo: ["developer": 15_000_000_000, "media": 9_000_000_000])
+        #expect(plan.rooms.map(\.couldGo) == [9_000_000_000, 10_000_000_000, 0])
+        #expect(plan.dots(1) == 1, "anything at all is at least one dot")
+        #expect(plan.dots(0) == 0)
     }
 
     @Test func leftoverKindsGetTheirOwnRoomBesideSystem() {
@@ -55,18 +67,6 @@ struct RoomScreenHierarchyTests {
         #expect(Set(plan.rooms.map(\.id)).count == plan.rooms.count, "a shared identity draws one room twice")
         #expect(plan.rooms.filter { $0.title == "Other" }.map(\.bytes) == [20_000_000_000])
         #expect(plan.rooms.filter { $0.title == "System" }.count == 1)
-    }
-
-    @Test func narrowPlanNeverDrawsASmallerRoomWider() {
-        let gigabytes: [Int64] = [120, 109, 96, 91, 14]
-        let kinds = gigabytes.enumerated().map { index, size in
-            RoomOverviewFloorPlan.Room(fill: .kind("kind-\(index)"), title: "Kind \(index)", bytes: size * 1_000_000_000)
-        }
-        let rooms = kinds + [RoomOverviewFloorPlan.Room(fill: .free, title: "Free", bytes: 64_000_000_000)]
-        for total: CGFloat in [650, 726, 800, 1046] {
-            let widths = RoomOverviewFloorPlan.widths(rooms, total: total, gap: 6, minimum: 104, freeBoostGB: 26)
-            #expect(zip(widths, widths.dropFirst()).prefix(4).allSatisfy { $0 >= $1 }, "at \(total): \(widths)")
-        }
     }
 
     @Test func equalSizedCacheRowsKeepOneOrder() {
@@ -81,10 +81,14 @@ struct RoomScreenHierarchyTests {
         input.hasReport = true
         input.foundBytes = 31_400_000_000
         input.selectedBytes = 22_400_000_000
+        input.freeBytes = 64_000_000_000
         let found = RoomCachesWords.make(input)
-        #expect(found.headline == RoomHeadline(figure: "31 GB", words: "of caches found"))
-        #expect(found.supporting == "22 GB ticked")
+        #expect(found.headline == RoomHeadline(figure: "22 GB", words: "to clear"))
+        #expect(found.supporting == "64 GB free becomes 86 GB once Trash is emptied")
         #expect(found.note == "Nothing moves without a review. Everything goes to Trash.")
+
+        input.selectedBytes = 0
+        #expect(RoomCachesWords.make(input).headline == RoomHeadline(figure: "31 GB", words: "could go"))
 
         input.foundBytes = 0
         #expect(RoomCachesWords.make(input).headline == .words("All clear"))
@@ -96,8 +100,8 @@ struct RoomScreenHierarchyTests {
         scanning.scanning = true
         scanning.checked = 3
         scanning.toCheck = 11
-        #expect(RoomCachesWords.make(scanning).supporting == "3 of 11 places checked")
-        #expect(RoomCachesWords.make(RoomCachesWords.Input()).headline == .words("Not checked yet"))
+        #expect(RoomCachesWords.make(scanning).supporting == "3 of 11 places scanned")
+        #expect(RoomCachesWords.make(RoomCachesWords.Input()).headline == .words("Find what can go"))
     }
 
     @Test func memoryLeadsWithTheNumberInUse() {
@@ -113,7 +117,7 @@ struct RoomScreenHierarchyTests {
         let home = RoomDiskMapWords.make(levelName: "kosta", atRoot: true, rootIsHome: true, bytes: 430_000_000_000,
                                          partial: false, folders: 12, scannedAt: now.addingTimeInterval(-3 * 86_400), now: now)
         #expect(home.headline == RoomHeadline(figure: "430 GB", words: "in your home"))
-        #expect(home.supporting == "12 folders, mapped 3 days ago")
+        #expect(home.supporting == "12 folders, scanned 3 days ago")
         let inside = RoomDiskMapWords.make(levelName: "Developer", atRoot: false, rootIsHome: true, bytes: 120_000_000_000,
                                            partial: false, folders: 4, scannedAt: now, now: now)
         #expect(inside.headline.words == "in Developer" && inside.headline.masksWords, "Hide masks the folder name")
@@ -123,7 +127,7 @@ struct RoomScreenHierarchyTests {
     @Test func mappingCountsOnceUnderItsHeadline() {
         let home = RoomDiskMapWords.mapping(name: nil, stopped: false, measured: 5, total: 11, files: 12,
                                             bytes: 86_000_000_000, hidden: false)
-        #expect(home.headline == .words("Mapping your home"))
+        #expect(home.headline == .words("Scanning your home folder"))
         #expect(home.supporting == "5 of 11 folders · 12 files · 86 GB so far")
         let folder = RoomDiskMapWords.mapping(name: "Studio", stopped: false, measured: 0, total: nil, files: 0,
                                               bytes: 0, hidden: true)
@@ -131,8 +135,8 @@ struct RoomScreenHierarchyTests {
         #expect(folder.supporting == "Reading folders", "Hide leaves no size or file count")
         let stopped = RoomDiskMapWords.mapping(name: nil, stopped: true, measured: 4, total: 11, files: 12,
                                                bytes: 86_000_000_000, hidden: false)
-        #expect(stopped.headline == .words("Mapping stopped"))
-        #expect(stopped.supporting == "4 of 11 folders measured · 86 GB so far")
+        #expect(stopped.headline == .words("Scan stopped"))
+        #expect(stopped.supporting == "4 of 11 folders scanned · 86 GB so far")
     }
 
     @Test func historyCountsThisMonthAndGroupsByMonth() {
@@ -144,7 +148,7 @@ struct RoomScreenHierarchyTests {
             (id: b, date: calendar.date(from: DateComponents(year: 2026, month: 11, day: 3))!, bytes: 14_000_000_000, canRestore: true, restoredAll: false),
             (id: c, date: calendar.date(from: DateComponents(year: 2026, month: 10, day: 20))!, bytes: 6_000_000_000, canRestore: false, restoredAll: true)
         ], now: now, calendar: calendar)
-        #expect(presentation.headline == RoomHeadline(figure: "28 GB", words: "moved to Trash this month"))
+        #expect(presentation.headline == RoomHeadline(figure: "28 GB", words: "moved this month"))
         #expect(presentation.months.count == 2)
         #expect(presentation.months[0].receiptIDs == [a, b])
         #expect(presentation.supporting == "3 receipts, 2 still in Trash")
@@ -163,10 +167,9 @@ struct RoomScreenHierarchyTests {
 @Suite("Developer row columns") @MainActor
 struct RoomDeveloperColumnTests {
     @Test func theNameColumnGrowsWithTheWindowAndStopsAtItsLimits() {
-        #expect(RoomDeveloperView.nameColumn(width: 726) == RoomTokens.Developer.nameColumnMin)
+        #expect(RoomDeveloperView.nameColumn(width: 340) == RoomTokens.Developer.nameColumnMin)
         let middle = RoomDeveloperView.nameColumn(width: RoomTokens.Developer.barsBreak)
         #expect(middle > RoomTokens.Developer.nameColumnMin && middle < RoomTokens.Developer.nameColumnMax)
-        #expect(RoomDeveloperView.nameColumn(width: 1100) == RoomTokens.Developer.nameColumnMax)
         #expect(RoomDeveloperView.nameColumn(width: 600) == RoomTokens.Developer.nameColumnMax)
     }
 }

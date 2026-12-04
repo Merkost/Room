@@ -3,26 +3,30 @@ import SwiftUI
 struct RoomWhatStaysSheet: View {
     let model: RoomViewModel
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.roomHide) private var hide
-    private var hidden: Bool { hide.masksNow }
+    @Environment(\.roomAccent) private var accent
     @State private var stagedRemovals: Set<UUID> = []
     private let removalPrefix = "caches:ignore:"
 
+    private var rules: [RoomIgnoreRule] {
+        (model.ignoreStore?.rules ?? []).filter { !stagedRemovals.contains($0.id) }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
-            Text("caches.ignore.title", tableName: "Caches", bundle: RoomCopy.bundle).font(RoomTokens.Typography.figure).accessibilityHeading(.h1)
+            RoomSheetHeading(title: "Never suggest", subtitle: rules.isEmpty
+                ? "Add a folder and Clean Up leaves it out." : "Clean Up leaves these places out.")
             ScrollView {
                 VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
-                    HStack {
-                        Spacer()
-                        Button("Add Folder…") { Task { await model.chooseIgnoreLocation() } }
-                            .buttonStyle(.glass).tint(nil).disabled(model.isWorking || model.isScanning)
-                    }
-                    ForEach((model.ignoreStore?.rules ?? []).filter { !stagedRemovals.contains($0.id) }) { rule in
-                        HStack {
-                            RoomMaskable(rule.path, kind: .name)
-                                .font(RoomTokens.Typography.caption.monospaced()).lineLimit(2).truncationMode(.middle)
-                            Spacer()
+                    ForEach(rules) { rule in
+                        HStack(spacing: RoomTokens.Space.row) {
+                            RoomThingIcon(path: rule.path, fallback: .folder, size: RoomTokens.Screen2.iconSmall)
+                            VStack(alignment: .leading, spacing: 1) {
+                                RoomMaskable((rule.path as NSString).lastPathComponent, kind: .name).lineLimit(1)
+                                RoomMaskable((rule.path as NSString).abbreviatingWithTildeInPath, kind: .name)
+                                    .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+                                    .lineLimit(1).truncationMode(.middle)
+                            }
+                            Spacer(minLength: RoomTokens.Space.row)
                             RoomInlineConfirmButton(id: removalPrefix + rule.id.uuidString,
                                 title: String(localized: "caches.ignore.remove", defaultValue: "Remove…", table: "Caches", bundle: RoomCopy.bundle),
                                 confirmTitle: String(localized: "caches.ignore.confirm", defaultValue: "Remove rule?", table: "Caches", bundle: RoomCopy.bundle),
@@ -38,7 +42,10 @@ struct RoomWhatStaysSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(maxHeight: 390)
+            .fixedSize(horizontal: false, vertical: true)
             HStack {
+                Button("Add folder…") { Task { await model.chooseIgnoreLocation() } }
+                    .roomLink(accent).disabled(model.isWorking || model.isScanning)
                 Spacer()
                 Button("Done") { dismiss() }.roomSecondary().keyboardShortcut(.cancelAction)
             }

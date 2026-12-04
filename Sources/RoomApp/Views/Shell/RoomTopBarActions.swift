@@ -50,6 +50,6 @@ struct RoomTopBarActions: View {
             .accessibilityIdentifier("RoomNavigation-settings")
         }
         .padding(RoomTokens.Dock.barPadding)
-        .roomBarSurface(Capsule())
+        .roomBarSurface(Capsule(style: .circular))
     }
 }

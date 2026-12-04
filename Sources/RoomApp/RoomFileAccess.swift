@@ -21,7 +21,7 @@ struct RoomBookmarkResolution {
     let isStale: Bool
 }
 
-/// Stores only bookmarks created after a native folder-picker approval.
+/// Stores only bookmarks of folders a person approved, in the folder picker or with Full Disk Access.
 @Observable @MainActor
 final class RoomFileAccess {
     static let shared = RoomFileAccess()

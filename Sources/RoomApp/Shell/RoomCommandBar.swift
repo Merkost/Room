@@ -32,7 +32,7 @@ nonisolated struct RoomCommandBar: Equatable, Sendable {
         items += Action.allCases.map { action in
             switch action {
             case .settings: Item(target: .action(action), title: RoomPlacePlan.settingsTitle, glyph: .settings, value: .words("Window"))
-            case .checkCaches: Item(target: .action(action), title: "Check caches", glyph: .caches, value: .words("Action"))
+            case .checkCaches: Item(target: .action(action), title: "Find caches", glyph: .caches, value: .words("Action"))
             case .makeRoom: Item(target: .action(action), title: "Make room", glyph: .overview, value: .words("Action"))
             case .scanProjects: Item(target: .action(action), title: "Scan Developer", glyph: .developer, value: .words("Action"))
             case .hideSizes: Item(target: .action(action), title: "Hide sizes", glyph: .eye, value: .words("Action"))

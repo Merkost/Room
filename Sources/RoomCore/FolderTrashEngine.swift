@@ -49,6 +49,8 @@ public enum FolderOffer: Equatable, Sendable {
     case folder(FolderPlace)
     /// An installer that had sat unchanged.
     case installer
+    /// One of the person's own files or folders that nothing had changed in for months.
+    case untouched
 }
 
 /// One item chosen on the Disk Map, with the identity Room saw when the review opened.
@@ -416,6 +418,8 @@ public actor FolderTrashEngine {
             return "Something changed inside it since the check, so it stays."
         case .installer where !OldInstallerFinder.isStillOld(resolved, now: now()):
             return "It changed since the check, so it stays."
+        case .untouched where !UntouchedFinder.isStillUntouched(resolved, now: now()):
+            return "Something in it changed since the check, so it stays."
         default: break
         }
         // Looking inside can take a while, so it happens once and the identity is checked after it, nearest the move.

@@ -217,6 +217,7 @@ struct RoomViewModelTests {
         #expect(!model.selection.isEmpty)
 
         model.scan()
+        #expect(model.foundSoFar.isEmpty, "the last scan's sizes are not this one's")
         model.cancelScan()
         try await waitForScan(model)
         #expect(!model.sources.isEmpty)

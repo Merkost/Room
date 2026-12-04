@@ -1,0 +1,74 @@
+import Foundation
+import RoomCore
+
+/// One thing that could go, whichever part of Room found it.
+nonisolated struct RoomCleanUpItem: Identifiable, Equatable, Sendable {
+    /// The three ways to get space back, in the order they are offered.
+    enum Part: String, CaseIterable, Sendable {
+        case caches, builds, untouched
+
+        var title: String {
+            switch self {
+            case .caches: "Caches"
+            case .builds: "Old builds"
+            case .untouched: "Big and untouched"
+            }
+        }
+    }
+
+    let id: String
+    let part: Part
+    let name: String
+    /// What happens if it goes, in one plain line.
+    let note: String
+    let url: URL?
+    let bytes: Int64
+    /// How much of it is ticked. Less than `bytes` when only some of a place's items are.
+    var goingBytes: Int64 = 0
+    let kind: StorageKind
+    var changedAt: Date?
+    /// False where this edition can only show the thing in Finder.
+    var tickable = true
+    /// Whether the list already shows it among the folders Clean Up sorted.
+    var isFound = false
+
+    var isTicked: Bool { goingBytes > 0 }
+}
+
+nonisolated enum RoomCleanUpList {
+    /// Largest first, so the biggest wins are never below the fold.
+    static func sorted(_ items: [RoomCleanUpItem]) -> [RoomCleanUpItem] {
+        items.filter { $0.bytes > 0 }.sorted { $0.bytes == $1.bytes ? $0.id < $1.id : $0.bytes > $1.bytes }
+    }
+
+    static func bytes(_ items: [RoomCleanUpItem]) -> Int64 { items.reduce(0) { $0 + $1.bytes } }
+    static func goingBytes(_ items: [RoomCleanUpItem]) -> Int64 { items.reduce(0) { $0 + $1.goingBytes } }
+
+    static func untouchedNote(_ item: UntouchedItem, home: URL, now: Date) -> String {
+        let inside = item.url.deletingLastPathComponent().standardizedFileURL.pathComponents
+            .dropFirst(home.standardizedFileURL.pathComponents.count)
+        let place = inside.first.map { "In \($0), " } ?? ""
+        let files = item.isDirectory && item.fileCount > 1 ? "\(item.fileCount.formatted()) files, " : ""
+        let line = place + files + RoomCacheRow.unchangedNote(newest: item.changedAt, now: now)
+        return line.prefix(1).uppercased() + line.dropFirst() + ". This may be your only copy."
+    }
+
+    static func buildNote(_ project: DeveloperFoundProject, now: Date) -> String {
+        let age = RoomDeveloperBuildFolders.age(project.lastChanged, now: now).map { " Project last changed \($0)." } ?? ""
+        return "Your tools make it again." + age
+    }
+}
+
+nonisolated extension RoomCleanUpList {
+    /// "17 GB to clear", and what that does to the free space.
+    static func headline(going: Int64, found: Int64) -> RoomHeadline {
+        going > 0 ? RoomHeadline(figure: RoomFormat.gb(going), words: "to clear")
+            : RoomHeadline(figure: RoomFormat.gb(found), words: "could go")
+    }
+
+    static func supporting(going: Int64, freeBytes: Int64?) -> String {
+        guard going > 0 else { return "Pick what you no longer need" }
+        guard let freeBytes else { return "The space returns once Trash is emptied" }
+        return "\(RoomFormat.gb(freeBytes)) free becomes \(RoomFormat.gb(freeBytes + going)) once Trash is emptied"
+    }
+}

@@ -1,4 +1,5 @@
 import AppKit
+import RoomCore
 import SwiftUI
 
 struct RoomRootView: View {
@@ -22,6 +23,11 @@ struct RoomRootView: View {
     @State private var developer = RoomDeveloperModel.debugFixture() ?? RoomRootView.developerModel()
     #else
     @State private var developer = RoomRootView.developerModel()
+    #endif
+    #if DEBUG
+    @State private var cleanUp = RoomCleanUpModel.debugInjected ?? RoomCleanUpModel()
+    #else
+    @State private var cleanUp = RoomCleanUpModel()
     #endif
     @State private var sheet: RoomSheet?
     @State private var showingCustomise = false
@@ -56,7 +62,11 @@ struct RoomRootView: View {
     /// Make room: the bytes the review chose (for "Moving 7 of 22 GB") and the toast after it lands.
     @State private var makeRoomTotal: Int64 = 0
     @State private var madeToast: RoomMadeToastState?
+    #if DEBUG
+    @State private var folderTrash = RoomFolderTrashModel.debugInjected ?? RoomFolderTrashModel()
+    #else
     @State private var folderTrash = RoomFolderTrashModel()
+    #endif
     @State private var showsGoTo = false
     /// The cleanup review, drawn in the window over a scrim (mockup `.sheet`).
     @State private var review: RoomReviewKind?
@@ -209,6 +219,7 @@ struct RoomRootView: View {
             }
             .animation(motion.animation(RoomTokens.Motion.ui, fallback: RoomTokens.Motion.fade), value: madeToast)
         }
+        .environment(\.roomBehindSheet, showsGoTo || review != nil)
         .overlay {
             if showsGoTo {
                 RoomCommandBarView(items: commandItems, close: { closeGoTo(keyboard: true) }, run: runCommand,
@@ -364,7 +375,7 @@ struct RoomRootView: View {
             case .markSeen, .close: break
             case .navigate(let raw):
                 if let destination = RoomDestination(rawValue: raw) { navigation.select(destination) }
-            case .scanHome(let confirmed): insights.scanHome(confirmed: confirmed)
+            case .scanHome: insights.scanHome()
             case .chooseStoreCachesFolder:
                 #if ROOM_APP_STORE
                 model.chooseStoreFolder(scanAfterApproval: true)
@@ -400,22 +411,19 @@ struct RoomRootView: View {
             RoomOverviewScreen(insights: insights,
                                navigate: { navigation.select(.screen($0), origin: .controlActivation) },
                                refresh: insights.refreshDiskCapacity, cacheModel: model,
-                               developerBytes: developer.headline.total, makeRoom: startMakeRoom, scan: scanEverything,
-                               folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil,
-                               reviewCaches: { openReview(.caches) },
-                               folderMoved: { receipt in
-                                   if receipt.canRestore { showToast(RoomMadeToastState(receiptID: receipt.id, bytes: receipt.trashedBytes)) }
-                               },
+                               couldGo: cleanUp.items(cache: model, developer: developer,
+                                                      folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil,
+                                                      home: insights.suggestedHome),
+                               makeRoom: startMakeRoom, scan: scanEverything,
                                openTrash: model.openTrash)
         case .clean:
             RoomCachesView(model: model, review: { openReview(.caches) },
                 inspect: { sheet = .source($0) }, showHidden: { sheet = .protectedSources },
                 restore: restoreFromCaches,
                 agentWorktreeBytes: heavyAgentWorktreeBytes, reviewWorktrees: reviewAgentWorktrees,
-                folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil,
-                folderMoved: { receipt in
-                    if receipt.canRestore { showToast(RoomMadeToastState(receiptID: receipt.id, bytes: receipt.trashedBytes)) }
-                })
+                cleanUp: cleanUp, developer: developer, insights: insights,
+                folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil, check: checkCleanUp,
+                moved: showMoved)
                 .roomPanelArrival(enabled: navigation.selectionOrigin == .pointer, from: RoomTokens.Space.tight)
         case .memory:
             RoomMemoryView(insights: insights, memoryActions: memoryActions)
@@ -432,7 +440,9 @@ struct RoomRootView: View {
                     folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil,
                     folderMoved: { receipt in
                         if receipt.canRestore { showToast(RoomMadeToastState(receiptID: receipt.id, bytes: receipt.trashedBytes)) }
-                    })
+                    },
+                    untouched: Dictionary(cleanUp.untouched.map { ($0.url.standardizedFileURL.path, $0.changedAt) },
+                                          uniquingKeysWith: { first, _ in first }))
             }
         case .developer:
             #if ROOM_APP_STORE
@@ -449,7 +459,7 @@ struct RoomRootView: View {
         }
     }
 
-    /// Heavy agent worktrees for the Caches line; Store has no Worktrees view, so no line.
+    /// Heavy agent worktrees for the Clean Up line; Store has no Worktrees view, so no line.
     private var heavyAgentWorktreeBytes: Int64? {
         #if ROOM_APP_STORE
         nil
@@ -525,17 +535,47 @@ struct RoomRootView: View {
             folderTrash.otherCleanupBusy = { [model] in model.working }
             if RoomFolderTrashModel.isAvailable { await folderTrash.load() }
         }
+            .task(id: untouchedRequest) {
+            await cleanUp.look(in: insights.homeTree, home: insights.suggestedHome,
+                               excluding: untouchedRequest.listed, scopes: insights.readableFolders)
+        }
             .onChange(of: folderTrash.isMoving) { _, moving in model.externalCleanupBusy = moving }
             .onChange(of: isMakingRoom) { _, moving in
             if moving { makeRoomTotal = model.selectedBytes }
         }
             .onChange(of: model.movedReceiptID) { old, new in
-            guard let new, new != old, let receipt = model.activity.first(where: { $0.id == new }) else { return }
+            guard let new, new != old, madeToast?.alsoReceiptID != new, let receipt = model.activity.first(where: { $0.id == new }) else { return }
             showToast(RoomMadeToastState(receiptID: receipt.id, bytes: receipt.bytes))
         }
             .onChange(of: rowSignals, initial: true) { _, signals in
             rowActivity.update(signals, open: navigation.route.highlightedScreen)
         }
+    }
+
+    /// What Clean Up shows comes from three places. Projects are read here only when Developer has not done it yet.
+    private func checkCleanUp() {
+        model.scan()
+        #if !ROOM_APP_STORE
+        if developer.projectScan == nil, developer.canScan, !developer.isScanning { developer.scan() }
+        #endif
+    }
+
+    private struct UntouchedRequest: Equatable {
+        let mapped: Date?
+        let listed: Set<String>
+        let trashed: Set<String>
+    }
+
+    private var untouchedRequest: UntouchedRequest {
+        UntouchedRequest(mapped: insights.homeTree?.scannedAt, listed: Set(model.installers.map(\.url.path)),
+                         trashed: folderTrash.trashedPaths)
+    }
+
+    private func showMoved(_ receipt: FolderTrashReceipt, with caches: UUID?) {
+        guard receipt.canRestore else { return }
+        let cached = caches.flatMap { id in model.activity.first { $0.id == id } }
+        showToast(RoomMadeToastState(receiptID: receipt.id, alsoReceiptID: cached?.id,
+                                     bytes: receipt.trashedBytes + (cached?.bytes ?? 0)))
     }
 
     private func openReview(_ kind: RoomReviewKind) {
@@ -548,12 +588,10 @@ struct RoomRootView: View {
         review = nil
     }
 
-    /// Make room: the review sheet in front of every move, with the recommended places chosen.
+    /// Make room opens Clean Up with what comes back by itself already ticked.
     private func startMakeRoom() {
-        guard !model.isScanning, !model.isWorking, model.hasReport else { return }
-        if !model.canReviewCleanup { model.selectRecommended() }
-        // Nothing to tick for them (all of it was put back before): Caches is where it can be ticked by hand.
-        if model.canReviewCleanup { openReview(.caches) } else { navigation.select(.clean) }
+        if model.hasReport, !model.canReviewCleanup { model.selectRecommended() }
+        navigation.select(.screen(.clean), origin: .controlActivation)
     }
 
     private func restoreFromCaches(_ record: RoomActivity) {
@@ -644,7 +682,11 @@ struct RoomRootView: View {
         restoring.restored = true
         showToast(restoring)
         Task {
-            let outcome = await restoreAndDescribe(receipt)
+            var outcome = await restoreAndDescribe(receipt)
+            if let also = allActivity.first(where: { $0.id == toast.alsoReceiptID && $0.canRestore }) {
+                let second = await restoreAndDescribe(also)
+                if outcome == "Put back" { outcome = second }
+            }
             var done = restoring
             done.outcome = outcome ?? "Review the restore to put it back"
             showToast(done, for: outcome == "Put back" ? .seconds(2) : RoomTokens.Screen2.toastHold)

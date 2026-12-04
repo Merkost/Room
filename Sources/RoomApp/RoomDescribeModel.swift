@@ -4,7 +4,7 @@ import Observation
 import RoomCore
 import Synchronization
 
-/// One folder Caches measured and leaves alone.
+/// One folder Clean Up measured and leaves alone.
 nonisolated struct RoomLeftItem: Identifiable, Equatable, Sendable {
     var id: String { url.path }
     let url: URL
@@ -79,7 +79,7 @@ nonisolated private final class RoomStopFlag: Sendable {
     func set() { state.withLock { $0 = true } }
 }
 
-/// How the model reaches Caches; tests put their own in.
+/// How the model reaches Clean Up; tests put their own in.
 nonisolated struct RoomDescriber: Sendable {
     var availability: @Sendable () async -> FolderModelAvailability
     var describe: @Sendable ([FolderSubject], @escaping @Sendable (FolderSubject, FolderDescribeOutcome) async -> Void) async -> FolderDescribeEnd
@@ -107,11 +107,11 @@ nonisolated struct RoomDescriber: Sendable {
 }
 
 /// What one screen says about the folders it has no rule for. It only ever produces words: nothing here ticks, moves or
-/// changes the eligibility of anything. Caches alone lets a person tick from them, through `RoomFoundList`. Caches describes by itself once the setting is on; every other screen asks first.
+/// changes the eligibility of anything. Clean Up alone lets a person tick from them, through `RoomFoundList`. Clean Up describes by itself once the setting is on; every other screen asks first.
 @Observable @MainActor
 final class RoomDescribeModel {
     static let settingKey = RoomDescriptionLibrary.settingKey
-    /// Caches sorts every folder it leaves; the other screens ask about the largest few.
+    /// Clean Up sorts every folder it leaves; the other screens ask about the largest few.
     static let everyFolder = 240
 
     enum RowState: Equatable { case plain, waiting, describing, failed }
@@ -382,7 +382,7 @@ final class RoomDescribeModel {
     }
 
     private func restoreAnswers(for arrived: [String: FolderSubject]) {
-        // With the setting off, Caches says nothing a model said.
+        // With the setting off, Clean Up says nothing a model said.
         guard !automatic || isOn else { return }
         for (path, subject) in arrived {
             guard let entry = library.saved(for: subject) else { continue }

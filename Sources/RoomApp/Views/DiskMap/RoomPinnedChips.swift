@@ -83,7 +83,7 @@ struct RoomPinnedChips: View {
                        spokenSize: sample.partial ? "at least \(size)" : size)
             } else {
                 pinned(room, size: RoomFormat.notMeasured, spokenSize: String(localized: "nav.room.notMeasured",
-                       defaultValue: "Not measured yet", bundle: RoomCopy.bundle))
+                       defaultValue: "Not scanned yet", bundle: RoomCopy.bundle))
             }
         }
     }

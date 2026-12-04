@@ -76,7 +76,7 @@ final class RoomViewModel {
     @ObservationIgnored private var mapCleanupPaths = RoomMapCleanupPathIndex([])
     @ObservationIgnored private var candidateIndex: [String: CandidateIndex] = [:] {
         didSet {
-            // Disk Map offers only what is ticked for you; the rest is chosen on Caches.
+            // Disk Map offers only what is ticked for you; the rest is chosen on Clean Up.
             mapCleanupPaths = RoomMapCleanupPathIndex(candidateIndex.filter { !RoomCacheRow.isHandPicked($0.key) }.values.flatMap { index in
                 index.items.compactMap { $0.bytes > 0 ? $0.url.path : nil }
             })
@@ -143,13 +143,15 @@ final class RoomViewModel {
     private(set) var recentRows: [RoomCacheRow] = []
     private(set) var offeredRows: [RoomCacheRow] = []
     private(set) var inUseRows: [RoomCacheRow] = []
-    /// Everything Caches offers to move: ticked for you, used recently, installed apps' caches and open right now.
+    /// Everything Clean Up offers to move: ticked for you, used recently, installed apps' caches and open right now.
     var foundBytes: Int64 { clearableBytes + (recentRows + offeredRows + inUseRows).reduce(0) { $0 + $1.bytes } }
+    /// While a scan runs: what each source will offer, as far as it was read.
+    private(set) var foundSoFar: [String: Int64] = [:]
     var recentBytes: Int64 { recentRows.reduce(0) { $0 + $1.bytes } }
     var offeredBytes: Int64 { offeredRows.reduce(0) { $0 + $1.bytes } }
     /// What the check measured and leaves where it is, with what Room can say about each folder.
     let descriptions: RoomDescribeModel
-    /// What the person ticked among the folders Caches sorted into groups.
+    /// What the person ticked among the folders Clean Up sorted into groups.
     var found = RoomFoundSelection()
     /// Installers left in Downloads, as of the last finished check. Never ticked.
     private(set) var installers: [RoomLeftItem] = []
@@ -161,11 +163,11 @@ final class RoomViewModel {
     var hasReport: Bool { lastScanned != nil && report != nil }
     var movedReceipt: RoomActivity? { activity.first { $0.id == movedReceiptID } }
     var cachesStatus: String {
-        if isScanning { return "Checking…" }
-        if isAfterRestore { return "Put back · check again" }
+        if isScanning { return "Scanning…" }
+        if isAfterRestore { return "Put back · scan again" }
         if movedReceipt != nil { return "Just now" }
         if isPartialScan { return "Stopped" }
-        return cachesCheckStore.check?.caption(now: Date(), calendar: .current) ?? "Never checked"
+        return cachesCheckStore.check?.caption(now: Date(), calendar: .current) ?? "Never scanned"
     }
 
     var checkLocations: [RoomCacheLocationGroup] {
@@ -372,13 +374,14 @@ final class RoomViewModel {
         isAfterRestore = false
         isScanning = true
         isPartialScan = true
+        foundSoFar = [:]
         lastScanned = nil
         if let previous = report { apply(previous, selectInitially: false, allowsCleanup: false) }
         report = nil
         selection = []
         excludedEntryIDs = []
         candidateIndex = [:]
-        activityCenter?.reportScanLabel(.caches, label: "Checking caches…", files: 0, bytes: 0)
+        activityCenter?.reportScanLabel(.caches, label: "Scanning caches…", files: 0, bytes: 0)
         scanIssues = []
         scanProgress = 0
         scannedLocationCount = 0
@@ -421,7 +424,7 @@ final class RoomViewModel {
                                                            partial: self.hasPartialMeasurements))
             }
             let checked: RoomActivityPillState = self.measuredSourceCount > 0 && self.readableSourceCount == 0
-                ? .failed(action: "Room couldn't read any caches.") : .ok(sentence: "Caches checked")
+                ? .failed(action: "Room couldn't read any caches.") : .ok(sentence: "Caches scanned")
             self.activityCenter?.post(checked, from: .caches)
             await self.refreshHistory()
         }
@@ -435,6 +438,7 @@ final class RoomViewModel {
         scanProgress = progress.totalRoots > 0 ? Double(progress.completedRoots) / Double(progress.totalRoots) : nil
         if !progress.partialReport.groups.isEmpty {
             apply(progress.partialReport, selectInitially: false, allowsCleanup: false)
+            count(progress.found)
         }
         if !progress.currentPath.isEmpty {
             let name = progress.partialReport.groups.last(where: { $0.rootURL.path == progress.currentPath })?.title
@@ -442,6 +446,12 @@ final class RoomViewModel {
             let label = "\(name) · \(progress.completedRoots) of \(progress.totalRoots) places"
             let files = progress.partialReport.groups.reduce(0) { $0 + $1.entries.reduce(0) { $0 + $1.fileCount } }
             activityCenter?.reportScanLabel(.caches, label: label, files: files, bytes: progress.partialReport.totalBytes)
+        }
+    }
+
+    private func count(_ found: Set<UUID>) {
+        foundSoFar = sourceGroups.mapValues { groups in
+            groups.flatMap(\.entries).filter { found.contains($0.id) && !ignoredEntryIDs.contains($0.id) }.reduce(0) { $0 + $1.byteCount }
         }
     }
 
@@ -632,7 +642,7 @@ final class RoomViewModel {
         #endif
         await cachesCheckStore.invalidateBeforeFileChange(at: Date())
         cleanupProgress = [:]
-        // Only what was ticked by hand on Caches may skip the age rule.
+        // Only what was ticked by hand on Clean Up may skip the age rule.
         let recent = keepsCacheSelection ? [] : candidateIndex.filter { RoomCacheRow.isRecentKey($0.key) }
             .reduce(into: Set<UUID>()) { $0.formUnion($1.value.ids) }
         let receipt = await engine.clean(entryIDs: ids, includingRecent: ids.intersection(recent)) { [weak self] id, status in
@@ -986,17 +996,9 @@ final class RoomViewModel {
             .max { $0.loss < $1.loss } ?? RoomLossLabel(loss: .unknown)
     }
 
-    /// What the last check left for the person to look through. Direct only: the App Store edition offers no tick.
-    func lookThroughBytes(movable: (URL) -> Bool) -> Int64 {
-        #if ROOM_APP_STORE
-        return 0
-        #else
-        // What was moved since the check is gone from disk, so it no longer counts.
-        let present: (RoomLeftItem) -> Bool = { FileManager.default.fileExists(atPath: $0.url.path) }
-        return RoomFoundList.reviewableBytes(items: descriptions.items.filter(present),
-            words: { self.descriptions.description(of: $0) }, subject: { self.descriptions.subject(of: $0) },
-            installers: installers.filter(present), protected: protectedSources.map(\.path), movable: movable)
-        #endif
+    /// When anything of one sort in a source last changed.
+    func newestChange(in sourceID: String, _ matches: (Eligibility) -> Bool) -> Date? {
+        (sourceGroups[sourceID] ?? []).flatMap(\.entries).filter { matches($0.eligibility) }.map(\.modifiedAt).max()
     }
 
     /// Looks for old installers again. The folder walk runs off the main thread.
@@ -1039,6 +1041,10 @@ final class RoomViewModel {
     }
     /// Screenshot fixture only: holds a check part-way.
     func debugScanning(done: Int, total: Int) {
+        if let report {
+            apply(report, selectInitially: false, allowsCleanup: false)
+            count(Set(report.groups.flatMap(\.entries).filter(\.eligibility.isSelectable).map(\.id)))
+        }
         report = nil
         selection = []
         isScanning = true
@@ -1127,7 +1133,7 @@ final class RoomViewModel {
         isPartialScan = true
         lastScanned = nil
         discardStoreReview()
-        activityCenter?.post(.failed(action: "Folder access changed. Check caches again."), from: .caches)
+        activityCenter?.post(.failed(action: "Folder access changed. Scan again."), from: .caches)
     }
 
     func prepareStoreCleanupReview() async {

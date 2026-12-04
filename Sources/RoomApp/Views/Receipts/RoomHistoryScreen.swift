@@ -30,9 +30,12 @@ nonisolated struct RoomHistoryPresentation: Equatable, Sendable {
         receipts == 0
             ? .words(String(localized: "history.empty.headline", defaultValue: "Nothing moved yet", bundle: RoomCopy.bundle))
             : RoomHeadline(figure: RoomFormat.gb(movedThisMonth),
-                           words: String(localized: "history.headline.words", defaultValue: "moved to Trash this month",
+                           words: String(localized: "history.headline.words", defaultValue: "moved this month",
                                          bundle: RoomCopy.bundle))
     }
+
+    /// Why the disk is no emptier yet, and how long a way back there is.
+    var note: String? { restorable > 0 ? "Space comes back when you empty Trash. Until then you can restore everything." : nil }
 
     var supporting: String {
         if receipts == 0 { return "Anything Room moves goes to Trash first, with a receipt here." }
@@ -43,7 +46,7 @@ nonisolated struct RoomHistoryPresentation: Equatable, Sendable {
     }
 }
 
-/// History (nav-v3): "28 GB moved to Trash this month", receipts by month, Restore per receipt, Open Trash. No filled button.
+/// History (nav-v3): "28 GB moved this month", receipts by month, Restore per receipt, Open Trash. No filled button.
 struct RoomHistoryScreen: View {
     let model: RoomViewModel
     let restore: (RoomActivity) -> Void
@@ -64,18 +67,10 @@ struct RoomHistoryScreen: View {
     var body: some View {
         let presentation = presentation
         RoomScreenFrame(headline: presentation.headline, supporting: presentation.supporting,
-                        note: presentation.receipts == 0 ? nil : "Restore puts everything back until you empty Trash",
+                        note: presentation.note,
                         scrollsEvidence: true, entersEvidence: false) {
             VStack(alignment: .leading, spacing: 0) {
                 if presentation.receipts == 0 { RoomReceiptSkeleton() }
-                if presentation.restorable > 0 {
-                    // Finder's setting deletes for good; the note below already says Restore ends when Trash is emptied.
-                    Text("Nothing is freed until Trash is emptied. Finder can do that by itself after 30 days: "
-                        + "Finder > Settings > Advanced.")
-                        .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.bottom, RoomTokens.Space.inner)
-                }
                 ForEach(presentation.months, id: \.start) { month in
                     RoomGroupLabel(text: month.start.formatted(.dateTime.month(.wide)))
                     ForEach(month.receiptIDs, id: \.self) { id in
@@ -88,7 +83,9 @@ struct RoomHistoryScreen: View {
         } action: {
             EmptyView()
         }
-        .roomDock(RoomDockAction(title: "Open Trash", symbol: "trash", filled: false, identifier: "RoomHistoryOpenTrash",
+        .roomDock(RoomDockAction(title: "Open Trash", symbol: "trash", filled: false,
+                                 hint: "Finder can empty it by itself after 30 days: Finder > Settings > Advanced.",
+                                 identifier: "RoomHistoryOpenTrash",
                                  perform: model.openTrash))
         .task { await model.refreshHistory() }
     }
@@ -109,8 +106,9 @@ struct RoomHistoryScreen: View {
 
     /// Restore sits at the end of the row; a receipt that cannot come back says why in the quiet ink.
     private func row(_ receipt: RoomActivity) -> some View {
-            RoomEvidenceRow(name: receipt.title, meta: Self.when(receipt.date), bytes: receipt.bytes, masksName: false) {
-                RoomQuietTile(glyph: receipt.details.first?.source == "diskMap" ? .diskMap : .box)
+            RoomEvidenceRow(name: receipt.title, meta: Self.when(receipt.date), bytes: receipt.bytes, masksName: false,
+                            barColor: receipt.details.first?.source == "diskMap" ? RoomTokens.Kind.documents.mark : RoomTokens.Kind.developer.mark) {
+                RoomQuietTile(glyph: receipt.details.first?.source == "diskMap" ? .diskMap : .caches)
             } trailing: {
                 Group {
                     if receipt.canRestore {

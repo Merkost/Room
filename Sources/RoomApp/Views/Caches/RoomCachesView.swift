@@ -1,33 +1,26 @@
 import RoomCore
 import SwiftUI
 
-/// Copy for the Caches ready state (REVIEW §3 Caches). The Store edition keeps its folder sentence first.
+/// Copy for the Clean Up ready state. The Store edition keeps its folder sentence first.
 /// The check's progress line: determinate when the engine reports how many places it will read.
 nonisolated enum RoomCachesProgress {
     static func isDeterminate(total: Int) -> Bool { total > 0 }
 
     static func line(completed: Int, total: Int) -> String? {
         guard isDeterminate(total: total) else { return nil }
-        return "Checking, \(min(completed, total)) of \(total) places"
+        return "Scanning, \(min(completed, total)) of \(total) places"
     }
 }
 
 nonisolated enum RoomCachesReadyCopy {
-    static let promise = "Room checks these places. Nothing is deleted. You review before anything moves to Trash."
+    static let promise = "A scan only reads. You review before anything moves to Trash."
 
     static func lead(needsFolder: Bool) -> String {
-        needsFolder ? "Choose a folder to check, then review what can move to Trash." : promise
-    }
-
-    /// The last result as a number, or nil when there is none to show.
-    static func lastResult(_ check: RoomCachesCheck, format: (Int64) -> String) -> String? {
-        guard check.bytes > 0 else { return nil }
-        let amount = format(check.bytes)
-        return "\(check.partial ? RoomFormat.lowerBound(amount) : amount) could go"
+        needsFolder ? "Choose a folder to scan, then review what can move to Trash." : promise
     }
 }
 
-/// What the dock offers on Caches: stop, check (or choose the folder to check), or review with a second way to check.
+/// What the dock offers on Clean Up: stop, check (or choose the folder to check), or review with a second way to check.
 nonisolated struct RoomCachesDock: Equatable, Sendable {
     enum Step: Equatable, Sendable { case stop, check, chooseFolder, review(bytes: Int64), none }
     let main: Step
@@ -70,25 +63,27 @@ struct RoomCachesView: View {
     /// Heavy agent worktrees (already over the threshold), or nil. Never cleaned here.
     var agentWorktreeBytes: Int64? = nil
     var reviewWorktrees: (() -> Void)? = nil
+    let cleanUp: RoomCleanUpModel
+    let developer: RoomDeveloperModel
+    let insights: RoomInsightsModel
     var folderTrash: RoomFolderTrashModel? = nil
-    var folderMoved: (FolderTrashReceipt) -> Void = { _ in }
+    /// Looks at caches, and at projects where that was not done yet.
+    let check: () -> Void
+    /// The folders' receipt, and the caches' when both went in one review.
+    var moved: (FolderTrashReceipt, UUID?) -> Void = { _, _ in }
 
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomMotion) private var motion
     @Environment(\.colorSchemeContrast) private var contrast
     @State private var undo: Undo?
+    @State private var showsPlaces = false
+    @State private var pointer = RoomCleanUpPointer()
+    @State private var folderReview: RoomFolderTrashModel.Review?
+    @AppStorage("RoomCleanUpView") private var mode = RoomCleanUpStage.Mode.rooms
 
     private struct Undo: Equatable {
         let rules: Set<UUID>
         let name: String
-    }
-
-    private var isStore: Bool {
-        #if ROOM_APP_STORE
-        true
-        #else
-        false
-        #endif
     }
 
     private var needsFolderApproval: Bool {
@@ -112,67 +107,185 @@ struct RoomCachesView: View {
             recentBytes: model.recentBytes + model.offeredBytes))
     }
 
-    private var words: RoomCachesWords {
+    private func words(_ items: [RoomCleanUpItem]) -> RoomCachesWords {
         RoomCachesWords.make(.init(
             scanning: model.isScanning, afterRestore: model.isAfterRestore, hasReport: model.hasReport,
-            partial: model.isPartialScan, totalBytes: model.totalBytes, foundBytes: model.foundBytes,
-            selectedBytes: model.selectedBytes, measured: model.measuredSourceCount,
-            readable: model.readableSourceCount, checked: model.scannedLocationCount, toCheck: model.scanLocationCount,
+            partial: model.isPartialScan, totalBytes: model.totalBytes,
+            foundBytes: !items.isEmpty ? RoomCleanUpList.bytes(items) : model.foundBytes,
+            selectedBytes: RoomCleanUpList.goingBytes(items), freeBytes: insights.volumeCapacity?.freeBytes,
+            // Unreadable caches are not the whole answer once something else was found.
+            measured: items.isEmpty ? model.measuredSourceCount : 0, readable: model.readableSourceCount, checked: model.scannedLocationCount, toCheck: model.scanLocationCount,
             unreadable: model.scanIssues.count, rememberedBytes: model.cachesCheckStore.check?.bytes,
             needsFolder: needsFolderApproval))
     }
 
+    private var items: [RoomCleanUpItem] {
+        cleanUp.items(cache: model, developer: developer, folderTrash: folderTrash, home: insights.suggestedHome)
+    }
+
     var body: some View {
-        let words = words
+        let items = items
+        let shown = items.isEmpty ? cleanUp.foundSoFar(model) : items
+        let words = words(shown)
+        let starts = shown.isEmpty && !model.hasReport && (model.isScanning || !model.isPartialScan)
+        let draws = !shown.isEmpty && (mode != .list || model.isScanning) && !model.isAfterRestore
         RoomScreenFrame(headline: words.headline, supporting: words.supporting, supportingMasked: true,
-                        note: footerNote(words), scrollsEvidence: true,
+                        note: draws ? nil : footerNote(words), noteAccessory: draws ? AnyView(readout(shown)) : starts && !model.isScanning ? AnyView(placesLink) : AnyView(accessLink),
+                        headlineAccessory: items.isEmpty || model.isAfterRestore ? nil : AnyView(viewSwitch),
+                        scrollsEvidence: !draws && !starts,
                         entersEvidence: !(model.hasReport || model.isScanning || model.isPartialScan)) {
-            VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
-                #if ROOM_APP_STORE
-                npmBatch
-                #endif
-                if model.isScanning, model.scanLocationCount > 0 {
-                    RoomScanSegments(done: model.scannedLocationCount, total: model.scanLocationCount)
-                        .transition(.opacity)
+            if draws {
+                VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
+                    #if ROOM_APP_STORE
+                    npmBatch
+                    #endif
+                    RoomCleanUpStageView(items: shown, mode: model.isScanning ? .rooms : mode, pointer: pointer, enabled: model.canEditSelection,
+                                         left: model.isScanning ? max(0, model.scanLocationCount - model.scannedLocationCount) : nil,
+                                         toggle: { toggle($0) }, showList: { if !model.isScanning { mode = .list } })
                 }
-                if model.hasReport || model.isScanning || model.isPartialScan {
-                    RoomCachesPlaces(model: model, inspect: inspect,
-                                     neverSuggest: model.ignoreStore != nil ? { neverSuggest($0) } : nil,
-                                     folderTrash: folderTrash, folderMoved: folderMoved)
-                        .opacity(model.isAfterRestore ? 0.6 : 1)
-                    if allClear { startingPlaces(checked: true) }
-                } else {
-                    startingPlaces(checked: false)
-                    lastReceipt
-                }
-                if let bytes = agentWorktreeBytes, let reviewWorktrees, !model.isScanning {
-                    worktreeHint(bytes, review: reviewWorktrees)
-                }
-                if let store = model.ignoreStore, !store.rules.isEmpty {
-                    Button(store.rules.count == 1 ? "1 place you hid" : "\(store.rules.count) places you hid",
-                           action: showHidden)
-                        .roomLink(accent)
-                        .font(RoomTokens.Typography.caption)
-                }
-                if let undo {
-                    HStack {
-                        Text("Room won’t suggest \(hidden ? "that place" : undo.name) again.")
-                        Button("Undo") { restoreSuggestion(undo) }.roomLink(accent)
-                            .disabled(model.isScanning || model.isWorking)
-                    }
-                    .font(RoomTokens.Typography.caption)
-                    .transition(.opacity)
-                }
+            } else if starts {
+                RoomPreviewRooms(parts: Self.preview, reading: model.isScanning)
+            } else {
+                list(items)
             }
         } action: {
             EmptyView()
         }
-        .roomDock(dockMain, side: dockSide)
+        .roomDock(dockMain(items), side: dockSide(items))
         .foregroundStyle(RoomTokens.Ink.graphite)
+        .sheet(item: $folderReview) { review in
+            if let folderTrash { reviewSheet(review, folderTrash: folderTrash) }
+        }
         .task(id: undo) {
             guard undo != nil else { return }
             do { try await Task.sleep(for: .seconds(8)) } catch { return }
             undo = nil
+        }
+        .task { await insights.refreshHomeMap() }
+    }
+
+    private var viewSwitch: some View {
+        Picker("View", selection: $mode) {
+            Text("Rooms").tag(RoomCleanUpStage.Mode.rooms)
+            Text("Age").tag(RoomCleanUpStage.Mode.age)
+            Text("List").tag(RoomCleanUpStage.Mode.list)
+        }
+        .pickerStyle(.segmented).labelsHidden()
+        .frame(width: RoomTokens.CleanUp.switchWidth, alignment: .trailing)
+        .accessibilityIdentifier("RoomCleanUpView")
+    }
+
+    private func readout(_ items: [RoomCleanUpItem]) -> some View {
+        HStack(spacing: RoomTokens.Space.group) {
+            RoomCleanUpReadout(pointer: pointer, unit: RoomCleanUpStage.unit(for: RoomCleanUpList.bytes(items)),
+                               scanning: model.isScanning)
+            if insights.homeTree == nil, !insights.isScanningDisk, !model.isScanning {
+                Button("Find big files") { insights.scanHome() }
+                    .roomLink(accent)
+                    .disabled(insights.isChoosingDiskFolder)
+                    .help("Select your home folder and Room finds big files you haven’t changed for months.")
+                    .accessibilityIdentifier("RoomCleanUpMapHome")
+            }
+            accessLink
+        }
+    }
+
+    /// Offered once a scan has met a folder it could not read.
+    @ViewBuilder private var accessLink: some View {
+        #if !ROOM_APP_STORE
+        if !model.scanIssues.isEmpty, !model.isScanning { RoomFullDiskAccessLink() }
+        #endif
+    }
+
+    /// Before a first scan: the three ways to get space back that it will fill.
+    private static let preview: [RoomPreviewRooms.Part] = [
+        .init(title: RoomCleanUpItem.Part.caches.title, detail: "Files apps and tools make again", glyph: .caches,
+              color: RoomTokens.Kind.developer.mark),
+        .init(title: RoomCleanUpItem.Part.builds.title, detail: "From projects you left alone", glyph: .term,
+              color: RoomTokens.Kind.developer.mark),
+        .init(title: RoomCleanUpItem.Part.untouched.title, detail: "Your files, only if you pick them", glyph: .film,
+              color: RoomTokens.Kind.media.mark),
+    ]
+
+    @ViewBuilder private var placesLink: some View {
+        if !model.checkLocations.isEmpty {
+            Button("Where Room looks") { showsPlaces.toggle() }
+                .roomLink(accent)
+                .font(RoomTokens.Typography.body.weight(.medium))
+                .popover(isPresented: $showsPlaces, arrowEdge: .top) {
+                    places(checked: false).padding(RoomTokens.Space.group).frame(minWidth: RoomTokens.CleanUp.places, alignment: .leading)
+                }
+        }
+    }
+
+    private func list(_ items: [RoomCleanUpItem]) -> some View {
+        VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
+            #if ROOM_APP_STORE
+            npmBatch
+            #endif
+            if model.hasReport || model.isPartialScan {
+                RoomCachesPlaces(model: model, inspect: inspect,
+                                 neverSuggest: model.ignoreStore != nil ? { neverSuggest($0) } : nil,
+                                 folderTrash: folderTrash, others: items.filter { $0.part != .caches && !$0.isFound },
+                                 toggle: { toggle($0) })
+                    .opacity(model.isAfterRestore ? 0.6 : 1)
+                if allClear, items.isEmpty { places(checked: true) }
+            }
+            if let bytes = agentWorktreeBytes, let reviewWorktrees, !model.isScanning {
+                worktreeHint(bytes, review: reviewWorktrees)
+            }
+            if let store = model.ignoreStore, !store.rules.isEmpty {
+                Button(store.rules.count == 1 ? "1 place you hid" : "\(store.rules.count) places you hid",
+                       action: showHidden)
+                    .roomLink(accent)
+                    .font(RoomTokens.Typography.caption)
+            }
+            if let undo {
+                HStack {
+                    Text("Room won’t suggest \(hidden ? "that place" : undo.name) again.")
+                    Button("Undo") { restoreSuggestion(undo) }.roomLink(accent)
+                        .disabled(model.isScanning || model.isWorking)
+                }
+                .font(RoomTokens.Typography.caption)
+                .transition(.opacity)
+            }
+        }
+    }
+
+    private func toggle(_ item: RoomCleanUpItem) {
+        cleanUp.toggle(item, cache: model, developer: developer, folderTrash: folderTrash)
+    }
+
+    /// Caches alone keep their own review, where single items can be unticked. Anything else joins one review.
+    private func reviewChosen() {
+        if let chosen = cleanUp.review(cache: model, developer: developer, folderTrash: folderTrash) {
+            folderReview = chosen
+        } else {
+            review()
+        }
+    }
+
+    private func reviewSheet(_ review: RoomFolderTrashModel.Review, folderTrash: RoomFolderTrashModel) -> some View {
+        let found = Set(model.found.chosen(in: model.foundGroups(folderTrash)).map(\.item.url))
+        let rows = model.cleanupRows.filter { model.selectedBytes(for: $0.id) > 0 }.map { row in
+            RoomReviewedCaches.Row(id: row.id, name: row.name,
+                                   path: model.cleanupCandidates(for: row.id).first?.url.path, bytes: model.selectedBytes(for: row.id))
+        }
+        let before = model.movedReceiptID
+        return RoomFolderReviewSheet(review: review, model: folderTrash,
+                                     caches: rows.isEmpty ? nil : RoomReviewedCaches(rows: rows) {
+            await model.cleanSelected()
+            return model.movedReceiptID == before ? 0 : model.movedReceipt?.bytes ?? 0
+        },
+                                     stillAllowed: {
+            // Asked again at the move: an app may have been opened, or a folder re-sorted, since the tick.
+            RoomFoundList.stillTickable(Array(found), in: model.foundGroups(folderTrash))
+        }) { receipt in
+            guard let receipt, receipt.movedCount > 0 else { return }
+            model.found.clear()
+            developer.removeMoved(receipt)
+            cleanUp.removeMoved(receipt)
+            moved(receipt, model.movedReceiptID == before ? nil : model.movedReceiptID)
         }
     }
 
@@ -194,74 +307,61 @@ struct RoomCachesView: View {
     }
     #endif
 
-    /// The lower half of the ready state: the last receipt, so the page answers "what happened last time".
-    @ViewBuilder private var lastReceipt: some View {
-        if model.movedReceipt == nil, let receipt = model.activity.first {
-            VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
-                Text("Last cleanup").font(RoomTokens.Typography.section).accessibilityHeading(.h2)
-                RoomReceiptView(receipt: receipt, entry: model.makeRoomStore?.entry(for: receipt.id),
-                    restore: model.isWorking || model.isScanning || !receipt.canRestore ? nil : { restore(receipt) })
-            }
-            .frame(maxWidth: RoomTokens.Space.measure, alignment: .leading)
-            .transition(.opacity)
-        }
-    }
-
-    private var dock: RoomCachesDock {
+    private func dock(_ items: [RoomCleanUpItem]) -> RoomCachesDock {
         var reviewBytes: Int64?
-        if case .review(let bytes) = hero.primary { reviewBytes = bytes }
+        if case .review = hero.primary { reviewBytes = RoomCleanUpList.goingBytes(items) }
+        if items.contains(where: \.tickable) { reviewBytes = RoomCleanUpList.goingBytes(items) }
         return .make(.init(scanning: model.isScanning, needsFolder: needsFolderApproval,
-                           unreadableFolders: hero.primary == .chooseFolderAndCheck, hasReport: model.hasReport,
+                           unreadableFolders: hero.primary == .chooseFolderAndCheck && items.isEmpty, hasReport: model.hasReport,
                            partial: model.isPartialScan, afterRestore: model.isAfterRestore, reviewBytes: reviewBytes,
                            movedWithNothingLeft: model.movedReceipt != nil))
     }
 
-    private var dockMain: RoomDockAction? {
-        switch dock.main {
+    private func dockMain(_ items: [RoomCleanUpItem]) -> RoomDockAction? {
+        switch dock(items).main {
         case .stop:
-            return RoomDockAction(title: "Stop", filled: false, identifier: "RoomCachesCheck",
+            return RoomDockAction(title: "Stop", filled: false, stops: true, identifier: "RoomCachesCheck",
                                   progress: .init(done: model.scannedLocationCount, total: model.scanLocationCount),
                                   perform: model.cancelScan)
         case .check:
             let again = model.hasReport && !model.isPartialScan
-            return RoomDockAction(title: again ? "Check again" : String(localized: "caches.action.check",
-                                  defaultValue: "Check caches", table: "Caches", bundle: RoomCopy.bundle),
-                                  symbol: "magnifyingglass", filled: !(again && hero.primary == .none),
-                                  enabled: model.canScan, identifier: "RoomCachesCheck", perform: model.scan)
+            return RoomDockAction(title: again ? "Scan again" : String(localized: "caches.action.check",
+                                  defaultValue: "Scan", table: "Caches", bundle: RoomCopy.bundle),
+                                  symbol: again ? "arrow.clockwise" : "magnifyingglass", filled: !(again && hero.primary == .none),
+                                  enabled: model.canScan, identifier: "RoomCachesCheck", perform: check)
         case .chooseFolder:
-            return RoomDockAction(title: String(localized: "caches.action.choose", defaultValue: "Choose Folder & Check",
+            return RoomDockAction(title: String(localized: "caches.action.choose", defaultValue: "Choose a folder…",
                                                 table: "Caches", bundle: RoomCopy.bundle),
                                   symbol: "folder.badge.plus", enabled: model.canScan, identifier: "RoomCachesCheck",
                                   perform: chooseFolder)
         case .review(let bytes):
-            return RoomDockAction(title: bytes > 0 ? "Review \(RoomCachesVisibility.figure(format(bytes), hidden: hidden))" : "Review",
-                                  enabled: model.canReviewCleanup,
-                                  hint: hero.disabledReason ?? "Review the selected caches.",
-                                  identifier: "RoomCachesReview", perform: review)
+            return RoomDockAction(title: bytes > 0 ? "Review" : "Choose what goes",
+                                  figure: bytes > 0 && !hidden ? format(bytes) : nil,
+                                  enabled: model.canEditSelection && folderTrash?.isMoving != true,
+                                  waiting: bytes <= 0, hint: bytes > 0 ? "Nothing moves before you confirm." : nil,
+                                  identifier: "RoomCachesReview", perform: reviewChosen)
         case .none:
             return nil
         }
     }
 
-    private var dockSide: RoomDockAction? {
+    private func dockSide(_ items: [RoomCleanUpItem]) -> RoomDockAction? {
         if model.descriptions.isDescribing, !model.isScanning {
             return RoomDockAction(title: "Stop describing", symbol: "stop.fill", identifier: "RoomCachesStopDescribing",
                                   perform: model.descriptions.stop)
         }
-        guard dock.checkAgain else { return nil }
-        return RoomDockAction(title: "Check again", enabled: model.canScan, identifier: "RoomCachesCheckAgain", perform: model.scan)
+        guard dock(items).checkAgain else { return nil }
+        return RoomDockAction(title: "Scan again", enabled: model.canScan, identifier: "RoomCachesCheckAgain", perform: check)
     }
 
     private func chooseFolder() {
         #if ROOM_APP_STORE
         model.chooseStoreFolder(scanAfterApproval: true)
         #else
-        model.scan()
+        check()
         #endif
     }
 
-    /// Before a check: the places Room will look, as the mockup's evidence rows (icon, name, where), so the screen
-    /// says what the check will cover instead of standing empty.
     /// A finished check that found nothing: the page says where Room looked instead of standing empty.
     private var allClear: Bool {
         model.hasReport && !model.isScanning && !model.isPartialScan && model.scanIssues.isEmpty
@@ -269,12 +369,11 @@ struct RoomCachesView: View {
     }
 
     @ViewBuilder
-    private func startingPlaces(checked: Bool) -> some View {
+    private func places(checked: Bool) -> some View {
         let groups = model.checkLocations
         if !groups.isEmpty {
             VStack(alignment: .leading, spacing: 2) {
-                RoomGroupLabel(text: checked ? "Where Room looked" : "Where Room looks")
-                    .padding(.top, checked ? 0 : -RoomTokens.Space.group)
+                if checked { RoomGroupLabel(text: "Where Room looked") }
                 ForEach(Array(groups.prefix(Self.readyRows)), id: \.id) { group in
                     let title = hidden && group.isPersonal ? "Folder hidden" : group.title
                     HStack(spacing: RoomTokens.Space.row) {
@@ -308,26 +407,15 @@ struct RoomCachesView: View {
                         .font(RoomTokens.Typography.body).foregroundStyle(RoomTokens.Ink.secondary)
                         .padding(.top, RoomTokens.Space.row)
                 }
-                if checked, !isStore {
-                    Text(accessNote)
-                        .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.tertiary)
-                        .padding(.top, RoomTokens.Space.tight)
-                }
             }
         }
     }
 
     private static let readyRows = 7
 
-    private var accessNote: String {
-        model.isDeepScan ? "Full checks can find more locations. Full Disk Access is optional."
-                         : "Full Disk Access is optional."
-    }
-
-    /// Before a check the supporting line already promises what the note would, so the footer holds the access note.
+    /// Before a scan the supporting line already promises what the note would.
     private func footerNote(_ words: RoomCachesWords) -> String? {
-        if model.hasReport || model.isScanning || model.isPartialScan { return words.note }
-        return isStore ? nil : accessNote
+        model.hasReport || model.isScanning || model.isPartialScan ? words.note : nil
     }
 
     @ViewBuilder

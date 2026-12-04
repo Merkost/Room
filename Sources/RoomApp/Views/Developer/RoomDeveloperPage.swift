@@ -28,6 +28,14 @@ struct RoomDeveloperPage: Equatable {
     /// Whether the supporting line holds a size that Hide masks (a project count is not one).
     let supportingHasSize: Bool
 
+    /// What gets a room. Projects always has one: its list also holds versions and other large folders.
+    var rooms: [Part] {
+        parts.isEmpty || parts.contains { $0.kind == .projects } ? parts : parts + [Part(kind: .projects, bytes: 0)]
+    }
+
+    /// The room whose list is open: the chosen one while it is there, otherwise the projects.
+    func shown(_ chosen: Kind?) -> Kind { parts.first { $0.kind == chosen }?.kind ?? .projects }
+
     var total: Int64 { RoomDeveloperPresentation.sum(parts.map(\.bytes)) }
 
     static func make(headline: RoomDeveloperHeadline, worktreesBytes: Int64, projects: Int,
@@ -45,7 +53,7 @@ struct RoomDeveloperPage: Equatable {
             ? RoomHeadline(figure: headline.partial ? RoomFormat.lowerBound(total) : RoomFormat.gb(total), words: "of developer files")
             : .words("No developer files")
         let unused = bytes(.unreferenced)
-        let supporting = clearable > 0 ? "\(RoomFormat.gb(clearable)) of build folders in projects untouched for a month"
+        let supporting = clearable > 0 ? "\(RoomFormat.gb(clearable)) of it is old builds"
             : unused > 0 ? "\(RoomFormat.gb(unused)) that nothing uses"
             : projects == 1 ? "1 project" : "\(projects) projects"
         return RoomDeveloperPage(parts: parts, headline: words, supporting: supporting,

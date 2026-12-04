@@ -2,16 +2,13 @@ import AppKit
 import RoomCore
 import SwiftUI
 
-/// The room map's layout (nav-v3): the largest room gets the first column, the rest pair up in columns; widths and
-/// heights follow bytes. Pure, so the frames (and the zoom origins taken from them) are tested.
+/// The room map's layout. Pure, so the frames (and the zoom origins taken from them) are tested.
 nonisolated enum RoomDiskRoomsLayout {
     static let maxRooms = 9
-    /// Rooms under this share of the level fold into Other once there are more than `foldAfter` rooms, so the last
-    /// column never gets so narrow that a name has to be cut (mockup: seven rooms, "Other 8 GB").
+    /// Rooms under this share of the level fold into Other once there are more than `foldAfter` rooms, so no
+    /// room gets so small that its name has to be cut.
     static let foldShare = 0.025
     static let foldAfter = 5
-    /// The narrowest a room may be: a 14 pt glyph, a name like "Downloads" and the tile's padding.
-    static let minimumTile = CGSize(width: 124, height: 34)
 
     /// How many of `bytes` (largest first) get a room of their own; the rest join Other.
     static func kept(_ bytes: [Int64], foldedBytes: Int64 = 0) -> Int {
@@ -26,55 +23,24 @@ nonisolated enum RoomDiskRoomsLayout {
         return max(1, count)
     }
 
-    /// Column groups of indices, like the mockup's `cols()`.
-    static func columns(count: Int) -> [[Int]] {
-        guard count > 0 else { return [] }
-        var columns: [[Int]] = [[0]]
-        var index = 1
-        while index < count {
-            columns.append(Array(index..<min(index + 2, count)))
-            index += 2
-        }
-        if columns.count > 3, columns.last?.count == 1, let last = columns.popLast() {
-            columns[columns.count - 1].append(contentsOf: last)
-        }
-        return columns
+    /// Rooms as large as what they hold, in the order given.
+    static func frames(_ bytes: [Int64], in size: CGSize, gap: CGFloat, hidden: Bool = false) -> [CGRect] {
+        let rooms = RoomCleanUpStage.frames(bytes.enumerated().map { RoomWeighted(id: $0.offset, bytes: $0.element) },
+                                            in: size, gap: gap, hidden: hidden)
+        return bytes.indices.compactMap { rooms[$0] }
     }
 
-    /// Frames for `bytes` (largest first) in `size`, with `gap` between rooms and a floor so every room can hold a label.
-    static func frames(_ bytes: [Int64], in size: CGSize, gap: CGFloat, minimum: CGSize) -> [CGRect] {
-        let groups = columns(count: bytes.count)
-        guard !groups.isEmpty, size.width > 0, size.height > 0 else { return [] }
-        let weight = { (i: Int) in max(1, Double(bytes[i])) }
-        let columnWeights = groups.map { $0.reduce(0) { $0 + weight($1) } }
-        let usableWidth = max(0, size.width - gap * CGFloat(groups.count - 1))
-        var widths = columnWeights.map { CGFloat($0 / columnWeights.reduce(0, +)) * usableWidth }
-        let short = widths.indices.filter { widths[$0] < minimum.width }
-        if !short.isEmpty, usableWidth > minimum.width * CGFloat(groups.count) {
-            let deficit = short.reduce(CGFloat(0)) { $0 + minimum.width - widths[$1] }
-            let others = widths.indices.filter { !short.contains($0) }
-            let othersTotal = others.reduce(CGFloat(0)) { $0 + widths[$1] }
-            for i in short { widths[i] = minimum.width }
-            for i in others { widths[i] -= deficit * widths[i] / max(1, othersTotal) }
+    /// Every dot on a level stands for the same amount: as many for each room as fills the map on the whole.
+    @MainActor static func dots(_ bytes: [Int64], in frames: [CGRect]) -> [Int] {
+        let pad = RoomTokens.Space.row
+        let places = frames.reduce(0) { total, frame in
+            let height = frame.height - RoomTokens.Screen2.planDotsTop - pad
+            guard height > RoomTokens.Space.group else { return total }
+            let grid = RoomCleanUpStage.grid(CGSize(width: frame.width - pad * 2, height: height), pitch: RoomTokens.Screen2.planPitch)
+            return total + grid.columns * grid.rows
         }
-        var frames = Array(repeating: CGRect.zero, count: bytes.count)
-        var x: CGFloat = 0
-        for (column, group) in groups.enumerated() {
-            let usableHeight = max(0, size.height - gap * CGFloat(group.count - 1))
-            let total = group.reduce(0) { $0 + weight($1) }
-            var heights = group.map { CGFloat(weight($0) / total) * usableHeight }
-            if group.count == 2 {
-                if heights[1] < minimum.height { heights = [usableHeight - minimum.height, minimum.height] }
-                else if heights[0] < minimum.height { heights = [minimum.height, usableHeight - minimum.height] }
-            }
-            var y: CGFloat = 0
-            for (row, index) in group.enumerated() {
-                frames[index] = CGRect(x: x, y: y, width: widths[column], height: heights[row])
-                y += heights[row] + gap
-            }
-            x += widths[column] + gap
-        }
-        return frames
+        let each = Double(max(1, bytes.reduce(0, +))) / Double(max(1, places))
+        return bytes.map { max(1, Int((Double($0) / each).rounded())) }
     }
 
     /// Where a step inside zooms from: the room's centre in the map's unit space.
@@ -117,10 +83,9 @@ struct RoomDiskRoom: Identifiable, Equatable {
     var id: String { room.path }
 }
 
-/// The Disk Map evidence: rooms for the current level. Click to look, click again (or Step inside) to go one level in;
+/// The Disk Map evidence: rooms for the current level. Click to look, click again (or Open) to go one level in;
 /// a tick on each room, or ⌘-click, selects several. Protected rooms have no tick.
 /// With the keyboard: Tab to the map, arrows move between rooms (looking at each), Return steps inside, Space ticks.
-/// While rooms are ticked, Return does what a click does and ticks, so a step never drops the ticks.
 struct RoomDiskRoomsView: View {
     /// The level on screen. Only the rooms take its identity and its transition, so keyboard focus survives a step.
     let level: String
@@ -128,6 +93,8 @@ struct RoomDiskRoomsView: View {
     let rooms: [RoomDiskRoom]
     let picked: String?
     let selection: RoomMapSelection
+    /// How much of each room is ticked, where something inside it is.
+    let going: [String: Int64]
     let ticksAvailable: Bool
     let pick: (String) -> Void
     let toggle: (RoomDiskRoom) -> Void
@@ -170,12 +137,12 @@ struct RoomDiskRoomsView: View {
     private var map: some View {
         GeometryReader { geometry in
             let frames = roomFrames(in: geometry.size)
-            let total = max(1, rooms.reduce(Int64(0)) { $0 + $1.room.bytes })
+            let dots = RoomDiskRoomsLayout.dots(rooms.map(\.room.bytes), in: frames)
             ZStack(alignment: .topLeading) {
                 ForEach(Array(rooms.enumerated()), id: \.element.id) { index, room in
                     if frames.indices.contains(index) {
-                        tile(room, index: index, small: Double(room.room.bytes) / Double(total) < 0.06,
-                             anchor: RoomDiskRoomsLayout.anchor(of: frames[index], in: geometry.size))
+                        tile(room, small: frames[index].height < RoomTokens.Screen2.planDotsTop + RoomTokens.Space.group,
+                             dots: hide.masksNow ? nil : dots[index], anchor: RoomDiskRoomsLayout.anchor(of: frames[index], in: geometry.size))
                             .frame(width: frames[index].width, height: frames[index].height)
                             .offset(x: frames[index].minX, y: frames[index].minY)
                     }
@@ -188,7 +155,7 @@ struct RoomDiskRoomsView: View {
 
     private func roomFrames(in size: CGSize) -> [CGRect] {
         RoomDiskRoomsLayout.frames(rooms.map(\.room.bytes), in: size,
-                                   gap: RoomTokens.Screen2.planGap, minimum: RoomDiskRoomsLayout.minimumTile)
+                                   gap: RoomTokens.Screen2.planGap, hidden: hide.masksNow)
     }
 
     private var cursorID: String? {
@@ -217,9 +184,7 @@ struct RoomDiskRoomsView: View {
             showsRing = true
             cursor = room.id
             guard keyPress.phase == .down else { return .handled }
-            if ticksAvailable && !selection.isEmpty {
-                press(room)
-            } else if room.canStepInside {
+            if room.canStepInside {
                 stepInside(room.id, frames.indices.contains(index)
                            ? RoomDiskRoomsLayout.anchor(of: frames[index], in: size) : .center)
             } else {
@@ -236,16 +201,22 @@ struct RoomDiskRoomsView: View {
         return .handled
     }
 
-    private func tile(_ room: RoomDiskRoom, index: Int, small: Bool, anchor: UnitPoint) -> some View {
-        let isPicked = picked == room.id && selection.isEmpty
+    private func tile(_ room: RoomDiskRoom, small: Bool, dots: Int?, anchor: UnitPoint) -> some View {
+        let isPicked = picked == room.id
         let isTicked = selection.contains(room.id)
         let atKeyboard = focused && showsRing && cursorID == room.id
         let showsTick = ticksAvailable && room.room.protection == nil && !room.isOther
-            && (hovered == room.id || atKeyboard || !selection.isEmpty || isTicked)
+            && (hovered == room.id || atKeyboard || isTicked)
         let shape = RoundedRectangle(cornerRadius: RoomTokens.Screen2.mapTileRadius)
-        let ink = max(4, 20 - Double(index) * 2.6) / 100
+        let color = Self.color(room)
         return ZStack(alignment: .topLeading) {
-            shape.fill(RoomTokens.Ink.graphite.opacity(hovered == room.id ? ink + 0.05 : ink))
+            shape.fill(color.opacity(RoomTokens.CleanUp.wash))
+            // A folder lights up while it is pointed at, looked at or ticked; what is ticked inside it lights its own share.
+            if !small {
+                RoomPlanDots(color: color, count: dots, bright: bright(room, of: dots, whole: isTicked || isPicked || hovered == room.id), dims: true)
+                    .padding(.top, RoomTokens.Screen2.planDotsTop)
+                    .padding([.horizontal, .bottom], RoomTokens.Space.row)
+            }
             if isTicked {
                 shape.strokeBorder(accent.text, lineWidth: 2)
             } else if isPicked {
@@ -259,7 +230,7 @@ struct RoomDiskRoomsView: View {
                 .frame(maxHeight: small ? .infinity : nil, alignment: .leading)
             // A room Room will not move says so where its tick would be; pressing it puts the reason under the map.
             if ticksAvailable, let protection = room.room.protection, !room.isOther,
-               hovered == room.id || atKeyboard || !selection.isEmpty {
+               hovered == room.id || atKeyboard {
                 let reason = protection.sentence(name: hide.masksNow ? "this folder" : room.room.name)
                 Button { press(room) } label: {
                     Image(systemName: "lock.fill")
@@ -325,11 +296,16 @@ struct RoomDiskRoomsView: View {
         .accessibilityAction { tap(room, anchor: anchor) }
         .help(room.room.protection.map { room.isOther ? "" : $0.sentence(name: hide.masksNow ? "this folder" : room.room.name) } ?? "")
         .accessibilityActions {
-            if room.canStepInside { Button("Step inside") { stepInside(room.id, anchor) } }
+            if room.canStepInside { Button("Open") { stepInside(room.id, anchor) } }
             if ticksAvailable, room.room.protection == nil, !room.isOther {
                 Button(isTicked ? "Untick" : "Tick") { toggle(room) }
             }
         }
+    }
+
+    private func bright(_ room: RoomDiskRoom, of dots: Int?, whole: Bool) -> Int {
+        guard !selection.contains(room.id), let dots, let going = going[room.id] else { return whole ? .max : 0 }
+        return max(1, Int((Double(dots) * Double(going) / Double(max(1, room.room.bytes))).rounded()))
     }
 
     private func press(_ room: RoomDiskRoom) {
@@ -340,8 +316,7 @@ struct RoomDiskRoomsView: View {
     private func tap(_ room: RoomDiskRoom, anchor: UnitPoint) {
         cursor = room.id
         showsRing = false
-        let command = NSEvent.modifierFlags.contains(.command)
-        if ticksAvailable && (command || !selection.isEmpty) {
+        if ticksAvailable, NSEvent.modifierFlags.contains(.command) {
             press(room)
         } else if picked == room.id, room.canStepInside {
             stepInside(room.id, anchor)
@@ -352,11 +327,14 @@ struct RoomDiskRoomsView: View {
 
     private func spokenName(_ room: RoomDiskRoom) -> String { hide.masksNow ? "Room, name hidden" : room.room.name }
 
+    private static func color(_ room: RoomDiskRoom) -> Color {
+        room.kind.flatMap { RoomTokens.Kind(rawValue: $0.rawValue) }?.mark ?? RoomTokens.Ink.secondary
+    }
+
     @ViewBuilder private func label(_ room: RoomDiskRoom, small: Bool) -> some View {
         let glyph = room.kind.map { RoomOverviewFloorPlan.glyph($0.rawValue) } ?? .folder
-        let color = room.kind.flatMap { RoomTokens.Kind(rawValue: $0.rawValue) }?.mark ?? RoomTokens.Ink.secondary
         let name = HStack(spacing: 6) {
-            RoomGlyphView(glyph: glyph, size: 14, weight: 1.5).foregroundStyle(color)
+            RoomGlyphView(glyph: glyph, size: 14, weight: 1.5).foregroundStyle(Self.color(room))
             RoomMaskable(room.room.name, kind: .name)
                 .font(RoomTokens.Typography.bodyStrong)
                 .foregroundStyle(RoomTokens.Ink.graphite)

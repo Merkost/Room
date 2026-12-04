@@ -81,18 +81,6 @@ struct RoomPlaceTests {
         #expect(RoomPlaceValue.make(.memory, input) == .size(RoomFormat.memory(9_663_676_416)))
     }
 
-    @Test func nameplateMeterSplitsUsedCouldGoAndFree() throws {
-        let meter = try #require(RoomNameplateMeter.make(capacityBytes: 494, freeBytes: 64, couldGoBytes: 22))
-        #expect(abs(meter.used - 408.0 / 494) < 0.0001)
-        #expect(abs(meter.couldGo - 22.0 / 494) < 0.0001)
-        #expect(abs(meter.free - 64.0 / 494) < 0.0001)
-        #expect(abs(meter.used + meter.couldGo + meter.free - 1) < 0.0001)
-        let capped = try #require(RoomNameplateMeter.make(capacityBytes: 100, freeBytes: 90, couldGoBytes: 50))
-        #expect(capped.couldGo == 0.1, "Make room cannot give back more than is used")
-        #expect(RoomNameplateMeter.make(capacityBytes: nil, freeBytes: 1, couldGoBytes: 0) == nil)
-        #expect(RoomNameplateMeter.make(capacityBytes: 10, freeBytes: 11, couldGoBytes: 0) == nil)
-    }
-
     @Test func keyboardSelectionHasNoTransaction() {
         let full = RoomMotionPolicy(gentleMotion: true, reduceMotion: false)
         let reduced = RoomMotionPolicy(gentleMotion: true, reduceMotion: true)

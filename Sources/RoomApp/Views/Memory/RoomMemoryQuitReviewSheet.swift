@@ -7,62 +7,39 @@ struct MemoryQuitReviewSheet: View {
     let isApplying: Bool
     let cancel: () -> Void
     let request: () -> Void
-    @Environment(\.roomHide) private var hide
+    @Environment(\.roomAccent) private var accent
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 9) {
-                    Text("A little breathing room.").font(RoomType.heading(24))
-                    Text("Review \(review.count) \(review.count == 1 ? "app" : "apps") before requesting a normal quit.")
-                        .font(RoomTokens.Typography.body).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Image(systemName: "power.circle").font(.system(size: 31, weight: .light)).foregroundStyle(.secondary) // design-gate: allow symbol size
-            }
+        let apps = review.count == 1 ? "1 app" : "\(review.count) apps"
+        VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
+            RoomSheetHeading(title: "Quit \(apps)?", subtitle: "Each may ask you to save first. Nothing is forced to close.")
             ScrollView {
-                VStack(spacing: 14) {
+                VStack(spacing: 0) {
                     ForEach(review.applications) { application in
-                        HStack(spacing: 12) {
-                            if hide.masksNow {
-                                RoomQuietTile(glyph: .window, size: 26)
-                            } else if let icon = application.icon {
-                                Image(nsImage: icon).resizable().frame(width: 26, height: 26)
-                            }
-                            RoomMaskable(application.name, kind: .name).font(RoomTokens.Typography.body)
+                        HStack(spacing: RoomTokens.Space.row) {
+                            RoomProcessIcon(pid: application.id, name: application.name)
+                            RoomMaskable(application.name, kind: .name)
                             Spacer()
-                            if let resident = application.residentBytes {
-                                RoomMaskable("≈ \(RoomFormat.memory(resident))")
-                                    .font(RoomTokens.Typography.body).monospacedDigit().foregroundStyle(.secondary)
-                            }
+                            RoomMaskable(application.residentBytes.map(RoomFormat.memory) ?? "Not measured")
+                                .monospacedDigit().foregroundStyle(RoomTokens.Ink.secondary)
                         }
+                        .frame(minHeight: RoomTokens.Screen2.listRow)
+                        .accessibilityElement(children: .combine)
                     }
                 }
-                .padding(.vertical, 4)
             }
-            .frame(maxHeight: 230)
-            VStack(alignment: .leading, spacing: 8) {
-                if review.residentBytes > 0 {
-                    RoomMaskable("About \(RoomFormat.memory(review.residentBytes)) resident in this sample")
-                        .font(RoomTokens.Typography.bodyStrong)
-                }
-                if review.unmeasuredCount > 0 {
-                    Text("\(review.unmeasuredCount) \(review.unmeasuredCount == 1 ? "app is" : "apps are") outside the current process sample.")
-                        .font(RoomTokens.Typography.body).foregroundStyle(.secondary)
-                }
-                Text("Apps may ask you to save unsaved work or cancel. Nothing is forced to close. Resident sizes include shared pages and exclude helpers; they are not a promise of freed RAM.")
-                    .font(RoomTokens.Typography.body).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack(spacing: 12) {
+            .frame(maxHeight: 260)
+            .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: RoomTokens.Space.row) {
                 if isApplying { ProgressView().controlSize(.small) }
                 Spacer()
-                Button("Cancel", action: cancel).keyboardShortcut(.cancelAction).disabled(isApplying)
-                Button("Request Quit", action: request)
-                    .buttonStyle(.glassProminent).keyboardShortcut(.defaultAction).disabled(isApplying)
+                Button("Cancel", action: cancel).roomSecondary().keyboardShortcut(.cancelAction).disabled(isApplying)
+                Button("Quit \(apps)", action: request).roomPrimary(accent).keyboardShortcut(.defaultAction).disabled(isApplying)
             }
         }
-        .padding(28).frame(width: 500)
+        .font(RoomTokens.Typography.body)
+        .padding(RoomTokens.Space.breath1)
+        .frame(width: RoomTokens.Screen2.sheetWidth)
     }
 }
 #endif

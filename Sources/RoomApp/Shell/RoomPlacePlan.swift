@@ -29,7 +29,7 @@ nonisolated enum RoomPlacePlan {
         switch place {
         case .overview: String(localized: "menu.overview", defaultValue: "Overview", bundle: RoomCopy.bundle)
         case .disk: String(localized: "menu.disk", defaultValue: "Disk Map", bundle: RoomCopy.bundle)
-        case .clean: String(localized: "menu.caches", defaultValue: "Caches", bundle: RoomCopy.bundle)
+        case .clean: String(localized: "menu.caches", defaultValue: "Clean Up", bundle: RoomCopy.bundle)
         case .developer: String(localized: "menu.developer", defaultValue: "Developer", bundle: RoomCopy.bundle)
         case .memory: String(localized: "menu.memory", defaultValue: "Memory", bundle: RoomCopy.bundle)
         case .history: String(localized: "menu.history", defaultValue: "History", bundle: RoomCopy.bundle)
@@ -102,10 +102,10 @@ nonisolated enum RoomPlacePeek {
             let whole = input.capacityBytes.map { " of \(size($0))" } ?? ""
             return "\(size(free)) free\(whole)\(belowGoal ? ", under your goal" : "")"
         case .disk:
-            guard let mapped = input.mappedBytes, mapped > 0 else { return "Nothing mapped yet" }
-            return "\(size(mapped)) in the folder you mapped"
+            guard let mapped = input.mappedBytes, mapped > 0 else { return "Nothing scanned yet" }
+            return "\(size(mapped)) in the folder you scanned"
         case .clean:
-            guard input.cachesChecked else { return "Not checked yet" }
+            guard input.cachesChecked else { return "Not scanned yet" }
             return input.cachesReclaimableBytes > 0 ? "\(size(input.cachesReclaimableBytes)) could go" : "All clear"
         case .developer:
             guard let bytes = input.developerBytes, bytes > 0 else { return "Not scanned yet" }
@@ -116,21 +116,5 @@ nonisolated enum RoomPlacePeek {
         case .history:
             return RoomPlacePlan.title(place)
         }
-    }
-}
-
-/// The footer meter: used space in ink, what Make room would give back in the accent, free space as the track.
-nonisolated struct RoomNameplateMeter: Equatable, Sendable {
-    let used: Double
-    let couldGo: Double
-    let free: Double
-
-    static func make(capacityBytes: Int64?, freeBytes: Int64?, couldGoBytes: Int64) -> RoomNameplateMeter? {
-        guard let capacity = capacityBytes, let free = freeBytes, capacity > 0, free >= 0, free <= capacity else { return nil }
-        let used = capacity - free
-        let could = min(max(0, couldGoBytes), used)
-        let total = Double(capacity)
-        return RoomNameplateMeter(used: Double(used - could) / total, couldGo: Double(could) / total,
-                                  free: Double(free) / total)
     }
 }

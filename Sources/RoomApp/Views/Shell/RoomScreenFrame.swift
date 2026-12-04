@@ -31,6 +31,8 @@ struct RoomScreenFrame<Evidence: View, Action: View>: View {
     var noteMasked = false
     /// A quiet line with a control, after the note (Developer's "Folders…").
     var noteAccessory: AnyView? = nil
+    /// What sits across from the headline: a view switch, or a second figure.
+    var headlineAccessory: AnyView? = nil
     var scrollsEvidence = false
     /// False when the evidence staggers its own rows in (`roomEnter(2 + index)`).
     var entersEvidence = true
@@ -44,10 +46,16 @@ struct RoomScreenFrame<Evidence: View, Action: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            RoomHeadlineView(headline: headline, compact: screenSize.width < RoomTokens.Screen.compactBreakpoint)
-                .animation(motion.animation(RoomTokens.Motion.ui, fallback: nil), value: headline)
-                .roomEnter(0)
-                .padding(.top, RoomTokens.Screen2.headlineTop)
+            HStack(alignment: .lastTextBaseline, spacing: RoomTokens.Space.group) {
+                RoomHeadlineView(headline: headline, compact: screenSize.width < RoomTokens.Screen.compactBreakpoint)
+                    .animation(motion.animation(RoomTokens.Motion.ui, fallback: nil), value: headline)
+                if let headlineAccessory {
+                    Spacer(minLength: 0)
+                    headlineAccessory.fixedSize()
+                }
+            }
+            .roomEnter(0)
+            .padding(.top, RoomTokens.Screen2.headlineTop)
             if let supporting {
                 Group {
                     if supportingMasked { RoomMaskable(supporting) } else { Text(supporting) }
@@ -62,14 +70,7 @@ struct RoomScreenFrame<Evidence: View, Action: View>: View {
                 if scrollsEvidence {
                     ScrollView { evidence().frame(maxWidth: .infinity, alignment: .topLeading) }
                         .scrollIndicators(.automatic)
-                        // A row cut by the bottom edge fades out, so it reads as "scroll for more", not as broken.
-                        .mask {
-                            VStack(spacing: 0) {
-                                Color.black
-                                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                                    .frame(height: RoomTokens.Space.group)
-                            }
-                        }
+                        .roomScrollFade()
                 } else {
                     // The evidence takes all the height left, so one that can grow (the floor plan) fills the screen.
                     evidence().frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -131,5 +132,18 @@ private struct RoomEnterIf: ViewModifier {
     let index: Int
     func body(content: Content) -> some View {
         if enabled { content.roomEnter(index) } else { content }
+    }
+}
+
+extension View {
+    /// A row cut by the bottom edge fades out, so it reads as "scroll for more", not as broken.
+    func roomScrollFade() -> some View {
+        mask {
+            VStack(spacing: 0) {
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: RoomTokens.Space.group)
+            }
+        }
     }
 }

@@ -54,7 +54,7 @@ struct RoomSavedMapAnalysisTests {
         #expect(result.findings.map(\.item.name) == ["Project notes.pdf"])
         #expect(result.findings.first?.item.allocatedBytes == 4096)
         #expect(result.findings.first?.disposition == .protected)
-        #expect(insights.analysisStatus?.contains("saved map") == true)
+        #expect(insights.analysisStatus?.contains("saved scan") == true)
         #expect(!insights.isAnalyzingStorage && !insights.isScanningDisk && insights.diskReport == nil)
     }
 

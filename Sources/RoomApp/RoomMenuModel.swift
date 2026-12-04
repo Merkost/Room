@@ -104,7 +104,7 @@ nonisolated enum RoomMenuModel {
             case .showAll: "Show All"
             case .quit: "Quit Room"
             case .quitKeepingWindows: "Quit and Keep Windows"
-            case .pin: String(localized: "menu.pin", defaultValue: "Pin Folder as a Room…", bundle: RoomCopy.bundle)
+            case .pin: String(localized: "menu.pin", defaultValue: "Pin a Folder…", bundle: RoomCopy.bundle)
             case .trash: String(localized: "menu.trash", defaultValue: "Open Trash", bundle: RoomCopy.bundle)
             case .close: "Close"
             case .closeAll: "Close All"
@@ -123,9 +123,9 @@ nonisolated enum RoomMenuModel {
             case .showDiskInspector: String(localized: "menu.disk.inspector", defaultValue: "Show Inspector", bundle: RoomCopy.bundle)
             case .compareDiskMap: String(localized: "menu.disk.compare", defaultValue: "Compare", bundle: RoomCopy.bundle)
             case .hideOverviewSizes: String(localized: "menu.hide", defaultValue: "Hide Sizes and Names", bundle: RoomCopy.bundle)
-            case .rescanDisk: String(localized: "menu.rescanDisk", defaultValue: "Rescan Disk Map", bundle: RoomCopy.bundle)
-            case .rescanCaches: String(localized: "menu.rescanCaches", defaultValue: "Check Caches Again", bundle: RoomCopy.bundle)
-            case .rescanDeveloper: String(localized: "menu.rescanDeveloper", defaultValue: "Rescan Developer", bundle: RoomCopy.bundle)
+            case .rescanDisk: String(localized: "menu.rescanDisk", defaultValue: "Scan Disk Map Again", bundle: RoomCopy.bundle)
+            case .rescanCaches: String(localized: "menu.rescanCaches", defaultValue: "Scan Clean Up Again", bundle: RoomCopy.bundle)
+            case .rescanDeveloper: String(localized: "menu.rescanDeveloper", defaultValue: "Scan Developer Again", bundle: RoomCopy.bundle)
             case .refreshMemory: String(localized: "menu.refreshMemory", defaultValue: "Refresh Memory", bundle: RoomCopy.bundle)
             case .stop: String(localized: "menu.stop", defaultValue: "Stop Scan", bundle: RoomCopy.bundle)
             case .fullScreen: "Enter Full Screen"
@@ -133,7 +133,7 @@ nonisolated enum RoomMenuModel {
             case .forward: String(localized: "menu.forward", defaultValue: "Forward", bundle: RoomCopy.bundle)
             case .overview: String(localized: "menu.overview", defaultValue: "Overview", bundle: RoomCopy.bundle)
             case .disk: String(localized: "menu.disk", defaultValue: "Disk Map", bundle: RoomCopy.bundle)
-            case .caches: String(localized: "menu.caches", defaultValue: "Caches", bundle: RoomCopy.bundle)
+            case .caches: String(localized: "menu.caches", defaultValue: "Clean Up", bundle: RoomCopy.bundle)
             case .developer: String(localized: "menu.developer", defaultValue: "Developer", bundle: RoomCopy.bundle)
             case .memory: String(localized: "menu.memory", defaultValue: "Memory", bundle: RoomCopy.bundle)
             case .history: String(localized: "menu.history", defaultValue: "History", bundle: RoomCopy.bundle)
@@ -204,9 +204,9 @@ nonisolated enum RoomMenuModel {
         var symbol: String {
             switch self {
             case .overview: "house"
-            case .disk: "square.grid.2x2"
-            case .clean: "archivebox"      // DS-13 (BRAND-DS §7.2)
-            case .developer: "hammer"
+            case .disk: "rectangle.3.group"
+            case .clean: "bubbles.and.sparkles"
+            case .developer: "terminal"
             case .memory: "memorychip"
             case .history: "doc.plaintext"
             }

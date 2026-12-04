@@ -73,7 +73,7 @@ struct RoomActivityPill: View {
             .contentShape(Capsule())
         }
         .buttonStyle(RoomPressStyle())
-        .roomBarSurface(Capsule(), interactive: true)
+        .roomBarSurface(Capsule(style: .circular), interactive: true)
         .accessibilityLabel(spoken(state))
         .accessibilityHint("Shows activity details")
         .onHover { inside in
@@ -173,7 +173,7 @@ struct RoomActivityPill: View {
         case .idle(let bytes):
             bytes.map { "\(RoomFormat.gb($0)) free" } ?? "Free space unavailable"
         case .scanning(_, let location, _, _):
-            location.isEmpty ? "Checking…" : location
+            location.isEmpty ? "Scanning…" : location
         case .needsAccess(let folders):
             "Needs access · \(folders) \(folders == 1 ? "folder" : "folders")"
         case .moved(let receipt), .made(let receipt):
@@ -181,13 +181,13 @@ struct RoomActivityPill: View {
         case .ok(let sentence), .failed(let sentence):
             sentence
         case .stopped(let measured, let count):
-            "Check stopped · \(measured) of \(count) places"
+            "Scan stopped · \(measured) of \(count) places"
         }
     }
 
     private func label(_ state: RoomActivityPillState) -> String {
         guard hidden else { return rawLabel(state) }
-        if case .scanning = state { return "Checking · details hidden" }
+        if case .scanning = state { return "Scanning · details hidden" }
         return RoomCachesVisibility.figure(rawLabel(state), hidden: hidden)
     }
 
@@ -200,7 +200,7 @@ struct RoomActivityPill: View {
         guard hidden else { return rawLabel(state) }
         switch state {
         case .idle: return "Free space hidden"
-        case .scanning: return "Checking. Details hidden."
+        case .scanning: return "Scanning. Details hidden."
         case .moved: return "Moved to Trash. Size hidden."
         case .made: return "Made room. Size hidden."
         default: return "Activity details hidden"

@@ -14,7 +14,7 @@ struct RoomCachesHeroTests {
 
     @Test func partialDisablesReviewWithReason() {
         let state = hero { $0.partial = true }
-        #expect(state.lowerBound && state.heroBytes == nil && state.disabledReason == "Finish the check to review")
+        #expect(state.lowerBound && state.heroBytes == nil && state.disabledReason == "Finish the scan to review")
     }
 
     @Test func nothingClearableDrawsNoZero() {
