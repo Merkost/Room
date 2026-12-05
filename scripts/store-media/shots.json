@@ -25,14 +25,21 @@
     "headline": "[System Data],\nexplained",
     "field": "EEF2F3",
     "accent": "1F7A8C",
-    "layout": "beside",
-    "crop": [
-      0,
-      0.07,
-      1,
-      0.875
-    ],
-    "maxScale": 1.6
+    "callouts": [
+      {
+        "crop": [
+          0.01,
+          0.726,
+          0.326,
+          0.148
+        ],
+        "zoom": 1.5,
+        "centre": [
+          900,
+          1480
+        ]
+      }
+    ]
   },
   {
     "name": "03-large-files",
@@ -44,7 +51,16 @@
     "accentStyle": "marker"
   },
   {
-    "name": "04-developer",
+    "name": "04-forgotten-files",
+    "capture": "caches.png",
+    "eyebrow": "Big and untouched",
+    "headline": "[Forgotten files], all in one place",
+    "field": "F1C12E",
+    "accent": "17191A",
+    "accentStyle": "marker"
+  },
+  {
+    "name": "05-developer",
     "capture": "developer.png",
     "eyebrow": "For developers",
     "headline": "Size up [Xcode and simulators]",
@@ -53,21 +69,21 @@
     "callouts": [
       {
         "crop": [
-          0.04,
-          0.375,
-          0.45,
-          0.305
+          0.455,
+          0.325,
+          0.49,
+          0.17
         ],
-        "zoom": 1.45,
+        "zoom": 1.3,
         "centre": [
-          860,
-          1250
+          1877,
+          992
         ]
       }
     ]
   },
   {
-    "name": "05-put-back",
+    "name": "06-put-back",
     "capture": "history.png",
     "eyebrow": "Safe cleanup",
     "headline": "Moved it? [Put it back.]",
@@ -75,7 +91,7 @@
     "accent": "1F7A8C"
   },
   {
-    "name": "06-memory",
+    "name": "07-memory",
     "capture": "memory.png",
     "eyebrow": "Memory monitor",
     "headline": "Know when [memory] runs tight",
@@ -85,21 +101,21 @@
     "callouts": [
       {
         "crop": [
-          0.04,
-          0.44,
-          0.37,
+          0.045,
+          0.735,
+          0.385,
           0.1
         ],
         "zoom": 1.5,
         "centre": [
-          1960,
-          650
+          950,
+          1488
         ]
       }
     ]
   },
   {
-    "name": "07-menu-bar",
+    "name": "08-menu-bar",
     "capture": "monitor.png",
     "eyebrow": "Menu bar",
     "headline": "Free space,\n[always in view]",

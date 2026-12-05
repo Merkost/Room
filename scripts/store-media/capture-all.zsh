@@ -52,6 +52,9 @@ shoot() {
     print -r -- "$name"
 }
 
-for scene in overview disk-map caches-review developer memory monitor history space; do shoot $scene $scene; done
+for scene in overview disk-map caches caches-review memory monitor history; do shoot $scene $scene; done
+# Points from the window's top left: the Devices room, and "About these sizes", where macOS's System Data is named.
+shoot developer developer --press 443,498
+shoot space space --press 75,577
 
 swift "$repo/scripts/store-media/render-screenshots.swift" "$out/captures" "$out/screenshots"

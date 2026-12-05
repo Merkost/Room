@@ -73,6 +73,11 @@ struct StoreScreenshotEntry {
                     try? await Task.sleep(for: .milliseconds(200))
                 }
                 try? await Task.sleep(for: .seconds(1))
+                // `--press` opens what the picture is about, such as a room or a popover, before it is taken.
+                if StoreScreenshotFixture.option("--press") != nil {
+                    act(in: window)
+                    try? await Task.sleep(for: .seconds(2))
+                }
                 do {
                     try await write(window, to: URL(fileURLWithPath: capture))
                     exit(0)
