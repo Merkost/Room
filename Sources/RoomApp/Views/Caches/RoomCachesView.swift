@@ -245,11 +245,11 @@ struct RoomCachesView: View {
                                  folderTrash: folderTrash, others: items.filter { $0.part != .caches && !$0.isFound },
                                  toggle: { toggle($0) })
                     .opacity(model.isAfterRestore ? 0.6 : 1)
-                if allClear, items.isEmpty { places(checked: true) }
             }
             if let bytes = agentWorktreeBytes, let reviewWorktrees, !model.isScanning {
                 worktreeHint(bytes, review: reviewWorktrees)
             }
+            if model.hasReport || model.isPartialScan, allClear, items.isEmpty { places(checked: true) }
             if let store = model.ignoreStore, !store.rules.isEmpty {
                 Button(store.rules.count == 1 ? "1 place you hid" : "\(store.rules.count) places you hid",
                        action: showHidden)
@@ -492,12 +492,12 @@ struct RoomCachesView: View {
     private func worktreeHint(_ bytes: Int64, review: @escaping () -> Void) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: RoomTokens.Space.inner) {
             Text(RoomAgentWorktreeHint.line(bytes: bytes, hidden: hidden))
-                .font(RoomTokens.Typography.caption)
+                .font(RoomTokens.Typography.body)
                 .foregroundStyle(RoomTokens.Ink.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Button(RoomAgentWorktreeHint.actionTitle, action: review)
                 .roomLink(accent)
-                .font(RoomTokens.Typography.caption.weight(.medium))
+                .font(RoomTokens.Typography.body.weight(.medium))
                 .accessibilityIdentifier("RoomCachesReviewWorktrees")
         }
         .frame(maxWidth: .infinity, alignment: .leading)

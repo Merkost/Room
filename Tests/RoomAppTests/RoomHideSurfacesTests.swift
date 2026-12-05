@@ -65,7 +65,7 @@ struct RoomHideSurfacesTests {
         #expect(!label.contains("studio") && !hasDigit(label))
         #expect(RoomDeveloperWords.progress("Measuring studio…", hidden: true) == "Measuring build folders…")
         #expect(RoomDeveloperWords.progress("Measuring studio…", hidden: false) == "Measuring studio…")
-        #expect(RoomDeveloperWords.progress("Reading devices…", hidden: true) == "Reading devices…")
+        #expect(RoomDeveloperWords.progress("Scanning devices…", hidden: true) == "Scanning devices…")
         let branch = RoomDeveloperLargestRow(id: "w", name: "tree", meta: "feat/secret", bytes: gb, path: nil, metaIsName: true)
         #expect(!RoomHideMask.display(branch.meta ?? "", kind: branch.metaMask, hide: hide).contains("secret"))
     }

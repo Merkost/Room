@@ -219,18 +219,11 @@ enum RoomTokens {
         static let usedNote = Font.system(size: 13, weight: .regular)
         static let numberPopFrom: CGFloat = 0.82
         static let numberDelay: TimeInterval = 0.18
-        /// Rings: centres from the shared RoomDotPlan, drawn larger than Overview's so the scene reads at a glance.
-        static let ringRadiusFactor: CGFloat = 0.34
-        static let ringRadiusMax: CGFloat = 10
-        static let ringStroke: CGFloat = 1.5
         static let ringPopFrom: CGFloat = 0.2
         /// Pointer swell: rings within `swellReach` grow by up to `swellGain`, then relax. No motion at rest.
         static let swellReach: CGFloat = 76
         static let swellGain: CGFloat = 0.7
         static let wallStroke: CGFloat = 1
-        /// Used space Room has not looked inside: quiet points on the ring lattice, never a guess.
-        static let usedPoint: CGFloat = 1.4
-        static let usedPointOpacity: Double = 0.4
         /// The step 2 example: three named rooms of filled dots, a Trash with Put back, and the three beats below.
         static let examplePitch: CGFloat = 14
         static let exampleInset: CGFloat = 10
@@ -270,7 +263,6 @@ enum RoomTokens {
         static let markSize: CGFloat = 72
         static let markHold: Duration = .milliseconds(420)
         static let markOpacity: Double = 0.55
-        static let notMappedOpacity: Double = 0.6
         static let disabledOpacity: Double = 0.55
     }
 
@@ -387,11 +379,8 @@ enum RoomTokens {
         static let heroHeight: CGFloat = 60
         static let heroMinWidth: CGFloat = 240
         static let heroFont = Font.system(size: 17, weight: .semibold)
-        static let boardMinHeight: CGFloat = 300
         /// How small a room arrives once it is read.
         static let roomFrom: CGFloat = 0.94
-        /// A finished room's dots step back so the figure leads.
-        static let restingDots = 0.45
         /// How long finished rooms stay before the page shows the result. A dwell time, not motion.
         static let settle: TimeInterval = 1.6
     }
@@ -401,7 +390,7 @@ enum RoomTokens {
         static let nameColumnMin: CGFloat = 190
         static let nameColumnMax: CGFloat = 280
         /// What a row keeps beside the name for its bar and size.
-        static let besideName: CGFloat = 190
+        static let besideName: CGFloat = 182
         /// Narrower than this, a list has no room for bars beside readable names.
         static let barsBreak: CGFloat = 400
     }
@@ -412,12 +401,9 @@ enum RoomTokens {
         /// The "What these are" panel; it takes less height when it has less to say.
         static let describeWidth: CGFloat = 320
         static let describeMaxHeight: CGFloat = 360
-        /// The start map shown before there is one.
         /// The start map's "choose a folder" plus, and the fill of a room nobody can press.
         static let startPlus = Font.system(size: 28, weight: .light)
         static let plannedFill: Double = 0.045
-        static let planMinHeight: CGFloat = 180
-        static let planMaxHeight: CGFloat = 360
         static let readoutHeight: CGFloat = 28
         static let largestRowHeight: CGFloat = 23
         static let kindBarHeight: CGFloat = 12

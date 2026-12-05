@@ -117,9 +117,8 @@ struct RoomMenuBarView: View {
                     }
                     if let status = memory.status {
                         HStack(spacing: 4) {
-                            if let fill = memory.pocketFill {
-                                RoomPopoverPocket(fill: fill).frame(width: 14, height: 14)
-                                    .animation(motion.isFull ? RoomTokens.Motion.standard : nil, value: fill)
+                            if memory.pressure != .unknown {
+                                Circle().frame(width: RoomTokens.Nav.unseenDot, height: RoomTokens.Nav.unseenDot)
                             }
                             Text(status).font(RoomTokens.Typography.caption)
                         }
@@ -257,17 +256,5 @@ private struct RoomPopoverSparkline: View {
                          style: StrokeStyle(lineWidth: 1, dash: RoomTokens.OverviewPlan.dashedWall.dash))
             }
         }
-    }
-}
-
-/// Re-renders the same pocket geometry at intermediate fills during Motion.standard.
-private struct RoomPopoverPocket: View, Animatable {
-    nonisolated var fill: Double
-    nonisolated var animatableData: Double {
-        get { fill }
-        set { fill = newValue }
-    }
-    var body: some View {
-        Image(nsImage: RoomPocketMark.image(fill: fill, pointSize: 14)).renderingMode(.template)
     }
 }

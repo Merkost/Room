@@ -57,9 +57,9 @@ extension RoomScanEverything {
                 running: model.isScanning,
                 finished: !parts.isEmpty && done == parts.count,
                 fraction: parts.isEmpty ? nil : Double(done) / Double(parts.count),
-                detail: parts.first(where: \.isReading).map { "Reading \($0.title.lowercased())" } ?? "Reading",
+                detail: parts.first(where: \.isReading).map { "Scanning \(RoomScanTile.spoken($0.title))" } ?? "Scanning",
                 // With no folders set up only the worktrees are read, and the folder total would say zero.
-                figure: model.scanParts.isEmpty ? model.worktrees?.measuredBytes.map { RoomFormat.gb($0) } ?? "Read"
+                figure: model.scanParts.isEmpty ? model.worktrees?.measuredBytes.map { RoomFormat.gb($0) } ?? "Scanned"
                     : RoomFormat.gb(model.headline.total))
         })
     }
@@ -70,7 +70,7 @@ extension RoomScanEverything {
             return Reading(
                 running: insights.isScanningMemory,
                 finished: report.map { $0.scannedAt >= since && $0.totalBytes > 0 } ?? false,
-                detail: "Reading memory",
+                detail: "Scanning",
                 figure: report.map { "\(RoomFormat.memory($0.usedBytes)) in use" })
         })
     }

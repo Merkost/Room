@@ -115,7 +115,7 @@ final class RoomScanEverything {
             tile.value = reading.figure
         } else {
             tile.state = stopRequested ? .stopped : .skipped
-            tile.detail = stopRequested ? "Stopped" : "Not read"
+            tile.detail = stopRequested ? "Stopped" : "Not scanned"
         }
         return tile
     }
@@ -163,9 +163,14 @@ nonisolated struct RoomScanTile: Equatable, Sendable, Identifiable {
         }
     }
 
-    /// "2 of 4 read": finished rooms over the rooms that were asked.
+    /// A part's name inside a sentence: "tool storage", "AI tools".
+    static func spoken(_ title: String) -> String {
+        title.prefix(2).allSatisfy(\.isUppercase) ? title : title.prefix(1).lowercased() + title.dropFirst()
+    }
+
+    /// "2 of 4 scanned": finished rooms over the rooms that were asked.
     static func progress(_ tiles: [RoomScanTile]) -> String {
         let asked = tiles.filter { $0.state != .skipped }
-        return "\(asked.filter { $0.state == .done }.count) of \(asked.count) read"
+        return "\(asked.filter { $0.state == .done }.count) of \(asked.count) scanned"
     }
 }

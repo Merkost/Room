@@ -75,7 +75,7 @@ struct RoomToolHandoffSheet: View {
             RoomSheetHeading(title: "Tools that clean themselves",
                              subtitle: "Copy a command and run it in Terminal. What it removes skips Trash, so it can’t be restored.")
             ScrollView {
-                VStack(alignment: .leading, spacing: RoomTokens.Screen2.planGap) {
+                VStack(alignment: .leading, spacing: 2) {
                     if model.rows.isEmpty && !model.isReading {
                         Text("Room found none of these tools on this Mac.").foregroundStyle(RoomTokens.Ink.secondary)
                     }
@@ -104,6 +104,7 @@ struct RoomToolHandoffSheet: View {
         return VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
             Button { open = isOpen ? "" : row.id } label: {
                 HStack(spacing: RoomTokens.Space.row) {
+                    RoomThingIcon(path: nil, name: row.tool.title, fallback: .box, size: RoomTokens.Screen2.iconSmall)
                     Text(row.tool.title).font(RoomTokens.Screen2.listName)
                     Spacer(minLength: RoomTokens.Space.row)
                     if let bytes = row.bytes {
@@ -121,7 +122,8 @@ struct RoomToolHandoffSheet: View {
             if isOpen { details(row.tool, id: row.id).transition(.opacity) }
         }
         .padding(RoomTokens.Screen2.planPad)
-        .background(RoomTokens.Surface.tile, in: .rect(cornerRadius: RoomTokens.Screen2.mapTileRadius))
+        .background(isOpen ? RoomTokens.Surface.tile : Color.clear, in: .rect(cornerRadius: RoomTokens.Screen2.mapTileRadius))
+        .roomRowHover()
         .animation(motion.animation(RoomTokens.Motion.ui, fallback: RoomTokens.Motion.fade), value: isOpen)
     }
 

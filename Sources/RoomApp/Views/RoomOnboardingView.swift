@@ -192,6 +192,15 @@ struct RoomOnboardingView: View {
         let free = masked(RoomFormat.gb(plan.freeBytes)).split(separator: " ", maxSplits: 1).map(String.init)
         return HStack(alignment: .lastTextBaseline, spacing: RoomTokens.Space.group) {
             HStack(alignment: .lastTextBaseline, spacing: RoomTokens.Space.tight) {
+                Text(verbatim: masked(RoomFormat.gb(plan.notMappedBytes)))
+                    .font(Onboarding.usedFigure)
+                    .monospacedDigit()
+                Text(verbatim: RoomOnboardingCopy.usedNote)
+                    .font(Onboarding.usedNote)
+                    .foregroundStyle(RoomTokens.Ink.secondary)
+            }
+            Spacer(minLength: 0)
+            HStack(alignment: .lastTextBaseline, spacing: RoomTokens.Space.tight) {
                 Text(verbatim: free.first ?? "")
                     .font(Onboarding.freeFigure)
                     .tracking(Onboarding.freeFigureTracking)
@@ -200,19 +209,10 @@ struct RoomOnboardingView: View {
                     .font(Onboarding.freeUnit)
                     .foregroundStyle(RoomTokens.Ink.secondary)
             }
-            .scaleEffect(numberIn || !motion.isFull ? 1 : Onboarding.numberPopFrom, anchor: .bottomLeading)
+            .scaleEffect(numberIn || !motion.isFull ? 1 : Onboarding.numberPopFrom, anchor: .bottomTrailing)
             .opacity(numberIn ? 1 : 0)
             .animation(motion.isFull ? RoomTokens.Motion.pop.delay(Onboarding.numberDelay) : RoomTokens.Motion.fade,
                        value: numberIn)
-            Spacer(minLength: 0)
-            HStack(alignment: .lastTextBaseline, spacing: RoomTokens.Space.tight) {
-                Text(verbatim: masked(RoomFormat.gb(plan.notMappedBytes)))
-                    .font(Onboarding.usedFigure)
-                    .monospacedDigit()
-                Text(verbatim: RoomOnboardingCopy.usedNote)
-                    .font(Onboarding.usedNote)
-                    .foregroundStyle(RoomTokens.Ink.secondary)
-            }
         }
         .lineLimit(1)
         .frame(width: RoomOnboardingStage.width, height: RoomOnboardingStage.figuresHeight, alignment: .bottom)

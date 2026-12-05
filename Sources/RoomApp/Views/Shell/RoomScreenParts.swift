@@ -172,7 +172,7 @@ struct RoomEvidenceRow<Icon: View, Trailing: View>: View {
                     Group {
                         if let metaMask { RoomMaskable(meta, kind: metaMask) } else { Text(meta) }
                     }
-                    .font(RoomTokens.Screen2.listMeta).foregroundStyle(RoomTokens.Ink.secondary).lineLimit(1)
+                    .font(RoomTokens.Screen2.listMeta).foregroundStyle(dimmed ? RoomTokens.Ink.tertiary : RoomTokens.Ink.secondary).lineLimit(1)
                 }
             }
             .frame(maxWidth: showsBar ? nameColumn : .infinity, alignment: .leading)
@@ -184,7 +184,8 @@ struct RoomEvidenceRow<Icon: View, Trailing: View>: View {
             RoomMaskable(value ?? RoomFormat.gb(bytes))
                 .font(RoomTokens.Screen2.listValue)
                 .foregroundStyle(dimmed ? RoomTokens.Ink.tertiary : RoomTokens.Ink.graphite)
-                .frame(minWidth: 56, alignment: .trailing)
+                .frame(minWidth: showsBar ? 56 : nil, alignment: .trailing)
+                .fixedSize()
             trailing()
         }
         .frame(minHeight: RoomTokens.Screen2.listRow)

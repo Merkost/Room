@@ -36,7 +36,7 @@ nonisolated struct RoomDiskMapWords: Equatable, Sendable {
             ? [folders.map { "\($0) scanned" }, hidden ? nil : "\(RoomFormat.gb(bytes)) so far"]
             : [folders, hidden ? nil : counted, hidden ? nil : "\(RoomFormat.gb(bytes)) so far"]
         let line = parts.compactMap { $0 }.joined(separator: " · ")
-        return RoomDiskMapWords(headline: headline, supporting: line.isEmpty ? "Reading folders" : line)
+        return RoomDiskMapWords(headline: headline, supporting: line.isEmpty ? "Scanning folders" : line)
     }
 
     static func when(_ date: Date, now: Date, calendar: Calendar = .current) -> String {

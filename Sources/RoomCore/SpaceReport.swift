@@ -123,9 +123,9 @@ public struct SpaceReport: Equatable, Sendable {
     /// The home scan's top folders, and Library's, under the names people use. Each byte lands in one part.
     private static func homeParts(_ home: RoomTreeNode) -> [SpacePart] {
         struct Group { let id, title, note: String; var system = false }
-        let documents = Group(id: "documents", title: "Documents and Desktop", note: "Your own files.")
+        let documents = Group(id: "documents", title: "Documents", note: "Your own files, the Desktop too.")
         let downloads = Group(id: "downloads", title: "Downloads", note: "Often holds installers and archives you no longer need.")
-        let media = Group(id: "media", title: "Photos, films and music",
+        let media = Group(id: "media", title: "Media",
                           note: "Your own libraries. With iCloud Photos, Photos can keep smaller copies here: Settings > iCloud > Optimize Mac Storage.")
         let trash = Group(id: "trash", title: "Trash", note: "Freed only when you empty it.")
         let caches = Group(id: "caches", title: "Caches", note: "Mostly made again when needed.", system: true)

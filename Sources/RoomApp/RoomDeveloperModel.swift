@@ -173,7 +173,7 @@ final class RoomDeveloperModel {
     var progress: String {
         !isScanningResources && worktrees?.isScanning == true ? Self.worktreesProgress : resourceProgress
     }
-    private static let worktreesProgress = "Reading agent worktrees…"
+    private static let worktreesProgress = "Scanning agent worktrees…"
     private static let buildFoldersProgress = "Measuring build folders…"
     var errorMessage: String?
 
@@ -403,7 +403,7 @@ final class RoomDeveloperModel {
         let scopes: [DeveloperResourcesScope] = [.review, .devices, .toolStorage, .aiTools]
         scanParts = scopes.enumerated().map { .init(scope: $1, state: $0 == 0 ? .done : $0 == 1 ? .reading : .waiting) }
         isScanningResources = true
-        resourceProgress = "Reading devices…"
+        resourceProgress = "Scanning devices…"
     }
     #endif
 

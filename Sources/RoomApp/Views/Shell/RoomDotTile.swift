@@ -29,8 +29,10 @@ struct RoomDotTile: View {
 
     /// Enough space for a name, and for dots under it.
     private var isNamed: Bool { size.width >= RoomTokens.DotTile.nameWidth && size.height >= RoomTokens.DotTile.nameHeight }
-    private var hasDots: Bool { size.height >= dotsTop + RoomTokens.Screen2.planPitch * (isInline ? 1.3 : 3) }
-    private var dotsTop: CGFloat { isInline ? RoomTokens.DotTile.inlineDotsTop : RoomTokens.Screen2.planDotsTop }
+    private var hasDots: Bool { size.height >= dotsTop + RoomTokens.Screen2.planPitch * 1.3 }
+    /// A room too low for two lines and dots keeps the dots and puts its size beside the name.
+    private var isOneLine: Bool { isInline || size.height < RoomTokens.Screen2.planDotsTop + RoomTokens.Screen2.planPitch * 2 }
+    private var dotsTop: CGFloat { isOneLine ? RoomTokens.DotTile.inlineDotsTop : RoomTokens.Screen2.planDotsTop }
 
     private var isLit: Bool { lit || selected || hovering && choose != nil }
 
@@ -82,8 +84,8 @@ struct RoomDotTile: View {
 
     /// The size under the name, or after it where the room is low.
     private var label: some View {
-        let isLow = size.height < RoomTokens.DotTile.valueHeight || isInline && !hasDots
-        let layout = isLow || isInline ? AnyLayout(HStackLayout(spacing: RoomTokens.Space.row)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+        let isLow = size.height < RoomTokens.DotTile.valueHeight || isOneLine && !hasDots
+        let layout = isLow || isOneLine ? AnyLayout(HStackLayout(spacing: RoomTokens.Space.row)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
         return layout {
             // Without space for both, the name stays and the symbol goes.
             ViewThatFits(in: .horizontal) {
@@ -95,7 +97,7 @@ struct RoomDotTile: View {
                 }
                 nameText
             }
-            if isLow || isInline { Spacer(minLength: 0) }
+            if isLow || isOneLine { Spacer(minLength: 0) }
             RoomMaskable(value).font(RoomTokens.Typography.captionNumeric).foregroundStyle(RoomTokens.Ink.secondary).fixedSize()
         }
         .lineLimit(1)

@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import RoomApp
 
@@ -30,7 +31,7 @@ struct RoomScanEverythingTests {
         #expect(scan.isRunning)
         #expect(scan.tiles.map(\.state) == [.reading(fraction: nil), .skipped])
         #expect(scan.tiles.last?.detail == "Add a folder in Developer")
-        #expect(RoomScanTile.progress(scan.tiles) == "0 of 1 read")
+        #expect(RoomScanTile.progress(scan.tiles) == "0 of 1 scanned")
     }
 
     @Test("Rooms fill only as far as the engine counted, and finish with its figure")
@@ -111,5 +112,19 @@ struct RoomScanEverythingTests {
         #expect(caches.stops == 1 && memory.stops == 0)
         #expect(scan.tiles.map(\.state) == [.stopped, .done])
         #expect(!scan.isRunning)
+    }
+}
+
+@Suite("What Room couldn’t read")
+struct RoomScanIssuesTests {
+    @Test func placesWithOneReasonSayItOnce() {
+        let groups = RoomScanIssuesSheet.Group.make([
+            .init(place: URL(fileURLWithPath: "/a"), reason: "This folder could not be read: Operation not permitted."),
+            .init(place: URL(fileURLWithPath: "/b"), reason: "This folder could not be read: Permission denied."),
+            .init(place: URL(fileURLWithPath: "/c"), reason: "It changed while it was read."),
+            .init(reason: "Swap usage could not be read."),
+        ])
+        #expect(groups.map(\.reason) == ["macOS keeps these closed", "It changed while it was read.", "Swap usage could not be read."])
+        #expect(groups.map(\.places.count) == [2, 1, 0])
     }
 }

@@ -138,7 +138,7 @@ struct RoomAgentWorkView: View {
                         .font(RoomTokens.Typography.body)
                         .foregroundStyle(RoomTokens.Ink.secondary)
                 }
-                LazyVStack(spacing: RoomTokens.Screen2.planGap) {
+                LazyVStack(spacing: 2) {
                     ForEach(visible) { item in
                         AgentWorkRow(item: item, verifying: model.verifyingID == item.id,
                                      disabled: isBusy,
@@ -321,15 +321,15 @@ private struct AgentWorkRow: View {
         HStack(spacing: RoomTokens.Space.group) {
             Button(action: inspect) {
                 HStack(spacing: RoomTokens.Space.row) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        RoomMaskable(item.title, kind: .name).font(RoomTokens.Screen2.listName)
-                        Text(detail).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
-                    }
-                    .lineLimit(1).truncationMode(.middle)
+                    RoomThingIcon(path: nil, name: ownerTitle(item.owner), fallback: .branch)
+                    RoomMaskable(item.title, kind: .name).font(RoomTokens.Screen2.listName).layoutPriority(1)
+                    Text(detail).font(RoomTokens.Screen2.listMeta).foregroundStyle(RoomTokens.Ink.secondary)
                     Spacer(minLength: 0)
                     RoomMaskable(item.isPartial ? RoomFormat.lowerBound(RoomFormat.gb(item.allocatedBytes)) : RoomFormat.gb(item.allocatedBytes))
                         .font(RoomTokens.Screen2.listValue)
                 }
+                .lineLimit(1).truncationMode(.middle)
+                .frame(minHeight: RoomTokens.Screen2.listRow)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -351,8 +351,9 @@ private struct AgentWorkRow: View {
             .disabled(disabled)
             .frame(minWidth: 84, alignment: .trailing)
         }
-        .padding(RoomTokens.Screen2.planPad)
-        .background(RoomTokens.Surface.tile, in: .rect(cornerRadius: RoomTokens.Screen2.mapTileRadius))
+        .padding(.horizontal, RoomTokens.Space.row)
+        .roomRowHover()
+        .padding(.horizontal, -RoomTokens.Space.row)
     }
 }
 

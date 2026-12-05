@@ -28,7 +28,7 @@ enum RoomAgentWorktreeHint {
     }
 
     static func line(bytes: Int64, hidden: Bool) -> String {
-        "Agent worktrees take \(RoomCachesVisibility.figure(RoomFormat.gb(bytes), hidden: hidden)). Review them in Developer."
+        "Agent worktrees take \(RoomCachesVisibility.figure(RoomFormat.gb(bytes), hidden: hidden))"
     }
 
     static let actionTitle = "Review in Developer"

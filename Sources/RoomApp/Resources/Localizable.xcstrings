@@ -877,7 +877,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Put back"
+            "value": "Restore"
           }
         }
       }
@@ -954,7 +954,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Put it back"
+            "value": "Restore"
           }
         }
       }
@@ -998,7 +998,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "used, not looked at yet"
+            "value": "used, not scanned yet"
           }
         }
       }
@@ -1429,7 +1429,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Click a room, then put it back."
+            "value": "Click a room, then restore it."
           }
         }
       }

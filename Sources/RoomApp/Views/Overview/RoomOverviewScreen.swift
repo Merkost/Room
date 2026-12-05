@@ -146,7 +146,7 @@ struct RoomOverviewScreen: View {
         let words = words
         let tiles = isScanShowing ? scan?.tiles ?? [] : []
         let running = scan?.isRunning == true
-        RoomScreenFrame(headline: isScanShowing ? .words(running ? "Reading your Mac" : "Scan finished") : words.headline,
+        RoomScreenFrame(headline: isScanShowing ? .words(running ? "Scanning your Mac" : "Scan finished") : words.headline,
                         supporting: isScanShowing ? RoomScanTile.progress(tiles) : words.supporting,
                         supportingMasked: !isScanShowing,
                         note: isScanShowing ? "A scan only reads. Nothing moves." : words.note,
@@ -155,7 +155,7 @@ struct RoomOverviewScreen: View {
                         headlineAccessory: isScanShowing || couldGoBytes == 0 ? nil : AnyView(more)) {
             VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
                 if isScanShowing {
-                    RoomScanBoard(tiles: tiles) { id in
+                    RoomScanBoard(tiles: tiles, color: Self.color) { id in
                         if let destination = Self.destination(id) { navigate(destination) }
                     }
                     .transition(.opacity)
@@ -244,6 +244,14 @@ struct RoomOverviewScreen: View {
         case .developer: .developer
         case .memory: .memory
         case nil: nil
+        }
+    }
+
+    static func color(_ tile: RoomScanTile) -> Color {
+        switch RoomScanEverything.Part(rawValue: tile.id) {
+        case .disk: RoomTokens.Kind.documents.mark
+        case .memory: RoomTokens.Kind.media.mark
+        case .caches, .developer, nil: RoomTokens.Kind.developer.mark
         }
     }
 

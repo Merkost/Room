@@ -57,12 +57,12 @@ nonisolated enum RoomDeveloperBuildFolders {
         }
     }
 
-    /// The row's quiet line: "3 GB to clear · 4 months ago", the part a tick moves and how fresh the project is.
+    /// The row's quiet line: "3 GB builds · 4 months ago", the part a tick moves and how fresh the project is.
     /// When the row's size is all build folders, the size is already beside it, so only the age is said.
     static func meta(_ project: DeveloperFoundProject, now: Date, alsoElsewhere: Bool = true) -> String {
         if !alsoElsewhere, let age = age(project.lastChanged, now: now) { return age }
         let size = RoomFormat.gb(project.buildBytes)
-        let clear = (project.partial ? RoomFormat.lowerBound(size) : size) + " to clear"
+        let clear = (project.partial ? RoomFormat.lowerBound(size) : size) + " builds"
         return [clear, age(project.lastChanged, now: now)].compactMap { $0 }.joined(separator: " · ")
     }
 
