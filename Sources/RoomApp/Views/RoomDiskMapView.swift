@@ -389,7 +389,7 @@ struct RoomDiskMapView: View {
             Button("Full Disk Access…", action: RoomFullDiskAccess.shared.openSettings)
             Divider()
             #endif
-            Button("Manage Folder Access…") {
+            Button("Folder access…") {
                 insights.requestedSettingsTab = .folders
                 openSettings()
             }
@@ -449,7 +449,7 @@ struct RoomDiskMapView: View {
                 .padding(.top, RoomTokens.Screen2.supportingGap)
             HStack(spacing: RoomTokens.Space.inner) {
                 if display.result == .needsAccess {
-                    Button("Manage Folder Access…") {
+                    Button("Folder access…") {
                         insights.requestedSettingsTab = .folders
                         openSettings()
                     }
@@ -474,29 +474,22 @@ struct RoomDiskMapView: View {
                         pending: pending)
         } else {
             startScreen(title: "See what’s taking up space",
-                        message: "Pick a place to scan. Room only reads sizes, so nothing moves.")
+                        message: "Pick a place to scan")
         }
     }
 
-    /// The empty screen speaks like the others: serif headline, one supporting line, then one body of evidence (a map
-    /// of the places that can be mapped) and the quiet links. The dock keeps its own button.
+    /// The same frame as every other screen: a map of the places that can be scanned, and the quiet links under it. The
+    /// dock keeps its own button.
     private func startScreen(title: String, message: String, pending: URL? = nil) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            RoomHeadlineView(headline: .words(title), compact: false)
-                .padding(.top, RoomTokens.Screen2.headlineTop)
-            Text(message)
-                .font(RoomTokens.Screen2.supporting)
-                .foregroundStyle(RoomTokens.Ink.secondary)
-                .padding(.top, RoomTokens.Screen2.supportingGap)
-                .fixedSize(horizontal: false, vertical: true)
+        RoomScreenFrame(headline: .words(title), supporting: message, note: "A scan only reads. Nothing moves.",
+                        noteAccessory: AnyView(startChoices)) {
             RoomDiskStartMap(places: startPlaces(pending: pending))
                 .disabled(!insights.canChooseDiskLocation)
-                .frame(minHeight: RoomTokens.Map.planMinHeight, maxHeight: RoomTokens.Map.planMaxHeight)
-                .padding(.top, RoomTokens.Screen2.evidenceGap)
-            startChoices
-                .padding(.top, RoomTokens.Space.group)
+        } action: {
+            EmptyView()
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // This screen already keeps clear of the bars.
+        .environment(\.roomScreenInsets, EdgeInsets())
     }
 
     /// Folders the person already allowed that have no room of their own on the start map.
@@ -551,7 +544,7 @@ struct RoomDiskMapView: View {
             #if !ROOM_APP_STORE
             RoomFullDiskAccessLink()
             #endif
-            Button("Manage Folder Access…") {
+            Button("Folder access…") {
                 insights.requestedSettingsTab = .folders
                 openSettings()
             }
@@ -696,7 +689,7 @@ struct RoomDiskMapView: View {
             let risky = folderTrash.flatMap { trash in url.map { !FolderTrashEngine.pathCautions(for: $0, home: trash.home).isEmpty } } ?? true
             let kind = StorageKind.dominant(node.kindBytes)
             let age = path.flatMap { untouched[$0] }.map {
-                isUntouched ? RoomCacheRow.age(newest: $0, now: Date()) : RoomCacheRow.unchangedNote(newest: $0, now: Date())
+                RoomCacheRow.age(newest: $0, now: Date()) + (isUntouched ? "" : " ago")
             }
             return RoomDiskThing(room: .init(path: node.relativePath, name: node.name, bytes: node.allocatedBytes, protection: protection),
                                  url: url,

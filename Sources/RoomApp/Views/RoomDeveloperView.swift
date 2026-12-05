@@ -92,7 +92,9 @@ struct RoomDeveloperView: View {
                 RoomScreenFrame(headline: .words("Finding your developer files"),
                                 supporting: RoomDeveloperWords.progress(model.progress, hidden: hide.masksNow),
                                 note: "Room only reads sizes and version files") {
-                    RoomScanBoard(tiles: model.scanTiles)
+                    RoomScanBoard(tiles: model.scanTiles) { tile in
+                        RoomDeveloperPage.Kind.allCases.first { $0.title == tile.title }?.color ?? RoomTokens.Kind.developer.mark
+                    }
                 } action: {
                     EmptyView()
                 }

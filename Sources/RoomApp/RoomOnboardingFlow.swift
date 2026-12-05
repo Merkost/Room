@@ -219,7 +219,7 @@ nonisolated enum RoomOnboardingCopy {
             case .tooLarge: T.string("onboarding.v3.step1.line.tooLarge", "Plans stop at 26 TB for now.")
             case .unreadable: T.string("onboarding.v3.step1.line.unreadable", "Free space shows once macOS answers.")
             }
-        case .yourSay: T.string("onboarding.v3.step2.line", "Click a room, then put it back.")
+        case .yourSay: T.string("onboarding.v3.step2.line", "Click a room, then restore it.")
         case .firstStep: T.string("onboarding.v3.step3.line", "The rest waits on Overview.")
         }
     }
@@ -257,7 +257,7 @@ nonisolated enum RoomOnboardingCopy {
             : T.format("onboarding.v3.plan.notMappedDetail", "%@ used. Room hasn’t looked inside.", format(plan.notMappedBytes))
     }
     /// Follows the used figure on step 1.
-    static var usedNote: String { T.string("onboarding.v3.step1.used", "used, not looked at yet") }
+    static var usedNote: String { T.string("onboarding.v3.step1.used", "used, not scanned yet") }
     static var freeName: String { T.string("onboarding.v3.plan.free", "Free") }
     static func freeSize(_ plan: RoomOverviewPlanInput, hidden: Bool, format: (Int64) -> String) -> String {
         hidden ? RoomPure.mask(format(plan.freeBytes), first: Int.max, lettersToo: false) : format(plan.freeBytes)
@@ -302,7 +302,7 @@ nonisolated enum RoomOnboardingCopy {
     /// The example's chip and its tooltip: honesty as a glyph, the sentence only on hover and for VoiceOver.
     static var exampleChip: String { T.string("onboarding.v3.example.chip", "Example") }
     static var exampleOnly: String { T.string("onboarding.v3.exampleOnly", "Example only. Nothing on your Mac has moved.") }
-    static var putBack: String { T.string("onboarding.v3.example.putBack", "Put back") }
+    static var putBack: String { T.string("onboarding.v3.example.putBack", "Restore") }
     static var exampleTrash: String { T.string("onboarding.v3.example.trash", "Trash") }
     /// The three made-up rooms on step 2.
     static var exampleRoomNames: [String] {
@@ -315,7 +315,7 @@ nonisolated enum RoomOnboardingCopy {
         switch beat {
         case .review: T.string("onboarding.v3.example.beat.review", "Review first")
         case .trashed: T.string("onboarding.v3.example.beat.trash", "Goes to Trash")
-        case .restored: T.string("onboarding.v3.example.beat.putBack", "Put it back")
+        case .restored: T.string("onboarding.v3.example.beat.putBack", "Restore")
         }
     }
     static var exampleRoom: String { T.string("onboarding.v3.a11y.example.room", "Example room") }
@@ -383,9 +383,9 @@ nonisolated enum RoomOnboardingCopy {
 
 /// Copy rules from 16 §1 and the brief: no exclamation marks, no em dash, sentence case (proper nouns allowed).
 nonisolated enum RoomOnboardingCopyLint {
-    /// "Put" (the Put back button) and "Clean Up" (the screen) are names in the example rail and the VoiceOver hints.
+    /// "Clean Up" (the screen) is a name in the example rail and the VoiceOver hints.
     static let properNouns: Set<String> = ["Room", "Mac", "macOS", "Trash", "History", "Overview", "Pictures", "Music",
-                                           "Full", "Disk", "Access", "TB", "GB", "Xcode", "DerivedData", "Put", "Clean", "Up", "Mail", "Messages"]
+                                           "Full", "Disk", "Access", "TB", "GB", "Xcode", "DerivedData", "Clean", "Up", "Mail", "Messages"]
     static func violations(_ s: String) -> [String] {
         var v: [String] = []
         if s.contains("!") { v.append("exclamation") }

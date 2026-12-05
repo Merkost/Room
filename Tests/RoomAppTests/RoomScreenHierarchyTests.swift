@@ -132,7 +132,7 @@ struct RoomScreenHierarchyTests {
         let folder = RoomDiskMapWords.mapping(name: "Studio", stopped: false, measured: 0, total: nil, files: 0,
                                               bytes: 0, hidden: true)
         #expect(folder.headline.words == "Studio" && folder.headline.masksWords, "Hide masks the folder name")
-        #expect(folder.supporting == "Reading folders", "Hide leaves no size or file count")
+        #expect(folder.supporting == "Scanning folders", "Hide leaves no size or file count")
         let stopped = RoomDiskMapWords.mapping(name: nil, stopped: true, measured: 4, total: 11, files: 12,
                                                bytes: 86_000_000_000, hidden: false)
         #expect(stopped.headline == .words("Scan stopped"))

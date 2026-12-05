@@ -251,15 +251,17 @@ struct RoomAlertSettingsView: View {
             Section {
                 Toggle(isOn: $goalEnabled) {
                     Text("Keep some space free")
-                    Text("Below the goal, Overview turns amber and the menu-bar ring shows a dot.")
+                    Text("Below this, Overview gets an amber dot.")
                 }
                 .accessibilityIdentifier("RoomSettingsGoalEnabled")
                 if goalEnabled {
                     LabeledContent("Goal") {
-                        Stepper(onIncrement: incrementGoal, onDecrement: decrementGoal) {
+                        HStack(spacing: RoomTokens.Space.row) {
                             Text(RoomFormat.gb(goalBytes)).monospacedDigit()
                                 .contentTransition(.numericText(value: Double(goalBytes)))
                                 .animation(motion.animation(RoomTokens.Motion.standard, fallback: nil), value: goalBytes)
+                            Stepper("Goal", onIncrement: incrementGoal, onDecrement: decrementGoal).labelsHidden()
+                                .accessibilityValue(RoomFormat.gb(goalBytes))
                         }
                     }
                     .accessibilityIdentifier("RoomSettingsFreeSpaceGoal")

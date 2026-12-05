@@ -90,7 +90,7 @@ struct RoomDeveloperScanAllTests {
 
         #expect(worktrees.scans == 1)
         #expect(model.isScanning)
-        #expect(model.progress == "Reading agent worktrees…")
+        #expect(model.progress == "Scanning agent worktrees…")
         model.scan()
         #expect(worktrees.scans == 1)
         model.stop()
@@ -109,7 +109,7 @@ struct RoomDeveloperScanAllTests {
         model.attach(role: .project, to: fixture.folderID)
 
         model.scan()
-        try await wait { model.report != nil && model.progress == "Reading agent worktrees…" }
+        try await wait { model.report != nil && model.progress == "Scanning agent worktrees…" }
         #expect(model.isScanning)
         #expect(showsDeveloperScan(center))
 

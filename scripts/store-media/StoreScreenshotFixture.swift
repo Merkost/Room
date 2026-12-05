@@ -524,10 +524,10 @@ struct StoreScreenshotFixture: View {
     private static func heldBoard() -> RoomScanEverything {
         let board = RoomScanEverything()
         let readings: [RoomScanEverything.Part: RoomScanEverything.Reading] = [
-            .caches: .init(finished: true, figure: "12.4 GB could go"),
+            .caches: .init(finished: true, figure: "25 GB could go"),
             .disk: .init(running: true, fraction: 0.45, detail: "5 of 11 folders"),
-            .developer: .init(running: true, fraction: 0.25, detail: "Reading devices"),
-            .memory: .init(finished: true, figure: "11.2 GB in use"),
+            .developer: .init(running: true, fraction: 0.25, detail: "Scanning devices"),
+            .memory: .init(finished: true, figure: "9 GB in use"),
         ]
         for (part, reading) in readings {
             board.sources[part] = .init(unavailable: { nil }, start: {}, stop: {}, read: { _ in reading })

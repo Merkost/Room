@@ -83,7 +83,7 @@ extension RoomDeveloperModel {
         var tiles = scanParts.map { part in
             let (title, glyph, kinds): (String, RoomGlyph, Set<RoomDeveloperHeadline.Kind>) = switch part.scope {
             case .devices: ("Devices", .phone, [.devices])
-            case .toolStorage: ("Storage", .box, [.toolStorage])
+            case .toolStorage: ("Tool storage", .box, [.toolStorage])
             case .aiTools: ("AI tools", .spark, [.aiTools])
             default: ("Projects", .folder, [.inUse, .unreferenced, .buildFolders])
             }
@@ -94,7 +94,7 @@ extension RoomDeveloperModel {
             case .stopped: .stopped
             }
             var tile = RoomScanTile(id: title, title: title, glyph: glyph, state: state)
-            tile.value = RoomFormat.gb(RoomDeveloperPresentation.sum(headline.parts.filter { kinds.contains($0.kind) }.map(\.bytes)))
+            tile.value = Self.found(RoomDeveloperPresentation.sum(headline.parts.filter { kinds.contains($0.kind) }.map(\.bytes)))
             tile.detail = Self.scanDetail(state)
             return tile
         }
@@ -110,7 +110,7 @@ extension RoomDeveloperModel {
                 if case .reading = tileState { tiles[index].state = tileState; tiles[index].detail = Self.scanDetail(tileState) }
             } else {
                 var tile = RoomScanTile(id: "Projects", title: "Projects", glyph: .folder, state: tileState)
-                tile.value = RoomFormat.gb(projectScan?.buildBytes ?? 0)
+                tile.value = Self.found(projectScan?.buildBytes ?? 0)
                 tile.detail = Self.scanDetail(tileState)
                 tiles.insert(tile, at: 0)
             }
@@ -120,17 +120,19 @@ extension RoomDeveloperModel {
             let state: RoomScanTile.State = worktrees?.isScanning == true ? .reading(fraction: nil)
                 : !isScanning && progress.hasPrefix("Stopped") ? .stopped : .done
             var tile = RoomScanTile(id: "Worktrees", title: "Worktrees", glyph: .branch, state: state)
-            tile.value = worktrees?.measuredBytes.map { RoomFormat.gb($0) } ?? "Read"
+            tile.value = worktrees?.measuredBytes.map { RoomFormat.gb($0) } ?? "Scanned"
             tile.detail = Self.scanDetail(state)
             tiles.append(tile)
         }
         return tiles
     }
 
+    private static func found(_ bytes: Int64) -> String { bytes > 0 ? RoomFormat.gb(bytes) : "None found" }
+
     private static func scanDetail(_ state: RoomScanTile.State) -> String {
         switch state {
         case .waiting: "Next"
-        case .reading: "Reading"
+        case .reading: "Scanning"
         case .stopped: "Stopped"
         case .done, .skipped: ""
         }

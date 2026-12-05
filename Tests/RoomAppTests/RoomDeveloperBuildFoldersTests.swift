@@ -45,12 +45,12 @@ import Testing
 
     @Test func aRowSaysWhatATickClearsAndHowFresh() {
         let web = project("web", age: 120, folders: [("node_modules", 2_000_000_000), (".next", 1_000_000_000), ("packages/ui/node_modules", 100)])
-        #expect(RoomDeveloperBuildFolders.meta(web, now: now) == "3 GB to clear · 4 months ago")
+        #expect(RoomDeveloperBuildFolders.meta(web, now: now) == "3 GB builds · 4 months ago")
         #expect(RoomDeveloperBuildFolders.meta(web, now: now, alsoElsewhere: false) == "4 months ago")
         #expect(RoomDeveloperBuildFolders.summary(web) == "Node · node_modules, .next")
         let mixed = project("kit", age: 0, folders: [(".build", 10), ("build", 5), ("node_modules", 1)], kinds: [.swiftPackage, .node, .xcode])
         #expect(RoomDeveloperBuildFolders.summary(mixed) == "Swift and Node · .build, build and more")
-        #expect(RoomDeveloperBuildFolders.meta(mixed, now: now).hasSuffix(" to clear · today"))
+        #expect(RoomDeveloperBuildFolders.meta(mixed, now: now).hasSuffix(" builds · today"))
     }
 
     @Test func rowsMergeBuildFoldersWithWhatGradleAndXcodeKeepElsewhere() {

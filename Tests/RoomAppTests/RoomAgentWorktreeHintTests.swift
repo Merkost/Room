@@ -36,9 +36,7 @@ struct RoomAgentWorktreeHintTests {
     }
 
     @Test func copyIsOneLineAndHideMasksTheSize() {
-        let line = RoomAgentWorktreeHint.line(bytes: 12_000_000_000, hidden: false)
-        #expect(line.hasPrefix("Agent worktrees take 12"))
-        #expect(line.hasSuffix("Review them in Developer."))
+        #expect(RoomAgentWorktreeHint.line(bytes: 12_000_000_000, hidden: false) == "Agent worktrees take 12 GB")
         let hidden = RoomAgentWorktreeHint.line(bytes: 12_000_000_000, hidden: true)
         #expect(!hidden.contains { $0.isNumber })
         #expect(RoomAgentWorktreeHint.actionTitle == "Review in Developer")

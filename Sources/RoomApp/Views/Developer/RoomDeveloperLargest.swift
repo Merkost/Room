@@ -42,7 +42,7 @@ enum RoomDeveloperLargest {
         var rows: [String: RoomDeveloperLargestRow] = [:]
         for row in summary?.rows ?? [] where row.totalBytes > 0 {
             let builds = row.segments.filter { $0.kind == .derivedData }.reduce(Int64(0)) { $0 + $1.bytes }
-            let meta = builds > 0 ? "builds \(RoomFormat.gb(builds))" : (row.kindLine.isEmpty ? nil : row.kindLine)
+            let meta = builds > 0 ? "\(RoomFormat.gb(builds)) builds" : (row.kindLine.isEmpty ? nil : row.kindLine)
             let path = URL(fileURLWithPath: row.project.root).standardizedFileURL.path
             rows[path] = RoomDeveloperLargestRow(id: path, name: row.project.name, meta: meta, bytes: row.totalBytes,
                                                  path: row.project.root, project: true, glyph: .term)

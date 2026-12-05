@@ -91,12 +91,19 @@ struct RoomSourceSheet: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// What tells two items with one name apart: the item's own file name, or else the folder it is in.
+    nonisolated static func place(of url: URL, named name: String) -> String {
+        url.lastPathComponent != name ? url.lastPathComponent : (url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath
+    }
+
     private var candidateSelection: some View {
         let candidates = model.cleanupCandidates(for: source.id)
         let query = itemQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let filtered = hidden || query.isEmpty ? candidates : candidates.filter {
             $0.name.localizedStandardContains(query) || $0.url.path.localizedStandardContains(query)
         }
+        // Items that share a name say where they are.
+        let twins = Dictionary(grouping: candidates, by: \.name).filter { $0.value.count > 1 }
         return VStack(alignment: .leading, spacing: RoomTokens.Space.inner) {
             HStack {
                 RoomListPart(title: "What can go")
@@ -115,17 +122,25 @@ struct RoomSourceSheet: View {
             }
             LazyVStack(alignment: .leading, spacing: RoomTokens.Space.row) {
                 ForEach(filtered) { item in
-                    Toggle(isOn: Binding(
-                        get: { model.isEntrySelected(item.id, sourceID: source.id) },
-                        set: { _ in model.toggleEntrySelection(id: item.id, sourceID: source.id) }
-                    )) {
-                        HStack {
+                    let on = model.isEntrySelected(item.id, sourceID: source.id)
+                    Button { model.toggleEntrySelection(id: item.id, sourceID: source.id) } label: {
+                        HStack(spacing: RoomTokens.Space.row) {
+                            RoomTick(on: on)
                             RoomMaskable(item.name, kind: .name).lineLimit(1).truncationMode(.middle)
-                            Spacer()
+                            if let place = twins[item.name] != nil ? Self.place(of: item.url, named: item.name) : nil {
+                                RoomMaskable(place, kind: .name)
+                                    .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+                                    .lineLimit(1).truncationMode(.middle)
+                            }
+                            Spacer(minLength: RoomTokens.Space.row)
                             Text(RoomCachesVisibility.bytes(item.bytes, hidden: hidden)).monospacedDigit()
+                                .foregroundStyle(on ? RoomTokens.Ink.graphite : RoomTokens.Ink.secondary)
                         }
+                        .contentShape(Rectangle())
                     }
-                    .toggleStyle(.checkbox)
+                    .buttonStyle(.plain)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(on ? .isSelected : [])
                     .disabled(!model.canEditSelection)
                     .help(hidden ? "Location hidden" : item.url.path)
                 }
@@ -135,9 +150,33 @@ struct RoomSourceSheet: View {
 }
 
 struct RoomScanIssuesSheet: View {
-    struct Issue {
+    nonisolated struct Issue: Sendable {
         var place: URL?
         let reason: String
+    }
+
+    /// Places with the same reason, under that reason once.
+    nonisolated struct Group: Equatable, Sendable {
+        let reason: String
+        var places: [URL]
+
+        static func make(_ issues: [Issue]) -> [Group] {
+            var groups: [Group] = []
+            for issue in issues {
+                let reason = plain(issue.reason)
+                if let index = groups.firstIndex(where: { $0.reason == reason }) {
+                    if let place = issue.place { groups[index].places.append(place) }
+                } else {
+                    groups.append(Group(reason: reason, places: issue.place.map { [$0] } ?? []))
+                }
+            }
+            return groups
+        }
+
+        /// The system's words for a closed folder, said plainly. Anything else stays as it came.
+        private static func plain(_ reason: String) -> String {
+            reason.hasSuffix("Operation not permitted.") || reason.hasSuffix("Permission denied.") ? "macOS keeps these closed" : reason
+        }
     }
 
     let issues: [Issue]
@@ -150,9 +189,21 @@ struct RoomScanIssuesSheet: View {
         VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
             RoomSheetHeading(title: "What Room couldn’t read", subtitle: "Everything else was counted.")
             ScrollView {
-                VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
-                    ForEach(Array(issues.enumerated()), id: \.offset) { row($0.element) }
+                LazyVStack(alignment: .leading, spacing: RoomTokens.Space.group) {
+                    ForEach(Group.make(issues), id: \.reason) { group in
+                        VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
+                            // A system's own words can name the file.
+                            if group.places.isEmpty || !hide.masksNow {
+                                Text(group.reason)
+                                    .font(group.places.isEmpty ? RoomTokens.Typography.body : RoomTokens.Typography.bodyStrong)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            ForEach(group.places, id: \.self) { row($0) }
+                        }
+                    }
                 }
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(maxHeight: 340)
             .fixedSize(horizontal: false, vertical: true)
@@ -169,22 +220,15 @@ struct RoomScanIssuesSheet: View {
         .frame(width: 560)
     }
 
-    private func row(_ issue: Issue) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            if let place = issue.place {
-                RoomMaskable((place.path as NSString).abbreviatingWithTildeInPath, kind: .name)
-                    .lineLimit(1).truncationMode(.middle)
-            }
-            // A system's own words can name the file.
-            if issue.place == nil || !hide.masksNow {
-                Text(issue.reason)
-                    .font(issue.place == nil ? RoomTokens.Typography.body : RoomTokens.Typography.caption)
-                    .foregroundStyle(issue.place == nil ? RoomTokens.Ink.graphite : RoomTokens.Ink.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+    private func row(_ place: URL) -> some View {
+        HStack(spacing: RoomTokens.Space.row) {
+            RoomThingIcon(path: place.path, fallback: .folder, size: RoomTokens.Screen2.iconSmall)
+            RoomMaskable(place.lastPathComponent, kind: .name)
+            RoomMaskable((place.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath, kind: .name)
+                .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+                .truncationMode(.middle)
         }
-        .textSelection(.enabled)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .lineLimit(1)
         .accessibilityElement(children: .combine)
     }
 }
