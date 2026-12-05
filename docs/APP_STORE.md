@@ -1,6 +1,6 @@
 # Mac App Store listing
 
-For version 1.2.0. Name, subtitle, keywords, description and screenshots change only with a new version; **promotional text can change at any time**.
+For version 1.3.0. Name, subtitle, keywords, description and screenshots change only with a new version; **promotional text can change at any time**.
 
 ## Name
 
@@ -20,13 +20,7 @@ Commas, no spaces, nothing repeated from the name, subtitle or categories (Apple
 
 ## Promotional text
 
-Paste now, while 1.1.0 is live:
-
-Running low on space? Map the folders you choose, find large files, check developer storage and watch memory from the menu bar. No ads or in-app purchases.
-
-With 1.2.0:
-
-See why your Mac is full. Map your folders, make sense of System Data, find large files, and keep an eye on memory. No ads or in-app purchases.
+See why your Mac is full. Map your folders, find large and forgotten files, make sense of System Data, and watch memory. No ads or in-app purchases.
 
 ## Description
 
@@ -36,8 +30,8 @@ It reads sizes in the folders you approve, draws them as a map, and never moves 
 
 SEE WHERE YOUR SPACE WENT
 • Overview: free space, your goal, and what each kind of file takes.
-• Where is my space: used space under names you know, largest first, including what macOS calls System Data and what Room can’t explain.
-• Disk Map: every folder is a room sized by the space it takes. Step inside to find large files and hidden items, and open them in Finder.
+• Where is my space: used space under names you know, including what macOS calls System Data and what Room can’t see.
+• Disk Map: every folder is a room sized by the space it takes. The biggest things, and big files unchanged for months, are listed beside it. Step inside and open any of them in Finder.
 
 FOR DEVELOPERS
 • Build folders in your projects, such as node_modules, target and .build.
@@ -45,9 +39,10 @@ FOR DEVELOPERS
 • Everything here is shown with its size and left in place.
 
 CLEAN WITH A WAY BACK
+• Clean Up shows caches, old builds and big untouched files together.
 • This edition moves one thing to Trash: npm downloads older than 30 days that pass a check on your Mac.
 • You approve the exact folders first.
-• History puts items back until you empty Trash. Room never empties Trash.
+• History restores items until you empty Trash. Room never empties Trash.
 
 KEEP MEMORY IN VIEW
 • Memory pressure, compression, swap and what uses the most.
@@ -58,30 +53,32 @@ No account, no ads, no in-app purchases, and no data collected. On a Mac with Ap
 
 Requires a Mac with Apple silicon running macOS 26 or later. In English.
 
-## What’s New in 1.2.0
+## What’s New in 1.3.0
 
-A faster way to see where your space went.
+Easier to see what is big, and what could go.
 
-• New bar along the bottom with every place and your next step.
-• Where is my space: used space under familiar names, including System Data.
-• Developer and Memory each fit on one screen. Developer finds build folders in many kinds of project.
-• Disk Map can describe large folders, on your Mac.
-• A clearer menu bar window with a ring that fills as your disk does.
-• Cleanup checks each item again right before it moves.
+• Clean Up shows caches, old builds and big untouched files together, as rooms sized by what they take.
+• Disk Map lists the biggest things at any depth, with big files unchanged for months in their own tab.
+• Go to finds files by name and shows them on the Disk Map.
+• History shows what is still waiting in Trash.
+• Scans fill in as folders are read.
+• Developer and Memory are each one picture and one list.
+• A fresher look throughout.
 
 ## Screenshots
 
-Seven, in this order, from [`shots.json`](../scripts/store-media/shots.json). Each frame makes one point in six words or fewer, in bold type with one phrase in a flat brand colour, so it still reads at search-result size. The first frame works alone: it carries the promise and three badges (free, private, nothing moves without you). Frames two and three answer the subtitle. A magnified callout makes the detail legible where the window alone would be too small.
+Eight, in this order, from [`shots.json`](../scripts/store-media/shots.json). Each frame makes one point in six words or fewer, in bold type with one phrase in a flat brand colour, so it still reads at search-result size. The first frame works alone: it carries the promise and three badges (free, private, nothing moves without you). Frames two and three answer the subtitle. A magnified callout makes the detail legible where the window alone would be too small.
 
 | # | Eyebrow | Headline | Field |
 | --- | --- | --- | --- |
 | 1 | Disk space analyzer | See what’s **filling your Mac** | Teal |
 | 2 | Where is my space | **System Data**, explained | Paper |
 | 3 | Disk map | Find **large files** and folders | Developer cyan |
-| 4 | For developers | Size up **Xcode and simulators** | Graphite |
-| 5 | Safe cleanup | Moved it? **Put it back.** | Paper |
-| 6 | Memory monitor | Know when **memory** runs tight | Media green |
-| 7 | Menu bar | Free space, **always in view** | Teal |
+| 4 | Big and untouched | **Forgotten files**, all in one place | Apps amber |
+| 5 | For developers | Size up **Xcode and simulators** | Graphite |
+| 6 | Safe cleanup | Moved it? **Put it back.** | Paper |
+| 7 | Memory monitor | Know when **memory** runs tight | Media green |
+| 8 | Menu bar | Free space, **always in view** | Teal |
 
 Every headline carries one search phrase, in case the store reads caption text (reported by ASO firms since June 2025, not confirmed by Apple). Flat colours only, no gradients, all from `RoomDesignTokens.swift`.
 
@@ -102,10 +99,9 @@ Primary category **Utilities**. Secondary category **Developer Tools**.
 | Name | 25 | 30 characters |
 | Subtitle | 30 | 30 characters |
 | Keywords | 96 | 100 UTF-8 bytes |
-| Promotional text (now) | 155 | 170 characters |
-| Promotional text (1.2.0) | 143 | 170 characters |
-| Description | 1,500 | 4,000 characters |
-| What’s New | 465 | 4,000 characters |
+| Promotional text | 148 | 170 characters |
+| Description | 1,597 | 4,000 characters |
+| What’s New | 486 | 4,000 characters |
 
 [App Store search](https://developer.apple.com/app-store/search/) · [Product page](https://developer.apple.com/app-store/product-page/) · [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/#accurate-metadata)
 
@@ -118,7 +114,7 @@ media_dir=$(mktemp -d "${TMPDIR:-/tmp}/room-store-media.XXXXXX")
 zsh scripts/store-media/capture-all.zsh "$media_dir"
 ```
 
-`capture-all.zsh` builds the fixture, captures every scene into `captures/`, and renders the seven 2880×1800 opaque sRGB listing screenshots into `screenshots/` from the [shot manifest](../scripts/store-media/shots.json). Window capture needs an unlocked screen; each sample window comes to the front for a moment and captures itself, so no Screen Recording permission is needed. On a locked or headless Mac add `--render`: each window is drawn into a bitmap instead, which cannot hold Liquid Glass, so recapture the real windows before submitting a listing.
+`capture-all.zsh` builds the fixture, captures every scene into `captures/`, and renders the eight 2880×1800 opaque sRGB listing screenshots into `screenshots/` from the [shot manifest](../scripts/store-media/shots.json). The System Data frame is taken with “About these sizes” open and the developer frame with Devices chosen; both are pressed by window position, so check those two after a layout change. Window capture needs an unlocked screen; each sample window comes to the front for a moment and captures itself, so no Screen Recording permission is needed. On a locked or headless Mac add `--render`: each window is drawn into a bitmap instead, which cannot hold Liquid Glass, so recapture the real windows before submitting a listing.
 
 The ad hoc signed fixture displays the Store UI with made-up storage, projects and memory history, and only cleanup the Store edition can do. It has a separate bundle identifier, writes its sample data under a neutral temporary folder because the review sheet shows sample paths, and rejects moves to Trash. The Monitor composition shows the native readout without the macOS menu bar anchor. [Apple screenshot specifications](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/)
 
