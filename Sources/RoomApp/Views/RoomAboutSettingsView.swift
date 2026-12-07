@@ -12,6 +12,9 @@ struct RoomAboutSettingsView: View {
     @Environment(\.roomAccent) private var accent
     private let information = RoomAboutInformation()
     private let links = RoomAppLinks()
+    #if !ROOM_APP_STORE
+    private let updater = RoomUpdater.shared
+    #endif
 
     private var version: String {
         #if ROOM_APP_STORE
@@ -75,6 +78,10 @@ struct RoomAboutSettingsView: View {
                 .transition(.opacity)
             }
 
+            #if !ROOM_APP_STORE
+            if updater.isAvailable { updates }
+            #endif
+
             Section {
                 Button("See the welcome again") {
                     insights.requestedWelcome = true
@@ -92,4 +99,25 @@ struct RoomAboutSettingsView: View {
         .modifier(RoomHideRoot())
         .task { await model.refreshHistory() }
     }
+
+    #if !ROOM_APP_STORE
+    private var updates: some View {
+        Section("Updates") {
+            Toggle(isOn: Binding(get: { updater.checksAutomatically }, set: { updater.setChecksAutomatically($0) })) {
+                Text("Check for updates automatically")
+                Text("Asks GitHub once a day.")
+            }
+            .accessibilityIdentifier("RoomUpdatesCheck")
+            if updater.checksAutomatically {
+                Toggle("Install them automatically",
+                       isOn: Binding(get: { updater.installsAutomatically }, set: { updater.setInstallsAutomatically($0) }))
+                    .accessibilityIdentifier("RoomUpdatesInstall")
+            }
+            Button("Check for Updates…") { updater.check() }
+                .buttonStyle(.plain).foregroundStyle(accent.text)
+                .disabled(!updater.canCheck)
+                .accessibilityIdentifier("RoomUpdatesCheckNow")
+        }
+    }
+    #endif
 }

@@ -59,6 +59,7 @@ struct RoomApp: App {
         let agentModel = AgentWorkModel()
         _agentWork = State(initialValue: agentModel)
         _rooms = State(initialValue: RoomRoomsModel(isWorking: { cacheModel.isWorking || agentModel.isWorking }))
+        RoomUpdater.shared.start(isBusy: { cacheModel.isWorking || agentModel.isWorking })
         #endif
     }
 

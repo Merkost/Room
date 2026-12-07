@@ -32,9 +32,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.10.0</string>
+	<string>1.3.0</string>
 	<key>CFBundleVersion</key>
-	<string>15</string>
+	<string>16</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
 	<key>LSMinimumSystemVersion</key>
@@ -55,6 +55,14 @@
 	<string>NSApplication</string>
 	<key>NSRemovableVolumesUsageDescription</key>
 	<string>Room maps file sizes on removable volumes you choose to inspect.</string>
+	<key>SUFeedURL</key>
+	<string>https://github.com/Merkost/Room/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>8K8HwlCJJ6u5qjSyTJpWkMepZsiADItcpeEzEee0I5I=</string>
+	<key>SURequireSignedFeed</key>
+	<true/>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
 	<key>RoomPrivacyURL</key>
 	<string>https://room.merkost.dev/privacy/</string>
 	<key>RoomSupportURL</key>

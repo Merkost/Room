@@ -11,6 +11,7 @@
 *.p12
 *.p8
 *.key
+*update-key*
 *.cer
 *.csr
 .env*

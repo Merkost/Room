@@ -1,5 +1,21 @@
 # Release
 
+## Direct releases and updates
+
+The direct edition updates itself with [Sparkle](https://sparkle-project.org). The Store edition links none of it.
+
+Room reads `appcast.xml` from the **latest** GitHub release, so every release marked latest must carry that file. The feed and each download are signed with an EdDSA key kept in the publisher's login keychain under the account `room`; the public half is `SUPublicEDKey` in `Resources/Info.plist`. Keep a backup of the private key: without it, installed copies cannot be given a new version unless they were signed with a Developer ID.
+
+Signing needs the team's account signed in to Xcode. With no Developer ID Application certificate in the keychain, the script has Xcode sign with the Developer ID that Apple holds and notarize through the same account. With a certificate in the keychain, run `xcrun notarytool store-credentials room-notary` once instead.
+
+For each release:
+
+1. Raise `CFBundleShortVersionString` and `CFBundleVersion` in `Resources/Info.plist`. Room offers an update only when the build number is higher.
+2. Run `./scripts/release-direct.sh <tag> <new folder> [notes.md]`. It builds, signs, notarizes, zips and writes the feed. It uploads nothing.
+3. Publish with the command it prints.
+
+Copies released before Room had updates need one manual download.
+
 ## Store media handoff — 20 November 2026
 
 The local handoff has seven 2880×1800 Store screenshots, including Developer → AI Tools, and three native Room previews. The videos run for 24.50 seconds (Overview and Disk Map), 26.67 seconds (Caches review), and 22.00 seconds (Memory and Monitor). FFprobe verified the 1920×1080 H.264 encodes and stereo AAC. The Monitor uses a fixture window with the native readout. [Capture, render and verify Store media](APP_STORE.md#capture-store-media)

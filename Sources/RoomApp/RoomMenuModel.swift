@@ -17,6 +17,7 @@ nonisolated enum RoomMenuModel {
 
     enum ID: String, CaseIterable, Sendable {
         case about
+        case checkForUpdates
         case settings
         case monitor
         case services
@@ -97,6 +98,7 @@ nonisolated enum RoomMenuModel {
         var title: String {
             switch self {
             case .about: "About Room"
+            case .checkForUpdates: String(localized: "menu.updates", defaultValue: "Check for Updates…", bundle: RoomCopy.bundle)
             case .settings: "Settings…"
             case .monitor: String(localized: "menu.monitor", defaultValue: "Show Monitor", bundle: RoomCopy.bundle)
             case .services: "Services"
@@ -276,6 +278,8 @@ nonisolated enum RoomMenuModel {
         var hasPinnedRooms = false
         var canOpenPinnedRooms = true
         var canQuickLook = false
+        var updatesAvailable = false
+        var canCheckForUpdates = false
     }
 
     struct Item: Equatable, Sendable {
@@ -305,6 +309,9 @@ nonisolated enum RoomMenuModel {
         let canStart = !modal && !input.isWorking
 
         add(.room, .about, native: true)
+        if input.edition == .direct && input.updatesAvailable {
+            add(.room, .checkForUpdates, enabled: input.canCheckForUpdates && !modal)
+        }
         add(.room, .monitor, .init("m", [.shift, .command]), enabled: input.menuBarEnabled && !modal)
         add(.room, .settings, .init(","), native: true)
         add(.room, .services, native: true)

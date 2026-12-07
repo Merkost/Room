@@ -59,6 +59,9 @@ struct RoomMainMenuTests {
 
         let appMenu = try #require(menus.first { $0.rows.contains { $0.title == "Show Monitor" } }?.rows)
         #expect(appMenu.contains { $0.title == "About Room" })
+        #if !ROOM_APP_STORE
+        #expect(appMenu.contains { $0.title == "Check for Updates…" })
+        #endif
         #expect(appMenu.contains { $0.title == "Settings…" && $0.key == "," })
         #expect(appMenu.contains { $0.title == "Show Monitor" && !$0.enabled })
         #expect(appMenu.contains { $0.title == "Quit Room" && $0.key == "q" && !$0.alternate })
@@ -126,6 +129,11 @@ struct RoomMainMenuTests {
         let binaries = contents.appendingPathComponent("MacOS")
         try files.createDirectory(at: binaries, withIntermediateDirectories: true)
         try files.copyItem(at: executable, to: binaries.appendingPathComponent("Room"))
+        // The direct edition links Sparkle, which the build leaves beside the executable.
+        let sparkle = executable.deletingLastPathComponent().appendingPathComponent("Sparkle.framework")
+        if files.fileExists(atPath: sparkle.path) {
+            try files.copyItem(at: sparkle, to: binaries.appendingPathComponent(sparkle.lastPathComponent))
+        }
         let packagedResources = executable.deletingLastPathComponent().appendingPathComponent("Room_RoomApp.bundle")
         if files.fileExists(atPath: packagedResources.path) {
             let resources = contents.appendingPathComponent("Resources")
