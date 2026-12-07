@@ -306,6 +306,7 @@ extension RoomTokens {
         static let folderCaptionSpace: CGFloat = 46
         static let dotPitch: CGFloat = 13
         static let dotDiameter: CGFloat = 5
+        static let goalLabelHeight: CGFloat = 16
         static let dotHeight: CGFloat = 58
         static let compactDotHeight: CGFloat = 30
         static let closeTarget: CGFloat = 32
@@ -360,6 +361,14 @@ extension RoomTokens {
     enum Popover {
         static let pitch: CGFloat = 9
         static let dots: CGFloat = 31
+    }
+
+    enum SpacePlan {
+        static let sheetWidth: CGFloat = 492
+        static let barHeight: CGFloat = 24
+        static let dotDiameter: CGFloat = 5
+        static let goalLabelHeight: CGFloat = 16
+        static let goalStroke: CGFloat = 1
     }
 
     /// What a room of dots needs before it says its name, and its size under it.

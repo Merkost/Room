@@ -138,7 +138,7 @@ final class RoomViewModel {
 
     var isDeepScan: Bool { scanScope == .full }
     var clearableBytes: Int64 { sources.reduce(0) { $0 + $1.eligibleBytes } }
-    /// What Make room would tick: what can be cleared, less what the person put back.
+    /// Cache suggestions, leaving out what the person put back.
     var suggestedBytes: Int64 { sources.filter { !putBack.contains($0.id) }.reduce(0) { $0 + $1.eligibleBytes } }
     private(set) var recentRows: [RoomCacheRow] = []
     private(set) var offeredRows: [RoomCacheRow] = []
@@ -559,6 +559,56 @@ final class RoomViewModel {
             if remaining.isEmpty { return true }
         }
         return false
+    }
+
+    var spacePlanCandidates: [RoomMakeRoomPlan.Candidate] {
+        guard canEditSelection else { return [] }
+        return sources.filter { $0.isAvailable && !$0.isPartial && !$0.isInspectionOnly && !putBack.contains($0.id) }
+            .compactMap { source in
+                let items = cleanupCandidates(for: source.id)
+                guard !items.isEmpty else { return nil }
+                return .init(id: source.id, bytes: source.eligibleBytes, kind: .cache(lossLabel(of: source.id, \.isEligible)),
+                             paths: items.map { $0.url.standardizedFileURL.path })
+            }
+    }
+
+    /// Replace only the source ticks the plan manages, including any partial ticks within them.
+    func applySpacePlan(_ plan: RoomMakeRoomPlan) {
+        guard canEditSelection else { return }
+        let managed = plan.managedIDs.intersection(candidateIndex.keys)
+        selection = plan.replacingTicks(selection).intersection(candidateIndex.keys)
+        for id in managed {
+            if let items = candidateIndex[id] { excludedEntryIDs.subtract(items.ids) }
+        }
+        selectionChanged()
+    }
+
+    func makeSpacePlanCacheReview(_ plan: RoomMakeRoomPlan) -> RoomSpacePlanCacheReview? {
+        guard canEditSelection, let report else { return nil }
+        let sources = spacePlanCandidates.filter { $0.tier != nil && plan.pickedIDs.contains($0.id) }
+        var seen: Set<UUID> = []
+        let rows = sources.flatMap { source in
+            cleanupCandidates(for: source.id).filter { seen.insert($0.id).inserted }.map { item in
+                RoomCleanupReview.Row(id: item.id.uuidString, name: item.name, bytes: item.bytes, consequence: "",
+                                      entryIDs: [item.id], parentFolders: [item.url.deletingLastPathComponent().path],
+                                      location: item.url.path)
+            }
+        }
+        guard !rows.isEmpty else { return nil }
+        return RoomSpacePlanCacheReview(reportID: report.id, sourceIDs: Set(sources.map(\.id)), rows: rows)
+    }
+
+    func isCurrentSpacePlanReview(_ review: RoomSpacePlanCacheReview, entryIDs: Set<UUID>) -> Bool {
+        guard report?.id == review.reportID, entryIDs.isSubset(of: review.entryIDs) else { return false }
+        let available = review.sourceIDs.reduce(into: Set<UUID>()) { ids, sourceID in
+            if !putBack.contains(sourceID), let index = candidateIndex[sourceID] { ids.formUnion(index.ids) }
+        }
+        return entryIDs.isSubset(of: available)
+    }
+
+    func cleanSpacePlanSelection(_ review: RoomSpacePlanCacheReview, entryIDs: Set<UUID>) async {
+        guard canEditSelection, !entryIDs.isEmpty, isCurrentSpacePlanReview(review, entryIDs: entryIDs) else { return }
+        await performCleanup(entryIDs, keepsCacheSelection: true)
     }
 
     func source(containing path: String) -> RoomSource? {
@@ -1159,6 +1209,15 @@ final class RoomViewModel {
         await prepareStoreCleanupReview(for: entryIDs) { mapIsCurrent() && self.isCurrentMapSelection(request, entryIDs: entryIDs) }
     }
 
+    func prepareStoreSpacePlanReview(_ review: RoomSpacePlanCacheReview, entryIDs: Set<UUID>,
+                                     isVisible: () -> Bool) async {
+        guard canEditSelection, !entryIDs.isEmpty, isVisible(),
+              isCurrentSpacePlanReview(review, entryIDs: entryIDs) else { return }
+        await prepareStoreCleanupReview(for: entryIDs) {
+            isVisible() && self.isCurrentSpacePlanReview(review, entryIDs: entryIDs)
+        }
+    }
+
     private func prepareStoreCleanupReview(for ids: Set<UUID>, isCurrent: () -> Bool) async {
         guard !isPreparingStoreReview, let report else { return }
         discardStoreReview()
@@ -1194,6 +1253,21 @@ final class RoomViewModel {
         guard case .cleanup(let reportID, let previousIDs) = storeReviewKey, reportID == request.reportID,
               entryIDs.isEmpty || canCleanMapSelection(request, entryIDs: entryIDs) else { return }
         let rows = request.rows.filter { !$0.entryIDs.isDisjoint(with: entryIDs) }
+        let locations = Set(rows.flatMap(\.parentFolders))
+        let expandedParents = Set(rows.filter { !$0.entryIDs.isSubset(of: previousIDs) }.flatMap(\.parentFolders))
+        do {
+            try reconcileCleanupReview(reportID: reportID, entryIDs: entryIDs,
+                                       locations: locations, expandedParents: expandedParents)
+        } catch {
+            discardStoreReview()
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func updateStoreSpacePlanReview(_ review: RoomSpacePlanCacheReview, entryIDs: Set<UUID>) {
+        guard case .cleanup(let reportID, let previousIDs) = storeReviewKey, reportID == review.reportID,
+              isCurrentSpacePlanReview(review, entryIDs: entryIDs) else { return }
+        let rows = review.rows.filter { !$0.entryIDs.isDisjoint(with: entryIDs) }
         let locations = Set(rows.flatMap(\.parentFolders))
         let expandedParents = Set(rows.filter { !$0.entryIDs.isSubset(of: previousIDs) }.flatMap(\.parentFolders))
         do {

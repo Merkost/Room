@@ -86,6 +86,7 @@
 		43AC4E46B9BB69A260DDF1B9 /* RoomWhatStaysSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B4319F982DAC5797AFD78B9 /* RoomWhatStaysSheet.swift */; };
 		45C87D0E7209F888EECE3956 /* RoomCommandBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = B738E136F23A7D23AD2FF130 /* RoomCommandBar.swift */; };
 		4627DF510A98F94FC7D8DD2A /* RoomMenuBarTitleTick.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53DEDC2A4A35BC720031FB26 /* RoomMenuBarTitleTick.swift */; };
+		47900F8703215CD613019C4C /* RoomSpacePlanCacheReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74B55E793C9E2AB0AE85D9FC /* RoomSpacePlanCacheReview.swift */; };
 		49CCE64B7923B01CDA9C458A /* RoomHistoryScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CC024C56C1F06BD522FCDF8 /* RoomHistoryScreen.swift */; };
 		4AB52C46FAF7B5F28FAE4236 /* RoomMonitorPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15A0D334463C865896F3AAFD /* RoomMonitorPresentation.swift */; };
 		4AD3DE105DA734EFF67B78F9 /* RoomPlacePlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0074D7E1B0FD2F5D51855DFE /* RoomPlacePlan.swift */; };
@@ -96,6 +97,7 @@
 		4E300115AA25B7DD2774FD6B /* RoomCleanUpStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5840A5D84FA034CB4FDB1DF1 /* RoomCleanUpStage.swift */; };
 		4F536BA9F14F7F78AA3F7459 /* RoomOverviewScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAF5E93006044E095DA98B73 /* RoomOverviewScreen.swift */; };
 		507060A1573E0FA3943DB05C /* RoomMemoryPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CC19802E76342D15FD6F66C /* RoomMemoryPage.swift */; };
+		50B9EF8CECB4EC81B44A2715 /* RoomMakeRoomSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93BBB878198BE9F444BF65B7 /* RoomMakeRoomSheet.swift */; };
 		5166A1D6FB1F427317315A24 /* RoomOpenOn.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C362B5D3981C9C8A4BA92F3 /* RoomOpenOn.swift */; };
 		51908EC09BAF8AF295DBD011 /* RoomGoalRulerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A47106EEF661E746D1A482A /* RoomGoalRulerView.swift */; };
 		51CA01E7DC9698EBD7A1BEF4 /* RoomStoreAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = 921CEB24CB399FC3D5DB54ED /* RoomStoreAccess.swift */; };
@@ -135,6 +137,7 @@
 		6E7474BC8A027A683059783F /* RoomMakeRoomLedger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03E678B2005DC69383A791C2 /* RoomMakeRoomLedger.swift */; };
 		6EE38BDEF44F694EF4361DEA /* RoomInsightsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F47E2004C0F024387BF1D58A /* RoomInsightsModel.swift */; };
 		72B21DC2003F7F06253760C1 /* RoomOverviewHistoryPlotView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C960683F5CE0E1FC9C46DD60 /* RoomOverviewHistoryPlotView.swift */; };
+		7315A44A53627FEF0E020BA9 /* RoomMakeRoomPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2654C69D82E8769BFF74611 /* RoomMakeRoomPlan.swift */; };
 		775E59E27BE10549E9334C26 /* RoomSortView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AF926FF2F7B317759A78912 /* RoomSortView.swift */; };
 		79E8CDC61F92F1F039545FB3 /* RoomDiskMapPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EA529D643D11E8B20FA755F /* RoomDiskMapPlan.swift */; };
 		7A055D775F78E3BEBDB57028 /* RoomActivityCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8965C8C9CD969D602B0A717E /* RoomActivityCenter.swift */; };
@@ -442,6 +445,7 @@
 		7038662BE3F3239641511BFA /* RoomFolderAccessStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomFolderAccessStatus.swift; sourceTree = "<group>"; };
 		707F0B8AF0186F2A70B20130 /* RoomThingTiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomThingTiles.swift; sourceTree = "<group>"; };
 		749AF9E0125E2DEDCB837401 /* RoomMapStep.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomMapStep.swift; sourceTree = "<group>"; };
+		74B55E793C9E2AB0AE85D9FC /* RoomSpacePlanCacheReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomSpacePlanCacheReview.swift; sourceTree = "<group>"; };
 		7638868EDDF7335487DFA587 /* RoomFolderPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomFolderPicker.swift; sourceTree = "<group>"; };
 		77C37B6CF6F70DF21A28B8B7 /* render-screenshots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "render-screenshots.swift"; sourceTree = "<group>"; };
 		791783C51B361B535AED855C /* RoomHistoryButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomHistoryButton.swift; sourceTree = "<group>"; };
@@ -488,6 +492,7 @@
 		923BBC70713ACAD72B904CB6 /* RoomGrowthAlert.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomGrowthAlert.swift; sourceTree = "<group>"; };
 		92CD0954B3278F20A3407B3A /* RoomDesignTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomDesignTokens.swift; sourceTree = "<group>"; };
 		933225F45F753B48446C5B03 /* Room-Store.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "Room-Store.entitlements"; sourceTree = "<group>"; };
+		93BBB878198BE9F444BF65B7 /* RoomMakeRoomSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomMakeRoomSheet.swift; sourceTree = "<group>"; };
 		94507AF39ADEC9DB9325A48E /* STORE-ARCHIVE.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = "STORE-ARCHIVE.md"; sourceTree = "<group>"; };
 		9453FB9AE5247F6269C9AA29 /* RoomSortPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomSortPreview.swift; sourceTree = "<group>"; };
 		94F2FE6D15918BA32A124E64 /* RoomFormat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomFormat.swift; sourceTree = "<group>"; };
@@ -502,6 +507,7 @@
 		9ED83A2904D9613CE379A800 /* RoomFolderActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomFolderActions.swift; sourceTree = "<group>"; };
 		9F2A40AB38BE600B9BF12637 /* RoomMemoryQuitReviewSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomMemoryQuitReviewSheet.swift; sourceTree = "<group>"; };
 		9F3ED25D1F6228CDA3258C74 /* RoomSortModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomSortModel.swift; sourceTree = "<group>"; };
+		A2654C69D82E8769BFF74611 /* RoomMakeRoomPlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomMakeRoomPlan.swift; sourceTree = "<group>"; };
 		A32C59E45BDAEAEB6CAE989C /* RoomTreeBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomTreeBuilder.swift; sourceTree = "<group>"; };
 		A545129D0A887ED90FC72787 /* AgentWorkModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentWorkModels.swift; sourceTree = "<group>"; };
 		A614F9167C54A87A2DDCF37A /* RoomFolderTrash.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomFolderTrash.swift; sourceTree = "<group>"; };
@@ -896,6 +902,16 @@
 			path = Fonts;
 			sourceTree = "<group>";
 		};
+		83BF381B21B516C7FAC38357 /* MakeRoom */ = {
+			isa = PBXGroup;
+			children = (
+				A2654C69D82E8769BFF74611 /* RoomMakeRoomPlan.swift */,
+				93BBB878198BE9F444BF65B7 /* RoomMakeRoomSheet.swift */,
+				74B55E793C9E2AB0AE85D9FC /* RoomSpacePlanCacheReview.swift */,
+			);
+			path = MakeRoom;
+			sourceTree = "<group>";
+		};
 		84055FD8B083669A8EDEF2E9 /* Overview */ = {
 			isa = PBXGroup;
 			children = (
@@ -1069,6 +1085,7 @@
 				F1BAB03AC261E5AB882B1D0F /* CleanUp */,
 				BB90D84961BA89B1B334CB88 /* Design */,
 				056CB3E713F99A72406ACEE2 /* DiskMap */,
+				83BF381B21B516C7FAC38357 /* MakeRoom */,
 				22E5A524DBD95B8C79A1EEC4 /* Preview */,
 				788D64976D1CC5CFC74592AB /* Resources */,
 				043A6C2817724D00A412CDD1 /* Shell */,
@@ -1399,6 +1416,8 @@
 				A93B530D3EEF4674D337CF2D /* RoomListPane.swift in Sources */,
 				C16EBCE0F910FC26A2D9F689 /* RoomLoginItem.swift in Sources */,
 				3FFBAFB3F3EF016652038D2B /* RoomMadeToast.swift in Sources */,
+				7315A44A53627FEF0E020BA9 /* RoomMakeRoomPlan.swift in Sources */,
+				50B9EF8CECB4EC81B44A2715 /* RoomMakeRoomSheet.swift in Sources */,
 				105287626069F9B51420EB81 /* RoomMakeRoomStore.swift in Sources */,
 				2D22C3A6574FD0A661ACD28C /* RoomMapCanvas.swift in Sources */,
 				3F0B8E06C72C77154FF88A6D /* RoomMapDescriptions.swift in Sources */,
@@ -1492,6 +1511,7 @@
 				A440C9B6F003465D32314253 /* RoomSortStore.swift in Sources */,
 				775E59E27BE10549E9334C26 /* RoomSortView.swift in Sources */,
 				A9110B63D7EF8ABB27DF616B /* RoomSpaceModel.swift in Sources */,
+				47900F8703215CD613019C4C /* RoomSpacePlanCacheReview.swift in Sources */,
 				8E2F62F8DD8A95B47EF1EB8F /* RoomSpaceSheet.swift in Sources */,
 				678FBF2B6EA832C2C611C3CC /* RoomStatePure.swift in Sources */,
 				589A103C6DABB5BC2005FFF3 /* RoomStateStore.swift in Sources */,

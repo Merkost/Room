@@ -166,7 +166,7 @@ struct StoreScreenshotEntry {
 struct StoreScreenshotFixture: View {
     private enum Screen: String {
         case overview, diskMap = "disk-map", cachesReview = "caches-review", developer, aiTools = "ai-tools", memory, monitor
-        case caches, history, onboarding, space, tools, part, sort
+        case caches, history, onboarding, space, tools, part, sort, makeRoom = "makeroom"
     }
     /// `--light` captures the light appearance (the nav-v3 mockup frames are light).
     private static var light: Bool { CommandLine.arguments.contains("--light") }
@@ -203,6 +203,7 @@ struct StoreScreenshotFixture: View {
     static var cleared: Bool { CommandLine.arguments.contains("--cleared") }
     static var scanning: Bool { CommandLine.arguments.contains("--scanning") }
     static var stopped: Bool { CommandLine.arguments.contains("--stopped") }
+    private static var shortPlan: Bool { CommandLine.arguments.contains("--short") }
     static func option(_ name: String) -> String? {
         let arguments = CommandLine.arguments
         guard let index = arguments.firstIndex(of: name), index + 1 < arguments.count else { return nil }
@@ -219,6 +220,9 @@ struct StoreScreenshotFixture: View {
         defaults.set(RoomOnboardingFlow.version, forKey: "RoomOnboardingVersion")
         defaults.set(Self.light ? "light" : "dark", forKey: "RoomAppearance")
         defaults.set("teal", forKey: "RoomAccent")
+        if screen == .makeRoom {
+            defaults.set(Self.gb(Self.shortPlan ? 20 : 28), forKey: RoomMakeRoomPlan.preferenceKey)
+        }
 
         let sampleHome = directory.appendingPathComponent("Sample Home", isDirectory: true)
         #if ROOM_APP_STORE
@@ -258,7 +262,7 @@ struct StoreScreenshotFixture: View {
 
         navigation = RoomWindowNavigation(defaults: sampleDefaults)
         switch screen {
-        case .overview, .monitor: navigation.select(.overview)
+        case .overview, .monitor, .makeRoom: navigation.select(.overview)
         case .diskMap: navigation.select(.disk)
         case .cachesReview: navigation.select(.clean)
         case .developer, .aiTools: navigation.select(.developer)
@@ -279,8 +283,11 @@ struct StoreScreenshotFixture: View {
             activityDirectory: directory.appendingPathComponent("Activity"),
             processProvider: { [] }, fixtureTrashDirectory: sampleHome.appendingPathComponent(".Trash"),
             trashProvider: { _ in throw CocoaError(.fileWriteNoPermission) })
+        let sampleInstallers: [OldInstaller] = screen == .makeRoom && !Self.shortPlan && RoomFolderTrashModel.isAvailable
+            ? [.init(url: workspace.appendingPathComponent("Downloads/Studio Tools.dmg"), bytes: Self.gb(3),
+                     changedAt: Date().addingTimeInterval(-60 * 86_400))] : []
         caches = RoomViewModel(engine: engine, cachesCheckStore: RoomCachesCheckStore(defaults: sampleDefaults), activityCenter: activity,
-                               ignoreStore: RoomIgnoreStore(state: state))
+                               ignoreStore: RoomIgnoreStore(state: state), findInstallers: { sampleInstallers })
         if Self.scanning, screen == .overview { RoomScanEverything.debugInjected = Self.heldBoard() }
         let developerEngine = DeveloperResourcesEngine()
         developer = RoomDeveloperModel(access: access, defaults: sampleDefaults,
@@ -289,9 +296,10 @@ struct StoreScreenshotFixture: View {
                 if request.scope == .aiTools { return await developerEngine.scan(request: request, progress: progress) }
                 return Self.developerReport(workspace: sampleHome.appendingPathComponent("Studio Projects"))
             })
-        if Self.scanning { RoomDeveloperModel.debugInjected = developer }
+        if Self.scanning || screen == .makeRoom { RoomDeveloperModel.debugInjected = developer }
         // Never the receipts of whoever takes the pictures.
-        RoomFolderTrashModel.debugInjected = RoomFolderTrashModel(home: workspace, directory: directory.appendingPathComponent("Folder receipts"))
+        RoomFolderTrashModel.debugInjected = RoomFolderTrashModel(home: workspace, directory: directory.appendingPathComponent("Folder receipts"),
+                                                                trash: { _ in throw CocoaError(.fileWriteNoPermission) })
         if Self.rich, !Self.empty {
             // A scan stopped early has only read the devices.
             let stopped = Self.stopped && screen == .developer
@@ -474,6 +482,10 @@ struct StoreScreenshotFixture: View {
             return
         }
         insights.refreshDiskCapacity()
+        if screen == .makeRoom {
+            await prepareSpacePlan()
+            return
+        }
         if Self.scanning || Self.stopped {
             await prepareScanning()
             return
@@ -520,7 +532,7 @@ struct StoreScreenshotFixture: View {
             caches.scan()
             while caches.isScanning, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(30)) }
             caches.selectRecommended()
-        case .history, .onboarding, .space, .tools, .part, .sort:
+        case .history, .onboarding, .space, .tools, .part, .sort, .makeRoom:
             break
         case .memory, .monitor:
             if screen == .monitor {
@@ -528,6 +540,34 @@ struct StoreScreenshotFixture: View {
             }
             insights.scanMemory()
         }
+    }
+
+    private func prepareSpacePlan() async {
+        if CommandLine.arguments.contains("--hide") != RoomHideControl.shared.state.isOn { RoomHideControl.shared.toggle() }
+        if !Self.empty {
+            let old = Date().addingTimeInterval(-60 * 86_400)
+            #if ROOM_APP_STORE
+            let places = [("store-npm-sha512-0a-1f", "npm downloads", 15)]
+            #else
+            let places = [("ccache", "Compiler cache", 10), ("npm", "npm downloads", Self.shortPlan ? 5 : 7)]
+            #endif
+            let groups = places.map { id, name, size in
+                let root = workspace.appendingPathComponent(id)
+                let entry = CacheEntry(id: UUID(), url: root.appendingPathComponent("Build archive"), name: name,
+                                       byteCount: Self.gb(Double(size)), modifiedAt: old, eligibility: .eligible, fileCount: 120)
+                return CacheGroup(id: id, title: name, subtitle: "", symbol: "shippingbox", category: "developer",
+                                  rootURL: root, consequence: "", entries: [entry], issues: [])
+            }
+            caches.debugInstall(Self.sampleReport(home: workspace, groups: groups))
+            await caches.refreshInstallers()
+            let project = workspace.appendingPathComponent("Sample Studio")
+            let folder = DeveloperBuildFolder(url: project.appendingPathComponent("node_modules"), name: "node_modules",
+                                              kind: .node, bytes: Self.gb(10), partial: false, sharesFiles: false)
+            let sample = DeveloperFoundProject(url: project, kinds: [.node], buildFolders: [folder], lastChanged: old)
+            developer.debugInstall(projects: .init(projects: Self.shortPlan ? [] : [sample], partial: false))
+            RoomDeveloperModel.debugInjected = developer
+        }
+        insights.requestedSpacePlan = true
     }
 
     private func prepareScanning() async {

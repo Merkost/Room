@@ -64,7 +64,7 @@ struct RoomOverviewScreen: View {
     var cacheModel: RoomViewModel? = nil
     /// Everything Clean Up would list.
     var couldGo: [RoomCleanUpItem] = []
-    var makeRoom: () -> Void = {}
+    var makeRoom: (() -> Void)? = nil
     var scan: RoomScanEverything? = nil
     var openTrash: () -> Void = {}
     /// What Room moved that is still in Trash.
@@ -115,6 +115,17 @@ struct RoomOverviewScreen: View {
         .accessibilityIdentifier("RoomOverviewMore")
     }
 
+    private var headlineActions: some View {
+        HStack(spacing: RoomTokens.Space.group) {
+            if let makeRoom {
+                Button("Make room", action: makeRoom)
+                    .roomLink(accent)
+                    .accessibilityIdentifier("RoomOverviewSpacePlan")
+            }
+            if couldGoBytes > 0 { more }
+        }
+    }
+
     /// What the last disk-filling notice named, for two days.
     @ViewBuilder private var grew: some View {
         #if !ROOM_APP_STORE
@@ -153,7 +164,7 @@ struct RoomOverviewScreen: View {
                         note: isScanShowing ? "A scan only reads. Nothing moves." : words.note,
                         noteMasked: !isScanShowing && words.noteHasSize,
                         noteAccessory: isScanShowing ? nil : AnyView(links),
-                        headlineAccessory: isScanShowing || couldGoBytes == 0 ? nil : AnyView(more)) {
+                        headlineAccessory: isScanShowing ? nil : AnyView(headlineActions)) {
             VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
                 if isScanShowing {
                     RoomScanBoard(tiles: tiles, color: Self.color) { id in
@@ -229,7 +240,7 @@ struct RoomOverviewScreen: View {
         case .makeRoom:
             return RoomDockAction(title: "Clean Up", enabled: cacheModel?.isWorking != true,
                                   hint: "Opens Clean Up, where you pick what goes",
-                                  identifier: "RoomOverviewMakeRoom", perform: makeRoom)
+                                  identifier: "RoomOverviewMakeRoom", perform: { navigate(.clean) })
         case .trash:
             return .trash(openTrash)
         }
