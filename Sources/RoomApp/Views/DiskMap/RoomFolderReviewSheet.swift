@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Caches that go in the same review as files and folders. Their own engine moves them.
 struct RoomReviewedCaches {
-    struct Row: Equatable, Identifiable {
+    nonisolated struct Row: Equatable, Identifiable, Sendable {
         let id: String
         let name: String
         let url: URL?
@@ -47,6 +47,9 @@ struct RoomFolderReviewSheet: View {
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomDisk) private var disk
     @Environment(\.roomHide) private var hide
+    #if DEBUG
+    @Environment(\.roomReviewFixtureMeasurement) private var fixtureMeasurement
+    #endif
 
     var body: some View {
         let selection = phase == .reviewing && !hide.masksNow
@@ -101,7 +104,7 @@ struct RoomFolderReviewSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, RoomTokens.Space.row)
             }
-            if let message = model.message, phase != .reviewing {
+            if let message = RoomReviewPrivacy.error(model.message, hidden: hide.masksNow), phase != .reviewing {
                 Text(message).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, RoomTokens.Space.row)
@@ -140,15 +143,17 @@ struct RoomFolderReviewSheet: View {
             guard !Task.isCancelled else { return }
             measurement = nil
             guard let selection else { return }
+            #if DEBUG
+            if let fixtureMeasurement {
+                measurement = (selection, fixtureMeasurement)
+                return
+            }
+            #endif
+            let scopes = RoomFileAccess.shared.folders.map(\.url)
             let count = await snapshots.value()
             guard !Task.isCancelled else { return }
-            let folders = review.requests.enumerated().map { index, request in
-                let target = RoomReclaimTarget(url: request.url, expected: .init(device: request.device, inode: request.inode),
-                                               bytes: request.bytes)
-                return RoomReviewReclaim.Row(id: .folder(index), targets: [target])
-            }
-            let caches = selection.caches.map { RoomReviewReclaim.Row(id: .cache($0.id), targets: $0.candidates.map(\.reclaimTarget)) }
-            let result = await RoomReclaimCache.shared.review(folders + caches, snapshots: count)
+            let result = await RoomReclaimCache.shared.review(folders: review.requests, caches: selection.caches,
+                                                            scopes: scopes, snapshots: count)
             if !Task.isCancelled { measurement = (selection, result) }
         }
     }

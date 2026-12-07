@@ -20,11 +20,18 @@ public struct ReclaimEstimate: Equatable, Sendable {
 /// The space a file keeps to itself, measured from filesystem metadata.
 public enum Reclaim {
     public static func privateBytes(of url: URL) -> Int64? {
-        atRoot(url, readPrivateBytes)
+        atRoot(url) { parent, name in
+            var directory = stat()
+            guard !Task.isCancelled, fstat(parent, &directory) == 0,
+                  let entry = status(parent, name), entry.st_dev == directory.st_dev,
+                  let bytes = readPrivateBytes(parent, name),
+                  let current = status(parent, name), sameEntry(entry, current) else { return nil }
+            return bytes
+        }
     }
 
     private static let options = UInt32(FSOPT_ATTR_CMN_EXTENDED | FSOPT_NOFOLLOW)
-    private static let maximumOpenDirectories = 32
+    package static let maximumOpenDirectories = 32
 
     private static func readPrivateBytes(_ parent: Int32, _ name: UnsafePointer<CChar>) -> Int64? {
         var attributes = attrlist()

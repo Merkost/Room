@@ -59,6 +59,7 @@ nonisolated struct RoomCachesDock: Equatable, Sendable {
 
 struct RoomCachesView: View {
     @Environment(\.roomHide) private var hide
+    @Environment(\.roomDisk) private var disk
     private var hidden: Bool { hide.masksNow }
     let model: RoomViewModel
     let review: () -> Void
@@ -125,7 +126,7 @@ struct RoomCachesView: View {
             partial: model.isPartialScan, totalBytes: model.totalBytes,
             foundBytes: !items.isEmpty ? RoomCleanUpList.bytes(items) : model.foundBytes,
             selectedBytes: RoomCleanUpList.goingBytes(items), freeBytes: insights.volumeCapacity?.freeBytes,
-            capacityBytes: insights.volumeCapacity?.capacityBytes,
+            disk: disk, selectedDevice: RoomCleanUpList.commonDevice(items.lazy.filter(\.isTicked).map(\.scannedDevice)),
             // Unreadable caches are not the whole answer once something else was found.
             measured: items.isEmpty ? model.measuredSourceCount : 0, readable: model.readableSourceCount, checked: model.scannedLocationCount, toCheck: model.scanLocationCount,
             unreadable: model.scanIssues.count, rememberedBytes: model.cachesCheckStore.check?.bytes,

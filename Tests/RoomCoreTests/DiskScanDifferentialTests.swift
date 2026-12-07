@@ -24,7 +24,7 @@ struct DiskScanDifferentialTests {
             let retained = await engine.scanTree(url: fixture.root, policy: policy)
             let reference = await DiskMapReference.scanTree(url: fixture.root, policy: referencePolicy)
             try Self.requireMatchingReports(retained.report, reference.report)
-            #expect(retained.tree == reference.tree)
+            #expect(Self.withoutDeviceEvidence(retained.tree) == reference.tree)
             #expect(retained.volumeID == reference.volumeID)
             #expect(retained.volumeID == (try fixture.root.resourceValues(forKeys: [.volumeUUIDStringKey])).volumeUUIDString)
         }
@@ -130,7 +130,7 @@ struct DiskScanDifferentialTests {
             }
             for try await result in group {
                 try Self.requireMatchingReports(result.report, reference)
-                try #require(result.tree == expectedTree.tree)
+                try #require(Self.withoutDeviceEvidence(result.tree) == expectedTree.tree)
                 try #require(result.volumeID == expectedTree.volumeID)
             }
         }
@@ -265,7 +265,7 @@ struct DiskScanDifferentialTests {
             let optimizedTree = await engine.scanTree(url: fixture.root, policy: policy)
             treeFast.append(start.duration(to: clock.now))
             try Self.requireMatchingReports(optimizedTree.report, baselineTree.report)
-            #expect(optimizedTree.tree == baselineTree.tree)
+            #expect(Self.withoutDeviceEvidence(optimizedTree.tree) == baselineTree.tree)
         }
         print("Disk scan, 60,000 files, median of 3: reference \(plainReference.sorted()[1]), optimized \(plainFast.sorted()[1])")
         print("Retained scan, 60,000 files, median of 3: reference \(treeReference.sorted()[1]), optimized \(treeFast.sorted()[1])")
@@ -281,8 +281,16 @@ struct DiskScanDifferentialTests {
         let actual = await engine.scanTree(url: url)
         let expected = await DiskMapReference.scanTree(url: url, policy: .standard)
         try Self.requireMatchingReports(actual.report, expected.report)
-        #expect(actual.tree == expected.tree)
+        #expect(Self.withoutDeviceEvidence(actual.tree) == expected.tree)
         #expect(actual.volumeID == expected.volumeID)
+    }
+
+    /// The reference predates device evidence. The tree's sizes and shape still compare exactly.
+    private static func withoutDeviceEvidence(_ node: RoomTreeNode) -> RoomTreeNode {
+        var comparable = node
+        comparable.scannedDevice = nil
+        comparable.children = node.children.map(withoutDeviceEvidence)
+        return comparable
     }
 
     private static func makeFile(_ path: String, size: off_t) throws {

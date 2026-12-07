@@ -14,6 +14,7 @@ tools_dir="${0:A:h}"
 repo="${tools_dir:h:h}"
 build_dir="${1:A}"
 scratch="$build_dir/swiftpm"
+scratch="${scratch:A}"
 name='Room Screenshot Fixture.app'
 if [[ -e "$build_dir/$name" || -e "$build_dir/capture-window" ]]; then
     print -u2 'Choose a new build directory or move the previous fixture outputs before rebuilding.'

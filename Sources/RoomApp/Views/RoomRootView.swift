@@ -37,6 +37,15 @@ struct RoomRootView: View {
     @State private var savedViews = RoomSavedViewsStore()
     @State private var openedSavedView: RoomSavedViewDisplay?
     @State private var savedViewRetry = UUID()
+    @State private var measuredDiskDevice: (volumeID: String, device: UInt64)?
+
+    private var displayedDisk: RoomVolumeCapacity? {
+        guard var disk = insights.volumeCapacity else { return nil }
+        if let measuredDiskDevice, measuredDiskDevice.volumeID == disk.volumeID {
+            disk.device = measuredDiskDevice.device
+        }
+        return disk
+    }
 
     private static func developerModel() -> RoomDeveloperModel {
         RoomDeveloperModel(unreferencedStore: .init(writer: .shared), activityCenter: .shared, discovery: .standard,
@@ -322,7 +331,12 @@ struct RoomRootView: View {
             #endif
             }
         }
-        .environment(\.roomDisk, insights.volumeCapacity)
+        .environment(\.roomDisk, displayedDisk)
+        .task(id: insights.volumeCapacity?.volumeID, priority: .utility) {
+            guard let volumeID = insights.volumeCapacity?.volumeID, insights.volumeCapacity?.device == nil else { return }
+            let device = await RoomVolumeCapacity.homeDevice(for: volumeID)
+            if !Task.isCancelled { measuredDiskDevice = device.map { (volumeID, $0) } }
+        }
         .environment(\.roomPreviewScan, RoomPreviewScan(caches: model.lastScanned, disk: insights.diskMap.current?.scannedAt))
         .alert(model.operationAlert?.title ?? "Room couldn’t complete that",
                isPresented: Binding(get: { model.operationAlert != nil || model.errorMessage != nil }, set: { if !$0 { dismissAlert() } })) {
@@ -332,7 +346,9 @@ struct RoomRootView: View {
             } else {
                 Button("OK", action: dismissAlert)
             }
-        } message: { Text(model.operationAlert?.message ?? model.errorMessage ?? "") }
+        } message: {
+            Text(model.operationAlert?.message ?? RoomReviewPrivacy.error(model.errorMessage, hidden: hide.masksNow) ?? "")
+        }
         .onAppear {
             #if DEBUG
             if RoomScanEverything.debugInjected != nil { return }
@@ -793,7 +809,7 @@ struct RoomRootView: View {
             lastSpacePlanAmount = $0
         }), status: spacePlanStatus, candidates: spacePlanStatus == .ready ? spacePlanCandidates(liveCaches: liveSpacePlanCaches?.1) : [],
                           scanOrigin: spacePlanScan,
-                          disk: insights.volumeCapacity, scan: checkCleanUp,
+                          disk: displayedDisk, scan: checkCleanUp,
                           sortThrough: sortEntry.map { sort in { showsSpacePlan = false; sort() } },
                           pick: reviewSpacePlan, close: { showsSpacePlan = false })
     }

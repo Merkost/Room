@@ -78,7 +78,7 @@ extension RoomCleanUpModel {
                                    name: row.item.name, note: note, url: row.item.url, bytes: row.item.bytes,
                                    goingBytes: cache.found.isTicked(row) ? row.item.bytes : 0,
                                    kind: row.category == .installers ? .archives : .apps, changedAt: row.item.modifiedAt,
-                                   isFound: true)
+                                   isFound: true, scannedDevice: row.item.scannedDevice)
         }
         let canMove = folderTrash != nil
         items += (developer.projectScan?.projects ?? []).filter { $0.buildBytes > 0 && RoomDeveloperBuildFolders.isStale($0, now: now) }
@@ -86,7 +86,8 @@ extension RoomCleanUpModel {
                 RoomCleanUpItem(id: Self.build + project.id, part: .builds, name: "\(project.name) builds",
                                 note: RoomCleanUpList.buildNote(project, now: now), url: project.url, bytes: project.buildBytes,
                                 goingBytes: canMove && developer.buildSelection.contains(project.id) ? project.buildBytes : 0,
-                                kind: .developer, changedAt: project.lastChanged, tickable: canMove)
+                                kind: .developer, changedAt: project.lastChanged, tickable: canMove,
+                                scannedDevice: RoomCleanUpList.commonDevice(project.buildFolders.lazy.map(\.scannedDevice)))
             }
         let trashed = folderTrash?.trashedPaths ?? []
         items += untouched.filter { !trashed.contains($0.url.standardizedFileURL.path)
@@ -95,7 +96,7 @@ extension RoomCleanUpModel {
                             note: RoomCleanUpList.untouchedNote(item, home: home, now: now), url: item.url, bytes: item.bytes,
                             goingBytes: canMove && ticked.contains(item.id) ? item.bytes : 0,
                             kind: item.kind.flatMap(StorageKind.init(rawValue:)) ?? .documents, changedAt: item.changedAt,
-                            tickable: canMove)
+                            tickable: canMove, scannedDevice: item.scannedDevice)
         }
         return RoomCleanUpList.sorted(items)
     }
@@ -117,7 +118,7 @@ extension RoomCleanUpModel {
             return RoomCleanUpItem(id: key, part: .caches, name: name, note: note.isEmpty ? loss + "." : "\(loss). \(note).",
                                    url: url, bytes: bytes,
                                    goingBytes: cache.selectedBytes(for: key), kind: category == .apps ? .apps : .developer,
-                                   changedAt: cache.newestChange(in: sourceID, matches))
+                                   changedAt: cache.newestChange(in: sourceID, matches), scannedDevice: cache.selectedDevice(for: key))
         }
         func sentence(_ text: String) -> String { text.prefix(1).uppercased() + text.dropFirst() }
         return cache.sources.filter(\.isAvailable).map {
@@ -176,7 +177,8 @@ extension RoomCleanUpModel {
             case .logs, .buildOutput, .appData, .yourFiles, .unknown:
                 continue
             }
-            items.append(.init(id: Self.found + row.id, bytes: row.item.bytes, kind: kind, paths: [path]))
+            items.append(.init(id: Self.found + row.id, bytes: row.item.bytes, kind: kind, paths: [path],
+                               scannedDevice: row.item.scannedDevice))
         }
 
         if !developer.isScanning {
@@ -184,7 +186,8 @@ extension RoomCleanUpModel {
             where project.fullyRead && !project.partial && RoomDeveloperBuildFolders.isStale(project, now: now) {
                 let paths = project.buildFolders.map { $0.url.standardizedFileURL.path }
                 guard !paths.contains(where: held) else { continue }
-                items.append(.init(id: Self.build + project.id, bytes: project.buildBytes, kind: .oldBuild, paths: paths))
+                items.append(.init(id: Self.build + project.id, bytes: project.buildBytes, kind: .oldBuild, paths: paths,
+                                   scannedDevice: RoomCleanUpList.commonDevice(project.buildFolders.lazy.map(\.scannedDevice))))
             }
         }
         return items

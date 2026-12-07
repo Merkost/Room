@@ -1,5 +1,5 @@
 import Foundation
-import RoomCore
+@testable import RoomCore
 import Synchronization
 import Testing
 @testable import RoomApp
@@ -73,12 +73,73 @@ struct RoomReclaimTests {
         #expect(calls.withLock { $0 } == 1)
     }
 
+    @Test func aReviewScopeUsesTheNearestApprovedAncestor() {
+        let root = URL(fileURLWithPath: "/sample/cache")
+        let nested = root.appendingPathComponent("nested")
+        let scopes = RoomReclaimScopes([root, nested])
+        #expect(scopes.scope(for: nested.appendingPathComponent("item")) == nested)
+        #expect(scopes.scope(for: root.appendingPathComponent("item")) == root)
+        #expect(scopes.scope(for: URL(fileURLWithPath: "/sample/cache-other/item")) == nil)
+    }
+
     #if !ROOM_APP_STORE
+    @Test @MainActor func editingACacheDescendantWithTheSameRootStampWithholdsTheProjection() async throws {
+        try await withFixture { root, file in
+            let folder = root.appendingPathComponent("cache", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            let nested = folder.appendingPathComponent("entry")
+            try FileManager.default.moveItem(at: file, to: nested)
+            let catalog = CacheRoot(id: "go-build", title: "Build cache", subtitle: "", symbol: "folder",
+                                    category: "developer", url: folder, consequence: "", minimumAge: 0, scope: .folderItself)
+            let engine = CacheEngine(configuration: .init(roots: [catalog], homeDirectory: root),
+                                     activityDirectory: root.appendingPathComponent("Receipts"), processProvider: { [] },
+                                     trashProvider: { _ in throw CocoaError(.featureUnsupported) })
+            let report = await engine.scan()
+            let entry = try #require(report.groups.first?.eligibleEntries.first)
+            let model = RoomViewModel(engine: engine)
+            model.debugInstall(report)
+            let candidate = try #require(model.cleanupCandidates(matching: [entry.id])[entry.id])
+            let scanned = try #require(candidate.identity)
+            let rows = model.cleanupRows.filter { $0.entryIDs.contains(entry.id) }
+            let snapshot = model.cleanupCandidatesByID
+            let cache = RoomReclaimCache(diskDevice: { scanned.device }, measure: { _, _ in ordinary })
+            #expect(await cache.review(cacheRows: rows, candidatesByID: snapshot, scopes: [], snapshots: 0).bytes == ordinary.allocated)
+
+            let handle = try FileHandle(forWritingTo: nested)
+            try handle.truncate(atOffset: 1)
+            try handle.close()
+            #expect(Reclaim.rootStatus(folder).map(FileIdentity.init) == scanned)
+            #expect(await cache.review(cacheRows: rows, candidatesByID: snapshot, scopes: [], snapshots: 0).bytes == nil)
+            #expect(await cache.review(cacheRows: rows, candidatesByID: snapshot, scopes: [], snapshots: nil).bytes == nil)
+        }
+    }
+
+    @Test @MainActor func aReviewWorkerMeasuresOnlyTheNamedCandidatesAndRefusesAMissingID() async throws {
+        try await withFixture { root, file in
+            let scanned = FileIdentity(try #require(Reclaim.rootStatus(file)))
+            let chosen = RoomCleanupCandidate(id: UUID(), name: "Chosen", url: file, bytes: ordinary.allocated,
+                                               identity: scanned, fingerprint: nil, scannedDevice: scanned.device)
+            let extra = RoomCleanupCandidate(id: UUID(), name: "Other", url: root.appendingPathComponent("missing"),
+                                            bytes: ordinary.allocated, identity: scanned, fingerprint: nil, scannedDevice: scanned.device)
+            let snapshot = [chosen.id: chosen, extra.id: extra]
+            let worker = RoomReclaimCache(diskDevice: { scanned.device }, measure: { url, _ in
+                #expect(!Thread.isMainThread)
+                #expect(url == file)
+                return ordinary
+            })
+            var row = RoomCleanupReview.Row(id: "cache", name: "Cache", bytes: ordinary.allocated, consequence: "",
+                                            entryIDs: [chosen.id], parentFolders: [])
+            #expect(await worker.review(cacheRows: [row], candidatesByID: snapshot, scopes: [], snapshots: 0).bytes == ordinary.allocated)
+            row.entryIDs.insert(UUID())
+            #expect(await worker.review(cacheRows: [row], candidatesByID: snapshot, scopes: [], snapshots: 0).bytes == nil)
+        }
+    }
+
     @Test @MainActor func aCacheReplacedSinceTheScanCannotContributeToTheProjection() async throws {
         try await withFixture { root, file in
             let status = try #require(Reclaim.rootStatus(file))
             let scanned = FileIdentity(status)
-            let target = RoomReclaimTarget(url: file, scanned: scanned, bytes: ordinary.allocated, access: nil)
+            let target = RoomReclaimTarget(url: file, scanned: scanned, bytes: ordinary.allocated)
             let rows = [RoomReviewReclaim.Row(id: .cache("test"), targets: [target])]
             let cache = RoomReclaimCache(diskDevice: { scanned.device }, measure: { _, _ in ordinary })
             #expect(await cache.review(rows, snapshots: 0).bytes == ordinary.allocated)
@@ -93,7 +154,7 @@ struct RoomReclaimTests {
         try await withFixture { _, file in
             let status = try #require(Reclaim.rootStatus(file))
             let scanned = FileIdentity(status)
-            let target = RoomReclaimTarget(url: file, scanned: scanned, bytes: ordinary.allocated, access: nil)
+            let target = RoomReclaimTarget(url: file, scanned: scanned, bytes: ordinary.allocated)
             let rows = [RoomReviewReclaim.Row(id: .cache("test"), targets: [target])]
             let cache = RoomReclaimCache(diskDevice: { scanned.device }, measure: { _, _ in ordinary })
             let handle = try FileHandle(forWritingTo: file)
@@ -107,7 +168,7 @@ struct RoomReclaimTests {
         try await withFixture { _, file in
             let status = try #require(Reclaim.rootStatus(file))
             let scanned = FileIdentity(status)
-            let target = RoomReclaimTarget(url: file, scanned: scanned, bytes: ordinary.allocated, access: nil)
+            let target = RoomReclaimTarget(url: file, scanned: scanned, bytes: ordinary.allocated)
             let cache = RoomReclaimCache(diskDevice: { scanned.device + 1 }, measure: { _, _ in
                 Issue.record("An item on another disk should not be measured for this review")
                 return ordinary
@@ -120,7 +181,7 @@ struct RoomReclaimTests {
 
     @Test @MainActor func hoveringBrieflyDoesNotReadAndUnsupportedLookupsAreRemembered() async throws {
         try await withFixture { _, file in
-            let target = RoomReclaimTarget(url: file, access: nil)
+            let target = RoomReclaimTarget(url: file)
             let calls = Mutex(0)
             let cache = RoomReclaimCache(measure: { _, _ in
                 calls.withLock { $0 += 1 }

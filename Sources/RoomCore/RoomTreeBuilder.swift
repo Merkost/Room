@@ -26,6 +26,7 @@ nonisolated struct RoomTreeBuilder: Sendable {
         var name: String
         var relativePath: String
         var depth: Int
+        var scannedDevice: UInt64?
         var totals = RoomTreeTotals()
         var kept: [RoomTreeNode] = []
         var other: RoomTreeNode.OtherGroup?
@@ -42,9 +43,14 @@ nonisolated struct RoomTreeBuilder: Sendable {
     /// Depth of the directory currently open (root = 0).
     var depth: Int { stack.count - 1 }
 
-    mutating func enterDirectory(_ name: String) {
+    mutating func setRootDevice(_ device: UInt64) {
+        stack[0].scannedDevice = device
+    }
+
+    mutating func enterDirectory(_ name: String, device: UInt64? = nil) {
         let parent = stack[stack.count - 1]
-        stack.append(Frame(name: name, relativePath: Self.join(parent.relativePath, name), depth: parent.depth + 1))
+        stack.append(Frame(name: name, relativePath: Self.join(parent.relativePath, name), depth: parent.depth + 1,
+                           scannedDevice: device))
     }
 
     /// One regular file (its attributed bytes: a repeated hardlink passes 0). Returns the node when it is a
@@ -64,17 +70,20 @@ nonisolated struct RoomTreeBuilder: Sendable {
     }
 
     /// Updates scalar totals without creating a kind dictionary or a node for a file that will be folded.
-    mutating func measureFile(_ name: String, bytes: Int64, kind: String?) {
+    mutating func measureFile(_ name: String, bytes: Int64, kind: String?, device: UInt64? = nil) {
         var parent = stack.removeLast()
+        if device != parent.scannedDevice { parent.scannedDevice = nil }
         parent.totals.bytes += bytes
         parent.totals.files += 1
         if let kind, bytes > 0 { parent.totals.kinds[kind, default: 0] += bytes }
         if parent.depth < RoomTreeRetention.maxDepth,
            parent.cutoff.map({ bytes > $0.bytes || (bytes == $0.bytes && name < $0.name) }) ?? true {
             let kinds = bytes > 0 ? kind.map { [$0: bytes] } ?? [:] : [:]
-            parent.kept.append(RoomTreeNode(name: name, relativePath: Self.join(parent.relativePath, name),
+            var node = RoomTreeNode(name: name, relativePath: Self.join(parent.relativePath, name),
                 allocatedBytes: bytes, fileCount: 1, kindBytes: kinds, isPartial: false,
-                isDirectory: false, children: [], other: nil))
+                isDirectory: false, children: [], other: nil)
+            node.scannedDevice = device
+            parent.kept.append(node)
             Self.compact(&parent)
         } else if parent.depth <= RoomTreeRetention.maxDepth {
             parent.other = Self.fold(parent.other, count: 1, bytes: bytes, partial: false)
@@ -100,6 +109,9 @@ nonisolated struct RoomTreeBuilder: Sendable {
         var frame = stack.removeLast()
         frame.totals.partial = frame.totals.partial || partial
         let node = frame.depth <= RoomTreeRetention.maxDepth ? Self.close(frame) : nil
+        if frame.scannedDevice != stack[stack.count - 1].scannedDevice {
+            stack[stack.count - 1].scannedDevice = nil
+        }
         attach(node, totals: frame.totals)
         return stack.count == 1 ? node : nil
     }
@@ -146,9 +158,11 @@ nonisolated struct RoomTreeBuilder: Sendable {
                 other = fold(other, child)
             }
         }
-        return RoomTreeNode(name: frame.name, relativePath: frame.relativePath, allocatedBytes: frame.totals.bytes,
-                            fileCount: frame.totals.files, kindBytes: frame.totals.kinds, isPartial: frame.totals.partial,
-                            isDirectory: true, children: children, other: other)
+        var node = RoomTreeNode(name: frame.name, relativePath: frame.relativePath, allocatedBytes: frame.totals.bytes,
+                                fileCount: frame.totals.files, kindBytes: frame.totals.kinds, isPartial: frame.totals.partial,
+                                isDirectory: true, children: children, other: other)
+        node.scannedDevice = frame.scannedDevice
+        return node
     }
 
     /// `itemCount` counts the entries folded at that level (files and folders), not their descendants.

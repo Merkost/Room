@@ -13,6 +13,23 @@ nonisolated enum RoomReviewNames {
     }
 }
 
+nonisolated enum RoomReviewPrivacy {
+    struct Permission {
+        let path: String?
+        let allowLabel: String
+
+        init(_ url: URL, inTrash: Bool, hidden: Bool) {
+            path = hidden ? nil : inTrash ? "Item in Trash · \(url.path)" : url.path
+            allowLabel = hidden ? "Allow this folder" : "Allow exactly \(url.path)"
+        }
+    }
+
+    static func error(_ message: String?, hidden: Bool) -> String? {
+        guard let message else { return nil }
+        return hidden ? "Room couldn’t complete that." : message
+    }
+}
+
 /// Availability is queried on map selection changes. Index eligible items and their enclosing folders once per report.
 nonisolated struct RoomMapCleanupPathIndex {
     private let items: Set<String>

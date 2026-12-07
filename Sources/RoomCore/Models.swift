@@ -56,6 +56,9 @@ public struct CacheEntry: Identifiable, Codable, Equatable, Sendable {
     public var holdsOtherPlaces: Bool? = nil
     /// Identity recorded by the scan, when available.
     package var scannedIdentity: FileIdentity? = nil
+    package var scannedFingerprint: String? = nil
+    /// Known only when the measured subtree stayed on one device.
+    package var scannedDevice: UInt64? = nil
 }
 
 public struct CacheGroup: Identifiable, Codable, Equatable, Sendable {

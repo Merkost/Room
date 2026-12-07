@@ -53,18 +53,36 @@ struct RoomMakeRoomPlanTests {
 
     @Test func zeroAndImpossibleTargetsHaveAnExactShortfallAndSpaceAfter() {
         let input = [item("cache", 5), item("zero bytes", 0)]
-        let zero = RoomMakeRoomPlan.plan(from: input, target: 0, freeNow: 19 * gb)
+        let disk = RoomVolumeCapacity(capacityBytes: 22 * gb, freeBytes: 19 * gb, device: 14)
+        let zero = RoomMakeRoomPlan.plan(from: input, target: 0, disk: disk)
         #expect(zero.pickedIDs.isEmpty)
         #expect(zero.shortfall == 0)
         #expect(zero.freeAfter == 19 * gb)
 
-        let impossible = RoomMakeRoomPlan.plan(from: input, target: Int64.max, freeNow: 19 * gb)
+        let impossible = RoomMakeRoomPlan.plan(from: input, target: Int64.max, disk: disk)
         #expect(impossible.pickedIDs == ["cache"])
         #expect(impossible.shortfall == Int64.max - 5 * gb)
         #expect(impossible.freeNow == 19 * gb)
-        #expect(impossible.freeAfter == 24 * gb)
-        #expect(impossible.spaceLine?.contains("Up to") == true)
+        #expect(impossible.freeAfter == nil)
+        #expect(impossible.spaceLine == nil)
         #expect(RoomMakeRoomPlan.plan(from: input, target: -1).freeAfter == nil)
+    }
+
+    @Test func onlyPicksOnTheDisplayedDeviceContributeToACappedForecast() {
+        let disk = RoomVolumeCapacity(capacityBytes: 22 * gb, freeBytes: 19 * gb, device: 14)
+        var cache = item("cache", 5)
+        cache.paths = ["/Volumes/sample/cache"]
+        cache.scannedDevice = 14
+        let sameDisk = RoomMakeRoomPlan.plan(from: [cache], target: 4 * gb, disk: disk)
+        #expect(sameDisk.freeAfter == 22 * gb)
+        #expect(sameDisk.spaceLine == "19 GB free now. Up to 22 GB once you empty Trash")
+
+        var external = item("other", 2)
+        external.paths = ["/sample/mounted/cache"]
+        external.scannedDevice = 12
+        let mixed = RoomMakeRoomPlan.plan(from: [cache, external], target: 6 * gb, disk: disk)
+        #expect(mixed.total == 7 * gb)
+        #expect(mixed.spaceLine == nil)
     }
 
     @Test func amountStartsAtTheGapThenRemembersTheLastChoice() {
@@ -75,7 +93,7 @@ struct RoomMakeRoomPlanTests {
     }
 
     @Test func hideMasksSpokenAmountsAndRemovesTheDotGeometry() {
-        let plan = RoomMakeRoomPlan.plan(from: [item("cache", 15)], target: 20 * gb, freeNow: 44 * gb)
+        let plan = RoomMakeRoomPlan.plan(from: [item("cache", 15)], target: 20 * gb)
         #expect(plan.spokenBreakdown(hide: .init(isOn: true)) == "Sizes hidden")
         #expect(plan.spokenBreakdown(hide: .off).contains("5 GB short"))
         #expect(plan.dotBar(hidden: true) == nil)
@@ -146,6 +164,8 @@ struct RoomMakeRoomPlanTests {
         cache.debugInstall(report)
         let offered = await cache.liveSpacePlanCandidates()
         #expect(offered.map(\.id) == ["go"])
+        let scannedDevice = try #require(Reclaim.rootStatus(root)).st_dev
+        #expect(offered.first?.scannedDevice == UInt64(UInt32(bitPattern: scannedDevice)))
         let scan = RoomSpacePlanScan(caches: try #require(cache.spacePlanReportID), projects: nil)
         let plan = RoomMakeRoomPlan.plan(from: offered, target: gb, scan: scan)
         let review = try #require(cache.makeSpacePlanCacheReview(plan))

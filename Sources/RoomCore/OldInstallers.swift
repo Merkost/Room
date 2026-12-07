@@ -8,6 +8,7 @@ public struct OldInstaller: Equatable, Sendable {
     public let fileCount: Int
     /// The latest of when it was made, changed or put in the folder.
     public let changedAt: Date
+    package var scannedDevice: UInt64? = nil
 
     public init(url: URL, bytes: Int64, changedAt: Date, fileCount: Int = 1) {
         self.url = url; self.bytes = bytes; self.changedAt = changedAt; self.fileCount = fileCount
@@ -29,8 +30,13 @@ public enum OldInstallerFinder {
         let found: [OldInstaller] = candidates(in: folders, mostLookedAt: mostLookedAt).compactMap { item in
             guard !Task.isCancelled, let values = try? item.resourceValues(forKeys: Set(keys)),
                   let changed = changed(values), now.timeIntervalSince(changed) >= minimumAge else { return nil }
-            let (bytes, files) = values.isDirectory == true ? size(of: item) : (Int64(values.totalFileAllocatedSize ?? 0), 1)
-            return bytes >= smallest ? OldInstaller(url: item, bytes: bytes, changedAt: changed, fileCount: files) : nil
+            let device = Reclaim.rootStatus(item)?.st_dev
+            let (bytes, files, measuredDevice) = values.isDirectory == true
+                ? size(of: item, device: device) : (Int64(values.totalFileAllocatedSize ?? 0), 1, device)
+            guard bytes >= smallest else { return nil }
+            var installer = OldInstaller(url: item, bytes: bytes, changedAt: changed, fileCount: files)
+            installer.scannedDevice = measuredDevice.map { UInt64(UInt32(bitPattern: $0)) }
+            return installer
         }
         return found.sorted { $0.bytes == $1.bytes ? $0.url.path < $1.url.path : $0.bytes > $1.bytes }
     }
@@ -103,18 +109,24 @@ public enum OldInstallerFinder {
     }
 
     /// An installer package can be a folder.
-    private static func size(of folder: URL) -> (Int64, Int) {
+    private static func size(of folder: URL, device: dev_t?) -> (Int64, Int, dev_t?) {
         let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey, .isRegularFileKey]
         guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: Array(keys))
-        else { return (0, 0) }
+        else { return (0, 0, nil) }
         var total: Int64 = 0
         var files = 0
+        var measuredDevice = device
         for case let item as URL in walker {
-            guard !Task.isCancelled else { return (0, 0) }
+            guard !Task.isCancelled else { return (0, 0, nil) }
             guard let values = try? item.resourceValues(forKeys: keys) else { continue }
-            total += Int64(values.totalFileAllocatedSize ?? 0)
+            let allocated = Int64(values.totalFileAllocatedSize ?? 0)
+            if allocated > 0, let device = measuredDevice {
+                var entry = stat()
+                if lstat(item.path, &entry) != 0 || entry.st_dev != device { measuredDevice = nil }
+            }
+            total += allocated
             if values.isRegularFile == true { files += 1 }
         }
-        return (total, files)
+        return (total, files, measuredDevice)
     }
 }

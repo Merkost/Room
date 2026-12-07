@@ -2,6 +2,12 @@ import Darwin
 import RoomCore
 import SwiftUI
 
+#if DEBUG
+extension EnvironmentValues {
+    @Entry var roomReviewFixtureMeasurement: RoomReviewReclaim?
+}
+#endif
+
 nonisolated struct RoomReclaimTarget: Sendable {
     struct Identity: Hashable, Sendable {
         let device: UInt64
@@ -18,18 +24,37 @@ nonisolated struct RoomReclaimTarget: Sendable {
     }
 
     let url: URL
-    let scope: URL?
     let expected: Identity?
     let scanned: FileIdentity?
+    let fingerprint: String?
     let bytes: Int64
 
-    @MainActor init(url: URL, expected: Identity? = nil, scanned: FileIdentity? = nil, bytes: Int64 = 0,
-                    access: RoomFileAccess? = .shared) {
+    init(url: URL, expected: Identity? = nil, scanned: FileIdentity? = nil, fingerprint: String? = nil, bytes: Int64 = 0) {
         self.url = url
-        self.scope = access?.scope(for: url)
         self.expected = scanned.map { .init(device: $0.device, inode: $0.inode) } ?? expected
         self.scanned = scanned
+        self.fingerprint = fingerprint
         self.bytes = bytes
+    }
+}
+
+/// Index the approved folders once so a target can find its nearest enclosing scope.
+nonisolated struct RoomReclaimScopes {
+    private let roots: [String: URL]
+
+    init(_ urls: [URL]) {
+        roots = Dictionary(urls.filter(\.isFileURL).map { (RoomFileAccess.lexicalPath($0), $0) },
+                           uniquingKeysWith: { first, _ in first })
+    }
+
+    func scope(for url: URL) -> URL? {
+        guard !roots.isEmpty, url.isFileURL else { return nil }
+        var path = RoomFileAccess.lexicalPath(url)
+        while path != "/" {
+            if let root = roots[path] { return root }
+            path = (path as NSString).deletingLastPathComponent
+        }
+        return roots[path]
     }
 }
 
@@ -55,6 +80,7 @@ actor RoomLocalSnapshots {
 actor RoomReclaimCache {
     static let shared = RoomReclaimCache()
     static let hoverDelay: Duration = .milliseconds(180)
+    private static let walkLimit = 20_000
 
     private struct Version: Equatable {
         let identity: RoomReclaimTarget.Identity
@@ -82,15 +108,21 @@ actor RoomReclaimCache {
     init(failureLifetime: Duration = .seconds(3),
          diskDevice: @escaping @Sendable () -> UInt64? = RoomVolumeCapacity.homeDevice,
          measure: @escaping @Sendable (URL, stat) -> ReclaimEstimate? = {
-             Reclaim.estimate($0, limit: 20_000, matching: $1)
+             Reclaim.estimate($0, limit: RoomReclaimCache.walkLimit, matching: $1)
          }) {
         self.failureLifetime = failureLifetime
         self.diskDevice = diskDevice
         self.measure = measure
     }
 
-    func estimate(_ target: RoomReclaimTarget, debounce: Duration = .zero) async -> ReclaimEstimate? {
+    func estimate(_ target: RoomReclaimTarget, scope: URL? = nil, debounce: Duration = .zero) async -> ReclaimEstimate? {
         if debounce > .zero { try? await Task.sleep(for: debounce) }
+        guard !Task.isCancelled else { return nil }
+        let held = scope?.startAccessingSecurityScopedResource() == true
+        defer { if held { scope?.stopAccessingSecurityScopedResource() } }
+        #if ROOM_APP_STORE
+        guard held else { return nil }
+        #endif
         return reading(target, refresh: false)?.estimate
     }
 
@@ -102,12 +134,6 @@ actor RoomReclaimCache {
     private func localReading(_ target: RoomReclaimTarget, refresh: Bool) -> Reading? {
         guard !Task.isCancelled else { return nil }
         if !refresh, let retry = failures[target.url], retry > .now { return nil }
-        let hasScope = target.scope?.startAccessingSecurityScopedResource() == true
-        defer { if hasScope { target.scope?.stopAccessingSecurityScopedResource() } }
-        #if ROOM_APP_STORE
-        guard hasScope else { return nil }
-        #endif
-
         func rememberFailure() {
             guard !refresh, !Task.isCancelled else { return }
             let now = ContinuousClock.now
@@ -128,6 +154,10 @@ actor RoomReclaimCache {
         }
         let estimate = measure(target.url, status)
         guard !Task.isCancelled, Reclaim.rootStatus(target.url).map(Version.init) == version else { return nil }
+        if let estimate, estimate.complete, let identity = target.scanned, let fingerprint = target.fingerprint,
+           !CacheEngine.matchesScan(of: target.url, identity: identity, fingerprint: fingerprint, limit: Self.walkLimit) {
+            return nil
+        }
         if let estimate, estimate.complete {
             estimates[version.identity] = (version, estimate)
             failures[target.url] = nil
@@ -138,7 +168,32 @@ actor RoomReclaimCache {
         return Reading(device: device, estimate: estimate)
     }
 
-    func review(_ rows: [RoomReviewReclaim.Row], snapshots: Int?) -> RoomReviewReclaim {
+    func review(cacheRows: [RoomCleanupReview.Row], candidatesByID: [UUID: RoomCleanupCandidate],
+                scopes: [URL], snapshots: Int?) -> RoomReviewReclaim {
+        var rows: [RoomReviewReclaim.Row] = []
+        for row in cacheRows {
+            var targets: [RoomReclaimTarget] = []
+            for id in row.entryIDs {
+                guard !Task.isCancelled, let candidate = candidatesByID[id] else { return .empty }
+                targets.append(candidate.reclaimTarget)
+            }
+            rows.append(.init(id: .cache(row.id), targets: targets))
+        }
+        return review(rows, scopes: scopes, snapshots: snapshots)
+    }
+
+    func review(folders: [FolderTrashRequest], caches: [RoomReviewedCaches.Row],
+                scopes: [URL], snapshots: Int?) -> RoomReviewReclaim {
+        let folders = folders.enumerated().map { index, request in
+            let target = RoomReclaimTarget(url: request.url, expected: .init(device: request.device, inode: request.inode),
+                                           bytes: request.bytes)
+            return RoomReviewReclaim.Row(id: .folder(index), targets: [target])
+        }
+        let caches = caches.map { RoomReviewReclaim.Row(id: .cache($0.id), targets: $0.candidates.map(\.reclaimTarget)) }
+        return review(folders + caches, scopes: scopes, snapshots: snapshots)
+    }
+
+    func review(_ rows: [RoomReviewReclaim.Row], scopes: [URL] = [], snapshots: Int?) -> RoomReviewReclaim {
         var targets: [String: RoomReclaimTarget] = [:]
         var rowPaths: [RoomReviewReclaim.RowID: Set<String>] = [:]
         for row in rows {
@@ -147,7 +202,10 @@ actor RoomReclaimCache {
                 guard !Task.isCancelled, target.expected != nil else { return .empty }
                 let path = target.url.path
                 if let other = targets[path], other.expected != target.expected
-                    || (other.scanned != nil && target.scanned != nil && other.scanned != target.scanned) { return .empty }
+                    || (other.scanned != nil && target.scanned != nil && other.scanned != target.scanned)
+                    || (other.fingerprint != nil && target.fingerprint != nil && other.fingerprint != target.fingerprint) {
+                    return .empty
+                }
                 if targets[path]?.scanned == nil { targets[path] = target }
                 rowPaths[row.id, default: []].insert(path)
             }
@@ -155,8 +213,17 @@ actor RoomReclaimCache {
         guard !targets.isEmpty, !Task.isCancelled, let device = diskDevice(),
               targets.values.allSatisfy({ $0.expected?.device == device }) else { return .empty }
 
+        let scopeIndex = RoomReclaimScopes(scopes)
+        var activeScopes: [URL: Bool] = [:]
+        defer { for (url, active) in activeScopes where active { url.stopAccessingSecurityScopedResource() } }
         var estimates: [String: ReclaimEstimate] = [:]
         for (path, target) in targets {
+            guard !Task.isCancelled else { return .empty }
+            let scope = scopeIndex.scope(for: target.url)
+            if let scope, activeScopes[scope] == nil { activeScopes[scope] = scope.startAccessingSecurityScopedResource() }
+            #if ROOM_APP_STORE
+            guard let scope, activeScopes[scope] == true else { return .empty }
+            #endif
             // Cloning or a new snapshot can change private size independently of a file's timestamps.
             guard let result = reading(target, refresh: true), result.device == device else { return .empty }
             estimates[path] = result.estimate
@@ -172,7 +239,7 @@ actor RoomReclaimCache {
     }
 }
 
-nonisolated struct RoomReviewReclaim {
+nonisolated struct RoomReviewReclaim: Equatable {
     enum RowID: Hashable, Sendable {
         case folder(Int)
         case cache(String)
@@ -270,7 +337,8 @@ struct RoomReclaimNote: View {
             measured = nil
             guard let requested else { return }
             let target = RoomReclaimTarget(url: requested)
-            let estimate = await RoomReclaimCache.shared.estimate(target, debounce: RoomReclaimCache.hoverDelay)
+            let scope = RoomFileAccess.shared.scope(for: requested)
+            let estimate = await RoomReclaimCache.shared.estimate(target, scope: scope, debounce: RoomReclaimCache.hoverDelay)
             guard !Task.isCancelled, let estimate, estimate.complete, estimate.holdsBack else { return }
             let snapshots = await RoomLocalSnapshots.session.value()
             guard !Task.isCancelled else { return }

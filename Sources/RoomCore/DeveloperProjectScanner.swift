@@ -39,6 +39,7 @@ public struct DeveloperBuildFolder: Codable, Equatable, Sendable, Identifiable {
     public let partial: Bool
     /// Some files are hard links shared with another place, so less space comes back than the folder holds.
     public let sharesFiles: Bool
+    package var scannedDevice: UInt64? = nil
     public var id: String { url.path }
 
     public init(url: URL, name: String, kind: DeveloperProjectKind, bytes: Int64, partial: Bool, sharesFiles: Bool) {
@@ -378,8 +379,10 @@ public enum DeveloperProjectScanner {
                 guard let size else { partial = true; continue }
                 partial = partial || size.partial
                 guard size.entries > 0, size.partial || size.bytes >= limits.smallestFolder else { continue }
-                measured[job.project, default: []].append(DeveloperBuildFolder(url: job.url, name: job.name, kind: job.kind,
-                    bytes: size.bytes, partial: size.partial, sharesFiles: size.shared))
+                var folder = DeveloperBuildFolder(url: job.url, name: job.name, kind: job.kind,
+                                                  bytes: size.bytes, partial: size.partial, sharesFiles: size.shared)
+                folder.scannedDevice = size.partial ? nil : size.scannedDevice
+                measured[job.project, default: []].append(folder)
             }
         }
         let projects = found.enumerated().map { index, item in
@@ -526,6 +529,7 @@ public enum DeveloperProjectScanner {
         var bytes: Int64 = 0; var entries = 0; var partial = false; var shared = false
         /// Regular files among the entries.
         var files = 0
+        var scannedDevice: UInt64?
     }
 
     /// Space moving `url` frees: allocated bytes of every regular file below it, without following links or leaving
@@ -550,7 +554,7 @@ public enum DeveloperProjectScanner {
         let privateBit = UInt32(truncatingIfNeeded: ATTR_CMNEXT_PRIVATESIZE)
         var root = stat()
         guard lstat(url.path, &root) == 0, root.st_mode & S_IFMT == S_IFDIR else { return nil }
-        var size = Size()
+        var size = Size(scannedDevice: UInt64(UInt32(bitPattern: root.st_dev)))
         var links: [UInt64: (count: Int, total: Int, bytes: Int64)] = [:]
         var pending = [url.path]
         let capacity = 256 * 1024
@@ -628,6 +632,8 @@ public enum DeveloperProjectScanner {
             if size.entries > maximumEntries { size.partial = true; break }
             if size.entries & 2047 == 0, Date() >= deadline || stop.isStopped { size.partial = true; break }
             switch Int32(entry.pointee.fts_info) {
+            case FTS_D where entry.pointee.fts_level == 0:
+                size.scannedDevice = entry.pointee.fts_statp.map { UInt64(UInt32(bitPattern: $0.pointee.st_dev)) }
             case FTS_F:
                 size.files += 1
                 guard let stat = entry.pointee.fts_statp?.pointee else { continue }
