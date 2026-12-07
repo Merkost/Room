@@ -138,11 +138,15 @@ nonisolated enum RoomPure {
     /// v4 `goalBarsSVG` hover: bars within 36 pt of the pointer swell up to 1.6× wide.
     static func barSwell(dx: CGFloat) -> CGFloat { 1 + 0.6 * max(0, 1 - abs(dx) / 36) }
 
-    /// v4 `privMask`: mask the first k maskable characters with "•". Digits only, or digits and letters for names.
-    static func mask(_ s: String, first k: Int, lettersToo: Bool) -> String {
+    static func isMaskable(_ character: Character, maskingName: Bool) -> Bool {
+        maskingName ? character.unicodeScalars.contains { !$0.properties.isWhitespace } : character.isNumber
+    }
+
+    /// v4 `privMask`: mask the first k maskable characters with "•".
+    static func mask(_ s: String, first k: Int, lettersToo maskingName: Bool) -> String {
         var masked = 0
         return String(s.map { ch -> Character in
-            let maskable = ch.isNumber || (lettersToo && ch.isLetter)
+            let maskable = isMaskable(ch, maskingName: maskingName)
             if maskable, masked < k { masked += 1; return "•" }
             return ch
         })

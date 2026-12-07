@@ -58,10 +58,18 @@ struct RoomRootView: View {
     }
 
     private var destination: RoomDestination { navigation.destination }
-    private var canDropFolder: Bool { review == nil && !blocksBackground && !showsGoTo && !model.isWorking }
-    private var canDropFolderOnDock: Bool {
-        if case .welcome? = sheet { return canDropFolder }
-        return canDropFolder && sheet == nil
+    private var isRoomBusyForFolderDrop: Bool {
+        if sheet != nil || review != nil || plannedFolders != nil || blocksBackground || showsGoTo || sort != nil {
+            return true
+        }
+        if model.isWorking || model.isScanning || folderTrash.isMoving || developer.isScanning
+            || developer.isChoosingFolder || scanEverything.isRunning || insights.isAnalyzingStorage {
+            return true
+        }
+        #if !ROOM_APP_STORE
+        if agentWork.isScanning || agentWork.isBusy || developer.showingWorktrees { return true }
+        #endif
+        return RoomCommandWindowContext.current == .modal
     }
     /// Screens drawn with `RoomScreenFrame` (headline, evidence, footer) manage their own scrolling.
     static let framedDestinations: Set<RoomDestination> = [.overview, .clean, .memory, .developer, .disk, .history]
@@ -283,8 +291,7 @@ struct RoomRootView: View {
         .disabled(blocksBackground)
         .accessibilityHidden(blocksBackground)
         .modifier(RoomFolderDropTarget(insights: insights, delivery: folderDelivery,
-            acceptsWindowDrop: canDropFolder && sheet == nil, acceptsDockDrop: canDropFolderOnDock,
-            didMap: { if case .welcome? = sheet { sheet = nil } }))
+            windowContext: windowContext, isRoomBusy: { isRoomBusyForFolderDrop }))
         .environment(\.roomBehindSheet, showsGoTo || review != nil || blocksBackground)
         .overlay {
             if showsGoTo {

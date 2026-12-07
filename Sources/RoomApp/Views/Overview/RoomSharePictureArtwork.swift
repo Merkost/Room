@@ -16,6 +16,14 @@ struct RoomSharePictureArtwork: View {
         RoomDS.Swatch.resolve(dark: scheme == .dark, highContrast: contrast == .increased)
     }
 
+    private var capacityGB: Double { Double(picture.capacityBytes) / 1e9 }
+
+    var dotScaleCaption: String {
+        let unit = RoomPure.gbPerDot(capacityGB: capacityGB)
+        let amount = RoomFormat.gb(Int64(unit * 1e9), hero: false, locale: locale)
+        return String(localized: "Each dot is about \(amount)", locale: locale)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             masthead
@@ -66,15 +74,18 @@ struct RoomSharePictureArtwork: View {
     }
 
     private var legend: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: T.legendColumn), alignment: .leading)],
-                  alignment: .leading, spacing: RoomTokens.Space.tight) {
-            ForEach(picture.legend, id: \.self) { room in
-                HStack(spacing: RoomTokens.Space.tight) {
-                    legendMark(room).frame(width: T.legendMark, height: T.legendMark)
-                        .accessibilityHidden(true)
-                    Text(picture.title(room))
+        VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: T.legendColumn), alignment: .leading)],
+                      alignment: .leading, spacing: RoomTokens.Space.tight) {
+                ForEach(picture.legend, id: \.self) { room in
+                    HStack(spacing: RoomTokens.Space.tight) {
+                        legendMark(room).frame(width: T.legendMark, height: T.legendMark)
+                            .accessibilityHidden(true)
+                        Text(picture.title(room))
+                    }
                 }
             }
+            Text(dotScaleCaption)
         }
         .font(T.legend)
         .foregroundStyle(color(T.quietInk))
@@ -89,7 +100,7 @@ struct RoomSharePictureArtwork: View {
     }
 
     private func drawPlan(in context: GraphicsContext, size: CGSize) {
-        let layout = RoomDotPlan.make(capacityGB: Double(picture.capacityBytes) / 1e9,
+        let layout = RoomDotPlan.make(capacityGB: capacityGB,
             freeGB: Double(picture.freeBytes) / 1e9, kinds: picture.kindValues, size: size, inset: T.dotInset)
         let dots = Dictionary(grouping: layout.dots, by: \.room)
         for room in layout.rooms {

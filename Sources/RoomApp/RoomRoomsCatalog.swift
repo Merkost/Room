@@ -272,7 +272,9 @@ nonisolated enum RoomRoomsChapter {
         return (rows, all.count - rows.count)
     }
 
-    static func hiddenText(_ s: String, lettersToo: Bool) -> String { String(s.map { character in character.isNumber || (lettersToo && character.isLetter) ? "•" : character }) }
+    static func hiddenText(_ s: String, lettersToo: Bool) -> String {
+        RoomPure.mask(s, first: .max, lettersToo: lettersToo)
+    }
 
     static func row(_ room: RoomPinnedRoom, log: RoomSizeLog?, unavailable: Bool, now: Date, calendar: Calendar,
                     hidden: Bool, format: (Int64) -> String) -> RoomRoomRow {
