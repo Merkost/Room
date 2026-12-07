@@ -70,6 +70,22 @@ struct RoomRootView: View {
     @State private var sort: RoomSortModel?
     @State private var showsGoTo = false
     @State private var showsSpacePlan = false
+    #if !ROOM_APP_STORE
+    #if DEBUG
+    @State private var unusedApps = RoomUnusedAppsModel.debugInjected ?? RoomUnusedAppsModel()
+    @State private var showsUnusedApps = RoomUnusedAppsModel.debugShowsSheet
+    #else
+    @State private var unusedApps = RoomUnusedAppsModel()
+    @State private var showsUnusedApps = false
+    #endif
+    @State private var requestedUnusedApps = false
+
+    private var unusedAppsRequest: Date? {
+        guard !model.isScanning else { return nil }
+        if model.hasReport, let scanned = model.lastScanned { return scanned }
+        return requestedUnusedApps || showsUnusedApps ? .distantPast : nil
+    }
+    #endif
     @State private var spacePlanTarget = 0
     @State private var spacePlanKeepsLoaded = false
     @State private var plannedFolders: RoomPlannedFolderReview?
@@ -157,6 +173,9 @@ struct RoomRootView: View {
     }
     private var screenActions: RoomScreenActions {
         var commands = destinationActions
+        #if !ROOM_APP_STORE
+        if showsUnusedApps { return RoomScreenActions(destination: commands.destination) }
+        #endif
         commands.showHistory = { navigation.select(.screen(.history), origin: .controlActivation) }
         commands.openGoTo = { openGoTo(keyboard: true) }
         return commands
@@ -202,6 +221,29 @@ struct RoomRootView: View {
     }
 
     var body: some View {
+        #if !ROOM_APP_STORE
+        let request = unusedAppsRequest
+        windowBody
+            .environment(\.roomUnusedAppsEntry, RoomUnusedAppsEntry(model: unusedApps, open: {
+                openUnusedApps(keyboard: RoomSelectionOrigin.controlActivation == .keyboard)
+            }))
+            .task(id: request, priority: .utility) {
+                if let request { await unusedApps.refresh(for: request) }
+            }
+        #else
+        windowBody
+        #endif
+    }
+
+    private var blocksBackground: Bool {
+        #if !ROOM_APP_STORE
+        showsSpacePlan || showsUnusedApps
+        #else
+        showsSpacePlan
+        #endif
+    }
+
+    private var windowBody: some View {
         RoomShellView(navigation: navigation, insights: insights, dockValues: dockValues,
                       activity: rowActivity.rows, stopPlace: stopPlace,
                       openGoTo: { openGoTo(keyboard: $0) }) {
@@ -228,9 +270,9 @@ struct RoomRootView: View {
             }
             .animation(motion.animation(RoomTokens.Motion.ui, fallback: RoomTokens.Motion.fade), value: madeToast)
         }
-        .disabled(showsSpacePlan)
-        .accessibilityHidden(showsSpacePlan)
-        .environment(\.roomBehindSheet, showsGoTo || review != nil || showsSpacePlan)
+        .disabled(blocksBackground)
+        .accessibilityHidden(blocksBackground)
+        .environment(\.roomBehindSheet, showsGoTo || review != nil || blocksBackground)
         .overlay {
             if showsGoTo {
                 RoomCommandBarView(items: commandItems, close: { closeGoTo(keyboard: true) }, run: runCommand,
@@ -241,12 +283,8 @@ struct RoomRootView: View {
         }
         .preferredColorScheme(colorScheme)
         .focusedSceneValue(\.roomScreen, screenActions)
-        .roomSheetOverlay(isPresented: review != nil || showsSpacePlan, animated: !reviewByKeyboard) {
-            if showsSpacePlan {
-                spacePlanSheet
-            } else {
-                reviewSheet
-            }
+        .roomSheetOverlay(isPresented: review != nil || blocksBackground, animated: !reviewByKeyboard) {
+            presentedCard
         }
         .sheet(item: $sheet, onDismiss: performOnboardingFollowUp) { selected in
             switch selected {
@@ -353,6 +391,23 @@ struct RoomRootView: View {
             sheet = .welcome
             insights.requestedWelcome = false
         }
+    }
+
+    @ViewBuilder private var presentedCard: some View {
+        #if !ROOM_APP_STORE
+        if showsUnusedApps {
+            RoomUnusedAppsSheet(model: unusedApps, waitingForCleanUp: model.isScanning,
+                                openedWithKeyboard: reviewByKeyboard, close: { showsUnusedApps = false })
+        } else {
+            reviewOrSpacePlan
+        }
+        #else
+        reviewOrSpacePlan
+        #endif
+    }
+
+    @ViewBuilder private var reviewOrSpacePlan: some View {
+        if showsSpacePlan { spacePlanSheet } else { reviewSheet }
     }
 
     @ViewBuilder private var reviewSheet: some View {
@@ -696,7 +751,7 @@ struct RoomRootView: View {
     }
 
     private func startMakeRoom() {
-        guard !showsSpacePlan, review == nil, sheet == nil else { return }
+        guard !blocksBackground, review == nil, sheet == nil else { return }
         let defaults = UserDefaults.standard
         let goal = RoomMenuBarSettings.goalEnabled(in: defaults) ? RoomMenuBarSettings.goalBytes(in: defaults) : nil
         spacePlanTarget = Int(RoomMakeRoomPlan.initialTarget(remembered: Int64(lastSpacePlanAmount),
@@ -739,7 +794,7 @@ struct RoomRootView: View {
 
     /// Go to opens instantly from the keyboard and with the UI spring from the pointer.
     private func openGoTo(keyboard: Bool) {
-        guard !showsSpacePlan else { return }
+        guard !blocksBackground else { return }
         goToByKeyboard = keyboard
         let animation = keyboard ? nil : motion.animation(RoomTokens.Motion.scrim, fallback: RoomTokens.Motion.fade)
         withAnimation(animation) { showsGoTo.toggle() }
@@ -749,6 +804,15 @@ struct RoomRootView: View {
         let animation = keyboard ? nil : motion.animation(RoomTokens.Motion.quick, fallback: RoomTokens.Motion.fade)
         withAnimation(animation) { showsGoTo = false }
     }
+
+    #if !ROOM_APP_STORE
+    private func openUnusedApps(keyboard: Bool) {
+        guard !blocksBackground, review == nil, sheet == nil else { return }
+        requestedUnusedApps = true
+        reviewByKeyboard = keyboard
+        showsUnusedApps = true
+    }
+    #endif
 
     private func runCommand(_ item: RoomCommandBar.Item, keyboard: Bool) {
         closeGoTo(keyboard: keyboard)
@@ -786,6 +850,10 @@ struct RoomRootView: View {
             go(.disk)
         case .action(.sortThrough):
             startSorting()
+        #if !ROOM_APP_STORE
+        case .action(.unusedApps):
+            openUnusedApps(keyboard: keyboard)
+        #endif
         case .thing(let path):
             go(.disk)
             insights.openDiskMap(rootURL: insights.suggestedHome, relativePath: path, requestNavigation: false)

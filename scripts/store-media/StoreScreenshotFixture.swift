@@ -167,6 +167,9 @@ struct StoreScreenshotFixture: View {
     private enum Screen: String {
         case overview, diskMap = "disk-map", cachesReview = "caches-review", developer, aiTools = "ai-tools", memory, monitor
         case caches, history, onboarding, space, tools, part, sort, makeRoom = "makeroom"
+        #if !ROOM_APP_STORE
+        case apps
+        #endif
     }
     /// `--light` captures the light appearance (the nav-v3 mockup frames are light).
     private static var light: Bool { CommandLine.arguments.contains("--light") }
@@ -215,6 +218,15 @@ struct StoreScreenshotFixture: View {
     init(directory: URL) throws {
         let scene = CommandLine.arguments.dropFirst().first ?? "overview"
         screen = Screen(rawValue: scene) ?? .overview
+        #if !ROOM_APP_STORE
+        let sample = screen == .apps && !Self.empty ? Self.sampleUnusedApps() : []
+        let hold = screen == .apps && Self.scanning
+        RoomUnusedAppsModel.debugInjected = RoomUnusedAppsModel(find: {
+            if hold { try? await Task.sleep(for: .seconds(60)) }
+            return sample
+        }, reveal: { _ in })
+        RoomUnusedAppsModel.debugShowsSheet = screen == .apps
+        #endif
         let defaults = UserDefaults.standard
         defaults.set(false, forKey: RoomOverviewPreferences.roomsChapterKey)
         defaults.set(RoomOnboardingFlow.version, forKey: "RoomOnboardingVersion")
@@ -268,6 +280,9 @@ struct StoreScreenshotFixture: View {
         case .developer, .aiTools: navigation.select(.developer)
         case .memory: navigation.select(.memory)
         case .caches, .sort: navigation.select(.clean)
+        #if !ROOM_APP_STORE
+        case .apps: navigation.select(.clean)
+        #endif
         case .history: navigation.select(.history)
         case .onboarding, .space, .tools, .part: navigation.select(.overview)
         }
@@ -441,8 +456,8 @@ struct StoreScreenshotFixture: View {
             RoomFolderReviewSheet(review: .init(requests: chosen.map { name, size in
                 FolderTrashRequest(url: home.appendingPathComponent(name), bytes: Self.gb(size), device: 0, inode: 0)
             }, names: chosen.map(\.0), origin: RoomFolderTrashModel.Review.cleanUp), model: RoomFolderTrashModel(),
-                                  caches: .init(rows: [.init(id: "xcode", name: "Xcode", url: nil, bytes: Self.gb(9)),
-                                                       .init(id: "npm", name: "npm", url: nil, bytes: Self.gb(4))], move: { 0 })) { _ in }
+                                  caches: .init(rows: [.init(id: "xcode", name: "Xcode", url: nil, bytes: Self.gb(9), candidates: []),
+                                                       .init(id: "npm", name: "npm", url: nil, bytes: Self.gb(4), candidates: [])], move: { 0 })) { _ in }
         case "source":
             if let source = caches.sources.first { RoomSourceSheet(source: source, model: caches) }
         case "issues":
@@ -534,6 +549,10 @@ struct StoreScreenshotFixture: View {
             caches.selectRecommended()
         case .history, .onboarding, .space, .tools, .part, .sort, .makeRoom:
             break
+        #if !ROOM_APP_STORE
+        case .apps:
+            break
+        #endif
         case .memory, .monitor:
             if screen == .monitor {
                 caches.cachesCheckStore.save(.init(at: Date().addingTimeInterval(-2_400), bytes: 156_000_000, partial: false))
@@ -675,6 +694,36 @@ struct StoreScreenshotFixture: View {
     private static func gb(_ value: Double) -> Int64 { Int64(value * 1e9) }
 
     #if !ROOM_APP_STORE
+    private static func sampleUnusedApps() -> [UnusedApp] {
+        let examples: [(String, Double, Int?, Color, String)] = [
+            ("Lark Studio", 5.8, 3, .blue, "waveform"),
+            ("Terrain Atlas", 3.2, 1, .green, "mountain.2.fill"),
+            ("Glasshouse", 1.9, nil, .purple, "camera.aperture"),
+            ("Northstar Notes", 1.3, 2, .indigo, "sparkle"),
+            ("Paper Mill", 0.64, nil, .orange, "book.closed.fill")
+        ]
+        return examples.enumerated().map { index, example in
+            let (name, size, month, tint, symbol) = example
+            let renderer = ImageRenderer(content:
+                Image(systemName: symbol)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 30, height: 30)
+                    .background(tint.gradient, in: RoundedRectangle(cornerRadius: 7))
+                    .frame(width: 32, height: 32))
+            renderer.scale = 2
+            let icon = renderer.cgImage.flatMap {
+                NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:])
+            }
+            let opened = month.flatMap {
+                Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: $0, day: 15))
+            }
+            return UnusedApp(url: URL(fileURLWithPath: "/Sample/Applications/\(name).app"),
+                             bundleIdentifier: "com.example.sample-\(index)", name: name,
+                             allocatedBytes: gb(size), lastOpened: opened, dateAdded: .distantPast, iconData: icon)
+        }
+    }
+
     private static func sampleSort(home: URL, state: RoomStateStore) throws -> RoomSortModel {
         let pictures = home.appendingPathComponent("Pictures", isDirectory: true)
         let folderCard = CommandLine.arguments.contains("--folder")

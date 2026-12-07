@@ -372,6 +372,17 @@ extension RoomTokens {
         static let goalStroke: CGFloat = 1
     }
 
+    #if !ROOM_APP_STORE
+    enum UnusedApps {
+        static let width: CGFloat = 584
+        static let rowHeight: CGFloat = 50
+        static let listHeight = rowHeight * 5
+        static let icon: CGFloat = 32
+        static let rule: CGFloat = 0.5
+        static let figure = Font.custom(RoomDS.displayFamilyName, fixedSize: 34).weight(.medium).monospacedDigit()
+    }
+    #endif
+
     /// What a room of dots needs before it says its name, and its size under it.
     enum DotTile {
         static let nameWidth: CGFloat = 88

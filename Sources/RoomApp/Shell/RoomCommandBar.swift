@@ -6,6 +6,9 @@ nonisolated struct RoomCommandBar: Equatable, Sendable {
     // Settings first, so it is among what shows before anything is typed.
     enum Action: String, CaseIterable, Sendable {
         case settings, checkCaches, makeRoom, untouched, sortThrough, space, openTrash, scanProjects, hideSizes
+        #if !ROOM_APP_STORE
+        case unusedApps
+        #endif
     }
 
     enum Target: Equatable, Hashable, Sendable {
@@ -48,6 +51,9 @@ nonisolated struct RoomCommandBar: Equatable, Sendable {
             case .openTrash: Item(target: .action(action), title: "Open Trash", glyph: .box, value: .words("Finder"))
             case .scanProjects: Item(target: .action(action), title: "Scan Developer", glyph: .developer, value: .words("Action"))
             case .hideSizes: Item(target: .action(action), title: "Hide sizes", glyph: .eye, value: .words("Action"))
+            #if !ROOM_APP_STORE
+            case .unusedApps: Item(target: .action(action), title: RoomUnusedAppsModel.title, glyph: .grid, value: .words("Clean Up"))
+            #endif
             }
         }
         return items
