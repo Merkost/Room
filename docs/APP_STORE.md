@@ -4,13 +4,13 @@ For version 1.3.0. Name, subtitle, keywords, description and screenshots change 
 
 ## Name
 
-Room: Disk Space Analyzer
+Room: Make Space
 
 ## Subtitle
 
 Find large files & System Data
 
-The two things people type when the Mac is full. No Mac app owns “System Data” in search today, and the screenshots answer both in frames two and three.
+The name says what you get; the subtitle carries the two things people type when the Mac is full. No Mac app owns “System Data” in search today, and the screenshots answer both in frames two and three.
 
 ## Keywords
 
@@ -32,6 +32,8 @@ SEE WHERE YOUR SPACE WENT
 • Overview: free space, your goal, and what each kind of file takes.
 • Where is my space: used space under names you know, including what macOS calls System Data and what Room can’t see.
 • Disk Map: every folder is a room sized by the space it takes. The biggest things, and big files unchanged for months, are listed beside it. Step inside and open any of them in Finder.
+• Look before you decide: press Space on a file for Quick Look, or drop a folder on Room to map it.
+• Share a picture of your storage, with no names in it.
 
 FOR DEVELOPERS
 • Build folders in your projects, such as node_modules, target and .build.
@@ -55,32 +57,32 @@ Requires a Mac with Apple silicon running macOS 26 or later. In English.
 
 ## What’s New in 1.3.0
 
-Easier to see what is big, and what could go.
+A clearer picture, faster.
 
-• Clean Up shows caches, old builds and big untouched files together, as rooms sized by what they take.
-• Disk Map lists the biggest things at any depth, with big files unchanged for months in their own tab.
+• A new icon: space, made.
+• Scans are faster and fill in as folders are read.
+• Press Space on a file to look before you decide.
+• Drop a folder on Room to map it.
+• Share a picture of your storage, with no names in it.
+• Clean Up shows caches, old builds and big untouched files together.
+• Disk Map lists the biggest things at any depth.
 • Go to finds files by name and shows them on the Disk Map.
 • History shows what is still waiting in Trash.
-• Scans fill in as folders are read.
-• Developer and Memory are each one picture and one list.
-• A fresher look throughout.
 
 ## Screenshots
 
-Eight, in this order, from [`shots.json`](../scripts/store-media/shots.json). Each frame makes one point in six words or fewer, in bold type with one phrase in a flat brand colour, so it still reads at search-result size. The first frame works alone: it carries the promise and three badges (free, private, nothing moves without you). Frames two and three answer the subtitle. A magnified callout makes the detail legible where the window alone would be too small.
+Eight, in this order, from [`shots.json`](../scripts/store-media/shots.json). Black and white only: one short headline, one quieter line, and the app as large as it can be, so it still reads at search-result size. Light windows sit on black and dark windows on white; the colour is the app's own. No badges, callouts or gradients. The first frame carries the mark and the name's promise.
 
-| # | Eyebrow | Headline | Field |
+| # | Headline | Line under it | Frame |
 | --- | --- | --- | --- |
-| 1 | Disk space analyzer | See what’s **filling your Mac** | Teal |
-| 2 | Where is my space | **System Data**, explained | Paper |
-| 3 | Disk map | Find **large files** and folders | Developer cyan |
-| 4 | Big and untouched | **Forgotten files**, all in one place | Apps amber |
-| 5 | For developers | Size up **Xcode and simulators** | Graphite |
-| 6 | Safe cleanup | Moved it? **Put it back.** | Paper |
-| 7 | Memory monitor | Know when **memory** runs tight | Media green |
-| 8 | Menu bar | Free space, **always in view** | Teal |
-
-Every headline carries one search phrase, in case the store reads caption text (reported by ASO firms since June 2025, not confirmed by Apple). Flat colours only, no gradients, all from `RoomDesignTokens.swift`.
+| 1 | Make space. | See what’s filling your Mac. | Black |
+| 2 | Find the big stuff. | Every folder, sized and sorted. | White |
+| 3 | System Data, explained. | What fills it, under names you know. | Black |
+| 4 | Forgotten files. | Big, old and easy to miss. | White |
+| 5 | Developer files, sized. | Builds, simulators and AI tools. | Black |
+| 6 | Changed your mind? | Put it back, until you empty Trash. | White |
+| 7 | Share the picture. | Your storage, with no names in it. | Black |
+| 8 | Always in view. | Free space and memory in your menu bar. | White |
 
 ## Product page links
 
@@ -96,12 +98,12 @@ Primary category **Utilities**. Secondary category **Developer Tools**.
 
 | Field | Used | Limit |
 | --- | ---: | ---: |
-| Name | 25 | 30 characters |
+| Name | 16 | 30 characters |
 | Subtitle | 30 | 30 characters |
 | Keywords | 96 | 100 UTF-8 bytes |
 | Promotional text | 148 | 170 characters |
-| Description | 1,597 | 4,000 characters |
-| What’s New | 486 | 4,000 characters |
+| Description | 1,753 | 4,000 characters |
+| What’s New | 476 | 4,000 characters |
 
 [App Store search](https://developer.apple.com/app-store/search/) · [Product page](https://developer.apple.com/app-store/product-page/) · [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/#accurate-metadata)
 
