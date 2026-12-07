@@ -1,5 +1,7 @@
 import Darwin
+import Dispatch
 import Foundation
+import Synchronization
 
 public struct DiskMapItem: Identifiable, Equatable, Sendable {
     public let id: String
@@ -80,37 +82,24 @@ public struct DiskScanPolicy: Sendable {
     }
 
     package static func isMediaLibrary(_ url: URL) -> Bool {
-        DirectoryFilter.isMediaExtension(url.pathExtension.lowercased())
+        isMediaExtension(url.pathExtension.lowercased())
     }
 
-    struct DirectoryFilter: Sendable {
-        let separateNames: Set<String>
-        let skipContainers: Bool
-
-        func skipReason(for name: String) -> String? {
-            if separateNames.contains(name) {
-                return "This folder was left out. Choose it separately to map its contents."
-            }
-            if Self.isMediaExtension((name as NSString).pathExtension.lowercased()) {
-                return "This media library was left out. Choose it separately to map its contents."
-            }
-            if skipContainers, name == "Containers" || name == "Group Containers" {
-                return "Other apps keep their data here. macOS asks before Room reads it."
-            }
-            return nil
-        }
-
-        fileprivate static func isMediaExtension(_ extensionName: String) -> Bool {
-            switch extensionName {
-            case "photoslibrary", "photolibrary", "musiclibrary": true
-            default: false
-            }
+    fileprivate static func isMediaExtension(_ name: String) -> Bool {
+        switch name {
+        case "photoslibrary", "photolibrary", "musiclibrary": true
+        default: false
         }
     }
 
-    func filter(in path: String, name: String) -> DirectoryFilter {
-        DirectoryFilter(separateNames: separatelyMappedNames[path] ?? [],
-            skipContainers: skipApplicationContainers && name == "Library")
+    fileprivate func separatelyMappedNames(in path: String) -> Set<String> {
+        separatelyMappedNames[path] ?? []
+    }
+
+    func skipDescending(into url: URL) -> Bool {
+        guard skipApplicationContainers else { return false }
+        let tail = url.pathComponents.suffix(2)
+        return tail.elementsEqual(["Library", "Containers"]) || tail.elementsEqual(["Library", "Group Containers"])
     }
 }
 
@@ -159,6 +148,12 @@ public struct DiskMapReport: Identifiable, Equatable, Sendable {
 /// Reads metadata only. The legacy report keeps immediate children and the largest 100 files.
 /// A tree scan also retains a bounded, browsable view of the same walk.
 public actor DiskMapEngine {
+    private static let executor = DiskScanExecutor()
+
+    public nonisolated var unownedExecutor: UnownedSerialExecutor {
+        Self.executor.asUnownedSerialExecutor()
+    }
+
     private let progressInterval: TimeInterval
 
     public init() { progressInterval = 0.25 }
@@ -168,44 +163,431 @@ public actor DiskMapEngine {
     public func scan(url: URL, progress: (@Sendable (DiskScanProgress) -> Void)? = nil) async -> DiskMapReport {
         let scoped = url.isFileURL && url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        var traversal = DiskMapTraversal(url: url, policy: nil, progressInterval: progressInterval, progress: progress)
-        return await traversal.run()
+        var walker = DiskMapWalker(url: url, progressInterval: progressInterval, progress: progress)
+        return walker.run()
     }
 
     public func scanTree(url: URL, policy: DiskScanPolicy = .standard,
                          progress: (@Sendable (DiskScanProgress) -> Void)? = nil) async -> DiskTreeReport {
         let scoped = url.isFileURL && url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        var traversal = DiskMapTraversal(url: url, policy: policy, progressInterval: progressInterval, progress: progress)
-        let report = await traversal.run()
-        return DiskTreeReport(report: report, tree: traversal.finishTree(partial: report.isPartial),
-                              volumeID: traversal.volumeID)
-    }
-
-    package func referenceScan(url: URL) async -> DiskMapReport {
-        let scoped = url.isFileURL && url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        var walker = DiskMapReferenceWalker(url: url, progressInterval: progressInterval, progress: nil)
-        return walker.run()
-    }
-
-    package func referenceScanTree(url: URL, policy: DiskScanPolicy) async -> DiskTreeReport {
-        let scoped = url.isFileURL && url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        var walker = DiskMapReferenceWalker(url: url, progressInterval: progressInterval, progress: nil, treePolicy: policy)
+        var walker = DiskMapWalker(url: url, progressInterval: progressInterval, progress: progress, treePolicy: policy)
         let report = walker.run()
-        return DiskTreeReport(report: report, tree: walker.finishTree(partial: report.isPartial),
-                              volumeID: walker.volumeID)
+        let volumeID = url.isFileURL && (url.host?.isEmpty != false || url.host == "localhost")
+            ? try? withoutDatalessMaterialization {
+                try report.url.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString
+            } : nil
+        return DiskTreeReport(report: report, tree: walker.finishTree(partial: report.isPartial), volumeID: volumeID)
     }
 }
 
-struct DiskCategoryTotals {
+/// One blocking worker for every engine, so concurrent requests share the descriptor budget.
+/// Running the original task keeps cancellation and progress callbacks in the caller's task context.
+private final class DiskScanExecutor: SerialExecutor {
+    private let pending = Mutex<[UnownedJob]>([])
+    private let available = DispatchSemaphore(value: 0)
+
+    init() {
+        let thread = Thread { [self] in
+            while true {
+                available.wait()
+                let job = pending.withLock { $0.removeFirst() }
+                autoreleasepool { job.runSynchronously(on: asUnownedSerialExecutor()) }
+            }
+        }
+        thread.name = "Room disk scan"
+        thread.qualityOfService = .userInitiated
+        // Unoptimized recursive frames need more stack to reach the 128-level limit.
+        thread.stackSize = 4 * 1024 * 1024
+        thread.start()
+    }
+
+    func enqueue(_ job: consuming ExecutorJob) {
+        let job = UnownedJob(job)
+        pending.withLock { $0.append(job) }
+        available.signal()
+    }
+}
+
+private struct DiskMapWalker {
+    let inputURL: URL
+    let root: URL
+    let progressInterval: TimeInterval
+    let progress: (@Sendable (DiskScanProgress) -> Void)?
+    private var children: [DiskMapItem] = []
+    private var largest = LargestDiskFiles()
+    private var measured = DiskTotals()
+    private var visitedFiles = 0
+    private var visitedBytes: Int64 = 0
+    private var details: [ScanIssue] = []
+    private var omittedIssueCount = 0
+    private var errorCount = 0
+    private var symbolicLinks = 0
+    private var specialItems = 0
+    private var repeatedDirectories = 0
+    private var sawSharedAllocation = false
+    private var seenHardLinks: Set<DiskInode> = []
+    private var seenDirectories: Set<DiskInode> = []
+    private var cancelled = false
+    private var lastProgress: UInt64 = 0
+    private var currentName: String
+    private let treePolicy: DiskScanPolicy?
+    private var treeBuilder: RoomTreeBuilder?
+    private var topLevelTotal: Int?
+    private var currentTopLevel: String?
+    private var completedTopLevel: [DiskTopLevelRoom] = []
+
+    private var partialEventCount: Int { errorCount + symbolicLinks + specialItems + repeatedDirectories }
+
+    init(url: URL, progressInterval: TimeInterval, progress: (@Sendable (DiskScanProgress) -> Void)?,
+         treePolicy: DiskScanPolicy? = nil) {
+        inputURL = url
+        root = url.isFileURL ? url.roomLexicallyNormalized : url
+        currentName = url.lastPathComponent
+        self.progressInterval = progressInterval
+        self.progress = progress
+        self.treePolicy = treePolicy
+        if treePolicy != nil { treeBuilder = RoomTreeBuilder(rootName: url.lastPathComponent) }
+    }
+
+    mutating func finishTree(partial: Bool) -> RoomTreeNode {
+        guard var builder = treeBuilder else { preconditionFailure("A retained scan must supply a tree builder.") }
+        return builder.finish(partial: partial)
+    }
+
+    mutating func run() -> DiskMapReport {
+        publishProgress(force: true)
+        if Task.isCancelled {
+            cancelled = true
+        } else if !inputURL.isFileURL || inputURL.path.isEmpty ||
+                    (inputURL.host != nil && inputURL.host != "" && inputURL.host != "localhost") {
+            recordIssue(root, "Choose a local folder to inspect.")
+        } else {
+            do {
+                try withoutDatalessMaterialization {
+                    let descriptor = try openRoot(root)
+                    var info = stat()
+                    guard fstat(descriptor, &info) == 0 else {
+                        let code = errno
+                        close(descriptor)
+                        throw DiskMapFailure("The selected folder could not be inspected: \(systemMessage(code)).")
+                    }
+                    let metadata = DiskMetadata(info)
+                    seenDirectories.insert(metadata.inode)
+                    if treePolicy != nil, progress != nil { topLevelTotal = Self.countTopLevel(from: descriptor) }
+                    // scanDirectory takes ownership of the descriptor on every path.
+                    measured = scanDirectory(descriptor, url: root, expected: metadata, depth: 0,
+                        inheritedHidden: StorageClassification.isHiddenPath(root) || metadata.isHidden,
+                        classification: StorageClassification.PathContext(path: root.path))
+                    if !Task.isCancelled {
+                        do {
+                            let currentDescriptor = try openRoot(root)
+                            defer { close(currentDescriptor) }
+                            var current = stat()
+                            if fstat(currentDescriptor, &current) != 0 || DiskMetadata(current).directoryIdentity != metadata.directoryIdentity {
+                                recordIssue(root, "The selected folder changed during the scan. Scan it again before relying on these paths.")
+                            }
+                        } catch {
+                            recordIssue(root, "The selected folder was moved, replaced, or became unavailable during the scan.")
+                        }
+                    }
+                }
+            } catch { recordIssue(root, error.localizedDescription) }
+        }
+        cancelled = cancelled || Task.isCancelled
+        publishProgress(force: true)
+        cancelled = cancelled || Task.isCancelled
+        var issues = details
+        if omittedIssueCount > 0 {
+            issues.append(ScanIssue(url: root, message: "\(omittedIssueCount) additional unreadable or changing items were omitted from this list."))
+        }
+        if symbolicLinks > 0 {
+            issues.append(ScanIssue(url: root, message: "\(symbolicLinks) symbolic links were skipped. Their linked targets were not scanned."))
+        }
+        if specialItems > 0 {
+            issues.append(ScanIssue(url: root, message: "\(specialItems) special filesystem items were skipped; only regular file allocations are measured."))
+        }
+        if repeatedDirectories > 0 {
+            issues.append(ScanIssue(url: root, message: "\(repeatedDirectories) repeated directory identities were skipped to prevent recursive cycles."))
+        }
+        if sawSharedAllocation {
+            issues.append(ScanIssue(url: root, message: "Shared hardlinked file allocations are attributed once, to the first path inspected. Logical sizes and file counts include each file path; storage may also be shared outside this folder."))
+        }
+        return DiskMapReport(id: UUID(), url: root, scannedAt: Date(),
+            children: children.sorted(by: largestFirst), largestFiles: largest.sorted(),
+            allocatedBytes: measured.allocatedBytes, logicalBytes: measured.logicalBytes,
+            fileCount: measured.fileCount, issues: issues, cancelled: cancelled,
+            isPartial: cancelled || errorCount > 0 || symbolicLinks > 0 || specialItems > 0 || repeatedDirectories > 0,
+            unreadableItemCount: errorCount,
+            categories: StorageCategory.allCases.map { category in
+                let counts = measured.categories[category] ?? DiskCategoryTotals()
+                return StorageCategorySummary(category: category, allocatedBytes: counts.allocatedBytes,
+                    logicalBytes: counts.logicalBytes, fileCount: counts.fileCount)
+            }, hiddenAllocatedBytes: measured.hiddenAllocatedBytes, hiddenLogicalBytes: measured.hiddenLogicalBytes,
+            hiddenFileCount: measured.hiddenFileCount, kindAllocatedBytes: measured.kinds)
+    }
+
+    private static func countTopLevel(from parent: Int32) -> Int? {
+        let descriptor = openat(parent, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else { return nil }
+        guard let directory = fdopendir(descriptor) else {
+            close(descriptor)
+            return nil
+        }
+        defer { closedir(directory) }
+        var count = 0
+        while !Task.isCancelled {
+            errno = 0
+            guard let entry = readdir(directory) else { return errno == 0 ? count : nil }
+            let isDot = withUnsafePointer(to: entry.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: 3) { name in
+                    name[0] == 46 && (name[1] == 0 || (name[1] == 46 && name[2] == 0))
+                }
+            }
+            if !isDot { count += 1 }
+        }
+        return nil
+    }
+
+    private mutating func scanDirectory(_ descriptor: Int32, url: URL, expected: DiskMetadata,
+                                        depth: Int, inheritedHidden: Bool,
+                                        classification: StorageClassification.PathContext) -> DiskTotals {
+        let partialBefore = partialEventCount
+        let directoryName = url.lastPathComponent
+        if depth > 0 { treeBuilder?.enterDirectory(directoryName) }
+        defer {
+            if depth > 0 {
+                let isPartial = cancelled || partialEventCount != partialBefore
+                treeBuilder?.leaveDirectory(partial: isPartial)
+            }
+        }
+        guard let directory = fdopendir(descriptor) else {
+            let code = errno
+            close(descriptor)
+            recordIssue(url, "This folder could not be read: \(systemMessage(code)).")
+            return DiskTotals()
+        }
+        defer { closedir(directory) }
+        let path = url.path
+        let pathPrefix = path == "/" ? path : path + "/"
+        let separatedNames = treePolicy?.separatelyMappedNames(in: path) ?? []
+        var totals = DiskTotals()
+        while true {
+            if Task.isCancelled {
+                cancelled = true
+                break
+            }
+            currentName = directoryName
+            publishProgress()
+            errno = 0
+            guard let entry = readdir(directory) else {
+                let code = errno
+                if code != 0 { recordIssue(url, "This folder could not be completely read: \(systemMessage(code)).") }
+                break
+            }
+            let name = withUnsafePointer(to: &entry.pointee.d_name) { pointer in
+                pointer.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: pointer.pointee)) {
+                    String(validatingCString: $0)
+                }
+            }
+            guard let name else {
+                recordIssue(url, "A filename could not be decoded safely and was skipped.")
+                continue
+            }
+            guard name != ".", name != ".." else { continue }
+            if depth == 0 { currentTopLevel = name }
+            let partialBeforeChild = partialEventCount
+            let child = scanItem(parent: descriptor, name: name, directoryURL: url, pathPrefix: pathPrefix,
+                depth: depth + 1, inheritedHidden: inheritedHidden, classification: classification,
+                separatedNames: separatedNames, totals: &totals)
+            if let child { children.append(child) }
+            if cancelled { break }
+            if let child, treePolicy != nil, progress != nil {
+                completedTopLevel.append(DiskTopLevelRoom(name: name, bytes: child.allocatedBytes,
+                    files: child.fileCount, kindBytes: Dictionary(uniqueKeysWithValues: child.kindAllocatedBytes.map {
+                        ($0.key.rawValue, $0.value)
+                    }), isPartial: partialEventCount != partialBeforeChild))
+            }
+        }
+        if depth == 0 { currentTopLevel = nil }
+        if !cancelled {
+            var finished = stat()
+            if fstat(descriptor, &finished) != 0 || DiskMetadata(finished).directoryIdentity != expected.directoryIdentity {
+                recordIssue(url, "This folder changed during the scan. Its displayed size is based on the entries that were inspected.")
+            }
+        }
+        return totals
+    }
+
+    private mutating func scanItem(parent: Int32, name: String, directoryURL: URL, pathPrefix: String,
+                                   depth: Int, inheritedHidden: Bool, classification: StorageClassification.PathContext,
+                                   separatedNames: Set<String>, totals: inout DiskTotals) -> DiskMapItem? {
+        let retain = depth == 1
+        if Task.isCancelled {
+            cancelled = true
+            return retain ? item(directoryURL.appendingPathComponent(name, isDirectory: false), isDirectory: false, totals: DiskTotals()) : nil
+        }
+        // Even a metadata lookup can trigger a macOS privacy prompt.
+        if separatedNames.contains(name) {
+            let url = directoryURL.appendingPathComponent(name, isDirectory: false)
+            recordIssue(url, "This folder was left out. Choose it separately to map its contents.")
+            treeBuilder?.skip(name, isDirectory: true)
+            return retain ? item(url, isDirectory: true, totals: DiskTotals()) : nil
+        }
+        let ext = treePolicy == nil ? nil : (name as NSString).pathExtension.lowercased()
+        if let ext, DiskScanPolicy.isMediaExtension(ext) {
+            let url = directoryURL.appendingPathComponent(name, isDirectory: false)
+            recordIssue(url, "This media library was left out. Choose it separately to map its contents.")
+            treeBuilder?.skip(name, isDirectory: true)
+            return retain ? item(url, isDirectory: true, totals: DiskTotals()) : nil
+        }
+
+        var info = stat()
+        guard fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
+            let code = errno
+            let url = directoryURL.appendingPathComponent(name, isDirectory: false)
+            recordIssue(url, "This item could not be inspected: \(systemMessage(code)).")
+            treeBuilder?.skip(name, isDirectory: false)
+            return retain ? item(url, isDirectory: false, totals: DiskTotals()) : nil
+        }
+        let metadata = DiskMetadata(info)
+        let hidden = inheritedHidden || name.hasPrefix(".") || metadata.isHidden
+        currentName = name
+        if metadata.isRegular {
+            let category = classification.category(for: name, path: pathPrefix + name, pathExtension: ext)
+            let kind = StorageKind.kind(category: category, isHidden: hidden)
+            var attributedBytes = metadata.allocatedBytes
+            var isFirstAllocation = true
+            if metadata.linkCount > 1 {
+                sawSharedAllocation = true
+                isFirstAllocation = seenHardLinks.insert(metadata.inode).inserted
+                if !isFirstAllocation { attributedBytes = 0 }
+            }
+            totals.addFile(allocated: attributedBytes, logical: metadata.logicalBytes, category: category, kind: kind, hidden: hidden)
+            visitedFiles += 1
+            visitedBytes += attributedBytes
+            treeBuilder?.measureFile(name, bytes: attributedBytes, kind: kind?.rawValue)
+            let keepLargest = isFirstAllocation && largest.couldKeep(allocated: attributedBytes, logical: metadata.logicalBytes,
+                path: pathPrefix + name)
+            var result: DiskMapItem?
+            if retain || keepLargest {
+                let url = directoryURL.appendingPathComponent(name, isDirectory: false)
+                let kindBytes = attributedBytes > 0 ? kind.map { [$0: attributedBytes] } ?? [:] : [:]
+                let retained = DiskMapItem(url: url, name: url.lastPathComponent, isDirectory: false,
+                    allocatedBytes: attributedBytes, logicalBytes: metadata.logicalBytes, fileCount: 1,
+                    category: category, isHidden: hidden, modifiedAt: metadata.modifiedAt,
+                    categoryAllocatedBytes: [category: attributedBytes],
+                    hiddenAllocatedBytes: hidden ? attributedBytes : 0, kindAllocatedBytes: kindBytes)
+                if keepLargest { largest.offer(retained) }
+                if retain { result = retained }
+            }
+            publishProgress()
+            return result
+        }
+        if metadata.isSymbolicLink {
+            symbolicLinks += 1
+            treeBuilder?.skip(name, isDirectory: false)
+            return retain ? item(directoryURL.appendingPathComponent(name, isDirectory: false), isDirectory: false, totals: DiskTotals()) : nil
+        }
+        guard metadata.isDirectory else {
+            specialItems += 1
+            treeBuilder?.skip(name, isDirectory: false)
+            return retain ? item(directoryURL.appendingPathComponent(name, isDirectory: false), isDirectory: false, totals: DiskTotals()) : nil
+        }
+
+        let url = directoryURL.appendingPathComponent(name, isDirectory: false)
+        if treePolicy?.skipDescending(into: url) == true {
+            recordIssue(url, "Other apps keep their data here. macOS asks before Room reads it.")
+            treeBuilder?.skip(name, isDirectory: true)
+            return retain ? item(url, isDirectory: true, totals: DiskTotals()) : nil
+        }
+        guard depth < 128 else {
+            recordIssue(url, "The folder nesting is unusually deep. Scan this folder separately to inspect its contents.")
+            treeBuilder?.skip(name, isDirectory: true)
+            return retain ? item(url, isDirectory: true, totals: DiskTotals()) : nil
+        }
+        guard seenDirectories.insert(metadata.inode).inserted else {
+            repeatedDirectories += 1
+            treeBuilder?.skip(name, isDirectory: true)
+            return retain ? item(url, isDirectory: true, totals: DiskTotals()) : nil
+        }
+        let descriptor = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else {
+            recordIssue(url, "This folder could not be opened without following links: \(systemMessage(errno)).")
+            treeBuilder?.skip(name, isDirectory: true)
+            return retain ? item(url, isDirectory: true, totals: DiskTotals()) : nil
+        }
+        var opened = stat()
+        guard fstat(descriptor, &opened) == 0, DiskMetadata(opened).directoryIdentity == metadata.directoryIdentity else {
+            close(descriptor)
+            recordIssue(url, "This folder was replaced or changed before it could be inspected.")
+            treeBuilder?.skip(name, isDirectory: true)
+            return retain ? item(url, isDirectory: true, totals: DiskTotals()) : nil
+        }
+        let child = scanDirectory(descriptor, url: url, expected: metadata, depth: depth, inheritedHidden: hidden,
+            classification: classification.appending(name.lowercased()))
+        totals.add(child)
+        return retain ? item(url, isDirectory: true, totals: child, isHidden: hidden, modifiedAt: metadata.modifiedAt) : nil
+    }
+
+    private func item(_ url: URL, isDirectory: Bool, totals: DiskTotals, isHidden: Bool? = nil, modifiedAt: Date? = nil) -> DiskMapItem {
+        DiskMapItem(url: url, name: url.lastPathComponent, isDirectory: isDirectory,
+            allocatedBytes: totals.allocatedBytes, logicalBytes: totals.logicalBytes, fileCount: totals.fileCount,
+            isHidden: isHidden, modifiedAt: modifiedAt,
+            categoryAllocatedBytes: totals.categories.mapValues(\.allocatedBytes), hiddenAllocatedBytes: totals.hiddenAllocatedBytes,
+            kindAllocatedBytes: totals.kinds)
+    }
+
+    private mutating func recordIssue(_ url: URL, _ message: String) {
+        errorCount += 1
+        if details.count < 100 { details.append(ScanIssue(url: url, message: message)) }
+        else { omittedIssueCount += 1 }
+    }
+
+    private mutating func publishProgress(force: Bool = false) {
+        guard let progress else { return }
+        let now = DispatchTime.now().uptimeNanoseconds
+        guard force || Double(now - lastProgress) >= progressInterval * 1_000_000_000 else { return }
+        lastProgress = now
+        progress(DiskScanProgress(visitedFiles: visitedFiles, allocatedBytes: visitedBytes,
+            currentName: currentName, topLevelTotal: topLevelTotal, currentTopLevel: currentTopLevel,
+            completedTopLevel: completedTopLevel))
+        completedTopLevel.removeAll(keepingCapacity: true)
+    }
+
+    private func openRoot(_ url: URL) throws -> Int32 {
+        let components = url.pathComponents.filter { $0 != "/" }
+        // Approved child access needs search permission through its ancestors,
+        // not permission to enumerate those broader folders.
+        var descriptor = open("/", (components.isEmpty ? O_RDONLY : O_SEARCH) | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else { throw DiskMapFailure("The filesystem root could not be opened.") }
+        for (index, component) in components.enumerated() {
+            let accessMode = index == components.count - 1 ? O_RDONLY : O_SEARCH
+            let next = openat(descriptor, component, accessMode | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            let code = errno
+            close(descriptor)
+            guard next >= 0 else {
+                throw DiskMapFailure("The selected path is unavailable, is not a folder, or contains a symbolic link: \(systemMessage(code)).")
+            }
+            descriptor = next
+        }
+        return descriptor
+    }
+}
+
+private struct DiskCategoryTotals {
     var allocatedBytes: Int64 = 0
     var logicalBytes: Int64 = 0
     var fileCount: Int = 0
+
+    mutating func addFile(allocated: Int64, logical: Int64) {
+        allocatedBytes += allocated
+        logicalBytes += logical
+        fileCount += 1
+    }
 }
 
-struct DiskTotals {
+private struct DiskTotals {
     var allocatedBytes: Int64 = 0
     var logicalBytes: Int64 = 0
     var fileCount: Int = 0
@@ -215,26 +597,11 @@ struct DiskTotals {
     var hiddenFileCount: Int = 0
     var kinds: [StorageKind: Int64] = [:]
 
-    var stringKinds: [String: Int64] { Dictionary(uniqueKeysWithValues: kinds.map { ($0.key.rawValue, $0.value) }) }
-
-    static func file(allocatedBytes: Int64, logicalBytes: Int64, category: StorageCategory, isHidden: Bool) -> DiskTotals {
-        let kind = StorageKind.kind(category: category, isHidden: isHidden)
-        let kinds = allocatedBytes > 0 ? kind.map { [$0: allocatedBytes] } ?? [:] : [:]
-        return DiskTotals(allocatedBytes: allocatedBytes, logicalBytes: logicalBytes, fileCount: 1,
-            categories: [category: DiskCategoryTotals(allocatedBytes: allocatedBytes, logicalBytes: logicalBytes, fileCount: 1)],
-            hiddenAllocatedBytes: isHidden ? allocatedBytes : 0, hiddenLogicalBytes: isHidden ? logicalBytes : 0,
-            hiddenFileCount: isHidden ? 1 : 0, kinds: kinds)
-    }
-
     mutating func addFile(allocated: Int64, logical: Int64, category: StorageCategory, kind: StorageKind?, hidden: Bool) {
         allocatedBytes += allocated
         logicalBytes += logical
         fileCount += 1
-        var counts = categories[category] ?? DiskCategoryTotals()
-        counts.allocatedBytes += allocated
-        counts.logicalBytes += logical
-        counts.fileCount += 1
-        categories[category] = counts
+        categories[category, default: DiskCategoryTotals()].addFile(allocated: allocated, logical: logical)
         if let kind, allocated > 0 { kinds[kind, default: 0] += allocated }
         if hidden {
             hiddenAllocatedBytes += allocated
@@ -256,12 +623,12 @@ struct DiskTotals {
     }
 }
 
-struct DiskInode: Hashable, Sendable {
+private struct DiskInode: Hashable {
     let device: Int32
     let inode: UInt64
 }
 
-struct DiskDirectoryIdentity: Equatable, Sendable {
+private struct DiskDirectoryIdentity: Equatable {
     let inode: DiskInode
     let mode: UInt16
     let modifiedSeconds: Int64
@@ -270,7 +637,7 @@ struct DiskDirectoryIdentity: Equatable, Sendable {
     let changedNanoseconds: Int64
 }
 
-struct DiskMetadata: Sendable {
+private struct DiskMetadata {
     let inode: DiskInode
     let directoryIdentity: DiskDirectoryIdentity
     let mode: UInt16
@@ -288,43 +655,45 @@ struct DiskMetadata: Sendable {
     var isSymbolicLink: Bool { type == UInt16(S_IFLNK) }
 
     init(_ info: stat) {
-        self.init(device: info.st_dev, fileID: info.st_ino, mode: info.st_mode, flags: info.st_flags,
+        inode = DiskInode(device: info.st_dev, inode: info.st_ino)
+        mode = info.st_mode
+        directoryIdentity = DiskDirectoryIdentity(inode: inode, mode: mode,
             modifiedSeconds: Int64(info.st_mtimespec.tv_sec), modifiedNanoseconds: Int64(info.st_mtimespec.tv_nsec),
-            changedSeconds: Int64(info.st_ctimespec.tv_sec), changedNanoseconds: Int64(info.st_ctimespec.tv_nsec),
-            linkCount: info.st_nlink, allocatedBytes: max(0, Int64(info.st_blocks) * 512),
-            logicalBytes: max(0, Int64(info.st_size)))
-    }
-
-    init(device: Int32, fileID: UInt64, mode: UInt16, flags: UInt32, modifiedSeconds: Int64,
-         modifiedNanoseconds: Int64, changedSeconds: Int64 = 0, changedNanoseconds: Int64 = 0,
-         linkCount: UInt16, allocatedBytes: Int64, logicalBytes: Int64) {
-        inode = DiskInode(device: device, inode: fileID)
-        directoryIdentity = DiskDirectoryIdentity(inode: inode, mode: mode, modifiedSeconds: modifiedSeconds,
-            modifiedNanoseconds: modifiedNanoseconds, changedSeconds: changedSeconds, changedNanoseconds: changedNanoseconds)
-        self.mode = mode
-        self.allocatedBytes = allocatedBytes
-        self.logicalBytes = logicalBytes
-        self.linkCount = linkCount
-        isHidden = flags & UInt32(UF_HIDDEN) != 0
+            changedSeconds: Int64(info.st_ctimespec.tv_sec), changedNanoseconds: Int64(info.st_ctimespec.tv_nsec))
+        allocatedBytes = max(0, Int64(info.st_blocks) * 512)
+        logicalBytes = max(0, Int64(info.st_size))
+        linkCount = info.st_nlink
+        isHidden = info.st_flags & UInt32(UF_HIDDEN) != 0
     }
 }
 
-struct DiskMapFailure: LocalizedError {
+private func withoutDatalessMaterialization<T>(_ body: () throws -> T) throws -> T {
+    let type = IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES
+    let scope = IOPOL_SCOPE_THREAD
+    let previous = getiopolicy_np(type, scope)
+    guard previous >= 0, setiopolicy_np(type, scope, IOPOL_MATERIALIZE_DATALESS_FILES_OFF) == 0 else {
+        throw DiskMapFailure("The folder could not be read without downloading its contents.")
+    }
+    defer { _ = setiopolicy_np(type, scope, previous) }
+    return try body()
+}
+
+private struct DiskMapFailure: LocalizedError {
     let message: String
     init(_ message: String) { self.message = message }
     var errorDescription: String? { message }
 }
 
-func systemMessage(_ code: Int32) -> String { String(cString: strerror(code)) }
+private func systemMessage(_ code: Int32) -> String { String(cString: strerror(code)) }
 
-func largestFirst(_ lhs: DiskMapItem, _ rhs: DiskMapItem) -> Bool {
+private func largestFirst(_ lhs: DiskMapItem, _ rhs: DiskMapItem) -> Bool {
     if lhs.allocatedBytes != rhs.allocatedBytes { return lhs.allocatedBytes > rhs.allocatedBytes }
     if lhs.logicalBytes != rhs.logicalBytes { return lhs.logicalBytes > rhs.logicalBytes }
     return lhs.id < rhs.id
 }
 
 /// A fixed-size min heap keeps only the largest allocations during streaming traversal.
-struct LargestDiskFiles {
+private struct LargestDiskFiles {
     private var heap: [DiskMapItem] = []
 
     func couldKeep(allocated: Int64, logical: Int64, path: @autoclosure () -> String) -> Bool {
@@ -360,115 +729,4 @@ struct LargestDiskFiles {
     }
 
     func sorted() -> [DiskMapItem] { heap.sorted(by: largestFirst) }
-}
-
-func openDiskRoot(_ url: URL) throws -> Int32 {
-    let components = url.pathComponents.filter { $0 != "/" }
-    // Approved child access needs search permission through its ancestors,
-    // not permission to enumerate those broader folders.
-    var descriptor = open("/", (components.isEmpty ? O_RDONLY : O_SEARCH) | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-    guard descriptor >= 0 else { throw DiskMapFailure("The filesystem root could not be opened.") }
-    for (index, component) in components.enumerated() {
-        let accessMode = index == components.count - 1 ? O_RDONLY : O_SEARCH
-        let next = openat(descriptor, component, accessMode | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        let code = errno
-        close(descriptor)
-        guard next >= 0 else {
-            throw DiskMapFailure("The selected path is unavailable, is not a folder, or contains a symbolic link: \(systemMessage(code)).")
-        }
-        descriptor = next
-    }
-    return descriptor
-}
-
-struct DiskScanIssues {
-    private var details: [(path: String, issue: ScanIssue)] = []
-    private(set) var errorCount = 0
-    var symbolicLinks = 0
-    var specialItems = 0
-    var repeatedDirectories = 0
-    var sawSharedAllocation = false
-
-    var partialEventCount: Int { errorCount + symbolicLinks + specialItems + repeatedDirectories }
-
-    mutating func record(_ url: URL, _ message: String) {
-        errorCount += 1
-        let path = url.path
-        let index = details.firstIndex { detail in
-            if detail.path != path { return detail.path > path }
-            if detail.path.utf8.elementsEqual(path.utf8) { return detail.issue.message > message }
-            return path.utf8.lexicographicallyPrecedes(detail.path.utf8)
-        } ?? details.endIndex
-        guard index < 100 else { return }
-        if details.count == 100 { details.removeLast() }
-        details.insert((path, ScanIssue(url: url, message: message)), at: index)
-    }
-
-    func reportDetails(root: URL) -> [ScanIssue] {
-        var result = details.map(\.issue)
-        let omitted = errorCount - details.count
-        if omitted > 0 {
-            result.append(ScanIssue(url: root, message: "\(omitted) additional unreadable or changing items were omitted from this list."))
-        }
-        if symbolicLinks > 0 {
-            result.append(ScanIssue(url: root, message: "\(symbolicLinks) symbolic links were skipped. Their linked targets were not scanned."))
-        }
-        if specialItems > 0 {
-            result.append(ScanIssue(url: root, message: "\(specialItems) special filesystem items were skipped; only regular file allocations are measured."))
-        }
-        if repeatedDirectories > 0 {
-            result.append(ScanIssue(url: root, message: "\(repeatedDirectories) repeated directory identities were skipped to prevent recursive cycles."))
-        }
-        if sawSharedAllocation {
-            result.append(ScanIssue(url: root, message: "Shared hardlinked file allocations are attributed once, to the lowest path inspected. Logical sizes and file counts include each file path; storage may also be shared outside this folder."))
-        }
-        return result
-    }
-}
-
-func diskReport(root: URL, children: [DiskMapItem], largest: LargestDiskFiles, measured: DiskTotals,
-                issues: DiskScanIssues, cancelled: Bool) -> DiskMapReport {
-    DiskMapReport(id: UUID(), url: root, scannedAt: Date(), children: children.sorted(by: largestFirst),
-        largestFiles: largest.sorted(), allocatedBytes: measured.allocatedBytes, logicalBytes: measured.logicalBytes,
-        fileCount: measured.fileCount, issues: issues.reportDetails(root: root), cancelled: cancelled,
-        isPartial: cancelled || issues.partialEventCount > 0, unreadableItemCount: issues.errorCount,
-        categories: StorageCategory.allCases.map { category in
-            let counts = measured.categories[category] ?? DiskCategoryTotals()
-            return StorageCategorySummary(category: category, allocatedBytes: counts.allocatedBytes,
-                logicalBytes: counts.logicalBytes, fileCount: counts.fileCount)
-        }, hiddenAllocatedBytes: measured.hiddenAllocatedBytes, hiddenLogicalBytes: measured.hiddenLogicalBytes,
-        hiddenFileCount: measured.hiddenFileCount, kindAllocatedBytes: measured.kinds)
-}
-
-func withoutDatalessMaterialization<T>(_ body: () throws -> T) throws -> T {
-    let type = IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES
-    let scope = IOPOL_SCOPE_THREAD
-    let previous = getiopolicy_np(type, scope)
-    guard previous >= 0, setiopolicy_np(type, scope, IOPOL_MATERIALIZE_DATALESS_FILES_OFF) == 0 else {
-        throw DiskMapFailure("The folder could not be read without downloading its contents.")
-    }
-    defer { _ = setiopolicy_np(type, scope, previous) }
-    return try body()
-}
-
-let diskDirectoryChanged = "This folder changed during the scan. Its displayed size is based on the entries that were inspected."
-let diskDepthLimitIssue = "The folder nesting is unusually deep. Scan this folder separately to inspect its contents."
-
-func checkRootAfterScan(_ root: URL, expected: DiskMetadata, issues: inout DiskScanIssues) {
-    do {
-        let directory = DiskOpenDirectory(try openDiskRoot(root))
-        if directory.metadata()?.directoryIdentity != expected.directoryIdentity {
-            issues.record(root, "The selected folder changed during the scan. Scan it again before relying on these paths.")
-        }
-    } catch {
-        issues.record(root, "The selected folder was moved, replaced, or became unavailable during the scan.")
-    }
-}
-
-func diskItem(url: URL, isDirectory: Bool, totals: DiskTotals, category: StorageCategory? = nil,
-              hidden: Bool? = nil, modifiedAt: Date? = nil) -> DiskMapItem {
-    DiskMapItem(url: url, name: url.lastPathComponent, isDirectory: isDirectory, allocatedBytes: totals.allocatedBytes,
-        logicalBytes: totals.logicalBytes, fileCount: totals.fileCount, category: category, isHidden: hidden, modifiedAt: modifiedAt,
-        categoryAllocatedBytes: totals.categories.mapValues(\.allocatedBytes), hiddenAllocatedBytes: totals.hiddenAllocatedBytes,
-        kindAllocatedBytes: totals.kinds)
 }

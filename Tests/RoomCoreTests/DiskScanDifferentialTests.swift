@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import Synchronization
 import Testing
 @testable import RoomCore
 
@@ -14,34 +15,156 @@ struct DiskScanDifferentialTests {
 
         let plain = await engine.scan(url: fixture.root)
         let referencePlain = await referenceScan(fixture.root)
-        expectMatchingReports(plain, referencePlain)
+        try Self.requireMatchingReports(plain, referencePlain)
 
-        for policy in [DiskScanPolicy(skipApplicationContainers: false),
-                       DiskScanPolicy(skipApplicationContainers: true, separatelyMappedFolders: [separate])] {
+        for skipContainers in [false, true] {
+            let separatelyMapped = skipContainers ? [separate] : []
+            let policy = DiskScanPolicy(skipApplicationContainers: skipContainers, separatelyMappedFolders: separatelyMapped)
+            let referencePolicy = ReferenceDiskScanPolicy(skipApplicationContainers: skipContainers, separatelyMappedFolders: separatelyMapped)
             let retained = await engine.scanTree(url: fixture.root, policy: policy)
-            let reference = await referenceTree(fixture.root, policy: policy)
-            expectMatchingReports(retained.report, reference.report)
+            let reference = await DiskMapReference.scanTree(url: fixture.root, policy: referencePolicy)
+            try Self.requireMatchingReports(retained.report, reference.report)
             #expect(retained.tree == reference.tree)
             #expect(retained.volumeID == reference.volumeID)
             #expect(retained.volumeID == (try fixture.root.resourceValues(forKeys: [.volumeUUIDStringKey])).volumeUUIDString)
         }
     }
 
-    @Test func lowestFullPathOwnsHardLinkAllocation() async throws {
+    @Test func firstReadPathOwnsHardLinkAllocation() async throws {
         let fixture = try ScanFixture()
         defer { fixture.remove() }
         let original = try fixture.write("folder/.inside/photo.jpg", bytes: 9_000)
-        let lowest = fixture.root.appendingPathComponent("folder.zip")
-        try FileManager.default.linkItem(at: original, to: lowest)
-        let engine = DiskMapEngine()
-        for report in [await engine.scan(url: fixture.root), await referenceScan(fixture.root)] {
-            #expect(report.fileCount == 2)
-            #expect(report.logicalBytes == 18_000)
-            #expect(report.allocatedBytes > 0)
-            #expect(report.largestFiles.map(\.url) == [lowest])
-            #expect(report.hiddenAllocatedBytes == 0)
-            #expect(report.kindAllocatedBytes == [.archives: report.allocatedBytes])
+        let other = fixture.root.appendingPathComponent("folder.zip")
+        try FileManager.default.linkItem(at: original, to: other)
+
+        let reference = await referenceScan(fixture.root)
+        #expect(reference.fileCount == 2)
+        #expect(reference.logicalBytes == 18_000)
+        #expect(reference.allocatedBytes > 0)
+        #expect(reference.largestFiles.count == 1)
+        try Self.requireMatchingReports(await DiskMapEngine().scan(url: fixture.root), reference)
+    }
+
+    @Test func deniedAttributesRemainAnUnreadableItem() async throws {
+        let fixture = try ScanFixture()
+        defer { fixture.remove() }
+        let denied = try fixture.write("denied.bin", bytes: 9_000)
+        try changeACL("+a", "everyone deny readattr,readsecurity", denied.path)
+        defer { try? changeACL("-N", denied.path) }
+        let readable = try fixture.write("readable.bin", bytes: 5_000)
+
+        let reference = await referenceScan(fixture.root)
+        #expect(reference.unreadableItemCount == 1)
+        #expect(reference.isPartial)
+        #expect(reference.fileCount == 1)
+        #expect(reference.largestFiles.map(\.url) == [readable])
+        try await expectBothScansMatch(fixture.root)
+    }
+
+    @Test func readOnlyDirectoryStillListsItsUnsearchableEntries() async throws {
+        let fixture = try ScanFixture()
+        defer { fixture.remove() }
+        let folder = fixture.root.appendingPathComponent("read-only")
+        for index in 0..<108 { _ = try fixture.write("read-only/entry-\(index)", bytes: 1) }
+        try #require(chmod(folder.path, 0o400) == 0)
+        defer { _ = chmod(folder.path, 0o700) }
+
+        let reference = await referenceScan(fixture.root)
+        #expect(reference.unreadableItemCount == 108)
+        #expect(reference.issues.count == 101)
+        #expect(reference.issues.last?.message.hasPrefix("8 additional unreadable") == true)
+        try await expectBothScansMatch(fixture.root)
+    }
+
+    @Test func canonicallyEquivalentDirectoryNamesAreReadSeparately() async throws {
+        let fixture = try ScanFixture()
+        defer { fixture.remove() }
+        // Pass the raw spellings to POSIX so URL normalization cannot merge the paths in the fixture.
+        let composed = fixture.root.path + "/Caf\u{e9}"
+        let decomposed = fixture.root.path + "/Cafe\u{301}"
+        try #require(mkdir(composed, 0o700) == 0)
+        let status = mkdir(decomposed, 0o700)
+        let code = errno
+        if status == -1 && code == EEXIST { return } // The volume has one directory for both spellings.
+        try #require(status == 0)
+        try Self.makeFile(composed + "/picture.jpg", size: 10_000)
+        try Self.makeFile(decomposed + "/notes.txt", size: 5_000)
+
+        let reference = await referenceScan(fixture.root)
+        #expect(reference.fileCount == 2)
+        #expect(reference.children.count == 2)
+        try await expectBothScansMatch(fixture.root)
+    }
+
+    @Test func overlappingScansShareTheDescriptorLimit() async throws {
+        // A soft descriptor limit applies to the entire process, including other test suites.
+        try await #require(processExitsWith: .success) {
+            try await Self.scanWithLoweredDescriptorLimit()
         }
+    }
+
+    private static func scanWithLoweredDescriptorLimit() async throws {
+        let fixture = try ScanFixture()
+        defer { fixture.remove() }
+        for index in 0..<64 {
+            _ = try fixture.write("folder-\(index)/a/b/c/d/e/file.txt", bytes: 4_096)
+        }
+        var originalLimit = rlimit()
+        try #require(getrlimit(RLIMIT_NOFILE, &originalLimit) == 0)
+        // Leave enough descriptors for a serial walk and the test runner's existing open files.
+        let openDescriptors = try FileManager.default.contentsOfDirectory(atPath: "/dev/fd").count
+        var loweredLimit = rlimit(rlim_cur: min(originalLimit.rlim_cur, rlim_t(openDescriptors + 16)),
+                                  rlim_max: originalLimit.rlim_max)
+        try #require(setrlimit(RLIMIT_NOFILE, &loweredLimit) == 0)
+        defer { _ = setrlimit(RLIMIT_NOFILE, &originalLimit) }
+
+        let reference = await DiskMapReference.scan(url: fixture.root)
+        let expectedTree = await DiskMapReference.scanTree(url: fixture.root, policy: .standard)
+        try #require(reference.fileCount == 64)
+        try #require(!reference.isPartial)
+        try await withThrowingTaskGroup(of: DiskTreeReport.self) { group in
+            for _ in 0..<8 {
+                group.addTask { await DiskMapEngine().scanTree(url: fixture.root) }
+            }
+            for try await result in group {
+                try Self.requireMatchingReports(result.report, reference)
+                try #require(result.tree == expectedTree.tree)
+                try #require(result.volumeID == expectedTree.volumeID)
+            }
+        }
+    }
+
+    @Test func categorizesNamesStartingWithCombiningMarks() async throws {
+        let fixture = try ScanFixture()
+        defer { fixture.remove() }
+        _ = try fixture.write("build/\u{301}picture.jpg", bytes: 8_192)
+        _ = try fixture.write("Bundle.app/\u{301}inner/notes.txt", bytes: 4_096)
+        _ = try fixture.write("Folder/notes.txt ", bytes: 4_096)
+        try await expectBothScansMatch(fixture.root)
+    }
+
+    @Test func containersNamedLikeDirectoriesAreMeasuredWhenTheyAreFiles() async throws {
+        let fixture = try ScanFixture()
+        defer { fixture.remove() }
+        _ = try fixture.write("Library/Containers", bytes: 8_192)
+        _ = try fixture.write("Library/Group Containers", bytes: 4_096)
+        try await expectBothScansMatch(fixture.root)
+    }
+
+    @Test func reportsProgressInReadOrder() async throws {
+        let fixture = try ScanFixture()
+        defer { fixture.remove() }
+        _ = try fixture.write("folder/nested.txt", bytes: 4_096)
+        _ = try fixture.write("top-level.txt", bytes: 8_192)
+        let actual = Mutex<[DiskScanProgress]>([])
+        let expected = Mutex<[DiskScanProgress]>([])
+        _ = await DiskMapEngine(progressInterval: 0).scanTree(url: fixture.root) { progress in
+            actual.withLock { $0.append(progress) }
+        }
+        _ = await DiskMapReference.scanTree(url: fixture.root, policy: .standard, progressInterval: 0) { progress in
+            expected.withLock { $0.append(progress) }
+        }
+        #expect(actual.withLock { $0 } == expected.withLock { $0 })
     }
 
     @Test func retainedScanRejectsSymbolicLinkRoot() async throws {
@@ -50,10 +173,10 @@ struct DiskScanDifferentialTests {
         _ = try fixture.write("file.txt", bytes: 4_096)
         let link = fixture.root.appendingPathComponent("loop")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: fixture.root)
+        try await expectBothScansMatch(link)
         let result = await DiskMapEngine().scanTree(url: link)
         #expect(result.report.isPartial)
         #expect(result.report.fileCount == 0)
-        #expect(result.volumeID == nil)
     }
 
     @Test func cancelsDuringTraversal() async throws {
@@ -94,15 +217,15 @@ struct DiskScanDifferentialTests {
             let optimized = await engine.scan(url: fixture.root)
             plainFast.append(start.duration(to: clock.now))
             #expect(optimized.fileCount == 60_000)
-            expectMatchingReports(optimized, baseline)
+            try Self.requireMatchingReports(optimized, baseline)
 
             start = clock.now
-            let baselineTree = await referenceTree(fixture.root, policy: policy)
+            let baselineTree = await DiskMapReference.scanTree(url: fixture.root, policy: .standard)
             treeReference.append(start.duration(to: clock.now))
             start = clock.now
             let optimizedTree = await engine.scanTree(url: fixture.root, policy: policy)
             treeFast.append(start.duration(to: clock.now))
-            expectMatchingReports(optimizedTree.report, baselineTree.report)
+            try Self.requireMatchingReports(optimizedTree.report, baselineTree.report)
             #expect(optimizedTree.tree == baselineTree.tree)
         }
         print("Disk scan, 60,000 files, median of 3: reference \(plainReference.sorted()[1]), optimized \(plainFast.sorted()[1])")
@@ -110,30 +233,54 @@ struct DiskScanDifferentialTests {
     }
 
     private func referenceScan(_ url: URL) async -> DiskMapReport {
-        await DiskMapEngine().referenceScan(url: url)
+        await DiskMapReference.scan(url: url)
     }
 
-    private func referenceTree(_ url: URL, policy: DiskScanPolicy) async -> DiskTreeReport {
-        await DiskMapEngine().referenceScanTree(url: url, policy: policy)
+    private func expectBothScansMatch(_ url: URL) async throws {
+        let engine = DiskMapEngine()
+        try Self.requireMatchingReports(await engine.scan(url: url), await referenceScan(url))
+        let actual = await engine.scanTree(url: url)
+        let expected = await DiskMapReference.scanTree(url: url, policy: .standard)
+        try Self.requireMatchingReports(actual.report, expected.report)
+        #expect(actual.tree == expected.tree)
+        #expect(actual.volumeID == expected.volumeID)
     }
 
-    private func expectMatchingReports(_ actual: DiskMapReport, _ expected: DiskMapReport) {
+    private static func makeFile(_ path: String, size: off_t) throws {
+        let descriptor = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        try #require(descriptor >= 0)
+        defer { close(descriptor) }
+        try #require(ftruncate(descriptor, size) == 0)
+    }
+
+    private func changeACL(_ arguments: String...) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/chmod")
+        process.arguments = arguments
+        try process.run()
+        process.waitUntilExit()
+        try #require(process.terminationStatus == 0)
+    }
+
+    private static func requireMatchingReports(_ actual: DiskMapReport, _ expected: DiskMapReport) throws {
         // Report and issue IDs and scan timestamps are generated for each scan.
-        #expect(actual.url == expected.url)
-        #expect(actual.children == expected.children)
-        #expect(actual.largestFiles == expected.largestFiles)
-        #expect(actual.allocatedBytes == expected.allocatedBytes)
-        #expect(actual.logicalBytes == expected.logicalBytes)
-        #expect(actual.fileCount == expected.fileCount)
-        #expect(actual.issues.map { [$0.url.path, $0.message] } == expected.issues.map { [$0.url.path, $0.message] })
-        #expect(actual.cancelled == expected.cancelled)
-        #expect(actual.isPartial == expected.isPartial)
-        #expect(actual.unreadableItemCount == expected.unreadableItemCount)
-        #expect(actual.categories == expected.categories)
-        #expect(actual.hiddenAllocatedBytes == expected.hiddenAllocatedBytes)
-        #expect(actual.hiddenLogicalBytes == expected.hiddenLogicalBytes)
-        #expect(actual.hiddenFileCount == expected.hiddenFileCount)
-        #expect(actual.kindAllocatedBytes == expected.kindAllocatedBytes)
+        try #require(actual.url == expected.url)
+        try #require(actual.children == expected.children)
+        try #require(actual.largestFiles == expected.largestFiles)
+        try #require(actual.children.map { Array($0.name.utf8) } == expected.children.map { Array($0.name.utf8) })
+        try #require(actual.largestFiles.map { Array($0.url.path.utf8) } == expected.largestFiles.map { Array($0.url.path.utf8) })
+        try #require(actual.allocatedBytes == expected.allocatedBytes)
+        try #require(actual.logicalBytes == expected.logicalBytes)
+        try #require(actual.fileCount == expected.fileCount)
+        try #require(actual.issues.map { [$0.url.path, $0.message] } == expected.issues.map { [$0.url.path, $0.message] })
+        try #require(actual.cancelled == expected.cancelled)
+        try #require(actual.isPartial == expected.isPartial)
+        try #require(actual.unreadableItemCount == expected.unreadableItemCount)
+        try #require(actual.categories == expected.categories)
+        try #require(actual.hiddenAllocatedBytes == expected.hiddenAllocatedBytes)
+        try #require(actual.hiddenLogicalBytes == expected.hiddenLogicalBytes)
+        try #require(actual.hiddenFileCount == expected.hiddenFileCount)
+        try #require(actual.kindAllocatedBytes == expected.kindAllocatedBytes)
     }
 }
 

@@ -51,7 +51,7 @@ Every sheet starts the same way: a serif heading that says what it is about, one
 
 Motion communicates a selection, measurement update, disclosure, or transition. Use short, interruptible native transitions. Avoid perpetual decorative motion; reduced motion keeps immediate feedback without spatial movement.
 
-Preserve visible keyboard focus, accessible labels, shortcuts, and native folder pickers. Permission requests stay beside the action that requires them. A scan reads metadata without downloading cloud files. It attributes shared hard-link bytes once, to the lowest scanned path, and still counts each file path. Cleanup remains a separate reviewed action with its exact access requirements and consequences visible. Store and direct-edition capabilities must remain distinct.
+Preserve visible keyboard focus, accessible labels, shortcuts, and native folder pickers. Permission requests stay beside the action that requires them. A scan reads metadata without downloading cloud files. It attributes shared hard-link bytes once, to the first path it inspects, and still counts each file path. Cleanup remains a separate reviewed action with its exact access requirements and consequences visible. Store and direct-edition capabilities must remain distinct.
 
 Validate the actual native app at its minimum window size and a typical desktop size, in light and dark appearance. Inspect ready, scanning, results, permission, selection, and review states. A screenshot of a sample folder is labeled as a sample; build, upload, submission, and release are separate outcomes.
 

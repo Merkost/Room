@@ -92,7 +92,11 @@ public struct StorageAnalysisReport: Identifiable, Equatable, Sendable {
 /// Organization labels do not establish disposability or authorize any cleanup.
 public enum StorageClassification {
     public static func category(for url: URL) -> StorageCategory {
-        let path = url.path.lowercased()
+        category(forPath: url.path, pathExtension: url.pathExtension.lowercased())
+    }
+
+    private static func category(forPath original: String, pathExtension: @autoclosure () -> String) -> StorageCategory {
+        let path = original.lowercased()
         let components = path.split(separator: "/").map(String.init)
         let names = Set(components)
         if components.contains(where: { $0.hasSuffix(".app") || $0.hasSuffix(".framework") }) ||
@@ -104,15 +108,18 @@ public enum StorageClassification {
         if !names.isDisjoint(with: [".codex", ".claude", ".agents", ".cursor", ".gemini"]) ||
             path.hasSuffix("/application support/codex") || path.contains("/application support/codex/") ||
             path.hasSuffix("/application support/claude") || path.contains("/application support/claude/") { return .agents }
-        return category(forExtension: url.pathExtension.lowercased())
+        return category(forExtension: pathExtension())
     }
 
     /// Carries directory-based classification into the next level without splitting every file's full path.
     struct PathContext {
         private var parent = ""
         private var inherited: StorageCategory?
+        private var requiresFullPath = false
 
         init(path: String) {
+            // A combining mark can make a slash part of a larger Swift Character.
+            requiresFullPath = path.utf8.count(where: { $0 == 47 }) != path.count(where: { $0 == "/" })
             for component in path.split(separator: "/") {
                 self = appending(component.lowercased())
             }
@@ -121,6 +128,7 @@ public enum StorageClassification {
         func appending(_ component: String) -> Self {
             var next = self
             next.parent = component
+            next.requiresFullPath = requiresFullPath || !Self.hasPathBoundary(before: component)
             if inherited == .applications { return next }
             if component.hasSuffix(".app") || component.hasSuffix(".framework") {
                 next.inherited = .applications
@@ -149,10 +157,19 @@ public enum StorageClassification {
             return next
         }
 
-        func category(for name: String) -> StorageCategory {
+        func category(for name: String, path: @autoclosure () -> String, pathExtension: String?) -> StorageCategory {
+            if requiresFullPath || !Self.hasPathBoundary(before: name) {
+                return StorageClassification.category(forPath: path(),
+                    pathExtension: pathExtension ?? (name as NSString).pathExtension.lowercased())
+            }
             if inherited == .applications { return .applications }
             if let category = appending(name.lowercased()).inherited { return category }
-            return StorageClassification.category(forExtension: (name as NSString).pathExtension.lowercased())
+            return StorageClassification.category(forExtension: pathExtension ?? (name as NSString).pathExtension.lowercased())
+        }
+
+        private static func hasPathBoundary(before name: String) -> Bool {
+            guard let first = name.utf8.first, first >= 128 else { return true }
+            return ("/" + name).first == "/"
         }
     }
 
