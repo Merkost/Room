@@ -32,7 +32,7 @@ struct RoomMenuBarView: View {
         let content = presentation
         VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
             diskHero(content.disk)
-            nextStep(content.action)
+            nextStep(content.action, belowGoal: content.disk.belowGoal)
             VStack(spacing: 0) {
                 memoryRow(content.memory)
                 if let room = content.room {
@@ -92,17 +92,22 @@ struct RoomMenuBarView: View {
     }
 
     /// The one filled button.
-    private func nextStep(_ action: RoomPopoverPresentation.Action) -> some View {
-        VStack(spacing: RoomTokens.Space.tight) {
-            Button(action: openCaches) {
-                RoomMaskable(action.title).font(RoomTokens.Typography.bodyStrong)
+    private func nextStep(_ action: RoomPopoverPresentation.Action, belowGoal: Bool) -> some View {
+        let title = belowGoal ? "Make room" : action.title
+        let spoken = belowGoal ? title : (hide.masksNow ? "Caches, hidden" : action.accessibilityLabel)
+        return VStack(spacing: RoomTokens.Space.tight) {
+            Button {
+                if belowGoal { openMakeRoom() } else { openCaches() }
+            } label: {
+                RoomMaskable(title).font(RoomTokens.Typography.bodyStrong)
                     .contentTransition(.numericText())
                     .frame(maxWidth: .infinity)
             }
             .roomPrimary(accent)
-            .accessibilityLabel(hide.masksNow ? "Caches, hidden" : action.accessibilityLabel)
-            .accessibilityIdentifier("RoomPopoverCachesCard")
-            maskedCaption(action.caption)
+            .accessibilityLabel(spoken)
+            .accessibilityHint(belowGoal ? "Opens a plan in Room" : "")
+            .accessibilityIdentifier(belowGoal ? "RoomPopoverMakeRoom" : "RoomPopoverCachesCard")
+            if !belowGoal { maskedCaption(action.caption) }
         }
     }
 
@@ -217,6 +222,11 @@ struct RoomMenuBarView: View {
     }
 
     func openCaches() { open(.clean) }
+
+    func openMakeRoom() {
+        insights.requestedSpacePlan = true
+        openRoom()
+    }
 
     func openOverview() { open(.overview) }
 

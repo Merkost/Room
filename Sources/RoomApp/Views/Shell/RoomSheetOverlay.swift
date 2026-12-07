@@ -9,6 +9,7 @@ struct RoomSheetOverlay<Card: View>: ViewModifier {
     var animated = true
     @ViewBuilder var card: () -> Card
     @Environment(\.roomMotion) private var motion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
         content.overlay {
@@ -21,7 +22,7 @@ struct RoomSheetOverlay<Card: View>: ViewModifier {
                         .transition(.opacity)
                         .accessibilityHidden(true)
                     card()
-                        .background(RoomTokens.Surface.sheetGlass,
+                        .background(reduceTransparency ? RoomTokens.Surface.canvas : RoomTokens.Surface.sheetGlass,
                                     in: RoundedRectangle(cornerRadius: RoomTokens.Screen2.sheetRadius, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: RoomTokens.Screen2.sheetRadius, style: .continuous)
                             .strokeBorder(RoomTokens.Surface.line, lineWidth: 0.5))
