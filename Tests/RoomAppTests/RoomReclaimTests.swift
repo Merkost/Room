@@ -164,6 +164,23 @@ struct RoomReclaimTests {
         }
     }
 
+    @Test @MainActor func aSortReviewWithholdsGainAfterAnInPlaceEdit() async throws {
+        try await withFixture { _, file in
+            let stamp = try #require(FolderTrashEngine.stamp(of: file))
+            let request = FolderTrashRequest(url: file, bytes: ordinary.allocated,
+                                             device: stamp.device, inode: stamp.inode, expectedStamp: stamp)
+            let worker = RoomReclaimCache(diskDevice: { stamp.device }, measure: { _, _ in ordinary })
+            #expect(await worker.review(folders: [request], caches: [], scopes: [], snapshots: 0).onDisk)
+
+            let handle = try FileHandle(forWritingTo: file)
+            try handle.truncate(atOffset: 1)
+            try handle.close()
+            #expect(FolderTrashEngine.identity(of: file)?.inode == stamp.inode)
+            #expect(!(await worker.review(folders: [request], caches: [], scopes: [], snapshots: 0)).onDisk)
+            #expect(!(await worker.review(folders: [request], caches: [], scopes: [], snapshots: nil)).onDisk)
+        }
+    }
+
     @Test @MainActor func aCacheOnAnotherDeviceCannotContributeToTheProjection() async throws {
         try await withFixture { _, file in
             let status = try #require(Reclaim.rootStatus(file))

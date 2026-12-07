@@ -8,6 +8,46 @@ import Testing
 struct RoomSortTests {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
+    @Test @MainActor func keepDropsOverlappingTicksAndAllowsLaterManualTicks() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let kept = item("Café", root: home)
+        let paths = ["Downloads", "Downloads/CAFE\u{301}", "Downloads/Café/child", "Downloads/Café copy"]
+        let own = paths.map { UntouchedItem(url: home.appendingPathComponent($0), bytes: 1, changedAt: now, isDirectory: false) }
+        let found = own.map {
+            RoomFoundRow(item: .init(url: $0.url, place: .appCaches, name: $0.url.lastPathComponent,
+                                     bytes: 1, files: 1, modifiedAt: now, reason: nil), category: .cache, tickable: true)
+        }
+        let cleanUp = RoomCleanUpModel()
+        cleanUp.debugInstall(own)
+        own.forEach { cleanUp.toggle($0.id) }
+        let cache = RoomViewModel()
+        found.forEach { cache.found.toggle($0) }
+        let diskMap = RoomDiskMapModel()
+        diskMap.begin(url: home)
+        for path in paths.suffix(2) { diskMap.ticks.toggle(.init(path: path, name: path, bytes: 1, protection: nil)) }
+        let writer = RoomStateWriter(store: RoomStateStore(directory: home))
+        let developer = RoomDeveloperModel()
+        let sort = RoomSortModel(store: RoomSortStore(writer: writer), didKeep: {
+            cleanUp.untick(overlapping: $0, cache: cache, diskMap: diskMap, developer: developer)
+        })
+        sort.debugInstall(RoomSortSession([kept]))
+        sort.choose(.keep, forCard: UUID(), now: now)
+        #expect(cleanUp.ticked.count == 4)
+        sort.choose(.keep, now: now)
+        #expect(cleanUp.ticked == [own[3].id])
+        #expect(cache.found.ticked == [found[3].id])
+        #expect(diskMap.ticks.ticked == [paths[3]])
+
+        cleanUp.toggle(own[1].id)
+        cache.found.toggle(found[1])
+        diskMap.ticks.toggle(.init(path: paths[0], name: paths[0], bytes: 1, protection: nil))
+        #expect(cleanUp.ticked == [own[1].id, own[3].id])
+        #expect(cache.found.ticked == [found[1].id, found[3].id])
+        #expect(diskMap.ticks.ticked == [paths[0]])
+        await writer.flush(deadline: .seconds(5))
+    }
+
     private func item(_ name: String, bytes: Int64 = 60_000_000, installer: Bool = false,
                       root: URL = URL(fileURLWithPath: "/sample")) -> RoomSortItem {
         let url = root.appendingPathComponent("Downloads").appendingPathComponent(name)

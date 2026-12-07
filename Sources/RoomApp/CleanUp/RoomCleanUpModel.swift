@@ -16,6 +16,19 @@ final class RoomCleanUpModel {
         if ticked.remove(id) == nil { ticked.insert(id) }
     }
 
+    func untick(overlapping path: String, cache: RoomViewModel, diskMap: RoomDiskMapModel, developer: RoomDeveloperModel) {
+        let kept = RoomProtectionPath(path)
+        func overlaps(_ path: String) -> Bool { kept.overlaps(RoomProtectionPath(path)) }
+        ticked = ticked.filter { !overlaps($0) }
+        cache.found.keep(cache.found.ticked.filter { !overlaps($0) })
+        cache.untickCaches(overlapping: [kept])
+        developer.untickBuilds(overlapping: kept)
+        diskMap.ticks.keep { relativePath in
+            guard let url = diskMap.url(for: relativePath) else { return false }
+            return !overlaps(url.path)
+        }
+    }
+
     /// Reads dates on disk, off the main thread. `scopes` are the folders macOS lets Room read.
     func look(in map: RoomStoredTree?, home: URL, excluding: Set<String>, scopes: [URL], now: Date = Date()) async {
         #if DEBUG
@@ -154,10 +167,10 @@ extension RoomCleanUpModel {
                              folderTrash: RoomFolderTrashModel?, keeps: [RoomSortKeep], found: [RoomFoundRow],
                              now: Date = Date(), liveCaches: [RoomMakeRoomPlan.Candidate]? = nil) -> [RoomMakeRoomPlan.Candidate] {
         guard cache.canEditSelection else { return [] }
-        let keptPaths = keeps.filter { $0.isCurrent(at: now) }.map(\.path)
+        let keptPaths = RoomSortKeep.currentPaths(keeps, at: now)
         let ignored = cache.ignoreStore?.rules ?? []
         func held(_ path: String) -> Bool {
-            RoomIgnoreFilter.keeps(path: path, rules: ignored) || keptPaths.contains { RoomSortSearch.overlaps($0, path) }
+            RoomIgnoreFilter.keeps(path: path, rules: ignored) || keptPaths.contains { $0.overlaps(RoomProtectionPath(path)) }
         }
         var items = (liveCaches ?? cache.spacePlanCandidates).filter { !$0.paths.contains(where: held) }
         guard let folderTrash, RoomFolderTrashModel.isAvailable, !folderTrash.isMoving else { return items }

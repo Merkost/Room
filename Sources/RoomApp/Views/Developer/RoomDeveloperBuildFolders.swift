@@ -13,8 +13,19 @@ nonisolated enum RoomDeveloperBuildFolders {
 
     /// Projects ticked for you: untouched for a month, with something to clear, and read in full, since a search cut
     /// short can make a project look older than it is.
-    static func suggested(_ scan: DeveloperProjectScan?, now: Date) -> Set<String> {
-        Set((scan?.projects ?? []).filter { $0.buildBytes > 0 && $0.fullyRead && isStale($0, now: now) }.map(\.id))
+    static func suggested(_ scan: DeveloperProjectScan?, now: Date, keeps: [RoomSortKeep] = []) -> Set<String> {
+        let keptPaths = RoomSortKeep.currentPaths(keeps, at: now)
+        return Set((scan?.projects ?? []).filter {
+            $0.buildBytes > 0 && $0.fullyRead && isStale($0, now: now) && !overlaps($0, keptPaths: keptPaths)
+        }.map(\.id))
+    }
+
+    static func overlaps(_ project: DeveloperFoundProject, keptPaths: [RoomProtectionPath]) -> Bool {
+        guard !keptPaths.isEmpty else { return false }
+        return project.buildFolders.contains { folder in
+            let path = RoomProtectionPath(folder.url.path)
+            return keptPaths.contains { $0.overlaps(path) }
+        }
     }
 
     static func bytes(_ scan: DeveloperProjectScan?, selection: Set<String>) -> Int64 {

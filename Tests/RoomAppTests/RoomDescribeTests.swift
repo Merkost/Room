@@ -6,6 +6,31 @@ import Testing
 
 @Suite("Folders Room leaves", .serialized) @MainActor
 struct RoomDescribeModelTests {
+    @Test func mainWindowDefersFolderDropsWhileCleanUpDescribes() async throws {
+        let world = try DescribeWorld()
+        defer { world.remove() }
+        let descriptions = world.model(waits: true)
+        let model = RoomViewModel(descriptions: descriptions)
+        #if ROOM_APP_STORE
+        let root = RoomRootView(model: model, insights: RoomInsightsModel(), memoryActions: MemoryActionsModel(),
+                                rooms: RoomRoomsModel(), navigation: RoomWindowNavigation(defaults: world.defaults))
+        #else
+        let root = RoomRootView(model: model, insights: RoomInsightsModel(), memoryActions: MemoryActionsModel(),
+                                rooms: RoomRoomsModel(), navigation: RoomWindowNavigation(defaults: world.defaults),
+                                agentWork: AgentWorkModel())
+        #endif
+        #expect(!root.isRoomBusyForFolderDrop)
+        descriptions.update(world.items(["large"]))
+        await descriptions.preparing?.value
+        descriptions.describe()
+        let running = descriptions.running
+        #expect(descriptions.isDescribing)
+        #expect(root.isRoomBusyForFolderDrop)
+        descriptions.stop()
+        await running?.value
+        #expect(!root.isRoomBusyForFolderDrop)
+    }
+
     @Test func nothingIsAskedUntilThePersonAsks() async throws {
         let world = try DescribeWorld()
         defer { world.remove() }

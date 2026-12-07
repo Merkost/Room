@@ -49,7 +49,8 @@ struct RoomRootView: View {
 
     private static func developerModel() -> RoomDeveloperModel {
         RoomDeveloperModel(unreferencedStore: .init(writer: .shared), activityCenter: .shared, discovery: .standard,
-                           descriptions: RoomDescribeModel(library: .shared, automatic: false))
+                           descriptions: RoomDescribeModel(library: .shared, automatic: false),
+                           sortKeeps: RoomFolderTrashModel.isAvailable ? .shared : nil)
     }
 
     private struct SavedViewRequest: Equatable {
@@ -67,11 +68,11 @@ struct RoomRootView: View {
     }
 
     private var destination: RoomDestination { navigation.destination }
-    private var isRoomBusyForFolderDrop: Bool {
+    var isRoomBusyForFolderDrop: Bool {
         if sheet != nil || review != nil || plannedFolders != nil || blocksBackground || showsGoTo || sort != nil {
             return true
         }
-        if model.isWorking || model.isScanning || folderTrash.isMoving || developer.isScanning
+        if model.isWorking || model.isScanning || model.descriptions.isBusy || folderTrash.isMoving || developer.isScanning
             || developer.isChoosingFolder || scanEverything.isRunning || insights.isAnalyzingStorage {
             return true
         }
@@ -483,8 +484,8 @@ struct RoomRootView: View {
 
     @ViewBuilder private var reviewSheet: some View {
         switch review {
-        case .caches:
-            RoomCleanupReviewSheet(model: model, close: closeReview)
+        case .caches(let snapshot):
+            RoomCleanupReviewSheet(model: model, cacheSnapshot: snapshot, close: closeReview)
         case .spacePlan(let plan):
             RoomCleanupReviewSheet(model: model, spacePlan: plan, spacePlanScanIsCurrent: { spacePlanScan == plan.scan },
                                    close: closeReview)
@@ -595,7 +596,7 @@ struct RoomRootView: View {
             if let sort {
                 sortScreen(sort)
             } else {
-                RoomCachesView(model: model, review: { openReview(.caches) },
+                RoomCachesView(model: model, review: openCacheReview,
                     inspect: { sheet = .source($0) }, showHidden: { sheet = .protectedSources },
                     restore: restoreFromCaches,
                     agentWorktreeBytes: heavyAgentWorktreeBytes, reviewWorktrees: reviewAgentWorktrees,
@@ -649,7 +650,11 @@ struct RoomRootView: View {
     private func startSorting() {
         guard RoomFolderTrashModel.isAvailable else { return }
         navigation.select(.screen(.clean), origin: .controlActivation)
-        if sort == nil { sort = RoomSortModel() }
+        if sort == nil {
+            sort = RoomSortModel { [cleanUp, model, developer, diskMap = insights.diskMap] path in
+                cleanUp.untick(overlapping: path, cache: model, diskMap: diskMap, developer: developer)
+            }
+        }
     }
 
     private func sortScreen(_ sort: RoomSortModel) -> some View {
@@ -798,6 +803,10 @@ struct RoomRootView: View {
         review = kind
     }
 
+    private func openCacheReview() {
+        if let snapshot = model.cacheReviewSnapshot { openReview(.caches(snapshot)) }
+    }
+
     private func closeReview() {
         reviewByKeyboard = RoomSelectionOrigin.controlActivation == .keyboard
         review = nil
@@ -867,7 +876,7 @@ struct RoomRootView: View {
             && windowContext?.window != .modal && RoomCommandWindowContext.current != .modal
     }
 
-    private var canPresentSpacePlan: Bool { canOpenScreenFlow && !showsGoTo }
+    var canPresentSpacePlan: Bool { screenActionAvailability.includes(.makeRoom) && !showsGoTo }
 
     private func startMakeRoom() {
         guard canPresentSpacePlan else { return }
@@ -1077,7 +1086,7 @@ struct RoomRootView: View {
         dismissAlert()
         switch action {
         case .checkAgain: model.scan()
-        case .reviewAgain: if model.canReviewCleanup { openReview(.caches) }
+        case .reviewAgain: openCacheReview()
         case .showSkipped, .showWhy: navigation.select(.screen(.history), origin: .programmatic)
         case .showInTrash: model.openTrash()
         case .ok: break
@@ -1086,12 +1095,12 @@ struct RoomRootView: View {
 }
 
 private enum RoomReviewKind: Equatable {
-    case caches
+    case caches(RoomCleanupReview.CacheSnapshot)
     case spacePlan(RoomSpacePlanCacheReview)
     case map(RoomMapCleanupContext)
     static func == (a: Self, b: Self) -> Bool {
         switch (a, b) {
-        case (.caches, .caches): true
+        case (.caches(let x), .caches(let y)): x == y
         case (.spacePlan(let x), .spacePlan(let y)): x == y
         case (.map(let x), .map(let y)): x.request == y.request
         default: false

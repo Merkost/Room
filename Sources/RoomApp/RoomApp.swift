@@ -49,6 +49,7 @@ struct RoomApp: App {
         #endif
         let cacheModel = RoomViewModel(engine: fixtureEngine, cachesCheckStore: RoomCachesCheckStore(writer: .shared),
             makeRoomStore: ledger, activityCenter: activity, ignoreStore: RoomIgnoreStore(), mapStore: .shared,
+            sortKeeps: RoomFolderTrashModel.isAvailable ? .shared : nil,
             descriptions: RoomDescribeModel(library: .shared, most: RoomDescribeModel.everyFolder),
             findInstallers: Self.installerFinder(isFixture: fixtureEngine != nil))
         _model = State(initialValue: cacheModel)

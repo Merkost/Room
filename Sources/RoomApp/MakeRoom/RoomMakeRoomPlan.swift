@@ -73,14 +73,20 @@ nonisolated struct RoomMakeRoomPlan: Equatable, Sendable {
     let groups: [Group]
     let target: Int64
     let total: Int64
-    let shortfall: Int64
-    let freeNow: Int64?
     let freeAfter: Int64?
     let managedIDs: Set<String>
     let scan: RoomSpacePlanScan?
+    private let disk: RoomVolumeCapacity?
     private let available: Int64
 
     var pickedIDs: Set<String> { Set(groups.flatMap(\.items).map(\.id)) }
+    var freeNow: Int64? { disk?.freeBytes }
+    var shortfall: Int64 { max(0, target - RoomDeveloperBuildFolders.sum(groups.map(goalBytes))) }
+
+    private func goalBytes(in group: Group) -> Int64 {
+        guard let disk else { return 0 }
+        return RoomDeveloperBuildFolders.sum(group.items.filter { disk.includes(device: $0.scannedDevice) }.map(\.bytes))
+    }
 
     func replacingTicks(_ ticks: Set<String>) -> Set<String> {
         ticks.subtracting(managedIDs).union(pickedIDs)
@@ -128,8 +134,8 @@ nonisolated struct RoomMakeRoomPlan: Equatable, Sendable {
         let freeAfter = total == 0 ? disk?.freeBytes : disk?.projectedFree(gaining: total, from: device)
         return Self(groups: Tier.allCases.map { tier in
             Group(tier: tier, items: picked.filter { $0.tier == tier }.map(\.item))
-        }, target: target, total: total, shortfall: remaining, freeNow: disk?.freeBytes, freeAfter: freeAfter,
-        managedIDs: Set(ordered.map(\.item.id)), scan: scan, available: RoomDeveloperBuildFolders.sum(ordered.map(\.item.bytes)))
+        }, target: target, total: total, freeAfter: freeAfter, managedIDs: Set(ordered.map(\.item.id)),
+        scan: scan, disk: disk, available: RoomDeveloperBuildFolders.sum(ordered.map(\.item.bytes)))
     }
 
     private static func ancestors(_ path: String) -> [String] {
@@ -161,7 +167,7 @@ nonisolated struct RoomMakeRoomPlan: Equatable, Sendable {
         var bytes: Int64 = 0
         var filledTiers: [Tier] = []
         for group in groups {
-            bytes = RoomDeveloperBuildFolders.sum([bytes, group.bytes])
+            bytes = RoomDeveloperBuildFolders.sum([bytes, goalBytes(in: group)])
             filledTiers += Array(repeating: group.tier, count: min(count, Int(bytes / unit)) - filledTiers.count)
         }
         return DotBar(unit: unit, count: count, filledTiers: filledTiers,

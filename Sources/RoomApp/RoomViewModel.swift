@@ -36,6 +36,7 @@ final class RoomViewModel {
     let cachesCheckStore: RoomCachesCheckStore
     let makeRoomStore: RoomMakeRoomStore?
     @ObservationIgnored private let mapStore: RoomTreeStore?
+    private let sortKeeps: RoomSortStore?
     let activityCenter: RoomActivityCenter?
     let ignoreStore: RoomIgnoreStore?
     private(set) var sources: [RoomSource] = []
@@ -245,6 +246,10 @@ final class RoomViewModel {
         #endif
     }
     var canReviewCleanup: Bool { canEditSelection && selectedBytes > 0 }
+    var cacheReviewSnapshot: RoomCleanupReview.CacheSnapshot? {
+        guard canReviewCleanup, let report else { return nil }
+        return .init(reportID: report.id, rows: cleanupRows, selected: selection)
+    }
     var cleanupRows: [RoomCleanupReview.Row] {
         sources.filter(\.isAvailable).map { source in
             cleanupRow(source.id, name: source.name, bytes: source.eligibleBytes,
@@ -287,7 +292,7 @@ final class RoomViewModel {
 
     init(engine: CacheEngine? = nil, cachesCheckStore: RoomCachesCheckStore = RoomCachesCheckStore(),
          makeRoomStore: RoomMakeRoomStore? = nil, activityCenter: RoomActivityCenter? = nil,
-         ignoreStore: RoomIgnoreStore? = nil, mapStore: RoomTreeStore? = nil,
+         ignoreStore: RoomIgnoreStore? = nil, mapStore: RoomTreeStore? = nil, sortKeeps: RoomSortStore? = nil,
          access: RoomFileAccess? = nil, beforeScanPublication: (@MainActor (ScanReport) async -> Void)? = nil,
          storePicker: (@MainActor (URL, Bool) async -> URL?)? = nil, descriptions: RoomDescribeModel? = nil,
          findInstallers: (@Sendable () -> [OldInstaller])? = nil) {
@@ -298,6 +303,7 @@ final class RoomViewModel {
         self.activityCenter = activityCenter
         self.ignoreStore = ignoreStore
         self.mapStore = mapStore
+        self.sortKeeps = sortKeeps
         self.beforeScanPublication = beforeScanPublication
         #if ROOM_APP_STORE
         let access = access ?? .shared
@@ -407,6 +413,7 @@ final class RoomViewModel {
         currentScanPath = "Preparing cache and temporary locations…"
         scanTask = Task { [weak self, engine] in
             await self?.ignoreStore?.load()
+            await self?.sortKeeps?.load()
             guard self?.scanGeneration == generation else { return }
             #if ROOM_APP_STORE
             let scopes = approvedFolders.map { ($0, $0.startAccessingSecurityScopedResource()) }
@@ -496,9 +503,25 @@ final class RoomViewModel {
 
     func selectRecommended() {
         guard canEditSelection else { return }
+        setRecommendedSelection()
+        selectionChanged()
+    }
+
+    private func setRecommendedSelection() {
         selection = Set(candidateIndex.keys.filter(isTickedForYou))
         excludedEntryIDs = []
-        selectionChanged()
+        if let sortKeeps { untickCaches(overlapping: RoomSortKeep.currentPaths(sortKeeps.records, at: .now)) }
+    }
+
+    func untickCaches(overlapping keptPaths: [RoomProtectionPath]) {
+        guard !keptPaths.isEmpty else { return }
+        let conflicts = selectedEntryIDs.filter { id in
+            guard let item = cleanupCandidatesByID[id] else { return false }
+            let path = RoomProtectionPath(item.url.path)
+            return keptPaths.contains { $0.overlaps(path) }
+        }
+        excludedEntryIDs.formUnion(conflicts)
+        selection = selection.filter { !selectedIDs(for: $0).isEmpty }
     }
 
     func clearSelection() {
@@ -652,6 +675,21 @@ final class RoomViewModel {
             if !putBack.contains(sourceID), let index = candidateIndex[sourceID] { ids.formUnion(index.ids) }
         }
         return entryIDs.isSubset(of: available)
+    }
+
+    func setSpacePlanReviewSelection(_ review: RoomSpacePlanCacheReview, row: RoomCleanupReview.Row, selected: Bool) {
+        guard canEditSelection, review.rows.contains(row),
+              isCurrentSpacePlanReview(review, entryIDs: row.entryIDs) else { return }
+        if selected {
+            for key in review.sourceIDs {
+                guard let index = candidateIndex[key], !index.ids.isDisjoint(with: row.entryIDs) else { continue }
+                if selection.insert(key).inserted { excludedEntryIDs.formUnion(index.ids) }
+            }
+            excludedEntryIDs.subtract(row.entryIDs)
+        } else {
+            excludedEntryIDs.formUnion(row.entryIDs)
+            selection = selection.filter { !selectedIDs(for: $0).isEmpty }
+        }
     }
 
     func source(containing path: String) -> RoomSource? {
@@ -1085,10 +1123,13 @@ final class RoomViewModel {
             }
         }
         candidateIndex = candidates
-        let available = Set(candidateIndex.keys)
-        selection = selectInitially ? available.filter(isTickedForYou) : selection.intersection(available)
-        excludedEntryIDs.formIntersection(candidateIndex.values.reduce(into: Set<UUID>()) { $0.formUnion($1.ids) })
-        selection = selection.filter { !selectedIDs(for: $0).isEmpty }
+        if selectInitially {
+            setRecommendedSelection()
+        } else {
+            selection.formIntersection(candidateIndex.keys)
+            excludedEntryIDs.formIntersection(candidateIndex.values.reduce(into: Set<UUID>()) { $0.formUnion($1.ids) })
+            selection = selection.filter { !selectedIDs(for: $0).isEmpty }
+        }
         if allowsCleanup {
             #if ROOM_APP_STORE
             let scopes = fileAccess.folders.map(\.url)

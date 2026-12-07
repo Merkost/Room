@@ -7,11 +7,12 @@ import Testing
 
 struct RoomMakeRoomPlanTests {
     private let gb: Int64 = 1_000_000_000
+    private var displayedDisk: RoomVolumeCapacity? { RoomVolumeCapacity(capacityBytes: 100 * gb, freeBytes: 20 * gb, device: 14) }
     private typealias Candidate = RoomMakeRoomPlan.Candidate
 
     private func item(_ id: String, _ size: Int64, _ kind: Candidate.Kind = .cache(.init(loss: .rebuilds, proof: .rule)),
-                      _ readiness: Candidate.Readiness = .ready, tickable: Bool = true) -> Candidate {
-        .init(id: id, bytes: size * gb, kind: kind, readiness: readiness, tickable: tickable)
+                      _ readiness: Candidate.Readiness = .ready, tickable: Bool = true, scannedDevice: UInt64? = 14) -> Candidate {
+        .init(id: id, bytes: size * gb, kind: kind, readiness: readiness, tickable: tickable, scannedDevice: scannedDevice)
     }
 
     @Test func cheapestTierAndLargestWithinItComeFirst() {
@@ -40,7 +41,7 @@ struct RoomMakeRoomPlanTests {
                      item("unknown", 20, .cache(.init(loss: .unknown))),
                      item("guess", 20, .cache(.init(loss: .rebuilds, proof: .guess))),
                      item("personal", 20, .other), item("unused app", 20, .other), item("app data", 20, .other)]
-        let plan = RoomMakeRoomPlan.plan(from: input, target: 20 * gb)
+        let plan = RoomMakeRoomPlan.plan(from: input, target: 20 * gb, disk: displayedDisk)
         #expect(plan.pickedIDs == ["known"])
         #expect(plan.shortfall == 19 * gb)
     }
@@ -52,7 +53,7 @@ struct RoomMakeRoomPlanTests {
     }
 
     @Test func zeroAndImpossibleTargetsHaveAnExactShortfallAndSpaceAfter() {
-        let input = [item("cache", 5), item("zero bytes", 0)]
+        let input = [item("cache", 5, scannedDevice: nil), item("zero bytes", 0)]
         let disk = RoomVolumeCapacity(capacityBytes: 22 * gb, freeBytes: 19 * gb, device: 14)
         let zero = RoomMakeRoomPlan.plan(from: input, target: 0, disk: disk)
         #expect(zero.pickedIDs.isEmpty)
@@ -61,7 +62,7 @@ struct RoomMakeRoomPlanTests {
 
         let impossible = RoomMakeRoomPlan.plan(from: input, target: Int64.max, disk: disk)
         #expect(impossible.pickedIDs == ["cache"])
-        #expect(impossible.shortfall == Int64.max - 5 * gb)
+        #expect(impossible.shortfall == Int64.max)
         #expect(impossible.freeNow == 19 * gb)
         #expect(impossible.freeAfter == nil)
         #expect(impossible.spaceLine == nil)
@@ -85,6 +86,22 @@ struct RoomMakeRoomPlanTests {
         #expect(mixed.spaceLine == nil)
     }
 
+    @Test(arguments: [UInt64(12), nil])
+    func picksWithoutMatchingDeviceEvidenceDoNotReachTheGoal(_ otherDevice: UInt64?) throws {
+        let disk = try #require(RoomVolumeCapacity(capacityBytes: 22 * gb, freeBytes: 12 * gb, device: 14))
+        var local = item("local", 5)
+        local.scannedDevice = 14
+        var other = item("other", 3)
+        other.scannedDevice = otherDevice
+        let plan = RoomMakeRoomPlan.plan(from: [local, other], target: 7 * gb, disk: disk)
+        #expect(plan.pickedIDs == ["local", "other"])
+        #expect(plan.shortfall == 2 * gb)
+        #expect(plan.resultLine == "2 GB short")
+        let bar = try #require(plan.dotBar(hidden: false))
+        #expect(Double(bar.filledTiers.count) < bar.goal)
+        #expect(RoomMakeRoomPlan.plan(from: [local, other], target: 7 * gb).shortfall == 7 * gb)
+    }
+
     @Test func amountStartsAtTheGapThenRemembersTheLastChoice() {
         #expect(RoomMakeRoomPlan.initialTarget(remembered: -1, goal: 50 * gb, freeNow: 43 * gb) == 7 * gb)
         #expect(RoomMakeRoomPlan.initialTarget(remembered: -1, goal: 50 * gb, freeNow: 51 * gb) == 20 * gb)
@@ -93,7 +110,7 @@ struct RoomMakeRoomPlanTests {
     }
 
     @Test func hideMasksSpokenAmountsAndRemovesTheDotGeometry() {
-        let plan = RoomMakeRoomPlan.plan(from: [item("cache", 15)], target: 20 * gb)
+        let plan = RoomMakeRoomPlan.plan(from: [item("cache", 15)], target: 20 * gb, disk: displayedDisk)
         #expect(plan.spokenBreakdown(hide: .init(isOn: true)) == "Sizes hidden")
         #expect(plan.spokenBreakdown(hide: .off).contains("5 GB short"))
         #expect(plan.dotBar(hidden: true) == nil)
@@ -101,8 +118,8 @@ struct RoomMakeRoomPlanTests {
 
     @Test func theSameDotUnitSurvivesChangesToTheTarget() throws {
         let input = [item("cache", 20), item("installer", 10, .oldInstaller)]
-        let first = try #require(RoomMakeRoomPlan.plan(from: input, target: 20 * gb).dotBar(hidden: false))
-        let next = try #require(RoomMakeRoomPlan.plan(from: input, target: 25 * gb).dotBar(hidden: false))
+        let first = try #require(RoomMakeRoomPlan.plan(from: input, target: 20 * gb, disk: displayedDisk).dotBar(hidden: false))
+        let next = try #require(RoomMakeRoomPlan.plan(from: input, target: 25 * gb, disk: displayedDisk).dotBar(hidden: false))
         #expect(first.unit == next.unit)
         #expect(first.filledTiers.count < next.filledTiers.count)
         #expect(Set(first.filledTiers) == [.rebuilds])
@@ -146,6 +163,54 @@ struct RoomMakeRoomPlanTests {
                                       volume: .init(totalBytes: 200 * gb, availableBytes: 20 * gb), cancelled: false))
         #expect(!cache.isCurrentSpacePlanReview(review, entryIDs: approvedIDs))
         #expect(cache.makeSpacePlanCacheReview(plan) == nil, "a new report cannot renew the old proposal")
+    }
+
+    @Test @MainActor func untickingAPlanEntryKeepsTheOtherTicksInCleanUp() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let writer = RoomStateWriter(store: RoomStateStore(directory: home))
+        let keeps = RoomSortStore(writer: writer)
+        func entry(_ name: String, _ bytes: Int64) -> CacheEntry {
+            .init(id: UUID(), url: home.appendingPathComponent(name), name: name, byteCount: bytes,
+                  modifiedAt: .now, eligibility: .eligible, fileCount: 1)
+        }
+        let first = entry("First", 4 * gb), second = entry("Second", 3 * gb), unrelated = entry("Unrelated", gb)
+        func group(_ source: String, _ entries: [CacheEntry]) -> CacheGroup {
+            .init(id: source, title: source, subtitle: "", symbol: "folder", category: "developer",
+                  rootURL: home, consequence: "", entries: entries, issues: [])
+        }
+        let model = RoomViewModel(engine: CacheEngine(configuration: .init(roots: [], homeDirectory: home),
+                                                      activityDirectory: home, processProvider: { [] },
+                                                      trashProvider: { _ in throw CocoaError(.featureUnsupported) }),
+                                  sortKeeps: keeps)
+        let id = UUID()
+        model.debugInstall(.init(id: id, scannedAt: .now, groups: [group("go-build", [first, second]), group("ccache", [unrelated])],
+                                 protectedData: [], issues: [], volume: .init(totalBytes: 20 * gb, availableBytes: gb), cancelled: false))
+        let plan = RoomMakeRoomPlan.plan(from: model.spacePlanCandidates, target: 6 * gb, scan: .init(caches: id, projects: nil))
+        let review = try #require(model.makeSpacePlanCacheReview(plan))
+        let row = try #require(review.rows.first { $0.entryIDs == [first.id] })
+        #expect(review.entryIDs == [first.id, second.id])
+        model.applySpacePlan(plan)
+        model.setSelection(id: "ccache", selected: true)
+        model.setSpacePlanReviewSelection(review, row: row, selected: false)
+        #expect(model.selectedEntryIDs == [second.id, unrelated.id])
+        model.setSpacePlanReviewSelection(review, row: row, selected: true)
+        #expect(model.selectedEntryIDs == [first.id, second.id, unrelated.id])
+
+        #if !ROOM_APP_STORE
+        let kept = RoomSortItem(url: first.url, bytes: first.byteCount, changedAt: .now, fileCount: 1,
+                                kind: .documents, installer: false,
+                                stamp: .init(device: 1, inode: 2, modifiedAt: .init(seconds: 100),
+                                             changedAt: .init(seconds: 100), isDirectory: false))
+        await keeps.load()
+        keeps.remember(kept, at: .now)
+        model.selectRecommended()
+        #expect(model.selectedEntryIDs == [second.id, unrelated.id])
+        let options = RoomCleanUpModel().spacePlanCandidates(cache: model, developer: RoomDeveloperModel(),
+                                                             folderTrash: nil, keeps: keeps.records, found: [])
+        #expect(options.map(\.id) == ["ccache"])
+        await writer.flush(deadline: .seconds(5))
+        #endif
     }
 
     @Test @MainActor func planRechecksCacheOwnersWhenOfferingAndWhenPicking() async throws {
@@ -213,7 +278,136 @@ struct RoomMakeRoomPlanTests {
         #expect(!insights.takeSpacePlanRequest(whenAvailable: true))
     }
 
+    @Test @MainActor func menuRequestWaitsForTheCleanUpScanAndTheOverviewBoard() {
+        let board = RoomScanEverything()
+        board.sources = [.caches: .init(unavailable: { nil }, start: {}, stop: {}, read: { _ in .init(finished: true) })]
+        RoomScanEverything.debugInjected = board
+        defer { board.dismiss(); RoomScanEverything.debugInjected = nil }
+        let insights = RoomInsightsModel()
+        func window(_ model: RoomViewModel) -> RoomRootView {
+            #if ROOM_APP_STORE
+            RoomRootView(model: model, insights: insights, memoryActions: MemoryActionsModel(),
+                         rooms: RoomRoomsModel(), navigation: RoomWindowNavigation())
+            #else
+            RoomRootView(model: model, insights: insights, memoryActions: MemoryActionsModel(),
+                         rooms: RoomRoomsModel(), navigation: RoomWindowNavigation(), agentWork: AgentWorkModel())
+            #endif
+        }
+        insights.requestedSpacePlan = true
+        let busy = RoomViewModel()
+        busy.debugScanning(done: 1, total: 2)
+        #expect(!window(busy).canPresentSpacePlan)
+        let idle = window(RoomViewModel())
+        board.start()
+        #expect(board.isPresented && !board.isRunning)
+        #expect(!insights.takeSpacePlanRequest(whenAvailable: idle.canPresentSpacePlan))
+        #expect(insights.requestedSpacePlan)
+        board.dismiss()
+        #expect(insights.takeSpacePlanRequest(whenAvailable: idle.canPresentSpacePlan))
+    }
+
     #if !ROOM_APP_STORE
+    @Test(arguments: [false, true]) @MainActor
+    func ordinaryReviewMovesOnlyNamedEntriesAndRefusesAReplacementScan(_ replacesScan: Bool) async throws {
+        let home = URL(fileURLWithPath: "/private/tmp", isDirectory: true).appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let trash = home.appendingPathComponent("Sample Trash", isDirectory: true)
+        let urls = [home.appendingPathComponent("First", isDirectory: true), home.appendingPathComponent("Second", isDirectory: true)]
+        for folder in urls + [trash] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        defer { try? FileManager.default.removeItem(at: home) }
+        for folder in urls { try Data(repeating: 1, count: 8192).write(to: folder.appendingPathComponent("entry")) }
+        let roots = zip(["go-build", "ccache"], urls).map { id, url in
+            CacheRoot(id: id, title: url.lastPathComponent, subtitle: "", symbol: "folder", category: "developer",
+                      url: url, consequence: "", minimumAge: 0, scope: .folderItself)
+        }
+        let engine = CacheEngine(configuration: .init(roots: roots, homeDirectory: home),
+                                 activityDirectory: home.appendingPathComponent("Receipts"), processProvider: { [] },
+                                 fixtureTrashDirectory: trash, trashProvider: { original in
+            let destination = trash.appendingPathComponent(original.lastPathComponent)
+            try FileManager.default.moveItem(at: original, to: destination)
+            return destination
+        })
+        let suite = roomTestSuite(UUID().uuidString)
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = RoomViewModel(engine: engine, cachesCheckStore: RoomCachesCheckStore(defaults: defaults))
+        let report = await engine.scan()
+        model.debugInstall(report)
+        model.setSelection(id: "ccache", selected: false)
+        let snapshot = try #require(model.cacheReviewSnapshot)
+        let named = RoomCleanupReview(rows: snapshot.rows, selected: snapshot.selected, store: false)
+        let sheet = RoomCleanupReviewSheet(model: model, cacheSnapshot: snapshot)
+        try #require(named.selectedEntryIDs.count == 1)
+
+        if replacesScan {
+            model.debugInstall(.init(id: UUID(), scannedAt: .now, groups: report.groups,
+                                     protectedData: report.protectedData, issues: report.issues,
+                                     volume: report.volume, cancelled: false))
+            try #require(named.selectedEntryIDs.isSubset(of: model.selectedEntryIDs))
+            #expect(await sheet.moveCaches(named) == nil)
+            #expect(urls.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+            return
+        }
+        model.setSelection(id: "ccache", selected: true)
+        let receipt = try #require(await sheet.moveCaches(named))
+        #expect(Set(receipt.items.filter { $0.status == .trashed }.map(\.id)) == named.selectedEntryIDs)
+        #expect(FileManager.default.fileExists(atPath: urls[1].path))
+    }
+
+    @Test(arguments: [false, true]) @MainActor
+    func mixedReviewRechecksFolderOwnersAfterTheCacheMove(_ ownerOpens: Bool) async throws {
+        let home = URL(fileURLWithPath: "/private/tmp", isDirectory: true).appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let cache = home.appendingPathComponent("Cache", isDirectory: true)
+        let found = home.appendingPathComponent("com.example.app", isDirectory: true)
+        let trash = home.appendingPathComponent("Sample Trash", isDirectory: true)
+        for folder in [cache, found, trash] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        defer { try? FileManager.default.removeItem(at: home) }
+        try Data(repeating: 1, count: 8192).write(to: cache.appendingPathComponent("entry"))
+        let root = CacheRoot(id: "go-build", title: "Cache", subtitle: "", symbol: "folder", category: "developer",
+                             url: cache, consequence: "", minimumAge: 0, scope: .folderItself)
+        let ownerIsOpen = Mutex(false)
+        let engine = CacheEngine(configuration: .init(roots: [root], homeDirectory: home),
+                                 activityDirectory: home.appendingPathComponent("Cache Receipts"), processProvider: { [] },
+                                 fixtureTrashDirectory: trash, trashProvider: { original in
+            ownerIsOpen.withLock { $0 = ownerOpens }
+            let destination = trash.appendingPathComponent("Cache")
+            try FileManager.default.moveItem(at: original, to: destination)
+            return destination
+        })
+        let suite = roomTestSuite(UUID().uuidString)
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = RoomViewModel(engine: engine, cachesCheckStore: RoomCachesCheckStore(defaults: defaults))
+        model.debugInstall(await engine.scan())
+        let ids = model.selectedEntryIDs
+        try #require(ids.count == 1)
+        let folders = RoomFolderTrashModel(home: home, directory: home.appendingPathComponent("Folder Receipts"), trash: { original in
+            let destination = trash.appendingPathComponent(original.lastPathComponent)
+            try FileManager.default.moveItem(at: original, to: destination)
+            return destination
+        })
+        let review = try #require(folders.review([(found, found.lastPathComponent, gb)]))
+        let sheet = RoomFolderReviewSheet(review: review, model: folders, caches: RoomReviewedCaches(rows: []) {
+            await model.cleanSelected(reviewedIDs: ids, showsAlert: false)
+        }, stillAllowed: {
+            let item = RoomLeftItem(url: found, place: .appCaches, name: found.lastPathComponent, bytes: gb,
+                                    files: 2, modifiedAt: .now, reason: nil)
+            let running: [RoomRunningApp] = ownerIsOpen.withLock { $0 }
+                ? [.init(bundleID: "com.example.app", name: "Example")] : []
+            let groups = RoomFoundList.make(items: [item],
+                words: { _ in .init(owner: "Example", kind: .cache, regenerates: .yes, certainty: .likely) },
+                subject: { _ in .init(name: item.name, path: item.url.path, place: .appCaches, bytes: gb, files: 2) },
+                protected: [], running: running, canMove: true)
+            return RoomFoundList.stillTickable([found], in: groups)
+        }) { _, _ in }
+        try #require(await sheet.stillAllowed())
+        let outcome = try #require(await sheet.moveReviewedItems(cautions: [[]]))
+        #expect(outcome.caches?.trashedCount == 1)
+        #expect(outcome.isComplete(cacheIDs: ids, folderCount: 1) == !ownerOpens)
+        #expect(outcome.foldersChanged == ownerOpens)
+        #expect(outcome.folderStayed(at: 0) == ownerOpens)
+        #expect(FileManager.default.fileExists(atPath: found.path) == ownerOpens)
+    }
+
     @Test @MainActor func planAndHandTicksMakeTheSameMoveRequests() async throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
             .resolvingSymlinksInPath()
@@ -370,7 +564,7 @@ struct RoomMakeRoomPlanTests {
     @Test @MainActor func storePlannerUsesOnlyExistingCacheMoves() {
         let plan = RoomMakeRoomPlan.plan(from: [item("approved cache", 3),
             item("installer", 8, .oldInstaller, tickable: RoomFolderTrashModel.isAvailable),
-            item("build", 9, .oldBuild, tickable: RoomFolderTrashModel.isAvailable)], target: 20 * gb)
+            item("build", 9, .oldBuild, tickable: RoomFolderTrashModel.isAvailable)], target: 20 * gb, disk: displayedDisk)
         #if ROOM_APP_STORE
         #expect(plan.pickedIDs == ["approved cache"])
         #expect(plan.shortfall == 17 * gb)

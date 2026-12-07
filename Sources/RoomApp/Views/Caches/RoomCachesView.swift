@@ -359,7 +359,6 @@ struct RoomCachesView: View {
                 scanIsCurrent() && cachesAreCurrent() && !RoomHideControl.shared.state.masksNow
             }
         }, scanIsCurrent: scanIsCurrent, stillAllowed: {
-            guard cachesAreCurrent() else { return false }
             guard !found.isEmpty else { return true }
             let groups = await model.foundGroupsInput(folderTrash).readGroups()
             return !Task.isCancelled && RoomFoundList.stillTickable(found, in: groups)

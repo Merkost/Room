@@ -41,7 +41,11 @@ nonisolated struct RoomVolumeCapacity: Equatable, Sendable {
     }
 
     func projectedFree(gaining bytes: Int64, from scannedDevice: UInt64?) -> Int64? {
-        guard let device, scannedDevice == device else { return nil }
+        guard includes(device: scannedDevice) else { return nil }
         return freeBytes + min(max(0, bytes), capacityBytes - freeBytes)
+    }
+
+    func includes(device scannedDevice: UInt64?) -> Bool {
+        device != nil && scannedDevice == device
     }
 }

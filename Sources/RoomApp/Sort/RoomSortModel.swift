@@ -11,8 +11,12 @@ final class RoomSortModel {
     private(set) var loadedMapRevision: UUID?
     @ObservationIgnored private var loadID = UUID()
     private let store: RoomSortStore
+    private let didKeep: (String) -> Void
 
-    init(store: RoomSortStore = .shared) { self.store = store }
+    init(store: RoomSortStore = .shared, didKeep: @escaping (String) -> Void = { _ in }) {
+        self.store = store
+        self.didKeep = didKeep
+    }
 
     var keepWriteFailed: Bool { store.writeFailed }
 
@@ -59,7 +63,10 @@ final class RoomSortModel {
     func choose(_ choice: RoomSortSession.Choice, forCard expected: UUID? = nil, now: Date = Date()) {
         guard !isLoading, expected == nil || expected == cardID, let step = session.choose(choice) else { return }
         cardID = UUID()
-        if choice == .keep { store.remember(step.item, at: now) }
+        if choice == .keep {
+            store.remember(step.item, at: now)
+            didKeep(step.item.id)
+        }
     }
 
     func undo(now: Date = Date()) {

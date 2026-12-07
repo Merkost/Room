@@ -16,7 +16,12 @@ nonisolated struct RoomMapCleanupTarget: Equatable {
 @Observable @MainActor
 final class RoomDiskMapModel {
     private var revision = UUID()
-    private(set) var current: RoomStoredTree?
+    private(set) var current: RoomStoredTree? {
+        didSet {
+            ticks.shows(map: current?.rootID)
+            ticks.keep { current?.tree.descendant(at: $0) != nil }
+        }
+    }
     private(set) var rootURL: URL?
     private(set) var changedAt: Date?
     private(set) var pendingFolder: URL?
@@ -27,6 +32,7 @@ final class RoomDiskMapModel {
     private(set) var progress: DiskScanProgress?
     private(set) var blueprint: RoomBlueprint?
     private(set) var catalog = RoomTreeCatalog()
+    var ticks = RoomMapSelection()
 
     var level: RoomTreeNode? { current?.tree.descendant(at: levelPath) }
     var trail: [RoomTreeNode] { current?.tree.trail(to: levelPath) ?? [] }
@@ -47,6 +53,7 @@ final class RoomDiskMapModel {
 
     func begin(url: URL) {
         revision = UUID()
+        ticks.clear()
         if rootURL?.standardizedFileURL != url.standardizedFileURL {
             current = nil
             levelPath = ""
@@ -64,6 +71,7 @@ final class RoomDiskMapModel {
     /// A folder is rescanned inside the shown map: the map stays on screen, with no blueprint drawn over it.
     func beginSplice() {
         revision = UUID()
+        ticks.clear()
         progress = nil
         blueprint = nil
     }
@@ -96,7 +104,10 @@ final class RoomDiskMapModel {
 
     func install(_ map: RoomStoredTree, url: URL, isHome: Bool = false) {
         revision = UUID()
-        if rootURL?.standardizedFileURL != url.standardizedFileURL { levelPath = "" }
+        if rootURL?.standardizedFileURL != url.standardizedFileURL {
+            levelPath = ""
+            ticks.clear()
+        }
         rootURL = url
         pendingFolder = nil
         current = map
@@ -108,6 +119,7 @@ final class RoomDiskMapModel {
 
     func restore(_ map: RoomStoredTree, previous: RoomStoredTree?, root: RoomTreeStore.Root, url: URL?) {
         revision = UUID()
+        if rootURL?.standardizedFileURL != url?.standardizedFileURL { ticks.clear() }
         rootURL = url
         pendingFolder = nil
         current = map

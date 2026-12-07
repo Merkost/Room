@@ -27,13 +27,16 @@ nonisolated struct RoomReclaimTarget: Sendable {
     let expected: Identity?
     let scanned: FileIdentity?
     let fingerprint: String?
+    var expectedStamp: FolderTrashStamp?
     let bytes: Int64
 
-    init(url: URL, expected: Identity? = nil, scanned: FileIdentity? = nil, fingerprint: String? = nil, bytes: Int64 = 0) {
+    init(url: URL, expected: Identity? = nil, scanned: FileIdentity? = nil, fingerprint: String? = nil,
+         expectedStamp: FolderTrashStamp? = nil, bytes: Int64 = 0) {
         self.url = url
         self.expected = scanned.map { .init(device: $0.device, inode: $0.inode) } ?? expected
         self.scanned = scanned
         self.fingerprint = fingerprint
+        self.expectedStamp = expectedStamp
         self.bytes = bytes
     }
 }
@@ -154,6 +157,7 @@ actor RoomReclaimCache {
         }
         let estimate = measure(target.url, status)
         guard !Task.isCancelled, Reclaim.rootStatus(target.url).map(Version.init) == version else { return nil }
+        if let expectedStamp = target.expectedStamp, FolderTrashEngine.stamp(of: target.url) != expectedStamp { return nil }
         if let estimate, estimate.complete, let identity = target.scanned, let fingerprint = target.fingerprint,
            !CacheEngine.matchesScan(of: target.url, identity: identity, fingerprint: fingerprint, limit: Self.walkLimit) {
             return nil
@@ -186,7 +190,7 @@ actor RoomReclaimCache {
                 scopes: [URL], snapshots: Int?) -> RoomReviewReclaim {
         let folders = folders.enumerated().map { index, request in
             let target = RoomReclaimTarget(url: request.url, expected: .init(device: request.device, inode: request.inode),
-                                           bytes: request.bytes)
+                                           expectedStamp: request.expectedStamp, bytes: request.bytes)
             return RoomReviewReclaim.Row(id: .folder(index), targets: [target])
         }
         let caches = caches.map { RoomReviewReclaim.Row(id: .cache($0.id), targets: $0.candidates.map(\.reclaimTarget)) }
@@ -201,12 +205,18 @@ actor RoomReclaimCache {
             for target in row.targets {
                 guard !Task.isCancelled, target.expected != nil else { return .empty }
                 let path = target.url.path
-                if let other = targets[path], other.expected != target.expected
-                    || (other.scanned != nil && target.scanned != nil && other.scanned != target.scanned)
-                    || (other.fingerprint != nil && target.fingerprint != nil && other.fingerprint != target.fingerprint) {
-                    return .empty
+                if let other = targets[path] {
+                    guard other.expected == target.expected,
+                          other.scanned == nil || target.scanned == nil || other.scanned == target.scanned,
+                          other.fingerprint == nil || target.fingerprint == nil || other.fingerprint == target.fingerprint,
+                          other.expectedStamp == nil || target.expectedStamp == nil || other.expectedStamp == target.expectedStamp
+                    else { return .empty }
+                    var preferred = other.scanned == nil ? target : other
+                    preferred.expectedStamp = other.expectedStamp ?? target.expectedStamp
+                    targets[path] = preferred
+                } else {
+                    targets[path] = target
                 }
-                if targets[path]?.scanned == nil { targets[path] = target }
                 rowPaths[row.id, default: []].insert(path)
             }
         }

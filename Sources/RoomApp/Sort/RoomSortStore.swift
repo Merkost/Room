@@ -16,6 +16,10 @@ nonisolated struct RoomSortKeep: Codable, Equatable, Sendable {
 
     func isCurrent(at now: Date) -> Bool { now.timeIntervalSince(keptAt) < Self.lifetime }
 
+    static func currentPaths(_ keeps: [Self], at now: Date) -> [RoomProtectionPath] {
+        keeps.filter { $0.isCurrent(at: now) }.map { RoomProtectionPath($0.path) }
+    }
+
     func matches(_ item: RoomSortItem, now: Date) -> Bool {
         isCurrent(at: now) && RoomProtectionPath(path) == RoomProtectionPath(item.id)
             && (stamp == item.stamp || (!path.utf8.elementsEqual(item.id.utf8) && sameFileAndModification(as: item.stamp)))

@@ -24,18 +24,20 @@ struct RoomFolderReviewSheet: View {
     let model: RoomFolderTrashModel
     var caches: RoomReviewedCaches? = nil
     var scanIsCurrent: () -> Bool = { true }
-    /// Asked at the move, for what only the screen behind can know.
+    /// Folder eligibility from the screen behind, checked again after any cache move.
     var stillAllowed: () async -> Bool = { true }
     let finished: (FolderTrashReceipt?, ActivityReceipt?) -> Void
 
     nonisolated struct Outcome: Equatable {
         let caches: ActivityReceipt?
         let folders: FolderTrashReceipt?
+        let foldersChanged: Bool
         private let movedCacheIDs: Set<UUID>
 
-        init(caches: ActivityReceipt?, folders: FolderTrashReceipt?) {
+        init(caches: ActivityReceipt?, folders: FolderTrashReceipt?, foldersChanged: Bool = false) {
             self.caches = caches
             self.folders = folders
+            self.foldersChanged = foldersChanged
             movedCacheIDs = Set(caches?.items.filter { $0.status == .trashed }.map(\.id) ?? [])
         }
 
@@ -327,40 +329,13 @@ struct RoomFolderReviewSheet: View {
         reviewedCacheRows = cacheRows
         phase = .moving
         Task {
-            guard await stillAllowed(), scanIsCurrent(), !RoomHideControl.shared.state.masksNow else {
+            guard let result = await moveReviewedItems(cautions: cautions) else {
                 changed = true
                 reviewedCacheRows = nil
                 phase = .reviewing
                 return
             }
-            // One cleanup at a time: the caches are done before the folders start.
-            let cacheReceipt = await caches?.move()
-            guard caches == nil || cacheReceipt != nil else {
-                changed = true
-                reviewedCacheRows = nil
-                phase = .reviewing
-                return
-            }
-            let stillTickable = if review.requests.contains(where: { $0.expectedStamp != nil }) {
-                await stillAllowed()
-            } else {
-                true
-            }
-            let folderReceipt: FolderTrashReceipt?
-            if review.requests.isEmpty {
-                folderReceipt = nil
-            } else if stillTickable, scanIsCurrent(), !RoomHideControl.shared.state.masksNow {
-                folderReceipt = await model.move(review.accepting(cautions))
-            } else {
-                changed = true
-                if cacheReceipt == nil {
-                    reviewedCacheRows = nil
-                    phase = .reviewing
-                    return
-                }
-                folderReceipt = nil
-            }
-            let result = Outcome(caches: cacheReceipt, folders: folderReceipt)
+            changed = result.foldersChanged
             let cacheIDs = cacheRows.reduce(into: Set<UUID>()) { $0.formUnion($1.entryIDs) }
             if result.isComplete(cacheIDs: cacheIDs, folderCount: review.requests.count) {
                 close(result)
@@ -368,6 +343,23 @@ struct RoomFolderReviewSheet: View {
                 phase = .outcome(result)
             }
         }
+    }
+
+    func moveReviewedItems(cautions: [Set<FolderCaution>]) async -> Outcome? {
+        guard await stillAllowed(), scanIsCurrent(), !RoomHideControl.shared.state.masksNow else { return nil }
+        // One cleanup at a time: the caches are done before the folders start.
+        let cacheReceipt = await caches?.move()
+        guard caches == nil || cacheReceipt != nil else { return nil }
+        guard !review.requests.isEmpty else { return Outcome(caches: cacheReceipt, folders: nil) }
+        let stillTickable = if caches != nil || review.requests.contains(where: { $0.expectedStamp != nil }) {
+            await stillAllowed()
+        } else {
+            true
+        }
+        guard stillTickable, scanIsCurrent(), !RoomHideControl.shared.state.masksNow else {
+            return cacheReceipt.map { Outcome(caches: $0, folders: nil, foldersChanged: true) }
+        }
+        return Outcome(caches: cacheReceipt, folders: await model.move(review.accepting(cautions)))
     }
 
     private func close(_ result: Outcome) {

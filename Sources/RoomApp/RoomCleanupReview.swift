@@ -77,6 +77,12 @@ nonisolated enum RoomMapCleanupAction: Equatable {
 }
 
 nonisolated struct RoomCleanupReview: Equatable, Sendable {
+    struct CacheSnapshot: Equatable, Sendable {
+        let reportID: UUID
+        let rows: [Row]
+        let selected: Set<String>
+    }
+
     struct Row: Equatable, Sendable, Identifiable {
         var id: String                 // RoomSource.id (family)
         var name: String

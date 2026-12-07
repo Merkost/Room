@@ -5,6 +5,7 @@ struct RoomCleanupReviewSheet: View {
     @Environment(\.roomHide) private var hide
     private var hidden: Bool { hide.masksNow }
     let model: RoomViewModel
+    var cacheSnapshot: RoomCleanupReview.CacheSnapshot? = nil
     var mapCleanup: RoomMapCleanup? = nil
     var spacePlan: RoomSpacePlanCacheReview? = nil
     var spacePlanScanIsCurrent: () -> Bool = { true }
@@ -26,10 +27,17 @@ struct RoomCleanupReviewSheet: View {
     @State private var measurement: (Set<UUID>, RoomReviewReclaim)?
     @State private var snapshots = RoomLocalSnapshots()
 
-    private var reviewRows: [RoomCleanupReview.Row] { spacePlan?.rows ?? mapCleanup?.rows ?? model.cleanupRows }
+    private var cacheScanIsCurrent: Bool {
+        guard let cacheSnapshot else { return false }
+        return cacheSnapshot.reportID == model.spacePlanReportID
+    }
+
+    private var reviewRows: [RoomCleanupReview.Row] {
+        spacePlan?.rows ?? mapCleanup?.rows ?? (cacheScanIsCurrent ? model.cleanupRows : cacheSnapshot?.rows ?? [])
+    }
     private var selectedRows: Set<String> {
         if mapCleanup != nil || spacePlan != nil { return reviewSelection ?? Set(reviewRows.map(\.id)) }
-        return model.selection
+        return cacheScanIsCurrent ? model.selection : cacheSnapshot?.selected ?? []
     }
 
     private var presentation: RoomCleanupReview {
@@ -127,7 +135,7 @@ struct RoomCleanupReviewSheet: View {
                     .roomQuiet().keyboardShortcut(.cancelAction)
                     .disabled(!review.canCancel || model.isWorking)
                 Button {
-                    move()
+                    move(review)
                 } label: {
                     RoomChangingLabel(value: review.phase == .moving, animates: !hidden, alignment: .center) {
                         Text(commitLabel(review.commit))
@@ -225,13 +233,17 @@ struct RoomCleanupReviewSheet: View {
     }
 
     private func selectionIssue(_ review: RoomCleanupReview) -> String? {
-        if let spacePlan, review.phase != .moving {
+        guard review.phase != .moving else { return nil }
+        if cacheSnapshot != nil, !cacheScanIsCurrent {
+            return "The scan changed. Close this review and scan again."
+        }
+        if let spacePlan {
             if hidden { return "Show names to review these items before moving them." }
             if !spacePlanScanIsCurrent() || !model.isCurrentSpacePlanReview(spacePlan, entryIDs: review.selectedEntryIDs) {
                 return "The scan changed. Close this review and make a new plan."
             }
         }
-        guard let mapCleanup, review.phase != .moving else { return nil }
+        guard let mapCleanup else { return nil }
         if hidden { return "Reveal item names to review this Disk Map selection." }
         if !canAccessMapCleanup() { return "Disk Map changed. Close this review and select the item again." }
         if !model.isCurrentMapSelection(mapCleanup, entryIDs: review.selectedEntryIDs) {
@@ -255,12 +267,16 @@ struct RoomCleanupReviewSheet: View {
 
     private func setSelection(_ id: String, selected: Bool) {
         guard mapCleanup != nil || spacePlan != nil else {
+            guard cacheScanIsCurrent else { return }
             model.setSelection(id: id, selected: selected)
             return
         }
         var updated = selectedRows
         if selected { updated.insert(id) } else { updated.remove(id) }
         reviewSelection = updated
+        if let spacePlan, let row = reviewRows.first(where: { $0.id == id }) {
+            model.setSpacePlanReviewSelection(spacePlan, row: row, selected: selected)
+        }
         #if ROOM_APP_STORE
         let ids = Set(reviewRows.filter { updated.contains($0.id) }.flatMap(\.entryIDs))
         if let mapCleanup { model.updateStoreMapCleanupReview(mapCleanup, entryIDs: ids) }
@@ -283,14 +299,14 @@ struct RoomCleanupReviewSheet: View {
                 !hidden && canAccessMapCleanup()
             }
         } else {
+            guard cacheScanIsCurrent else { return }
             await model.prepareStoreCleanupReview()
         }
     }
     #endif
 
-    private func move() {
-        let review = presentation
-        guard canCommit(review) else { return }
+    private func move(_ review: RoomCleanupReview) {
+        guard committed == nil, canCommit(review) else { return }
         var moving = review
         moving.phase = .moving
         committedComesBack = comesBack(review)
@@ -304,13 +320,7 @@ struct RoomCleanupReviewSheet: View {
                 }
                 await model.cleanMapSelection(mapCleanup, entryIDs: review.selectedEntryIDs)
             } else {
-                let ids = spacePlan == nil ? nil : review.selectedEntryIDs
-                let receipt = await model.cleanSelected(reviewedIDs: ids) {
-                    guard let spacePlan, let ids else { return true }
-                    return !hidden && !RoomHideControl.shared.state.masksNow && spacePlanScanIsCurrent()
-                        && model.isCurrentSpacePlanReview(spacePlan, entryIDs: ids)
-                }
-                if spacePlan != nil, receipt == nil {
+                guard await moveCaches(review) != nil else {
                     committed = nil
                     return
                 }
@@ -321,6 +331,15 @@ struct RoomCleanupReviewSheet: View {
             #else
             if model.movedReceipt != nil || model.errorMessage == nil { dismiss() }
             #endif
+        }
+    }
+
+    func moveCaches(_ review: RoomCleanupReview) async -> ActivityReceipt? {
+        let ids = review.selectedEntryIDs
+        return await model.cleanSelected(reviewedIDs: ids) {
+            guard let spacePlan else { return cacheScanIsCurrent }
+            return !hidden && !RoomHideControl.shared.state.masksNow && spacePlanScanIsCurrent()
+                && model.isCurrentSpacePlanReview(spacePlan, entryIDs: ids)
         }
     }
 
@@ -344,9 +363,9 @@ struct RoomCleanupReviewSheet: View {
             return true
             #endif
         }
-        guard model.canReviewCleanup else { return false }
+        guard cacheScanIsCurrent, model.canReviewCleanup else { return false }
         #if ROOM_APP_STORE
-        return model.canRunStoreCleanup
+        return model.hasStoreCleanupApproval(for: review.selectedEntryIDs)
         #else
         return true
         #endif
