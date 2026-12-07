@@ -47,7 +47,12 @@ struct InstalledAppFinderTests {
         defer { box.remove() }
         let app = try box.app("With Helper.app", bytes: 101_000_000)
         let helper = app.appendingPathComponent("Contents/MacOS/Fixture Helper")
-        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/sleep"), to: helper)
+        // Built here: macOS kills a copy of a system binary the moment it starts.
+        let source = box.root.appendingPathComponent("helper.c")
+        try "#include <unistd.h>\nint main(void) { sleep(30); return 0; }\n".write(to: source, atomically: true, encoding: .utf8)
+        let compiler = try Process.run(URL(fileURLWithPath: "/usr/bin/xcrun"), arguments: ["clang", source.path, "-o", helper.path])
+        compiler.waitUntilExit()
+        try #require(compiler.terminationStatus == 0)
         let process = Process()
         process.executableURL = helper
         process.arguments = ["30"]
@@ -59,6 +64,7 @@ struct InstalledAppFinderTests {
         #expect(InstalledAppFinder.RunningApps.current().contains(app, identifier: "com.example.editor"))
         let finder = box.finder(running: InstalledAppFinder.RunningApps.current)
         #expect(await finder.find(now: box.now).isEmpty)
+        #expect(process.isRunning)
     }
 
     @Test func excludesMenuBarAndBackgroundOnlyApps() async throws {
