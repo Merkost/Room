@@ -15,6 +15,9 @@ struct RoomCleanupReviewSheet: View {
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomDisk) private var disk
     @Environment(\.roomMotion) private var motion
+    #if DEBUG
+    @Environment(\.roomReviewFixtureMeasurement) private var fixtureMeasurement
+    #endif
     @State private var committed: RoomCleanupReview?
     /// Held from the moment of the move, so the sheet's words do not change as the list empties.
     @State private var committedComesBack = false
@@ -104,7 +107,7 @@ struct RoomCleanupReviewSheet: View {
                             .padding(.top, RoomTokens.Space.row)
                     }
                     #endif
-                    if let message = model.errorMessage {
+                    if let message = RoomReviewPrivacy.error(model.errorMessage, hidden: hidden) {
                         Text(message)
                             .foregroundStyle(RoomTokens.Ink.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -148,14 +151,18 @@ struct RoomCleanupReviewSheet: View {
             guard !Task.isCancelled else { return }
             measurement = nil
             guard !selection.isEmpty else { return }
+            #if DEBUG
+            if let fixtureMeasurement {
+                measurement = (selection, fixtureMeasurement)
+                return
+            }
+            #endif
+            let candidates = model.cleanupCandidatesByID
+            let scopes = model.reclaimScopes
             let count = await snapshots.value()
             guard !Task.isCancelled else { return }
-            let candidates = model.cleanupCandidates(matching: selection)
-            let rows = review.selectedRows.map { row in
-                let targets = row.entryIDs.compactMap { candidates[$0]?.reclaimTarget }
-                return RoomReviewReclaim.Row(id: .cache(row.id), targets: targets.count == row.entryIDs.count ? targets : [])
-            }
-            let result = await RoomReclaimCache.shared.review(rows, snapshots: count)
+            let result = await RoomReclaimCache.shared.review(cacheRows: review.selectedRows, candidatesByID: candidates,
+                                                            scopes: scopes, snapshots: count)
             if !Task.isCancelled { measurement = (selection, result) }
         }
         #if ROOM_APP_STORE
@@ -348,7 +355,8 @@ struct RoomCleanupReviewSheet: View {
         switch commit {
         case .move(let bytes): "Move \(format(bytes)) to Trash"
         case .selectAtLeastOne: "Select at least one item"
-        case .allow(let count): "Allow \(count) \(count == 1 ? "folder" : "folders") to continue"
+        case .allow(let count): hidden ? "Allow folders to continue"
+            : "Allow \(count) \(count == 1 ? "folder" : "folders") to continue"
         case .checkingAccess: "Checking folders…"
         case .moving: "Moving to Trash"
         }

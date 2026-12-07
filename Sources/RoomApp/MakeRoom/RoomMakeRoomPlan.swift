@@ -45,6 +45,7 @@ nonisolated struct RoomMakeRoomPlan: Equatable, Sendable {
         var readiness: Readiness = .ready
         var tickable = true
         var paths: [String] = []
+        var scannedDevice: UInt64?
 
         var tier: Tier? {
             guard readiness == .ready, tickable, bytes > 0 else { return nil }
@@ -85,7 +86,7 @@ nonisolated struct RoomMakeRoomPlan: Equatable, Sendable {
         ticks.subtracting(managedIDs).union(pickedIDs)
     }
 
-    static func plan(from items: [Candidate], target: Int64, freeNow: Int64? = nil, scan: RoomSpacePlanScan? = nil) -> Self {
+    static func plan(from items: [Candidate], target: Int64, disk: RoomVolumeCapacity? = nil, scan: RoomSpacePlanScan? = nil) -> Self {
         let target = max(0, target)
         let eligible = items.compactMap { item in item.tier.map { (tier: $0, item: item) } }
         let tiers = Dictionary(grouping: eligible, by: \.tier)
@@ -123,12 +124,11 @@ nonisolated struct RoomMakeRoomPlan: Equatable, Sendable {
             }.reversed()
         }
         let total = RoomDeveloperBuildFolders.sum([target - remaining, surplus])
-        let freeNow = freeNow.map { max(0, $0) }
-        let otherDisk = picked.contains { $0.item.paths.contains { $0.hasPrefix("/Volumes/") } }
+        let device = RoomCleanUpList.commonDevice(picked.lazy.map { $0.item.scannedDevice })
+        let freeAfter = total == 0 ? disk?.freeBytes : disk?.projectedFree(gaining: total, from: device)
         return Self(groups: Tier.allCases.map { tier in
             Group(tier: tier, items: picked.filter { $0.tier == tier }.map(\.item))
-        }, target: target, total: total, shortfall: remaining, freeNow: freeNow,
-        freeAfter: otherDisk ? nil : freeNow.map { RoomDeveloperBuildFolders.sum([$0, total]) },
+        }, target: target, total: total, shortfall: remaining, freeNow: disk?.freeBytes, freeAfter: freeAfter,
         managedIDs: Set(ordered.map(\.item.id)), scan: scan, available: RoomDeveloperBuildFolders.sum(ordered.map(\.item.bytes)))
     }
 
@@ -164,9 +164,8 @@ nonisolated struct RoomMakeRoomPlan: Equatable, Sendable {
 
     var shortLine: String? { shortfall > 0 ? "\(RoomFormat.gb(shortfall)) short" : nil }
     var spaceLine: String? {
-        guard let freeNow, freeAfter != nil, total > 0 else { return nil }
-        // The same words as the review that follows: a forecast is never more than "up to".
-        return RoomCleanUpList.beforeMove(going: total, freeBytes: freeNow, capacityBytes: nil)
+        guard let freeNow, let freeAfter, total > 0 else { return nil }
+        return RoomCleanUpList.beforeMove(freeBytes: freeNow, freeAfter: freeAfter)
     }
 
     func spokenBreakdown(hide: RoomHideState) -> String {

@@ -12,6 +12,7 @@ public struct UntouchedItem: Equatable, Sendable, Identifiable {
     public let fileCount: Int
     /// The kind most of it is, as the home map counted it.
     public let kind: String?
+    package var scannedDevice: UInt64? = nil
 
     public init(url: URL, bytes: Int64, changedAt: Date, isDirectory: Bool, fileCount: Int = 1, kind: String? = nil) {
         self.url = url; self.bytes = bytes; self.changedAt = changedAt; self.isDirectory = isDirectory
@@ -54,9 +55,11 @@ public enum UntouchedFinder {
             switch look(at: url, now: now, mostRead: mostRead) {
             case .project: return
             case .untouched(let date) where !holdsListed && !node.isPartial:
-                found.append(UntouchedItem(url: url, bytes: node.allocatedBytes, changedAt: date,
-                                           isDirectory: node.isDirectory, fileCount: node.fileCount,
-                                           kind: node.kindBytes.max { $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value }?.key))
+                var item = UntouchedItem(url: url, bytes: node.allocatedBytes, changedAt: date,
+                                         isDirectory: node.isDirectory, fileCount: node.fileCount,
+                                         kind: node.kindBytes.max { $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value }?.key)
+                item.scannedDevice = node.scannedDevice
+                found.append(item)
             case .untouched, .recent: node.children.forEach(visit)
             }
         }

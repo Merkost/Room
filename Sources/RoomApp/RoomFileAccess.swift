@@ -129,7 +129,7 @@ final class RoomFileAccess {
         return path == root || path.hasPrefix(root == "/" ? "/" : root + "/")
     }
 
-    private static func lexicalPath(_ url: URL) -> String {
+    nonisolated static func lexicalPath(_ url: URL) -> String {
         var components: [String] = []
         for part in url.pathComponents where part != "/" && part != "." {
             if part == ".." { if !components.isEmpty { components.removeLast() } }

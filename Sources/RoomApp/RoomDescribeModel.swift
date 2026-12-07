@@ -22,6 +22,7 @@ nonisolated struct RoomLeftItem: Identifiable, Equatable, Sendable {
     var tools: [String] = []
     /// Whether a place Room lists on its own sits inside it.
     var holdsOtherPlaces = false
+    var scannedDevice: UInt64?
 }
 
 /// Saved answers, so a second check asks the model nothing. Keys and fingerprints are hashes: no path is written.

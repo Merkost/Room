@@ -182,6 +182,11 @@ struct StoreScreenshotFixture: View {
     }
     /// `--light` captures the light appearance (the nav-v3 mockup frames are light).
     private static var light: Bool { CommandLine.arguments.contains("--light") }
+    private static let sampleDevice: UInt64 = 1
+    private static let reviewedFolders: [(name: String, size: Double, isDirectory: Bool)] = [
+        ("Wedding export.mov", 12, false), ("Old laptop.dmg", 9, false), ("Spring raw photos", 6, true)
+    ]
+    private static let reviewedCaches: [(String, String, Double)] = [("xcode", "Xcode", 9), ("npm", "npm", 4)]
 
     private let screen: Screen
     private let navigation: RoomWindowNavigation
@@ -193,6 +198,7 @@ struct StoreScreenshotFixture: View {
     private let workspace: URL
     private let approvalID: String?
     private let treeStore: RoomTreeStore
+    private let folderTrash: RoomFolderTrashModel
     #if ROOM_APP_STORE
     private let memoryActions = MemoryActionsModel()
     #else
@@ -265,10 +271,17 @@ struct StoreScreenshotFixture: View {
         activity = RoomActivityCenter()
         let pressureStore = RoomPressureHistoryStore(directory: directory)
         pressureStore.save(Self.pressureHistory())
+        #if ROOM_APP_STORE
+        let smallCacheReview = screen == .cachesReview
+        #else
+        let smallCacheReview = screen == .cachesReview && !Self.rich
+        #endif
         insights = RoomInsightsModel(access: access, treeStore: treeStore,
-            capacityReader: { RoomVolumeCapacity(capacityBytes: Self.rich ? 494_000_000_000 : 500_000_000_000,
-                freeBytes: Self.rich ? 64_000_000_000 : 120_000_000_000,
-                volumeID: "sample-volume", volumeName: "Macintosh HD") },
+            capacityReader: {
+                RoomVolumeCapacity(capacityBytes: Self.rich ? 494_000_000_000 : 500_000_000_000,
+                    freeBytes: smallCacheReview ? 64_950_000_000 : Self.rich ? 64_000_000_000 : 120_000_000_000,
+                    volumeID: "sample-volume", volumeName: "Macintosh HD", device: Self.sampleDevice)
+            },
             pressureStore: pressureStore, activityCenter: activity, readMemory: { Self.memoryReport() })
         rooms = RoomRoomsModel(store: RoomRoomsStore(directory: directory), access: access)
 
@@ -310,14 +323,17 @@ struct StoreScreenshotFixture: View {
             })
         if Self.scanning || screen == .makeRoom { RoomDeveloperModel.debugInjected = developer }
         // Never the receipts of whoever takes the pictures.
-        RoomFolderTrashModel.debugInjected = RoomFolderTrashModel(home: workspace, directory: directory.appendingPathComponent("Folder receipts"),
-                                                                trash: { _ in throw CocoaError(.fileWriteNoPermission) })
+        folderTrash = RoomFolderTrashModel(home: workspace, directory: directory.appendingPathComponent("Folder receipts"),
+                                          trash: { _ in throw CocoaError(.fileWriteNoPermission) })
+        RoomFolderTrashModel.debugInjected = folderTrash
         if Self.rich, !Self.empty {
             // A scan stopped early has only read the devices.
             let stopped = Self.stopped && screen == .developer
             developer.debugInstall(review: stopped ? nil : Self.richReview(workspace: workspace), devices: Self.richDevices(home: sampleHome),
                                    storage: stopped ? nil : Self.richStorage(home: sampleHome), aiTools: stopped ? nil : Self.richAI(home: sampleHome))
-            if !Self.cleared, !stopped { developer.debugInstall(projects: Self.richBuildFolders(workspace: workspace)) }
+            if !Self.cleared, !stopped, screen != .cachesReview {
+                developer.debugInstall(projects: Self.richBuildFolders(workspace: workspace))
+            }
             developer.debugRemember(workspace, role: .project)
             RoomDeveloperModel.debugInjected = developer
             let cleanUp = RoomCleanUpModel()
@@ -350,15 +366,15 @@ struct StoreScreenshotFixture: View {
     }
 
     var windowSize: CGSize {
+        if let raw = Self.option("--size"), case let parts = raw.split(separator: "x").compactMap({ Double($0) }), parts.count == 2 {
+            return CGSize(width: parts[0], height: parts[1])
+        }
         if screen == .monitor { return CGSize(width: 340, height: 440) }
         if screen == .space { return CGSize(width: RoomTokens.SpaceSheet.width, height: 620) }
         if screen == .share { return CGSize(width: RoomTokens.SharePicture.sheetWidth, height: 620) }
         if screen == .tools { return CGSize(width: 560, height: 620) }
         if screen == .part { return CGSize(width: 760, height: 640) }
         if screen == .onboarding { return CGSize(width: RoomTokens.Onboarding.width, height: RoomTokens.Onboarding.height) }
-        if let raw = Self.option("--size"), case let parts = raw.split(separator: "x").compactMap({ Double($0) }), parts.count == 2 {
-            return CGSize(width: parts[0], height: parts[1])
-        }
         return CGSize(width: 1_180, height: 720)
     }
 
@@ -367,15 +383,42 @@ struct StoreScreenshotFixture: View {
             .modifier(RoomMotionRoot())
             .modifier(RoomAccentRoot())
             .environment(\.roomActivityCenter, activity)
-            // A view's own bitmap cannot hold Liquid Glass.
+            // A view's own bitmap cannot composite translucent surfaces over the window.
             .environment(\.roomSolidBars, Self.option("--shot") != nil)
             .preferredColorScheme(Self.light ? .light : .dark)
             .task { await prepare() }
             .roomSheetOverlay(isPresented: showReview, animated: CommandLine.arguments.contains("--tour")) {
                 RoomCleanupReviewSheet(model: caches, close: { showReview = false })
+                    .background {
+                        if Self.option("--shot") != nil {
+                            RoundedRectangle(cornerRadius: RoomTokens.Screen2.sheetRadius, style: .continuous)
+                                .fill(RoomTokens.Surface.canvas)
+                        }
+                    }
             }
             .environment(\.roomDisk, insights.volumeCapacity)
+            .environment(\.roomReviewFixtureMeasurement, reviewMeasurement)
             .modifier(RoomHideRoot())
+    }
+
+    private var reviewMeasurement: RoomReviewReclaim? {
+        if screen == .cachesReview {
+            let bytes = caches.selectedBytes
+            let estimate = ReclaimEstimate(allocated: bytes, comesBackNow: bytes / 3, complete: true)
+            return .init([estimate], snapshots: nil, scannedBytes: bytes, onDisk: true)
+        }
+        guard screen == .part, Self.option("--part") == "review" else { return nil }
+        let estimates = Self.reviewedFolders.enumerated().map { index, folder in
+            let bytes = Self.gb(folder.size)
+            return ReclaimEstimate(allocated: bytes, comesBackNow: index == 0 ? bytes / 3 : bytes, complete: true)
+        } + Self.reviewedCaches.map { _, _, size in
+            ReclaimEstimate(allocated: Self.gb(size), comesBackNow: Self.gb(size), complete: true)
+        }
+        let notes = RoomReclaimWords.note(estimates[0], snapshots: 0, hidden: false).map {
+            [RoomReviewReclaim.RowID.folder(0): $0]
+        } ?? [:]
+        return .init(estimates, snapshots: 0, scannedBytes: estimates.reduce(0) { $0 + $1.allocated },
+                     onDisk: true, rowNotes: notes)
     }
 
     @ViewBuilder private var fixtureContent: some View {
@@ -455,13 +498,13 @@ struct StoreScreenshotFixture: View {
         case "folders": RoomFolderAccessSettingsView(insights: insights, rooms: rooms, isWorking: { false }).frame(width: RoomTokens.Settings.width)
         case "about": RoomAboutSettingsView(model: caches, insights: insights).frame(width: RoomTokens.Settings.width)
         case "review":
-            let home = URL(fileURLWithPath: NSHomeDirectory())
-            let chosen: [(String, Double)] = [("Wedding export.mov", 12.0), ("Old laptop.dmg", 9), ("Spring raw photos", 6)]
-            RoomFolderReviewSheet(review: .init(requests: chosen.map { name, size in
-                FolderTrashRequest(url: home.appendingPathComponent(name), bytes: Self.gb(size), device: 0, inode: 0)
-            }, names: chosen.map(\.0), origin: RoomFolderTrashModel.Review.cleanUp), model: RoomFolderTrashModel(),
-                                  caches: .init(rows: [.init(id: "xcode", name: "Xcode", url: nil, bytes: Self.gb(9), candidates: []),
-                                                       .init(id: "npm", name: "npm", url: nil, bytes: Self.gb(4), candidates: [])], move: { 0 })) { _ in }
+            RoomFolderReviewSheet(review: .init(requests: Self.reviewedFolders.map { name, size, isDirectory in
+                FolderTrashRequest(url: workspace.appendingPathComponent(name, isDirectory: isDirectory),
+                                   bytes: Self.gb(size), device: 0, inode: 0)
+            }, names: Self.reviewedFolders.map(\.name), origin: RoomFolderTrashModel.Review.cleanUp), model: folderTrash,
+                                  caches: .init(rows: Self.reviewedCaches.map { id, name, size in
+                .init(id: id, name: name, url: nil, bytes: Self.gb(size), candidates: [])
+            }, move: { 0 })) { _ in }
         case "source":
             if let source = caches.sources.first { RoomSourceSheet(source: source, model: caches) }
         case "issues":
@@ -577,15 +620,17 @@ struct StoreScreenshotFixture: View {
             let groups = places.map { id, name, size in
                 let root = workspace.appendingPathComponent(id)
                 let entry = CacheEntry(id: UUID(), url: root.appendingPathComponent("Build archive"), name: name,
-                                       byteCount: Self.gb(Double(size)), modifiedAt: old, eligibility: .eligible, fileCount: 120)
+                                       byteCount: Self.gb(Double(size)), modifiedAt: old, eligibility: .eligible, fileCount: 120,
+                                       scannedDevice: Self.sampleDevice)
                 return CacheGroup(id: id, title: name, subtitle: "", symbol: "shippingbox", category: "developer",
                                   rootURL: root, consequence: "", entries: [entry], issues: [])
             }
             caches.debugInstall(Self.sampleReport(home: workspace, groups: groups))
             await caches.refreshInstallers()
             let project = workspace.appendingPathComponent("Sample Studio")
-            let folder = DeveloperBuildFolder(url: project.appendingPathComponent("node_modules"), name: "node_modules",
+            var folder = DeveloperBuildFolder(url: project.appendingPathComponent("node_modules"), name: "node_modules",
                                               kind: .node, bytes: Self.gb(10), partial: false, sharesFiles: false)
+            folder.scannedDevice = Self.sampleDevice
             let sample = DeveloperFoundProject(url: project, kinds: [.node], buildFolders: [folder], lastChanged: old)
             developer.debugInstall(projects: .init(projects: Self.shortPlan ? [] : [sample], partial: false))
             RoomDeveloperModel.debugInjected = developer
@@ -695,7 +740,7 @@ struct StoreScreenshotFixture: View {
         }
     }
 
-    private static func gb(_ value: Double) -> Int64 { Int64(value * 1e9) }
+    private static func gb(_ value: Double) -> Int64 { Int64((value * 1e9).rounded()) }
 
     private static let shareDate = Date(timeIntervalSince1970: 1_797_249_600)
 
@@ -836,7 +881,7 @@ struct StoreScreenshotFixture: View {
                 subtitle: root.path, symbol: "shippingbox", category: "developer", rootURL: root,
                 consequence: NPMContentPolicy.consequence, entries: [
                     CacheEntry(id: UUID(), url: root.appendingPathComponent("a"), name: "npm download", byteCount: gb(size),
-                               modifiedAt: old, eligibility: .eligible, fileCount: 800)], issues: [])
+                               modifiedAt: old, eligibility: .eligible, fileCount: 800, scannedDevice: sampleDevice)], issues: [])
         }
         return sampleReport(home: home, groups: groups)
     }
@@ -859,9 +904,9 @@ struct StoreScreenshotFixture: View {
             return CacheGroup(id: id, title: title, subtitle: subtitle, symbol: "shippingbox", category: "developer",
                 rootURL: root, consequence: "Rebuilds on next use.", entries: [
                     CacheEntry(id: UUID(), url: root.appendingPathComponent("a"), name: title, byteCount: gb(size * 0.7),
-                               modifiedAt: old, eligibility: .eligible, fileCount: 1200),
+                               modifiedAt: old, eligibility: .eligible, fileCount: 1200, scannedDevice: sampleDevice),
                     CacheEntry(id: UUID(), url: root.appendingPathComponent("b"), name: title, byteCount: gb(size * 0.3),
-                               modifiedAt: old, eligibility: .eligible, fileCount: 300)], issues: [])
+                               modifiedAt: old, eligibility: .eligible, fileCount: 300, scannedDevice: sampleDevice)], issues: [])
         }
         // One group used this week and one whose app is open, so all three sections show.
         let waiting: [(String, String, String, Double, String, Eligibility)] = [
@@ -873,7 +918,8 @@ struct StoreScreenshotFixture: View {
             return CacheGroup(id: id, title: title, subtitle: subtitle, symbol: "shippingbox", category: "developer",
                 rootURL: root, consequence: "Rebuilds on next use.", entries: [
                     CacheEntry(id: UUID(), url: root.appendingPathComponent("a"), name: title, byteCount: gb(size),
-                               modifiedAt: Date().addingTimeInterval(-2 * 86_400), eligibility: eligibility, fileCount: 400)],
+                               modifiedAt: Date().addingTimeInterval(-2 * 86_400), eligibility: eligibility, fileCount: 400,
+                               scannedDevice: sampleDevice)],
                 issues: [])
         }
         return sampleReport(home: home, groups: groups + later)

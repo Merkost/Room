@@ -61,7 +61,8 @@ struct ReclaimTests {
             try #require(symlink(exterior.path, linkedFile.path) == 0)
             try #require(symlink(root.path, linkedDirectory.path) == 0)
             let allocated = try allocatedBytes(inside)
-            #expect(Reclaim.privateBytes(of: linkedFile) == 0)
+            #expect(Reclaim.privateBytes(of: linkedFile) == nil)
+            #expect(Reclaim.privateBytes(of: linkedDirectory) == nil)
             #expect(Reclaim.estimate(folder, limit: 10) == .init(allocated: allocated, comesBackNow: allocated, complete: true))
             #expect(Reclaim.estimate(folder, limit: 1)?.complete == false)
         }

@@ -6,6 +6,7 @@ struct RoomStoreRestoreSheet: View {
     let record: RoomActivity
     @Environment(\.dismiss) private var dismiss
     @Environment(\.roomAccent) private var accent
+    @Environment(\.roomHide) private var hide
 
     var body: some View {
         VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
@@ -24,7 +25,9 @@ struct RoomStoreRestoreSheet: View {
                     if !model.storeTrashPaths.isEmpty {
                         note("For items in Trash, choose only the item shown. Room doesn't need the whole Trash folder.")
                     }
-                    if let message = model.errorMessage { note(message, color: RoomTokens.Status.critical) }
+                    if let message = RoomReviewPrivacy.error(model.errorMessage, hidden: hide.masksNow) {
+                        note(message, color: RoomTokens.Status.critical)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -66,6 +69,7 @@ struct RoomStorePermissionSection: View {
     let retry: () -> Void
     var canApprove: () -> Bool = { true }
     @Environment(\.roomAccent) private var accent
+    @Environment(\.roomHide) private var hide
 
     var body: some View {
         VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
@@ -77,6 +81,11 @@ struct RoomStorePermissionSection: View {
             }
             if model.isPreparingStoreReview {
                 ProgressView("Checking…").controlSize(.small)
+            } else if hide.masksNow, !model.storeReviewLocations.isEmpty {
+                let allowed = model.storeReviewLocations.allSatisfy { model.storeGrantedPaths.contains($0.path) }
+                Text(allowed ? "Folders allowed for this review." : "Show names to allow these folders.")
+                    .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             } else if model.storeReviewLocations.isEmpty {
                 Button("Check again", action: retry).roomLink(accent)
                     .disabled(model.isWorking || model.isScanning)
@@ -88,24 +97,30 @@ struct RoomStorePermissionSection: View {
     }
 
     private func location(_ url: URL) -> some View {
-        HStack(spacing: RoomTokens.Space.row) {
+        let details = RoomReviewPrivacy.Permission(url, inTrash: model.storeTrashPaths.contains(url.path),
+                                                   hidden: hide.masksNow)
+        return HStack(spacing: RoomTokens.Space.row) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(url.lastPathComponent).lineLimit(1).truncationMode(.middle)
-                Text(model.storeTrashPaths.contains(url.path) ? "Item in Trash · \(url.path)" : url.path)
-                    .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
-                    .lineLimit(2).truncationMode(.middle)
-                    .textSelection(.enabled).help(url.path)
+                RoomMaskable(url.lastPathComponent, kind: .name).lineLimit(1).truncationMode(.middle)
+                if let path = details.path {
+                    Text(path)
+                        .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+                        .lineLimit(2).truncationMode(.middle)
+                        .textSelection(.enabled).help(url.path)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
             if model.storeGrantedPaths.contains(url.path) {
                 Label("Allowed", systemImage: "checkmark")
                     .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary).fixedSize()
             } else {
                 Button("Allow…") {
-                    Task { if canApprove() { await model.allowStoreReviewLocation(url) } }
+                    Task { if !hide.masksNow && canApprove() { await model.allowStoreReviewLocation(url) } }
                 }
-                .roomSecondary(.regular).disabled(model.isWorking || model.isScanning)
-                .accessibilityLabel("Allow exactly \(url.path)")
+                .roomSecondary(.regular).disabled(hide.masksNow || model.isWorking || model.isScanning)
+                .help(hide.masksNow ? "Show names to allow this folder." : "")
+                .accessibilityLabel(details.allowLabel)
             }
         }
         .frame(minHeight: RoomTokens.Screen2.sheetRow)

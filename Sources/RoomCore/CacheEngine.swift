@@ -229,7 +229,8 @@ public actor CacheEngine {
                                 name: relative, byteCount: measured.byteCount,
                                 modifiedAt: measured.latestModification, eligibility: eligibility, fileCount: measured.fileCount,
                                 isDirectory: measured.isDirectory, holdsOtherPlaces: holds ? true : nil,
-                                scannedIdentity: measured.identity)
+                                scannedIdentity: measured.identity, scannedFingerprint: measured.fingerprint,
+                                scannedDevice: measured.isSingleDevice ? measured.identity.device : nil)
                             entries.append(entry)
                             if eligibility.isSelectable {
                                 pendingCandidates[entry.id] = Candidate(entry: entry, root: root,
@@ -738,9 +739,8 @@ public actor CacheEngine {
         if candidate.root.childNameRule != nil, current.identity.mode & UInt16(S_IFMT) != UInt16(S_IFDIR) {
             throw EngineError.move(.changed, "This generated cache is no longer a folder. Nothing moved.")
         }
-        guard current.identity == candidate.snapshot.identity,
-              current.fingerprint == candidate.snapshot.fingerprint,
-              current.issues.isEmpty, !current.hasSymbolicLink, !current.hasForeignOwner,
+        guard current.matches(identity: candidate.snapshot.identity, fingerprint: candidate.snapshot.fingerprint),
+              !current.hasSymbolicLink, !current.hasForeignOwner,
               !current.hasUnsupportedType, !current.hasMultipleLinks else {
             throw EngineError.move(.changed, "The item or its contents changed after scanning. Scan again.")
         }
@@ -756,6 +756,15 @@ public actor CacheEngine {
                 root: candidate.root, identity: candidate.snapshot.identity,
                 budget: contentBudget ?? NPMContentBudget(npmContentLimits))
         }
+    }
+
+    /// The reclaim review uses the same metadata stamp as the move, with its own walk budget.
+    package static func matchesScan(of url: URL, identity: FileIdentity, fingerprint: String, limit: Int) -> Bool {
+        guard let current = try? withoutDatalessMaterialization({
+            try Self.snapshot(url, measurementBudget: .init(maximumNodes: limit + 1, deadline: .distantFuture),
+                              maximumDepth: Reclaim.maximumOpenDirectories + 1)
+        }) else { return false }
+        return current.matches(identity: identity, fingerprint: fingerprint)
     }
 
     private func requireInactive(_ root: CacheRoot) throws {
@@ -914,6 +923,11 @@ private struct TreeSnapshot: Sendable {
     let visitedNodes: Int
     let children: [SnapshotUnit]
     let partitionComplete: Bool
+    let isSingleDevice: Bool
+
+    func matches(identity: FileIdentity, fingerprint: String) -> Bool {
+        self.identity == identity && self.fingerprint == fingerprint && issues.isEmpty && !measurementLimited
+    }
 }
 
 private struct SnapshotUnit: Sendable { let url: URL; let snapshot: TreeSnapshot }
@@ -938,11 +952,13 @@ private final class SnapshotAccumulator {
     var nodes = 0
     var children: [SnapshotUnit] = []
     var partitionComplete = true
+    var isSingleDevice = true
     init(url: URL, initial: Metadata) { self.url = url; self.initial = initial; self.latest = initial.modifiedAt }
     func append(_ current: URL, metadata value: Metadata, countAllocation: Bool, fingerprintIdentity: FileIdentity? = nil) {
         nodes += 1
         digest.append(current.path == url.path ? "." : String(current.path.dropFirst(url.path.count + 1)))
         digest.append(current.path == url.path ? (fingerprintIdentity ?? value.identity) : value.identity)
+        isSingleDevice = isSingleDevice && value.identity.device == initial.identity.device
         latest = max(latest, value.modifiedAt)
         foreignOwner = foreignOwner || value.owner != getuid()
         symlink = symlink || value.isSymbolicLink
@@ -958,7 +974,8 @@ private final class SnapshotAccumulator {
             byteCount: bytes, fileCount: files, hasSymbolicLink: symlink, hasForeignOwner: foreignOwner,
             hasMultipleLinks: multipleLinks, hasUnsupportedType: unsupported, hasPersonalFiles: personalFiles,
             isDirectory: initial.isDirectory, issues: issues,
-            measurementLimited: measurementLimited, visitedNodes: nodes, children: children, partitionComplete: partitionComplete)
+            measurementLimited: measurementLimited, visitedNodes: nodes, children: children, partitionComplete: partitionComplete,
+            isSingleDevice: isSingleDevice)
     }
 }
 
@@ -1108,7 +1125,8 @@ extension CacheEngine {
     private static func snapshot(_ url: URL, checkCancellation: Bool = true,
                                  exactTrashItem: Bool = false, recordedTrashRootIdentity: FileIdentity? = nil,
                                  measurementBudget: MeasurementBudget? = nil,
-                                 partitionDepth: Int = 0, maximumPartitionUnits: Int = 20_000, excluding: [URL] = []) throws -> TreeSnapshot {
+                                 partitionDepth: Int = 0, maximumPartitionUnits: Int = 20_000, excluding: [URL] = [],
+                                 maximumDepth: Int = 512) throws -> TreeSnapshot {
         if checkCancellation { try Task.checkCancellation() }
         // Exact Trash items are separately contained and ancestry-validated.
         let parentFD: Int32? = exactTrashItem ? nil : try openDirectoryWithoutFollowingLinks(url.deletingLastPathComponent())
@@ -1140,7 +1158,7 @@ extension CacheEngine {
             var active = parents
             var captured: SnapshotAccumulator?
             do {
-                guard depth < 512 else { throw EngineError.message("This cache has an unusually deep folder tree. Review it in Finder.") }
+                guard depth < maximumDepth else { throw EngineError.message("This cache has an unusually deep folder tree. Review it in Finder.") }
                 let value: Metadata
                 if let parentFD { value = try metadata(at: parentFD, name: name) }
                 else { value = try metadata(current) }

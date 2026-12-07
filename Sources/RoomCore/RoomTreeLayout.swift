@@ -11,6 +11,8 @@ public nonisolated struct RoomTreeNode: Sendable, Codable, Equatable {
     /// Children kept: top N by size. The rest are folded into `other`.
     public var children: [RoomTreeNode]
     public var other: OtherGroup?
+    /// Known when this node and its measured contents stayed on one device.
+    package var scannedDevice: UInt64? = nil
 
     public init(name: String, relativePath: String, allocatedBytes: Int64, fileCount: Int,
                 kindBytes: [String: Int64], isPartial: Bool, isDirectory: Bool,

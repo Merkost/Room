@@ -269,6 +269,7 @@ private struct DiskMapWalker {
                         throw DiskMapFailure("The selected folder could not be inspected: \(systemMessage(code)).")
                     }
                     let metadata = DiskMetadata(info)
+                    treeBuilder?.setRootDevice(metadata.device)
                     seenDirectories.insert(metadata.inode)
                     if treePolicy != nil, progress != nil { topLevelTotal = Self.countTopLevel(from: descriptor) }
                     // scanDirectory takes ownership of the descriptor on every path.
@@ -350,7 +351,7 @@ private struct DiskMapWalker {
                                         classification: StorageClassification.PathContext) -> DiskTotals {
         let partialBefore = partialEventCount
         let directoryName = url.lastPathComponent
-        if depth > 0 { treeBuilder?.enterDirectory(directoryName) }
+        if depth > 0 { treeBuilder?.enterDirectory(directoryName, device: expected.device) }
         defer {
             if depth > 0 {
                 let isPartial = cancelled || partialEventCount != partialBefore
@@ -462,7 +463,7 @@ private struct DiskMapWalker {
             totals.addFile(allocated: attributedBytes, logical: metadata.logicalBytes, category: category, kind: kind, hidden: hidden)
             visitedFiles += 1
             visitedBytes += attributedBytes
-            treeBuilder?.measureFile(name, bytes: attributedBytes, kind: kind?.rawValue)
+            treeBuilder?.measureFile(name, bytes: attributedBytes, kind: kind?.rawValue, device: metadata.device)
             let keepLargest = isFirstAllocation && largest.couldKeep(allocated: attributedBytes, logical: metadata.logicalBytes,
                 path: pathPrefix + name)
             var result: DiskMapItem?
@@ -635,6 +636,7 @@ private struct DiskDirectoryIdentity: Equatable {
 
 private struct DiskMetadata {
     let inode: DiskInode
+    var device: UInt64 { UInt64(UInt32(bitPattern: inode.device)) }
     let directoryIdentity: DiskDirectoryIdentity
     let mode: UInt16
     let allocatedBytes: Int64
