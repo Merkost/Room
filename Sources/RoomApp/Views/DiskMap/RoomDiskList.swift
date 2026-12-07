@@ -71,6 +71,7 @@ private struct RoomDiskListRow: View {
     @State private var hovering = false
 
     var body: some View {
+        let url = thing.isFolder ? nil : thing.url
         ZStack(alignment: .trailing) {
             Button(action: act) {
                 RoomEvidenceRow(name: thing.room.name, meta: thing.note, metaMask: thing.noteIsName ? .name : nil,
@@ -79,7 +80,7 @@ private struct RoomDiskListRow: View {
                         if thing.tickable {
                             RoomTick(on: on)
                         }
-                        RoomThingIcon(path: thing.url?.path, fallback: thing.isFolder ? .folder : .doc)
+                        RoomThumbnail(url: url, fallback: thing.isFolder ? .folder : .doc)
                     }
                 }
                 .padding(.horizontal, RoomTokens.Space.row)
@@ -108,7 +109,7 @@ private struct RoomDiskListRow: View {
         .padding(.horizontal, -RoomTokens.Space.row)
         .onHover { hovering = $0 }
         .help(hide.masksNow ? "" : thing.url.map { ($0.path as NSString).abbreviatingWithTildeInPath } ?? "")
-        .contextMenu {
+        .roomQuickLook(url) {
             if thing.canStepInside { Button("Open", action: open) }
             Button("Show in Finder", action: reveal).disabled(hide.masksNow)
             if let pin, thing.canStepInside { Button("Pin", action: pin) }

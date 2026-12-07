@@ -1,5 +1,4 @@
 import AppKit
-import QuickLook
 import RoomCore
 import SwiftUI
 
@@ -68,8 +67,6 @@ struct RoomDiskMapView: View {
     @State private var showsIssues = false
     @State private var showsOther = false
     @State private var otherDetails: RoomTreeNode.OtherGroup?
-    @State private var previewURL: URL?
-    @State private var previewScope: URL?
     @State private var mapGeneration = 0
     @State private var mapStep: RoomMapStep?
     @State private var pointer = RoomMapPointer()
@@ -171,14 +168,6 @@ struct RoomDiskMapView: View {
         }
         .background(RoomTokens.Surface.canvas)
         .roomDock(dockMain, side: dockSide)
-        .quickLookPreview($previewURL)
-        .onChange(of: hidden) { _, value in
-            if value { previewURL = nil }
-        }
-        .onChange(of: previewURL) { _, current in
-            if current == nil { releasePreviewScope() }
-        }
-        .onDisappear { releasePreviewScope() }
         .task { if savedViewDisplay == nil { await insights.restoreDiskMap() } }
         .task(id: savedViewDisplay?.requestID) {
             guard let display = savedViewDisplay, display.showsMap else { return }
@@ -1022,20 +1011,6 @@ struct RoomDiskMapView: View {
             roomWithoutMotion { mapStep = nil }
         }
         return opened
-    }
-
-    private func quickLook(_ path: String) -> Bool {
-        guard !hidden, model.current?.tree.descendant(at: path)?.isDirectory == false,
-              let url = model.url(for: path), let scope = insights.approvedMapScope(for: url) else { return false }
-        releasePreviewScope()
-        if scope.startAccessingSecurityScopedResource() { previewScope = scope }
-        previewURL = url
-        return true
-    }
-
-    private func releasePreviewScope() {
-        previewScope?.stopAccessingSecurityScopedResource()
-        previewScope = nil
     }
 
     private func reveal(_ path: String) {

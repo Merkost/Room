@@ -49,6 +49,8 @@ Every sheet starts the same way: a serif heading that says what it is about, one
 
 ## Interaction and truth
 
+Clean Up’s list and room details, Disk Map’s Biggest and Untouched lists, and the folder review show thumbnails for local files in the icon column. Folders keep a glyph. Space and ⌘Y open Quick Look for a file under the pointer or with keyboard focus, and its row menu offers Quick Look. Previews require a file that is already on this Mac and stay off whenever Hide is on.
+
 Motion communicates a selection, measurement update, disclosure, or transition. Use short, interruptible native transitions. Avoid perpetual decorative motion; reduced motion keeps immediate feedback without spatial movement.
 
 Preserve visible keyboard focus, accessible labels, shortcuts, and native folder pickers. Permission requests stay beside the action that requires them. A scan is read-only. Cleanup remains a separate reviewed action with its exact access requirements and consequences visible. Store and direct-edition capabilities must remain distinct.

@@ -60,6 +60,7 @@ nonisolated enum RoomMenuModel {
         case history
         case pinnedRooms
         case showHistory
+        case quickLook
         case goTo
         case enclosing
         case minimize
@@ -139,6 +140,7 @@ nonisolated enum RoomMenuModel {
             case .history: String(localized: "menu.history", defaultValue: "History", bundle: RoomCopy.bundle)
             case .pinnedRooms: String(localized: "Rooms")
             case .showHistory: String(localized: "menu.showHistory", defaultValue: "Show History", bundle: RoomCopy.bundle)
+            case .quickLook: String(localized: "Quick Look")
             case .goTo: String(localized: "menu.goTo", defaultValue: "Go to…", bundle: RoomCopy.bundle)
             case .enclosing: String(localized: "menu.enclosing", defaultValue: "Enclosing Folder", bundle: RoomCopy.bundle)
             case .minimize: "Minimize"
@@ -273,6 +275,7 @@ nonisolated enum RoomMenuModel {
         var canGoForward = false
         var hasPinnedRooms = false
         var canOpenPinnedRooms = true
+        var canQuickLook = false
     }
 
     struct Item: Equatable, Sendable {
@@ -356,7 +359,9 @@ nonisolated enum RoomMenuModel {
         if input.hasPinnedRooms {
             add(.go, .pinnedRooms, enabled: canStart && input.canOpenPinnedRooms)
         }
-        add(.go, .showHistory, .init("y"), enabled: main)
+        let previewShortcut = input.canQuickLook && (main || modal)
+        add(.go, .showHistory, previewShortcut ? nil : .init("y"), enabled: main)
+        if previewShortcut { add(.go, .quickLook, .init("y")) }
         add(.go, .goTo, .init("k"), enabled: main)
         add(.go, .enclosing, .init("↑"), enabled: main && input.destination == .disk && canStart && input.canEnclose && !input.isScanning)
 

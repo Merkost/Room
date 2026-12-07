@@ -44,6 +44,7 @@ final class RoomCommandWindowContext {
 
 struct RoomCommands: Commands {
     @FocusedValue(\.roomScreen) private var screen
+    @FocusedValue(\.roomQuickLookAction) private var quickLook
     let windowContext: RoomCommandWindowContext
     let menuBarEnabled: Bool
     let isWorking: () -> Bool
@@ -74,7 +75,7 @@ struct RoomCommands: Commands {
             canPin: rooms.canChooseFolder, supportAvailable: links.support != nil, privacyAvailable: links.privacy != nil,
             canGoBack: navigation.canGoBack,
             canGoForward: navigation.canGoForward, hasPinnedRooms: !rooms.visibleRooms.isEmpty,
-            canOpenPinnedRooms: canOpenPinnedRooms()))
+            canOpenPinnedRooms: canOpenPinnedRooms(), canQuickLook: !hide.state.isOn && quickLook != nil))
     }
 
     var body: some Commands {
@@ -146,6 +147,8 @@ struct RoomCommands: Commands {
             if let url = links.support { NSWorkspace.shared.open(url) }
         case .privacy:
             if let url = links.privacy { NSWorkspace.shared.open(url) }
+        case .quickLook:
+            if (window == .main || window == .modal) && !hide.state.isOn { quickLook?.perform() }
         default:
             guard window != .modal else { return }
             performRoomAction(item.id, window: window)

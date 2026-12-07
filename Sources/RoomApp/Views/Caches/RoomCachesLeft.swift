@@ -106,6 +106,7 @@ struct RoomCachesLeft: View {
         let item = found.item
         // An installer was found by its name and age, so there is nothing more to describe: pressing it shows it.
         let isInstaller = found.category == .installers
+        let previewURL = isInstaller ? item.url : nil
         let hidden = hide.masksNow
         let ticked = model.found.isTicked(found)
         let words = found.openApp.map { "Quit \($0) to tick it" }
@@ -127,7 +128,7 @@ struct RoomCachesLeft: View {
             } label: {
                 RoomEvidenceRow(name: item.name, meta: hidden ? "Details hidden" : words, bytes: item.bytes,
                                 dimmed: !ticked, showsBar: false) {
-                    RoomThingIcon(path: item.url.path, name: hidden ? nil : item.name, fallback: .box)
+                    RoomThumbnail(url: previewURL, fallback: isInstaller ? .doc : .folder)
                 }
                 .contentShape(Rectangle())
             }
@@ -138,7 +139,7 @@ struct RoomCachesLeft: View {
                 details(item)
             }
         }
-        .contextMenu {
+        .roomQuickLook(previewURL) {
             if !isInstaller { Button("Show Details…") { open = item.id } }
             Button("Show in Finder") { reveal(item) }
         }

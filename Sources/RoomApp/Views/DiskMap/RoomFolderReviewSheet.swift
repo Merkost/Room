@@ -6,7 +6,7 @@ struct RoomReviewedCaches {
     struct Row: Identifiable {
         let id: String
         let name: String
-        let path: String?
+        let url: URL?
         let bytes: Int64
     }
 
@@ -16,7 +16,7 @@ struct RoomReviewedCaches {
     var bytes: Int64 { rows.reduce(0) { $0 + $1.bytes } }
 }
 
-/// The review in front of every Disk Map move: "Move 102 GB to Trash?", the folders with their real icons, and the
+/// The review in front of every Disk Map move: "Move 102 GB to Trash?", previews of the chosen files, and the
 /// plain line that these are the person's own folders, not caches. Trash only; History keeps a receipt.
 /// Return never confirms here (Cancel is the default); the move needs a click on Move to Trash.
 struct RoomFolderReviewSheet: View {
@@ -172,21 +172,25 @@ struct RoomFolderReviewSheet: View {
     }
 
     private func cacheRow(_ row: RoomReviewedCaches.Row) -> some View {
-        HStack(spacing: RoomTokens.Space.row) {
-            RoomThingIcon(path: row.path, name: hide.masksNow ? nil : row.name, fallback: .box, size: RoomTokens.Screen2.iconSmall)
+        let url = phase == .reviewing ? row.url : nil
+        return HStack(spacing: RoomTokens.Space.row) {
+            RoomThumbnail(url: url, size: RoomTokens.Screen2.iconSmall, fallback: row.url?.hasDirectoryPath == true ? .folder : .box)
             RoomMaskable(row.name, kind: .name).lineLimit(1)
             Spacer(minLength: RoomTokens.Space.row)
             RoomMaskable(RoomFormat.gb(row.bytes)).foregroundStyle(RoomTokens.Ink.secondary)
         }
         .frame(minHeight: 30)
         .accessibilityElement(children: .combine)
+        .roomQuickLook(url, focusRow: true) { EmptyView() }
     }
 
     private func row(index: Int, request: FolderTrashRequest) -> some View {
         let item: FolderTrashItem? = if case .outcome(let receipt) = phase { receipt?.items[safe: index] } else { nil }
+        let isFolder = request.project != nil || request.url.hasDirectoryPath
+        let url = phase == .reviewing && !isFolder ? request.url : nil
         return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: RoomTokens.Space.row) {
-                RoomThingIcon(path: request.url.path, fallback: .folder, size: RoomTokens.Screen2.iconSmall)
+                RoomThumbnail(url: url, size: RoomTokens.Screen2.iconSmall, fallback: isFolder ? .folder : .doc)
                 RoomMaskable(review.names[index], kind: .name).lineLimit(1)
                 Spacer(minLength: RoomTokens.Space.row)
                 if let item, item.status != .trashed {
@@ -209,6 +213,7 @@ struct RoomFolderReviewSheet: View {
         }
         .frame(minHeight: 30)
         .accessibilityElement(children: .combine)
+        .roomQuickLook(url, focusRow: true) { EmptyView() }
     }
 
     /// One submit only: the button disables and the sheet stays put until the move has finished.

@@ -1,0 +1,158 @@
+import CoreGraphics
+import Darwin
+import Foundation
+import Testing
+@testable import RoomApp
+
+struct RoomPreviewTests {
+    @Test func allowsALocalRegularFile() throws {
+        let fixture = try Fixture()
+        #expect(RoomPreviewEligibility.canRead(fixture.file))
+    }
+
+    @Test func refusesMissingItems() throws {
+        let fixture = try Fixture()
+        #expect(!RoomPreviewEligibility.canRead(fixture.directory.appending(path: "missing")))
+    }
+
+    @Test func refusesSymlinksEvenWhenTheirTargetIsLocal() throws {
+        let fixture = try Fixture()
+        let link = fixture.directory.appending(path: "link.txt")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: fixture.file)
+        #expect(!RoomPreviewEligibility.canRead(link))
+    }
+
+    @Test func refusesDatalessFiles() throws {
+        let fixture = try Fixture()
+        #expect(!RoomPreviewEligibility.canRead(fixture.file, readStat: { _ in
+            var info = stat()
+            info.st_mode = mode_t(S_IFREG)
+            info.st_flags = UInt32(SF_DATALESS)
+            return info
+        }))
+    }
+
+    @Test func foldersKeepTheirGlyphWithoutCallingTheGenerator() async throws {
+        let fixture = try Fixture()
+        let probe = GeneratorProbe()
+        let service = RoomThumbnailService(generate: { _, _ in await probe.generate() })
+        let result = await service.thumbnail(for: fixture.directory, pixelSize: 32, hide: .off)
+        #expect(result.isFolder)
+        #expect(result.image == nil)
+        #expect(await probe.calls == 0)
+    }
+
+    @Test func cacheReusesAnImageUntilTheFileChanges() async throws {
+        let fixture = try Fixture()
+        let probe = GeneratorProbe()
+        let service = RoomThumbnailService(generate: { _, _ in await probe.generate() })
+
+        let first = await service.thumbnail(for: fixture.file, pixelSize: 32, hide: .off)
+        let same = await service.thumbnail(for: fixture.file, pixelSize: 32, hide: .off)
+        #expect(first.image != nil)
+        #expect(same.image != nil)
+        #expect(await probe.calls == 1)
+
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_600_000_000)],
+                                              ofItemAtPath: fixture.file.path)
+        let changed = await service.thumbnail(for: fixture.file, pixelSize: 32, hide: .off)
+        #expect(changed.image != nil)
+        #expect(await probe.calls == 2)
+    }
+
+    @Test func cacheSeparatesPixelSizes() async throws {
+        let fixture = try Fixture()
+        let probe = GeneratorProbe()
+        let service = RoomThumbnailService(generate: { _, _ in await probe.generate() })
+        _ = await service.thumbnail(for: fixture.file, pixelSize: 32, hide: .off)
+        _ = await service.thumbnail(for: fixture.file, pixelSize: 64, hide: .off)
+        #expect(await probe.calls == 2)
+    }
+
+    @Test func hideAndItsTemporaryPeekMakeNoThumbnailRequests() async throws {
+        let fixture = try Fixture()
+        let probe = GeneratorProbe()
+        let service = RoomThumbnailService(generate: { _, _ in await probe.generate() })
+        for hide in [RoomHideState(isOn: true), RoomHideState(isOn: true, isPeeking: true)] {
+            let result = await service.thumbnail(for: fixture.file, pixelSize: 32, hide: hide)
+            #expect(result.image == nil)
+        }
+        #expect(await probe.calls == 0)
+    }
+
+    @Test func generatorConcurrencyStaysWithinTheConfiguredLimit() async throws {
+        let fixture = try Fixture()
+        let file = fixture.file
+        let probe = GeneratorProbe(delay: .milliseconds(35))
+        let service = RoomThumbnailService(maxConcurrentRequests: 2, generate: { _, _ in await probe.generate() })
+        await withTaskGroup(of: Void.self) { group in
+            for pixels in 32..<40 {
+                group.addTask { _ = await service.thumbnail(for: file, pixelSize: pixels, hide: .off) }
+            }
+        }
+        #expect(await probe.calls == 8)
+        #expect(await probe.peak == 2)
+    }
+
+    @Test func cancellationDoesNotCacheAnImageFromAnInFlightRequest() async throws {
+        let fixture = try Fixture()
+        let file = fixture.file
+        let probe = GeneratorProbe(delay: .seconds(2))
+        let service = RoomThumbnailService(maxConcurrentRequests: 1, generate: { _, _ in await probe.generate() })
+        let request = Task { await service.thumbnail(for: file, pixelSize: 32, hide: .off) }
+        await probe.waitForFirstCall()
+        request.cancel()
+        #expect(await request.value.image == nil)
+        #expect(await probe.cancellations == 1)
+        await probe.clearDelay()
+        #expect(await service.thumbnail(for: fixture.file, pixelSize: 32, hide: .off).image != nil)
+        #expect(await probe.calls == 2)
+    }
+
+    private final class Fixture {
+        let directory: URL
+        let file: URL
+
+        init() throws {
+            directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+            file = directory.appending(path: "local.txt")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try Data("Preview".utf8).write(to: file)
+        }
+
+        deinit { try? FileManager.default.removeItem(at: directory) }
+    }
+
+    private actor GeneratorProbe {
+        private var delay: Duration?
+        private var firstCall: CheckedContinuation<Void, Never>?
+        private var running = 0
+        private(set) var calls = 0
+        private(set) var peak = 0
+        private(set) var cancellations = 0
+
+        init(delay: Duration? = nil) { self.delay = delay }
+
+        func waitForFirstCall() async {
+            guard calls == 0 else { return }
+            await withCheckedContinuation { firstCall = $0 }
+        }
+
+        func clearDelay() { delay = nil }
+
+        func generate() async -> CGImage? {
+            calls += 1
+            running += 1
+            peak = max(peak, running)
+            firstCall?.resume()
+            firstCall = nil
+            defer { running -= 1 }
+            if let delay {
+                do { try await Task.sleep(for: delay) } catch { cancellations += 1 }
+            }
+            return CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                             space: CGColorSpaceCreateDeviceRGB(),
+                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
+        }
+    }
+}
