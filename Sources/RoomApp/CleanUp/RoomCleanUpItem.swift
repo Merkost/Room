@@ -66,6 +66,13 @@ nonisolated extension RoomCleanUpList {
             : RoomHeadline(figure: RoomFormat.gb(found), words: "could go")
     }
 
+    static func beforeMove(going: Int64, freeBytes: Int64?, capacityBytes: Int64?) -> String {
+        guard let freeBytes else { return "Review what you’ve chosen" }
+        let current = RoomReviewReclaim.freeFigure(freeBytes)
+        let future = RoomReviewReclaim.afterTrash(freeBytes: freeBytes, gaining: going, capacityBytes: capacityBytes ?? .max)
+        return "\(current) free now. \(future)"
+    }
+
     static func supporting(going: Int64, freeBytes: Int64?) -> String {
         guard going > 0 else { return "Pick what you no longer need" }
         guard let freeBytes else { return "The space returns once Trash is emptied" }

@@ -17,6 +17,26 @@ nonisolated enum RoomSpaceReader {
             .volumeAvailableCapacityForImportantUsage
     }
 
+    /// Local Time Machine snapshots, by name. macOS does not say what each takes.
+    static func snapshots(read: () -> Data? = snapshotList) -> Int? {
+        #if ROOM_APP_STORE
+        return nil
+        #else
+        return read().map { data in
+            String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline)
+                .count(where: { $0.hasPrefix("com.apple.TimeMachine.") })
+        }
+        #endif
+    }
+
+    private static func snapshotList() -> Data? {
+        #if ROOM_APP_STORE
+        return nil
+        #else
+        return output("/usr/bin/tmutil", ["listlocalsnapshots", "/"])
+        #endif
+    }
+
     #if !ROOM_APP_STORE
     /// Folders outside home that commonly take space. `/Users/Shared` is the one people may have put files in.
     static let places: [(id: String, path: String, title: String, note: String)] = [
@@ -35,13 +55,6 @@ nonisolated enum RoomSpaceReader {
               let root = try? PropertyListSerialization.propertyList(from: info, format: nil) as? [String: Any],
               let container = root["APFSContainerReference"] as? String else { return nil }
         return VolumeSpace.parse(list, container: container)
-    }
-
-    /// Local Time Machine snapshots, by name. macOS does not say what each takes.
-    static func snapshots() -> Int? {
-        output("/usr/bin/tmutil", ["listlocalsnapshots", "/"]).map { data in
-            String(decoding: data, as: UTF8.self).split(separator: "\n").filter { $0.hasPrefix("com.apple.") }.count
-        }
     }
 
     static func place(_ entry: (id: String, path: String, title: String, note: String)) -> SpacePlace? {

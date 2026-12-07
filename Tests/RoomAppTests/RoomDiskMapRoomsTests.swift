@@ -337,11 +337,10 @@ struct RoomLitDotsTests {
 
     @Test func aReviewShowsTheDiskOnlyForWhatIsOnIt() {
         let disk = RoomVolumeCapacity(capacityBytes: 100, freeBytes: 20)
-        #expect(RoomReviewGain.disk(disk, bytes: 5, hidden: false, paths: ["/Users/a/b"]) == disk)
-        #expect(RoomReviewGain.disk(disk, bytes: 5, hidden: true, paths: []) == nil)
-        #expect(RoomReviewGain.disk(disk, bytes: 0, hidden: false, paths: []) == nil)
-        #expect(RoomReviewGain.disk(disk, bytes: 5, hidden: false, paths: ["/Users/a", "/Volumes/Backup/b"]) == nil)
-        #expect(RoomReviewWords.body(.caches, pictured: true).hasSuffix("until you empty Trash."))
-        #expect(RoomReviewWords.body(.caches).contains("the space returns"))
+        #expect(RoomReviewGain.disk(disk, bytes: 5, hidden: false, onDisk: true) == disk)
+        #expect(RoomReviewGain.disk(disk, bytes: 5, hidden: true, onDisk: true) == nil)
+        #expect(RoomReviewGain.disk(disk, bytes: 0, hidden: false, onDisk: true) == nil)
+        #expect(RoomReviewGain.disk(disk, bytes: 5, hidden: false, onDisk: false) == nil)
+        #expect(RoomReviewWords.body(.caches).hasSuffix("until you empty Trash."))
     }
 }

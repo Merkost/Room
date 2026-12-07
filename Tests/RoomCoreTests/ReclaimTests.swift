@@ -45,8 +45,8 @@ struct ReclaimTests {
     @Test func unsupportedVolumesHaveNoEstimate() throws {
         try withDirectory { root in
             let file = try writeFile(in: root)
-            #expect(Reclaim.estimate(file, limit: 1, privateBytes: { _ in nil }) == nil)
-            #expect(Reclaim.estimate(root, limit: 10, privateBytes: { _ in nil }) == nil)
+            #expect(Reclaim.estimate(file, limit: 1, privateBytes: { _, _ in nil }) == nil)
+            #expect(Reclaim.estimate(root, limit: 10, privateBytes: { _, _ in nil }) == nil)
         }
     }
 
@@ -75,6 +75,57 @@ struct ReclaimTests {
         #expect(await worker.value == nil)
     }
 
+    @Test func aRootWithASymlinkAncestorIsRejected() throws {
+        try withDirectory { root in
+            let real = root.appendingPathComponent("real", isDirectory: true)
+            try FileManager.default.createDirectory(at: real, withIntermediateDirectories: false)
+            let file = try writeFile(in: real)
+            let alias = root.appendingPathComponent("alias", isDirectory: true)
+            try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: real)
+            let throughLink = alias.appendingPathComponent(file.lastPathComponent)
+            #expect(Reclaim.privateBytes(of: throughLink) == nil)
+            #expect(Reclaim.estimate(throughLink, limit: 10) == nil)
+        }
+    }
+
+    @Test func deepTraversalKeepsMeasuringItsOtherBranches() throws {
+        try withDirectory { root in
+            let file = try writeFile(in: root)
+            let allocated = try allocatedBytes(file)
+            let deep = (0..<80).reduce(root) { path, _ in path.appendingPathComponent("d", isDirectory: true) }
+            try FileManager.default.createDirectory(at: deep, withIntermediateDirectories: true)
+            _ = try writeFile(in: deep)
+            #expect(Reclaim.estimate(root, limit: 200) == .init(allocated: allocated, comesBackNow: allocated, complete: false))
+        }
+    }
+
+    @Test func aFileReplacedDuringPrivateSizeReadIsRejected() throws {
+        try withDirectory { root in
+            let file = try writeFile(in: root)
+            let replacement = root.appendingPathComponent("replacement")
+            try Data(repeating: 11, count: 2_097_152).write(to: replacement)
+            let result = Reclaim.estimate(file, limit: 1) { parent, name in
+                #expect(renameat(parent, "replacement", parent, name) == 0)
+                return 2_097_152
+            }
+            #expect(result == nil)
+        }
+    }
+
+    @Test func aNewHardLinkDuringPrivateSizeReadLeavesTheEstimateIncomplete() throws {
+        try withDirectory { root in
+            let nested = root.appendingPathComponent("nested", isDirectory: true)
+            try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: false)
+            _ = try writeFile(in: nested)
+            let result = Reclaim.estimate(root, limit: 10) { parent, name in
+                guard strcmp(name, "file") == 0 else { return 0 }
+                #expect(linkat(parent, name, parent, "other", 0) == 0)
+                return 1_048_576
+            }
+            #expect(result?.complete == false)
+        }
+    }
+
     @Test func onlyLargeMajorityLossesHoldBack() {
         func estimate(_ allocated: Int64, _ comesBack: Int64) -> ReclaimEstimate {
             .init(allocated: allocated, comesBackNow: comesBack, complete: true)
@@ -86,7 +137,7 @@ struct ReclaimTests {
     }
 
     private func withDirectory(_ body: (URL) throws -> Void) throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let root = URL(fileURLWithPath: "/private/tmp/Room-Reclaim-" + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: root) }
         try body(root)

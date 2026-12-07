@@ -147,11 +147,10 @@ nonisolated enum RoomReviewWords {
         return parts.joined(separator: ", ")
     }
 
-    /// `pictured`: the sheet already shows what comes back, and when.
     /// `named`: the list itself says which of them may be an only copy.
     /// `comesBack` matters to cache reviews only: logs and diagnostics are gone for good once Trash is emptied.
-    static func body(_ kind: Kind, comesBack: Bool = false, named: Bool = false, pictured: Bool = false) -> String {
-        let end = pictured ? " until you empty Trash." : " until you empty Trash, which is when the space returns."
+    static func body(_ kind: Kind, comesBack: Bool = false, named: Bool = false) -> String {
+        let end = " until you empty Trash."
         return switch kind {
         case .caches:
             (comesBack ? "Rebuildable caches. " : "")

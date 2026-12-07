@@ -84,7 +84,7 @@ struct RoomScreenHierarchyTests {
         input.freeBytes = 64_000_000_000
         let found = RoomCachesWords.make(input)
         #expect(found.headline == RoomHeadline(figure: "22 GB", words: "chosen"))
-        #expect(found.supporting == "64 GB free now")
+        #expect(found.supporting == "64 GB free now. Up to 86 GB once you empty Trash")
         #expect(found.note == "Nothing moves without a review. Everything goes to Trash.")
 
         input.selectedBytes = 0

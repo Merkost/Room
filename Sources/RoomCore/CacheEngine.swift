@@ -228,7 +228,8 @@ public actor CacheEngine {
                             let entry = CacheEntry(id: UUID(), url: url.roomLexicallyNormalized,
                                 name: relative, byteCount: measured.byteCount,
                                 modifiedAt: measured.latestModification, eligibility: eligibility, fileCount: measured.fileCount,
-                                isDirectory: measured.isDirectory, holdsOtherPlaces: holds ? true : nil)
+                                isDirectory: measured.isDirectory, holdsOtherPlaces: holds ? true : nil,
+                                scannedIdentity: measured.identity)
                             entries.append(entry)
                             if eligibility.isSelectable {
                                 pendingCandidates[entry.id] = Candidate(entry: entry, root: root,
@@ -1005,10 +1006,7 @@ extension CacheEngine {
     }
 
     private static func metadata(_ info: stat) -> Metadata {
-        return Metadata(identity: FileIdentity(device: UInt64(UInt32(bitPattern: info.st_dev)),
-            inode: UInt64(info.st_ino), modifiedSeconds: Int64(info.st_mtimespec.tv_sec),
-            modifiedNanoseconds: Int64(info.st_mtimespec.tv_nsec), changedSeconds: Int64(info.st_ctimespec.tv_sec),
-            changedNanoseconds: Int64(info.st_ctimespec.tv_nsec), byteCount: Int64(info.st_size), mode: info.st_mode),
+        return Metadata(identity: FileIdentity(info),
             owner: info.st_uid, allocatedBytes: Int64(info.st_blocks) * 512, linkCount: info.st_nlink)
     }
 

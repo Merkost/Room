@@ -37,6 +37,26 @@ struct RoomSpaceTests {
         #expect(words.notes == ["1 local Time Machine snapshot. macOS removes it itself as space runs short."])
     }
 
+    @Test func onlyLocalTimeMachineSnapshotsAreCounted() {
+        let listing = """
+        Snapshots for disk /:
+        com.apple.os.update-111
+        com.apple.TimeMachine.2026-12-07-093001.local
+        com.apple.os.update-MSUPrepareUpdate
+        com.apple.TimeMachine.2026-12-07-103002.local
+        """
+        #if ROOM_APP_STORE
+        #expect(RoomSpaceReader.snapshots(read: {
+            Issue.record("The Store should leave snapshot counts unknown without reading the system list")
+            return Data(listing.utf8)
+        }) == nil)
+        #else
+        #expect(RoomSpaceReader.snapshots(read: { Data(listing.utf8) }) == 2)
+        #expect(RoomSpaceReader.snapshots(read: { Data("com.apple.os.update-111".utf8) }) == 0)
+        #expect(RoomSpaceReader.snapshots(read: { nil }) == nil)
+        #endif
+    }
+
     /// Reads that stay open until a test lets them finish.
     @MainActor private final class HeldReads {
         private(set) var count = 0

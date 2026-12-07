@@ -16,11 +16,16 @@ struct RoomCacheLocationGroup: Identifiable {
     var locations: [Location]
 }
 
-struct RoomCleanupCandidate: Identifiable {
+nonisolated struct RoomCleanupCandidate: Equatable, Identifiable, Sendable {
     let id: UUID
     let name: String
     let url: URL
     let bytes: Int64
+    let identity: FileIdentity?
+
+    @MainActor var reclaimTarget: RoomReclaimTarget {
+        RoomReclaimTarget(url: url, scanned: identity, bytes: bytes)
+    }
 }
 
 @Observable
@@ -503,6 +508,18 @@ final class RoomViewModel {
         candidateIndex[sourceID]?.items ?? []
     }
 
+    func cleanupCandidates(matching ids: Set<UUID>) -> [UUID: RoomCleanupCandidate] {
+        var remaining = ids
+        var items: [UUID: RoomCleanupCandidate] = [:]
+        for index in candidateIndex.values where !index.ids.isDisjoint(with: remaining) {
+            for item in index.items where remaining.remove(item.id) != nil {
+                items[item.id] = item
+            }
+            if remaining.isEmpty { break }
+        }
+        return items
+    }
+
     func mapCleanupAction(at url: URL, includesContents: Bool = true) -> RoomMapCleanupAction? {
         if isScanning { return .checking }
         guard !isWorking else { return nil }
@@ -898,7 +915,8 @@ final class RoomViewModel {
     private static func candidates(in entries: [CacheEntry]) -> CandidateIndex? {
         guard entries.contains(where: { $0.byteCount > 0 }) else { return nil }
         let items = entries.sorted { $0.byteCount == $1.byteCount ? $0.url.path < $1.url.path : $0.byteCount > $1.byteCount }
-            .map { RoomCleanupCandidate(id: $0.id, name: $0.name, url: $0.url, bytes: $0.byteCount) }
+            .map { RoomCleanupCandidate(id: $0.id, name: $0.name, url: $0.url, bytes: $0.byteCount,
+                                        identity: $0.scannedIdentity) }
         let sizes = Dictionary(items.map { ($0.id, $0.bytes) }, uniquingKeysWith: { first, _ in first })
         return CandidateIndex(items: items, ids: Set(sizes.keys), bytesByID: sizes, bytes: sizes.values.reduce(0, +))
     }

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 nonisolated struct RoomVolumeCapacity: Equatable, Sendable {
@@ -21,5 +22,12 @@ nonisolated struct RoomVolumeCapacity: Equatable, Sendable {
         return Self(capacityBytes: values.volumeTotalCapacity.map(Int64.init),
                     freeBytes: values.volumeAvailableCapacity.map(Int64.init),
                     volumeID: values.volumeUUIDString, volumeName: values.volumeLocalizedName)
+    }
+
+    /// The device that supplies the capacity figures above. Read as part of the background review.
+    static func homeDevice() -> UInt64? {
+        var info = stat()
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return stat(home.path, &info) == 0 ? UInt64(UInt32(bitPattern: info.st_dev)) : nil
     }
 }
