@@ -27,6 +27,7 @@ nonisolated struct RoomStateFile: Hashable, Sendable {
     /// Receipt ids the ledger pruned, so a receipt file that outlives its entry is not adopted again (bounded, newest last).
     static let ledgerPruned = RoomStateFile(name: "ledger-pruned.json", schema: 1, maxBytes: 128_000, survivesForget: true)
     static let ignore = RoomStateFile(name: "ignore.json", schema: 1, maxBytes: 128_000, survivesForget: true)
+    static let sortKeeps = RoomStateFile(name: "sort-keeps.json", schema: 1, maxBytes: 1_500_000, survivesForget: true)
     static let views = RoomStateFile(name: "views.json", schema: 1, maxBytes: 64_000, survivesForget: true)
     static let developerUnreferenced = RoomStateFile(name: "developer-unreferenced.json", schema: 1, maxBytes: 512_000, survivesForget: false)
     static let descriptions = RoomStateFile(name: "descriptions.json", schema: 1, maxBytes: 512_000, survivesForget: false)

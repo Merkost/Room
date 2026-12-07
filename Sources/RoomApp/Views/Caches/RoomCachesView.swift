@@ -78,6 +78,7 @@ struct RoomCachesView: View {
     var moved: (FolderTrashReceipt, UUID?) -> Void = { _, _ in }
     /// Receipts of what is still in Trash.
     var waiting: [RoomActivity] = []
+    var sortThrough: (() -> Void)? = nil
 
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomMotion) private var motion
@@ -202,6 +203,7 @@ struct RoomCachesView: View {
                     .help("Select your home folder and Room finds big files you haven’t changed for months.")
                     .accessibilityIdentifier("RoomCleanUpMapHome")
             }
+            if !model.isScanning { sortLink }
             accessLink
         }
     }
@@ -224,13 +226,24 @@ struct RoomCachesView: View {
     ]
 
     @ViewBuilder private var placesLink: some View {
-        if !model.checkLocations.isEmpty {
-            Button("Where Room looks") { showsPlaces.toggle() }
+        HStack(spacing: RoomTokens.Space.group) {
+            if !model.checkLocations.isEmpty {
+                Button("Where Room looks") { showsPlaces.toggle() }
+                    .roomLink(accent)
+                    .font(RoomTokens.Typography.body.weight(.medium))
+                    .popover(isPresented: $showsPlaces, arrowEdge: .top) {
+                        places(checked: false).padding(RoomTokens.Space.group).frame(minWidth: RoomTokens.CleanUp.places, alignment: .leading)
+                    }
+            }
+            sortLink
+        }
+    }
+
+    @ViewBuilder private var sortLink: some View {
+        if let sortThrough {
+            Button("Sort one by one", action: sortThrough)
                 .roomLink(accent)
-                .font(RoomTokens.Typography.body.weight(.medium))
-                .popover(isPresented: $showsPlaces, arrowEdge: .top) {
-                    places(checked: false).padding(RoomTokens.Space.group).frame(minWidth: RoomTokens.CleanUp.places, alignment: .leading)
-                }
+                .accessibilityIdentifier("RoomCleanUpSort")
         }
     }
 
@@ -243,7 +256,7 @@ struct RoomCachesView: View {
                 RoomCachesPlaces(model: model, inspect: inspect,
                                  neverSuggest: model.ignoreStore != nil ? { neverSuggest($0) } : nil,
                                  folderTrash: folderTrash, others: items.filter { $0.part != .caches && !$0.isFound },
-                                 toggle: { toggle($0) })
+                                 toggle: { toggle($0) }, sortThrough: sortThrough)
                     .opacity(model.isAfterRestore ? 0.6 : 1)
             }
             if let bytes = agentWorktreeBytes, let reviewWorktrees, !model.isScanning {

@@ -67,6 +67,7 @@ struct RoomRootView: View {
     #else
     @State private var folderTrash = RoomFolderTrashModel()
     #endif
+    @State private var sort: RoomSortModel?
     @State private var showsGoTo = false
     /// The cleanup review, drawn in the window over a scrim (mockup `.sheet`).
     @State private var review: RoomReviewKind?
@@ -305,6 +306,7 @@ struct RoomRootView: View {
             if let map, let root = insights.diskMap.rootURL { rooms.applyMap(map, root: root) }
         }
         .onChange(of: navigation.route, initial: true) { _, route in
+            if route != .screen(.clean) { sort = nil }
             if destination != .overview { showingCustomise = false }
             if let place = route.highlightedScreen { rowActivity.open(place) }
             RoomHideControl.shared.cancelPeek()
@@ -420,16 +422,20 @@ struct RoomRootView: View {
                                                       folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil,
                                                       home: insights.suggestedHome),
                                makeRoom: startMakeRoom, scan: scanEverything,
-                               openTrash: model.openTrash, waitingBytes: waitingBytes)
+                               openTrash: model.openTrash, waitingBytes: waitingBytes, sortThrough: sortEntry)
         case .clean:
-            RoomCachesView(model: model, review: { openReview(.caches) },
-                inspect: { sheet = .source($0) }, showHidden: { sheet = .protectedSources },
-                restore: restoreFromCaches,
-                agentWorktreeBytes: heavyAgentWorktreeBytes, reviewWorktrees: reviewAgentWorktrees,
-                cleanUp: cleanUp, developer: developer, insights: insights,
-                folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil, check: checkCleanUp,
-                moved: showMoved, waiting: allActivity.filter { $0.waitingBytes > 0 })
-                .roomPanelArrival(enabled: navigation.selectionOrigin == .pointer, from: RoomTokens.Space.tight)
+            if let sort {
+                sortScreen(sort)
+            } else {
+                RoomCachesView(model: model, review: { openReview(.caches) },
+                    inspect: { sheet = .source($0) }, showHidden: { sheet = .protectedSources },
+                    restore: restoreFromCaches,
+                    agentWorktreeBytes: heavyAgentWorktreeBytes, reviewWorktrees: reviewAgentWorktrees,
+                    cleanUp: cleanUp, developer: developer, insights: insights,
+                    folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil, check: checkCleanUp,
+                    moved: showMoved, waiting: allActivity.filter { $0.waitingBytes > 0 }, sortThrough: sortEntry)
+                    .roomPanelArrival(enabled: navigation.selectionOrigin == .pointer, from: RoomTokens.Space.tight)
+            }
         case .memory:
             RoomMemoryView(insights: insights, memoryActions: memoryActions)
         case .disk:
@@ -463,6 +469,35 @@ struct RoomRootView: View {
             RoomHistoryScreen(model: model, activity: allActivity, freeBytes: insights.volumeCapacity?.freeBytes,
                               restore: restoreReceipt,
                               cleanUp: { navigation.select(.screen(.clean), origin: .controlActivation) })
+        }
+    }
+
+    private var sortEntry: (() -> Void)? {
+        guard RoomFolderTrashModel.isAvailable else { return nil }
+        return { startSorting() }
+    }
+
+    private func startSorting() {
+        guard RoomFolderTrashModel.isAvailable else { return }
+        navigation.select(.screen(.clean), origin: .controlActivation)
+        if sort == nil { sort = RoomSortModel() }
+    }
+
+    private func sortScreen(_ sort: RoomSortModel) -> some View {
+        let map = insights.homeTree
+        return RoomSortView(model: sort, home: insights.suggestedHome, folderTrash: folderTrash,
+                            ignored: model.ignoreStore, hasMap: map != nil, isScanning: insights.isMappingHome,
+                            canScan: insights.canChooseDiskLocation, scan: insights.scanHome, stop: insights.cancelDiskScan,
+                            close: { self.sort = nil }) { receipt in
+            cleanUp.removeMoved(receipt)
+            model.found.removeMoved(receipt)
+            showMoved(receipt, with: nil)
+        }
+        .task { await insights.refreshHomeMap() }
+        .task(id: map?.scannedAt) {
+            guard let map else { return }
+            await sort.load(map: map, home: insights.suggestedHome, scopes: insights.readableFolders,
+                            ignored: model.ignoreStore, trash: folderTrash)
         }
     }
 
@@ -659,6 +694,8 @@ struct RoomRootView: View {
         case .action(.untouched):
             UserDefaults.standard.set(true, forKey: RoomDiskMapView.untouchedKey)
             go(.disk)
+        case .action(.sortThrough):
+            startSorting()
         case .thing(let path):
             go(.disk)
             insights.openDiskMap(rootURL: insights.suggestedHome, relativePath: path, requestNavigation: false)

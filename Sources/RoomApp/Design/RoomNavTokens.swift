@@ -291,6 +291,31 @@ extension RoomTokens.Surface {
 
 extension RoomTokens {
     /// Clean Up's picture: rooms of dots, and the dots that fly into the space you get back.
+    enum Sort {
+        nonisolated static let stageSpace = "RoomSortStage"
+        static let previewWidth: CGFloat = 420
+        static let previewHeight: CGFloat = 300
+        static let previewMinHeight: CGFloat = 146
+        static let wideStage: CGFloat = 760
+        static let pileWidth: CGFloat = 250
+        static let pilePadding: CGFloat = 16
+        static let compactPileHeight: CGFloat = 100
+        static let compactDetailsHeight: CGFloat = 282
+        static let wideDetailsHeight: CGFloat = 136
+        static let folderTile: CGFloat = 96
+        static let folderCaptionSpace: CGFloat = 46
+        static let dotPitch: CGFloat = 13
+        static let dotDiameter: CGFloat = 5
+        static let dotHeight: CGFloat = 58
+        static let compactDotHeight: CGFloat = 30
+        static let closeTarget: CGFloat = 32
+        static let choiceHeight: CGFloat = 38
+        static let dragStart: CGFloat = 8
+        static let swipeThreshold: CGFloat = 64
+        static let dragTravel: CGFloat = 0.7
+        static let flightScale: CGFloat = 0.24
+    }
+
     enum CleanUp {
         static let flight: TimeInterval = 0.62
         /// Between one dot leaving and the next.

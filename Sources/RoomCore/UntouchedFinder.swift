@@ -40,13 +40,15 @@ public enum UntouchedFinder {
 
     /// `excluding` holds paths already listed elsewhere, so nothing is offered twice. Largest first.
     public static func find(in tree: RoomTreeNode, root: URL, excluding: Set<String> = [], now: Date,
-                            mostRead: Int = 50_000) -> [UntouchedItem] {
+                            mostRead: Int = 50_000, smallest: Int64 = Self.smallest, mostListed: Int = Self.mostListed,
+                            requireRealPaths: Bool = false) -> [UntouchedItem] {
         var found: [UntouchedItem] = []
         func visit(_ node: RoomTreeNode) {
             guard node.allocatedBytes >= smallest, !Task.isCancelled, !node.name.hasPrefix(".") else { return }
             let url = root.appendingPathComponent(node.relativePath, isDirectory: node.isDirectory)
             let path = url.path
             guard !isKept(node.name), !excluding.contains(where: { $0 == path || path.hasPrefix($0 + "/") }) else { return }
+            if requireRealPaths, url.resolvingSymlinksInPath().path != path { return }
             let holdsListed = excluding.contains { $0.hasPrefix(path + "/") }
             switch look(at: url, now: now, mostRead: mostRead) {
             case .project: return

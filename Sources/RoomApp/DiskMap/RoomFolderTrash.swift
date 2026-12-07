@@ -112,7 +112,7 @@ final class RoomFolderTrashModel {
         }
     }
 
-    static var isAvailable: Bool {
+    nonisolated static var isAvailable: Bool {
         #if ROOM_APP_STORE
         false
         #else
@@ -177,16 +177,19 @@ final class RoomFolderTrashModel {
     }
 
     /// Builds the review from ticked rooms, capturing each folder's identity now; rooms Room cannot verify drop out.
-    func review(_ rooms: [(url: URL, name: String, bytes: Int64)]) -> Review? {
+    func review(_ rooms: [(url: URL, name: String, bytes: Int64)], stamps: [String: FolderTrashStamp] = [:]) -> Review? {
         var requests: [FolderTrashRequest] = []
         var names: [String] = []
         var dropped: [String] = []
         for room in rooms {
-            guard protection(for: room.url) == nil, let identity = FolderTrashEngine.identity(of: room.url) else {
+            let stamp = stamps[room.url.standardizedFileURL.path]
+            let identity = stamp.map { (device: $0.device, inode: $0.inode) } ?? FolderTrashEngine.identity(of: room.url)
+            guard protection(for: room.url) == nil, let identity else {
                 dropped.append(room.name)
                 continue
             }
-            requests.append(FolderTrashRequest(url: room.url, bytes: room.bytes, device: identity.device, inode: identity.inode))
+            requests.append(FolderTrashRequest(url: room.url, bytes: room.bytes, device: identity.device,
+                                               inode: identity.inode, expectedStamp: stamp))
             names.append(room.name)
         }
         return requests.isEmpty ? nil : Review(requests: requests, names: names, dropped: dropped)
@@ -194,25 +197,26 @@ final class RoomFolderTrashModel {
 
     /// Builds the review for what was ticked in the sorted groups: checked like anything chosen on the Disk Map, and
     /// each is looked at again at the move for what made Room offer it.
-    func review(found rows: [RoomFoundRow]) -> Review? {
-        guard var found = review(rows.map { (url: $0.item.url, name: $0.item.name, bytes: $0.item.bytes) }) else { return nil }
+    func review(found rows: [RoomFoundRow], stamps: [String: FolderTrashStamp] = [:]) -> Review? {
+        guard var found = review(rows.map { (url: $0.item.url, name: $0.item.name, bytes: $0.item.bytes) }, stamps: stamps) else { return nil }
         let offers = Dictionary(rows.map { row -> (String, FolderOffer) in
             (row.item.url.path, row.category == .installers ? .installer : .folder(row.item.place))
         }, uniquingKeysWith: { first, _ in first })
         found.origin = Review.found
         found.requests = found.requests.map { request in
             FolderTrashRequest(url: request.url, bytes: request.bytes, device: request.device, inode: request.inode,
-                               accepted: request.accepted, offer: offers[request.url.path])
+                               accepted: request.accepted, offer: offers[request.url.path], expectedStamp: request.expectedStamp)
         }
         return found
     }
 
     /// Builds the review for the person's own big files and folders. Each must still be untouched when it moves.
-    func review(untouched items: [UntouchedItem]) -> Review? {
-        guard var own = review(items.map { (url: $0.url, name: $0.url.lastPathComponent, bytes: $0.bytes) }) else { return nil }
+    func review(untouched items: [UntouchedItem], stamps: [String: FolderTrashStamp] = [:]) -> Review? {
+        guard var own = review(items.map { (url: $0.url, name: $0.url.lastPathComponent, bytes: $0.bytes) }, stamps: stamps) else { return nil }
         own.origin = Review.cleanUp
         own.requests = own.requests.map {
-            FolderTrashRequest(url: $0.url, bytes: $0.bytes, device: $0.device, inode: $0.inode, accepted: $0.accepted, offer: .untouched)
+            FolderTrashRequest(url: $0.url, bytes: $0.bytes, device: $0.device, inode: $0.inode,
+                               accepted: $0.accepted, offer: .untouched, expectedStamp: $0.expectedStamp)
         }
         return own
     }

@@ -4,11 +4,12 @@ import Foundation
 public struct OldInstaller: Equatable, Sendable {
     public let url: URL
     public let bytes: Int64
+    public let fileCount: Int
     /// The latest of when it was made, changed or put in the folder.
     public let changedAt: Date
 
-    public init(url: URL, bytes: Int64, changedAt: Date) {
-        self.url = url; self.bytes = bytes; self.changedAt = changedAt
+    public init(url: URL, bytes: Int64, changedAt: Date, fileCount: Int = 1) {
+        self.url = url; self.bytes = bytes; self.changedAt = changedAt; self.fileCount = fileCount
     }
 }
 
@@ -27,18 +28,19 @@ public enum OldInstallerFinder {
         var found: [OldInstaller] = []
         var looked = 0
         func look(_ folder: URL, deeper: Bool) {
+            guard !Task.isCancelled, looked < mostLookedAt else { return }
             let items = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys,
                                                                       options: [.skipsHiddenFiles])) ?? []
             // Everything right here is seen before any folder is entered, so a crowded one can't use up the budget.
             var inside: [URL] = []
             for item in items {
                 looked += 1
-                guard looked <= mostLookedAt, !Task.isCancelled,
-                      let values = try? item.resourceValues(forKeys: Set(keys)), values.isSymbolicLink != true else { continue }
+                guard looked <= mostLookedAt, !Task.isCancelled else { return }
+                guard let values = try? item.resourceValues(forKeys: Set(keys)), values.isSymbolicLink != true else { continue }
                 if extensions.contains(item.pathExtension.lowercased()) {
                     guard let changed = changed(values), now.timeIntervalSince(changed) >= minimumAge else { continue }
-                    let bytes = values.isDirectory == true ? size(of: item) : Int64(values.totalFileAllocatedSize ?? 0)
-                    if bytes >= smallest { found.append(OldInstaller(url: item, bytes: bytes, changedAt: changed)) }
+                    let (bytes, files) = values.isDirectory == true ? size(of: item) : (Int64(values.totalFileAllocatedSize ?? 0), 1)
+                    if bytes >= smallest { found.append(OldInstaller(url: item, bytes: bytes, changedAt: changed, fileCount: files)) }
                 } else if deeper, values.isDirectory == true {
                     inside.append(item)
                 }
@@ -64,13 +66,18 @@ public enum OldInstallerFinder {
     }
 
     /// An installer package can be a folder.
-    private static func size(of folder: URL) -> Int64 {
-        guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.totalFileAllocatedSizeKey])
-        else { return 0 }
+    private static func size(of folder: URL) -> (Int64, Int) {
+        let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey, .isRegularFileKey]
+        guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: Array(keys))
+        else { return (0, 0) }
         var total: Int64 = 0
+        var files = 0
         for case let item as URL in walker {
-            total += Int64((try? item.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize ?? 0)
+            guard !Task.isCancelled else { return (0, 0) }
+            guard let values = try? item.resourceValues(forKeys: keys) else { continue }
+            total += Int64(values.totalFileAllocatedSize ?? 0)
+            if values.isRegularFile == true { files += 1 }
         }
-        return total
+        return (total, files)
     }
 }

@@ -1,7 +1,7 @@
 import RoomCore
 import SwiftUI
 
-/// The three ways to get space back, each with its dots. Pressing one opens Clean Up.
+/// The three ways to get space back, each with its dots.
 struct RoomOverviewWays: View {
     struct Way: Identifiable, Equatable {
         let part: RoomCleanUpItem.Part
@@ -12,7 +12,8 @@ struct RoomOverviewWays: View {
     }
 
     let ways: [Way]
-    let open: () -> Void
+    let open: (RoomCleanUpItem.Part) -> Void
+    var sortsUntouched = false
     @Environment(\.roomHide) private var hide
 
     static func ways(_ items: [RoomCleanUpItem], dots: (Int64) -> Int) -> [Way] {
@@ -34,7 +35,7 @@ struct RoomOverviewWays: View {
     var body: some View {
         HStack(spacing: RoomTokens.Screen2.planGap) {
             ForEach(ways) { way in
-                Button(action: open) {
+                Button { open(way.part) } label: {
                     HStack(spacing: RoomTokens.Space.inner) {
                         RoomDotCluster(colors: colors(way))
                         VStack(alignment: .leading, spacing: 0) {
@@ -54,7 +55,7 @@ struct RoomOverviewWays: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(way.part.title)
                 .accessibilityValue(hide.masksNow ? "size hidden" : RoomFormat.gb(way.bytes))
-                .accessibilityHint("Opens Clean Up")
+                .accessibilityHint(way.part == .untouched && sortsUntouched ? "Opens Sort through" : "Opens Clean Up")
                 .accessibilityAddTraits(.isButton)
             }
         }

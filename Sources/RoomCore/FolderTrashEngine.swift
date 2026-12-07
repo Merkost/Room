@@ -53,6 +53,38 @@ public enum FolderOffer: Equatable, Sendable {
     case untouched
 }
 
+/// The identity and metadata of a Sort through item when it was offered.
+public nonisolated struct FolderTrashStamp: Codable, Equatable, Sendable {
+    public struct Time: Codable, Comparable, Sendable {
+        public let seconds: Int
+        public let nanoseconds: Int
+
+        public init(seconds: Int, nanoseconds: Int = 0) {
+            self.seconds = seconds
+            self.nanoseconds = nanoseconds
+        }
+
+        public static func < (a: Self, b: Self) -> Bool {
+            (a.seconds, a.nanoseconds) < (b.seconds, b.nanoseconds)
+        }
+    }
+
+    public let device: UInt64
+    public let inode: UInt64
+    public let modifiedAt: Time
+    /// The latest filesystem change, including inside a folder. Reading a file does not change it.
+    public let changedAt: Time
+    public let isDirectory: Bool
+
+    public init(device: UInt64, inode: UInt64, modifiedAt: Time, changedAt: Time, isDirectory: Bool) {
+        self.device = device
+        self.inode = inode
+        self.modifiedAt = modifiedAt
+        self.changedAt = changedAt
+        self.isDirectory = isDirectory
+    }
+}
+
 /// One item chosen on the Disk Map, with the identity Room saw when the review opened.
 public struct FolderTrashRequest: Equatable, Sendable {
     public let url: URL
@@ -65,11 +97,12 @@ public struct FolderTrashRequest: Equatable, Sendable {
     public var accepted: Set<FolderCaution>
     /// Set when Room offered the tick. Accepting a caution never accepts that the offer no longer holds.
     public let offer: FolderOffer?
+    public let expectedStamp: FolderTrashStamp?
 
     public init(url: URL, bytes: Int64, device: UInt64, inode: UInt64, project: URL? = nil,
-                accepted: Set<FolderCaution> = [], offer: FolderOffer? = nil) {
+                accepted: Set<FolderCaution> = [], offer: FolderOffer? = nil, expectedStamp: FolderTrashStamp? = nil) {
         self.url = url; self.bytes = bytes; self.device = device; self.inode = inode; self.project = project
-        self.accepted = accepted; self.offer = offer
+        self.accepted = accepted; self.offer = offer; self.expectedStamp = expectedStamp
     }
 }
 
@@ -279,6 +312,43 @@ public actor FolderTrashEngine {
         return (UInt64(info.st_dev), UInt64(info.st_ino))
     }
 
+    /// Metadata only. A bounded walk can spot edits inside a folder even when the folder's own date did not change.
+    public nonisolated static func stamp(of url: URL) -> FolderTrashStamp? {
+        let path = url.standardizedFileURL
+        var info = stat()
+        var parent = stat()
+        guard !Task.isCancelled, path.resolvingSymlinksInPath().path == path.path,
+              lstat(path.path, &info) == 0, [S_IFDIR, S_IFREG].contains(info.st_mode & S_IFMT),
+              lstat(path.deletingLastPathComponent().path, &parent) == 0, info.st_dev == parent.st_dev else { return nil }
+        let directory = info.st_mode & S_IFMT == S_IFDIR
+        let modified = stampTime(info.st_mtimespec)
+        var changed = stampTime(info.st_ctimespec)
+        if directory {
+            guard info.st_flags & UInt32(SF_DATALESS) == 0 else { return nil }
+            var unread = false
+            guard let walk = FileManager.default.enumerator(at: path, includingPropertiesForKeys: nil,
+                                                             errorHandler: { _, _ in unread = true; return false })
+            else { return nil }
+            for (index, entry) in walk.enumerated() {
+                var child = stat()
+                guard index < 50_000, !Task.isCancelled, let url = entry as? URL, lstat(url.path, &child) == 0,
+                      child.st_dev == info.st_dev else { return nil }
+                if child.st_mode & S_IFMT == S_IFDIR, child.st_flags & UInt32(SF_DATALESS) != 0 { return nil }
+                changed = max(changed, stampTime(child.st_ctimespec))
+            }
+            guard !unread else { return nil }
+            var after = stat()
+            guard lstat(path.path, &after) == 0, after.st_ino == info.st_ino, after.st_dev == info.st_dev,
+                  stampTime(after.st_ctimespec) == stampTime(info.st_ctimespec) else { return nil }
+        }
+        return FolderTrashStamp(device: UInt64(info.st_dev), inode: UInt64(info.st_ino), modifiedAt: modified,
+                                changedAt: changed, isDirectory: directory)
+    }
+
+    private nonisolated static func stampTime(_ time: timespec) -> FolderTrashStamp.Time {
+        .init(seconds: time.tv_sec, nanoseconds: time.tv_nsec)
+    }
+
     /// Whether a folder holds a library package anywhere inside (packages are not descended into). Nil when the walk
     /// is too large to finish, which counts as unverified.
     public nonisolated static func containsLibrary(_ url: URL, limit: Int = walkLimit) -> Bool? {
@@ -453,6 +523,9 @@ public actor FolderTrashEngine {
         }
         guard let now = Self.identity(of: resolved) else { return "Room could not check this, so it stays." }
         guard now.device == request.device, now.inode == request.inode else { return "It changed since the review. It stays." }
+        if let expected = request.expectedStamp, Self.stamp(of: resolved) != expected {
+            return "It changed since you sorted it. It stays."
+        }
         return nil
     }
 
