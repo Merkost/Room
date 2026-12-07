@@ -128,7 +128,7 @@ public enum StorageClassification {
         func appending(_ component: String) -> Self {
             var next = self
             next.parent = component
-            next.requiresFullPath = requiresFullPath || !Self.hasPathBoundary(before: component)
+            next.requiresFullPath = requiresFullPath || !Self.hasPathBoundary(after: parent, before: component)
             if inherited == .applications { return next }
             if component.hasSuffix(".app") || component.hasSuffix(".framework") {
                 next.inherited = .applications
@@ -158,7 +158,7 @@ public enum StorageClassification {
         }
 
         func category(for name: String, path: @autoclosure () -> String, pathExtension: String?) -> StorageCategory {
-            if requiresFullPath || !Self.hasPathBoundary(before: name) {
+            if requiresFullPath || !Self.hasPathBoundary(after: parent, before: name) {
                 return StorageClassification.category(forPath: path(),
                     pathExtension: pathExtension ?? (name as NSString).pathExtension.lowercased())
             }
@@ -167,9 +167,12 @@ public enum StorageClassification {
             return StorageClassification.category(forExtension: pathExtension ?? (name as NSString).pathExtension.lowercased())
         }
 
-        private static func hasPathBoundary(before name: String) -> Bool {
-            guard let first = name.utf8.first, first >= 128 else { return true }
-            return ("/" + name).first == "/"
+        /// Whether the slash between two names is a character of its own. A mark can join it to the name that follows,
+        /// and a prefix such as U+0600 to the one before; then only the full path can be trusted.
+        private static func hasPathBoundary(after parent: String, before name: String) -> Bool {
+            if let first = name.utf8.first, first >= 128, ("/" + name).first != "/" { return false }
+            if let last = parent.utf8.last, last >= 128, (parent + "/").last != "/" { return false }
+            return true
         }
     }
 

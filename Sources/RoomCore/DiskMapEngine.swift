@@ -148,10 +148,10 @@ public struct DiskMapReport: Identifiable, Equatable, Sendable {
 /// Reads metadata only. The legacy report keeps immediate children and the largest 100 files.
 /// A tree scan also retains a bounded, browsable view of the same walk.
 public actor DiskMapEngine {
-    private static let executor = DiskScanExecutor()
+    private let executor = DiskScanExecutor()
 
     public nonisolated var unownedExecutor: UnownedSerialExecutor {
-        Self.executor.asUnownedSerialExecutor()
+        executor.asUnownedSerialExecutor()
     }
 
     private let progressInterval: TimeInterval
@@ -181,31 +181,27 @@ public actor DiskMapEngine {
     }
 }
 
-/// One blocking worker for every engine, so concurrent requests share the descriptor budget.
+/// Runs one engine's scans, one at a time, on a thread with room for the walker's recursion and off Swift's shared
+/// pool, because a walk blocks. Each engine has its own, so a long scan never holds up another engine's scan or its Stop.
 /// Running the original task keeps cancellation and progress callbacks in the caller's task context.
 private final class DiskScanExecutor: SerialExecutor {
-    private let pending = Mutex<[UnownedJob]>([])
-    private let available = DispatchSemaphore(value: 0)
-
-    init() {
-        let thread = Thread { [self] in
-            while true {
-                available.wait()
-                let job = pending.withLock { $0.removeFirst() }
-                autoreleasepool { job.runSynchronously(on: asUnownedSerialExecutor()) }
-            }
-        }
-        thread.name = "Room disk scan"
-        thread.qualityOfService = .userInitiated
-        // Unoptimized recursive frames need more stack to reach the 128-level limit.
-        thread.stackSize = 4 * 1024 * 1024
-        thread.start()
-    }
+    private let queue = DispatchQueue(label: "Room disk scan", qos: .userInitiated)
 
     func enqueue(_ job: consuming ExecutorJob) {
         let job = UnownedJob(job)
-        pending.withLock { $0.append(job) }
-        available.signal()
+        queue.async { [self] in
+            let finished = DispatchSemaphore(value: 0)
+            let thread = Thread { [self] in
+                autoreleasepool { job.runSynchronously(on: asUnownedSerialExecutor()) }
+                finished.signal()
+            }
+            thread.name = "Room disk scan"
+            thread.qualityOfService = .userInitiated
+            // Unoptimized recursive frames need more stack to reach the 128-level limit.
+            thread.stackSize = 4 * 1024 * 1024
+            thread.start()
+            finished.wait()
+        }
     }
 }
 

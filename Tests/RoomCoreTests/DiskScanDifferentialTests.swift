@@ -96,7 +96,7 @@ struct DiskScanDifferentialTests {
         try await expectBothScansMatch(fixture.root)
     }
 
-    @Test func overlappingScansShareTheDescriptorLimit() async throws {
+    @Test func overlappingScansOnOneEngineStayWithinTheDescriptorLimit() async throws {
         // A soft descriptor limit applies to the entire process, including other test suites.
         try await #require(processExitsWith: .success) {
             try await Self.scanWithLoweredDescriptorLimit()
@@ -122,9 +122,11 @@ struct DiskScanDifferentialTests {
         let expectedTree = await DiskMapReference.scanTree(url: fixture.root, policy: .standard)
         try #require(reference.fileCount == 64)
         try #require(!reference.isPartial)
+        // One engine takes its scans one at a time, as it always has.
+        let engine = DiskMapEngine()
         try await withThrowingTaskGroup(of: DiskTreeReport.self) { group in
             for _ in 0..<8 {
-                group.addTask { await DiskMapEngine().scanTree(url: fixture.root) }
+                group.addTask { await engine.scanTree(url: fixture.root) }
             }
             for try await result in group {
                 try Self.requireMatchingReports(result.report, reference)
@@ -132,6 +134,43 @@ struct DiskScanDifferentialTests {
                 try #require(result.volumeID == expectedTree.volumeID)
             }
         }
+    }
+
+    @Test func anotherEnginesScanDoesNotWaitForALongOne() async throws {
+        let fixture = try ScanFixture()
+        defer { fixture.remove() }
+        _ = try fixture.write("folder/nested.txt", bytes: 4_096)
+        let holding = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let held = Mutex(false)
+        let releasedByTheOtherScan = Mutex(false)
+        let long = Task {
+            await DiskMapEngine(progressInterval: 0).scan(url: fixture.root) { _ in
+                guard held.withLock({ value in defer { value = true }; return !value }) else { return }
+                holding.signal()
+                releasedByTheOtherScan.withLock { $0 = release.wait(timeout: .now() + 20) == .success }
+            }
+        }
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                holding.wait()
+                continuation.resume()
+            }
+        }
+        let other = await DiskMapEngine().scan(url: fixture.root)
+        release.signal()
+        _ = await long.value
+        #expect(other.fileCount == 1)
+        #expect(releasedByTheOtherScan.withLock { $0 }, "the second engine finished while the first was still held")
+    }
+
+    @Test func aPrefixThatJoinsASlashKeepsTodaysCategory() async throws {
+        let fixture = try ScanFixture()
+        defer { fixture.remove() }
+        _ = try fixture.write("\u{0600}/build/photo.jpg", bytes: 8_192)
+        _ = try fixture.write("plain\u{0600}/.codex/cache/notes.txt", bytes: 4_096)
+        _ = try fixture.write("Library\u{0600}/Caches/movie.mov", bytes: 4_096)
+        try await expectBothScansMatch(fixture.root)
     }
 
     @Test func categorizesNamesStartingWithCombiningMarks() async throws {
