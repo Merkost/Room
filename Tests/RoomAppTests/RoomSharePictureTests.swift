@@ -51,6 +51,15 @@ struct RoomSharePictureTests {
         #expect(properties[kCGImagePropertyIPTCDictionary as String] == nil)
     }
 
+    @Test @MainActor func pictureUsesTheScaleOfItsDotPlan() {
+        for (capacity, expected) in [(494_000_000_000 as Int64, "2 GB"), (994_000_000_000, "4 GB")] {
+            let picture = RoomSharePicture(capacityBytes: capacity, freeBytes: 128_000_000_000, kindBytes: [:])
+            let artwork = RoomSharePictureArtwork(picture: picture, date: .distantPast,
+                scheme: .light, locale: Locale(identifier: "en_US"))
+            #expect(artwork.dotScaleCaption == "Each dot is about \(expected)")
+        }
+    }
+
     @Test func savingPictureDoesNotReplaceAnExistingFile() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)

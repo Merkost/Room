@@ -1,6 +1,6 @@
 import Foundation
 
-/// What a masked string is: figures lose digits, names lose letters and digits; units and punctuation stay.
+/// Mask digits in figures and every non-whitespace grapheme in names.
 nonisolated enum RoomMaskKind: Sendable { case figure, name }
 
 /// The environment value every masked view reads (`@Environment(\.roomHide)`).
@@ -17,7 +17,7 @@ nonisolated enum RoomHideMask {
     static let dissolveDuration: TimeInterval = RoomTokens.Motion.fadeDuration
     static let dissolveBlur: CGFloat = 1.5
     static func maskableCount(_ s: String, kind: RoomMaskKind) -> Int {
-        s.reduce(0) { $0 + (($1.isNumber || (kind == .name && $1.isLetter)) ? 1 : 0) }
+        s.reduce(0) { $0 + (RoomPure.isMaskable($1, maskingName: kind == .name) ? 1 : 0) }
     }
     /// Characters masked `elapsedMS` after the toggle: 22 ms each, linear (PE-22). Reduce Motion: all at once.
     static func maskedCharacters(elapsedMS: Double, total: Int, fullMotion: Bool) -> Int {
@@ -31,7 +31,7 @@ nonisolated enum RoomHideMask {
     static func duration(_ s: String, kind: RoomMaskKind, fullMotion: Bool) -> Double {
         fullMotion ? Double(maskableCount(s, kind: kind)) * RoomPure.hideStepMS : 0
     }
-    /// The drawn string at rest: fully masked when Hide is on (widths unchanged: one "•" per character, tabular digits).
+    /// The drawn string at rest: one "•" per masked grapheme when Hide is on.
     static func display(_ s: String, kind: RoomMaskKind, hide: RoomHideState) -> String {
         hide.masksNow ? RoomPure.mask(s, first: .max, lettersToo: kind == .name) : s
     }

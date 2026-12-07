@@ -5,7 +5,7 @@ import RoomCore
 
 nonisolated enum RoomFolderDrop {
     enum Refusal: Error, Equatable, Sendable {
-        case notFolder, multiple, unreadable, busy
+        case notFolder, multiple, unreadable, busy, readAccess, renewAccess
 
         var message: String {
             switch self {
@@ -13,6 +13,8 @@ nonisolated enum RoomFolderDrop {
             case .multiple: "Drop one folder at a time."
             case .unreadable: "Room couldn’t read that folder."
             case .busy: "Finish the current task, then try again."
+            case .readAccess: "Room couldn’t get read access to that folder."
+            case .renewAccess: "Renew or remove that folder’s access in Settings."
             }
         }
     }

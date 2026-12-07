@@ -5,21 +5,23 @@ import UniformTypeIdentifiers
 struct RoomFolderDropTarget: ViewModifier {
     let insights: RoomInsightsModel
     let delivery: RoomDockFolderDelivery?
-    let acceptsWindowDrop: Bool
-    let acceptsDockDrop: Bool
-    let didMap: () -> Void
+    let windowContext: RoomCommandWindowContext?
+    let isRoomBusy: @MainActor () -> Bool
 
     @Environment(\.roomAccent) private var accent
     @State private var hover: Hover?
     @State private var hoverURL: URL?
     @State private var refusal: RoomFolderDrop.Refusal?
+    @State private var waitingForSheet = false
+
+    private var canAcceptDrop: Bool { insights.canChooseDiskLocation && !isRoomBusy() }
 
     func body(content: Content) -> some View {
         content
-            .onDrop(of: [.fileURL], delegate: Target(enabled: acceptsWindowDrop && insights.canChooseDiskLocation,
-                hover: $hover, hoverURL: $hoverURL, receive: receiveWindowDrop, reject: { refusal = $0 }))
+            .onDrop(of: [.fileURL], delegate: Target(canAcceptDrop: { canAcceptDrop },
+                hover: $hover, hoverURL: $hoverURL, receive: receive, reject: reject))
             .overlay {
-                if let hover { highlight(hover).allowsHitTesting(false) }
+                if let hover { highlight(canAcceptDrop ? hover : .refused(.busy)).allowsHitTesting(false) }
             }
             .task(id: hoverURL) {
                 guard let hoverURL else { return }
@@ -29,31 +31,30 @@ struct RoomFolderDropTarget: ViewModifier {
             }
             .onChange(of: delivery?.pending, initial: true) { _, _ in
                 guard let urls = delivery?.take() else { return }
-                guard acceptsDockDrop else {
-                    urls.forEach { $0.stopAccessingSecurityScopedResource() }
-                    refusal = .busy
-                    return
-                }
-                receive(urls, fromDock: true)
+                receive(urls, implicitlyScoped: true)
             }
-            .alert("Can’t map the folder", isPresented: Binding(get: { refusal != nil }, set: { if !$0 { refusal = nil } })) {
+            .onChange(of: windowContext?.window) { _, window in
+                if window != .modal { waitingForSheet = false }
+            }
+            .alert("Can’t map the folder", isPresented: Binding(get: { refusal != nil && !waitingForSheet },
+                                                               set: { if !$0 { refusal = nil } })) {
                 Button("OK", role: .cancel) { refusal = nil }
             } message: {
                 Text(refusal?.message ?? "")
             }
     }
 
-    private func receiveWindowDrop(_ urls: [URL]) {
-        guard !urls.isEmpty else { refusal = .unreadable; return }
-        receive(urls, fromDock: false)
+    private func reject(_ reason: RoomFolderDrop.Refusal) {
+        waitingForSheet = windowContext != nil && RoomCommandWindowContext.current == .modal
+        if waitingForSheet { AccessibilityNotification.Announcement(reason.message).post() }
+        refusal = reason
     }
 
-    private func receive(_ urls: [URL], fromDock: Bool) {
+    private func receive(_ urls: [URL], implicitlyScoped: Bool) {
+        guard !urls.isEmpty else { reject(.unreadable); return }
         Task {
-            if let reason = await insights.mapDroppedFolder(urls, implicitlyScoped: fromDock) {
-                refusal = reason
-            } else {
-                didMap()
+            if let reason = await insights.mapDroppedFolder(urls, implicitlyScoped: implicitlyScoped, isRoomBusy: isRoomBusy) {
+                reject(reason)
             }
         }
     }
@@ -72,7 +73,11 @@ struct RoomFolderDropTarget: ViewModifier {
                 case .map(let name):
                     if let name {
                         Text("Map")
-                        RoomMaskable("“\(name)”", kind: .name).lineLimit(1).truncationMode(.middle)
+                        HStack(spacing: 0) {
+                            Text("“").accessibilityHidden(true)
+                            RoomMaskable(name, kind: .name).lineLimit(1).truncationMode(.middle)
+                            Text("”").accessibilityHidden(true)
+                        }
                     } else {
                         Text("Map folder")
                     }
@@ -96,14 +101,13 @@ struct RoomFolderDropTarget: ViewModifier {
     }
 
     private struct Target: DropDelegate {
-        let enabled: Bool
+        let canAcceptDrop: () -> Bool
         @Binding var hover: Hover?
         @Binding var hoverURL: URL?
-        let receive: @MainActor @Sendable ([URL]) -> Void
+        let receive: @MainActor @Sendable ([URL], Bool) -> Void
         let reject: (RoomFolderDrop.Refusal) -> Void
 
         func dropEntered(info: DropInfo) {
-            if !enabled { hover = .refused(.busy); return }
             let items = NSPasteboard(name: .drag).pasteboardItems ?? []
             guard items.count <= 1 else { hover = .refused(.multiple); return }
             // The URL spelling is available during hover. Request the scoped object only when dropped.
@@ -116,12 +120,12 @@ struct RoomFolderDropTarget: ViewModifier {
         func dropExited(info: DropInfo) { hover = nil; hoverURL = nil }
 
         func dropUpdated(info: DropInfo) -> DropProposal? {
-            DropProposal(operation: hover?.isMapping == true && enabled ? .copy : .forbidden)
+            DropProposal(operation: hover?.isMapping == true && canAcceptDrop() ? .copy : .forbidden)
         }
 
         func performDrop(info: DropInfo) -> Bool {
             defer { hover = nil; hoverURL = nil }
-            guard enabled else { return false }
+            guard canAcceptDrop() else { reject(.busy); return false }
             let providers = info.itemProviders(for: [.fileURL])
             let pasteboard = NSPasteboard(name: .drag)
             guard providers.count <= 1, (pasteboard.pasteboardItems?.count ?? 0) <= 1 else {
@@ -130,14 +134,16 @@ struct RoomFolderDropTarget: ViewModifier {
             }
             let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
             if let urls, !urls.isEmpty {
-                receive(urls)
+                receive(urls, true)
                 return true
             }
-            guard let provider = providers.first else { receive([]); return false }
+            guard let provider = providers.first else { reject(.unreadable); return false }
             let receive = receive
             provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                let url = (item as? URL) ?? (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
-                Task { @MainActor in receive(url.map { [$0] } ?? []) }
+                let deliveredURL = item as? URL
+                let url = deliveredURL ?? (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
+                let implicitlyScoped = deliveredURL != nil
+                Task { @MainActor in receive(url.map { [$0] } ?? [], implicitlyScoped) }
             }
             return true
         }

@@ -19,6 +19,10 @@ struct RoomSharePictureSheet: View {
 
     private typealias T = RoomTokens.SharePicture
 
+    private var artwork: RoomSharePictureArtwork {
+        RoomSharePictureArtwork(picture: picture, date: date, scheme: scheme, contrast: contrast, locale: locale)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
             RoomSheetHeading(title: "Share a picture", subtitle: "A picture of your storage, without names.")
@@ -61,7 +65,6 @@ struct RoomSharePictureSheet: View {
             png = nil
             preview = nil
             guard !hide.isOn else { return }
-            let artwork = RoomSharePictureArtwork(picture: picture, date: date, scheme: scheme, contrast: contrast, locale: locale)
             guard let image = artwork.rasterize() else {
                 failureMessage = "The picture couldn’t be prepared."
                 return
@@ -111,7 +114,7 @@ struct RoomSharePictureSheet: View {
         let free = RoomFormat.gb(picture.freeBytes, hero: true, locale: locale)
         let used = RoomFormat.gb(picture.usedBytes, hero: false, locale: locale)
         let kinds = picture.legend.map(picture.title).formatted(.list(type: .and))
-        return "\(free) free, \(used) used. The map shows \(kinds)."
+        return "\(free) free, \(used) used. The map shows \(kinds). \(artwork.dotScaleCaption)."
     }
 
     private struct RenderSettings: Equatable {
