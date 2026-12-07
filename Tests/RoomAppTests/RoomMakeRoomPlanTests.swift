@@ -61,6 +61,7 @@ struct RoomMakeRoomPlanTests {
         #expect(impossible.shortfall == Int64.max - 5 * gb)
         #expect(impossible.freeNow == 19 * gb)
         #expect(impossible.freeAfter == 24 * gb)
+        #expect(impossible.spaceLine?.contains("Up to") == true)
         #expect(RoomMakeRoomPlan.plan(from: input, target: -1).freeAfter == nil)
     }
 

@@ -158,8 +158,9 @@ nonisolated struct RoomMakeRoomPlan: Equatable, Sendable {
 
     var shortLine: String? { shortfall > 0 ? "\(RoomFormat.gb(shortfall)) short" : nil }
     var spaceLine: String? {
-        guard let freeNow, let freeAfter, total > 0 else { return nil }
-        return "\(RoomFormat.gb(freeNow)) free now · about \(RoomFormat.gb(freeAfter)) once Trash is emptied"
+        guard let freeNow, freeAfter != nil, total > 0 else { return nil }
+        // The same words as the review that follows: a forecast is never more than "up to".
+        return RoomCleanUpList.beforeMove(going: total, freeBytes: freeNow, capacityBytes: nil)
     }
 
     func spokenBreakdown(hide: RoomHideState) -> String {
