@@ -15,7 +15,7 @@ struct RoomReclaimTests {
         #expect(plain.afterTrash(freeBytes: free) == "Up to 7 GB once you empty Trash")
         #expect(plain.summary == nil)
         #expect(mixed.afterTrash(freeBytes: free) == "Up to 8 GB once you empty Trash")
-        #expect(mixed.summary == "Shared blocks can also come back when all copies or names move together.")
+        #expect(mixed.summary == "Copies that share space can give back more if they all move.")
     }
 
     @Test(arguments: [1 as Int?, nil])

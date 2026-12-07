@@ -314,7 +314,7 @@ nonisolated enum RoomReclaimWords {
         let complete = estimates.filter(\.complete)
         if snapshots == 0 {
             guard complete.contains(where: { $0.comesBackNow < $0.allocated }) else { return nil }
-            return "Shared blocks can also come back when all copies or names move together."
+            return "Copies that share space can give back more if they all move."
         }
         guard complete.contains(where: \.holdsBack) || total?.holdsBack == true else { return nil }
         return "Local snapshots may keep some of this until they expire, usually within a day."
