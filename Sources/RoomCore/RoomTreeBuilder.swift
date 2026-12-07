@@ -2,7 +2,7 @@
 // Reuses RoomTreeNode and RoomTreeRetention from design/spec/snippets/RoomLayout.swift unchanged.
 //
 // RoomTreeRetention.prune needs the whole raw tree in memory first: a home walk is about 1.5 million entries.
-// RoomTreeBuilder is the same retention, applied while DiskMapWalker walks: each open directory keeps at most
+// RoomTreeBuilder is the same retention, applied during the disk scan: each open directory keeps at most
 // 2 × its limit candidate children, so memory is bounded by the kept tree plus the open-directory stack.
 // Check DMC-10 proves it gives the same kept structure, bytes and partial flags as prune on random raw trees.
 import Foundation
@@ -29,6 +29,7 @@ nonisolated struct RoomTreeBuilder: Sendable {
         var totals = RoomTreeTotals()
         var kept: [RoomTreeNode] = []
         var other: RoomTreeNode.OtherGroup?
+        var cutoff: (bytes: Int64, name: String)?
         var limit: Int { RoomTreeRetention.keepPerDepth[depth + 1] ?? 12 }
     }
 
@@ -60,6 +61,25 @@ nonisolated struct RoomTreeBuilder: Sendable {
             : nil
         attach(node, totals: totals)
         return stack.count == 1 ? node : nil
+    }
+
+    /// Updates scalar totals without creating a kind dictionary or a node for a file that will be folded.
+    mutating func measureFile(_ name: String, bytes: Int64, kind: String?) {
+        var parent = stack.removeLast()
+        parent.totals.bytes += bytes
+        parent.totals.files += 1
+        if let kind, bytes > 0 { parent.totals.kinds[kind, default: 0] += bytes }
+        if parent.depth < RoomTreeRetention.maxDepth,
+           parent.cutoff.map({ bytes > $0.bytes || (bytes == $0.bytes && name < $0.name) }) ?? true {
+            let kinds = bytes > 0 ? kind.map { [$0: bytes] } ?? [:] : [:]
+            parent.kept.append(RoomTreeNode(name: name, relativePath: Self.join(parent.relativePath, name),
+                allocatedBytes: bytes, fileCount: 1, kindBytes: kinds, isPartial: false,
+                isDirectory: false, children: [], other: nil))
+            Self.compact(&parent)
+        } else if parent.depth <= RoomTreeRetention.maxDepth {
+            parent.other = Self.fold(parent.other, count: 1, bytes: bytes, partial: false)
+        }
+        stack.append(parent)
     }
 
     /// An unreadable entry keeps its place and partial state without counting an unmeasured file.
@@ -97,15 +117,21 @@ nonisolated struct RoomTreeBuilder: Sendable {
         parent.totals.add(totals)
         if parent.depth < RoomTreeRetention.maxDepth, let node {
             parent.kept.append(node)
-            if parent.kept.count > 2 * parent.limit {           // bounded: anything past `limit` here can never be kept
-                parent.kept.sort(by: Self.largestFirst)
-                for dropped in parent.kept[parent.limit...] { parent.other = Self.fold(parent.other, dropped) }
-                parent.kept.removeSubrange(parent.limit...)
-            }
+            Self.compact(&parent)
         } else if parent.depth == RoomTreeRetention.maxDepth {
             parent.other = Self.fold(parent.other, count: 1, bytes: totals.bytes, partial: totals.partial)
         }
         stack.append(parent)
+    }
+
+    private static func compact(_ frame: inout Frame) {
+        let limit = frame.limit
+        guard frame.kept.count > 2 * limit else { return }
+        frame.kept.sort(by: largestFirst)
+        for dropped in frame.kept[limit...] { frame.other = fold(frame.other, dropped) }
+        frame.kept.removeSubrange(limit...)
+        let last = frame.kept[limit - 1]
+        frame.cutoff = (last.allocatedBytes, last.name)
     }
 
     private static func close(_ frame: Frame) -> RoomTreeNode {
