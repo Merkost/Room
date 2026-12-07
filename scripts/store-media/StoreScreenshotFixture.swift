@@ -233,6 +233,8 @@ struct StoreScreenshotFixture: View {
     }
     @State private var ready = false
     @State private var showReview = false
+    /// What the review showed when it opened, as the app passes it.
+    @State private var reviewSnapshot: RoomCleanupReview.CacheSnapshot?
 
     init(directory: URL) throws {
         let scene = CommandLine.arguments.dropFirst().first ?? "overview"
@@ -418,7 +420,7 @@ struct StoreScreenshotFixture: View {
             .preferredColorScheme(Self.light ? .light : .dark)
             .task { await prepare() }
             .roomSheetOverlay(isPresented: showReview, animated: CommandLine.arguments.contains("--tour")) {
-                RoomCleanupReviewSheet(model: caches, close: { showReview = false })
+                RoomCleanupReviewSheet(model: caches, cacheSnapshot: reviewSnapshot, close: { showReview = false })
                     .background {
                         if Self.option("--shot") != nil {
                             RoundedRectangle(cornerRadius: RoomTokens.Screen2.sheetRadius, style: .continuous)
@@ -566,6 +568,11 @@ struct StoreScreenshotFixture: View {
         }
     }
 
+    private func presentReview() {
+        reviewSnapshot = caches.cacheReviewSnapshot
+        showReview = true
+    }
+
     private func prepare() async {
         guard !ready else { return }
         ready = true
@@ -617,7 +624,7 @@ struct StoreScreenshotFixture: View {
             while caches.isScanning, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(30)) }
             caches.selectRecommended()
             if caches.canReviewCleanup {
-                showReview = true
+                presentReview()
                 #if ROOM_APP_STORE
                 await caches.prepareStoreCleanupReview()
                 #endif
@@ -748,7 +755,7 @@ struct StoreScreenshotFixture: View {
             while caches.isScanning, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(30)) }
             caches.selectRecommended()
             #endif
-            showReview = true
+            presentReview()
         default: break
         }
     }
@@ -769,7 +776,7 @@ struct StoreScreenshotFixture: View {
             await wait(2); withAnimation(RoomTokens.Motion.zoom) { _ = insights.diskMap.go(to: "Developer") }
             await wait(2); withAnimation(RoomTokens.Motion.zoom) { _ = insights.diskMap.go(to: "") }
             await wait(2); go(.clean)
-            await wait(1.5); withAnimation(motion.animation(RoomTokens.Motion.glass, fallback: RoomTokens.Motion.fade)) { showReview = true }
+            await wait(1.5); withAnimation(motion.animation(RoomTokens.Motion.glass, fallback: RoomTokens.Motion.fade)) { presentReview() }
             await wait(2); withAnimation(motion.animation(RoomTokens.Motion.glass, fallback: RoomTokens.Motion.fade)) { showReview = false }
         }
     }
