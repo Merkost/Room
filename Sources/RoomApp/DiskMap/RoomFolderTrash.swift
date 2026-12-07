@@ -90,8 +90,7 @@ final class RoomFolderTrashModel {
         var isCleanUp: Bool { origin == Self.cleanUp }
         var bytes: Int64 { requests.reduce(0) { $0 + $1.bytes } }
         var repeatedNameParents: [URL?] {
-            let counts = Dictionary(names.map { ($0, 1) }, uniquingKeysWith: +)
-            return names.indices.map { counts[names[$0], default: 0] > 1 ? requests[$0].url.deletingLastPathComponent() : nil }
+            RoomReviewNames.parents(for: zip(names, requests).map { ($0, $1.url.deletingLastPathComponent()) })
         }
 
         /// Several reviews as one. A single one stays what it was, so its own words still fit.
@@ -252,16 +251,22 @@ final class RoomFolderTrashModel {
         return requests.isEmpty ? nil : Review(requests: requests, names: names, dropped: dropped, origin: Review.developer)
     }
 
-    func move(_ review: Review) async -> FolderTrashReceipt? {
+    func move(_ review: Review, checks: RoomPlannedFolderChecks? = nil) async -> FolderTrashReceipt? {
         guard canMove else {
             message = "Room is already moving or restoring something. Try again when it finishes."
             return nil
         }
         isMoving = true
         defer { isMoving = false }
+        let checking: FolderTrashEngine.MoveCheck?
+        if let checks {
+            checking = { request, movedParents in checks.problem(request, movedParents: movedParents) }
+        } else {
+            checking = nil
+        }
         let receipt: FolderTrashReceipt
         do {
-            receipt = try await engine.move(review.requests, origin: review.origin)
+            receipt = try await engine.move(review.requests, origin: review.origin, checking: checking)
         } catch {
             message = "Room could not save a receipt, so nothing moved."
             return nil
@@ -273,6 +278,14 @@ final class RoomFolderTrashModel {
         if receipt.canRestore { lastMovedID = receipt.id }
         await look()
         return receipt
+    }
+
+    /// Check the whole selection before a mixed review can move either caches or folders.
+    func canStart(_ review: Review, checks: RoomPlannedFolderChecks) async -> Bool {
+        guard canMove, !review.requests.isEmpty, review.dropped.isEmpty else { return false }
+        return await engine.canStart(review.requests) { request, movedParents in
+            checks.problem(request, movedParents: movedParents)
+        }
     }
 
     /// One plain line about what did not go to plan, or nil when every folder moved and the receipt is safe.

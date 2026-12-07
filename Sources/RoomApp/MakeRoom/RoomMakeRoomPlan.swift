@@ -1,6 +1,11 @@
 import Foundation
 import RoomCore
 
+nonisolated struct RoomSpacePlanScan: Equatable, Sendable {
+    let caches: UUID
+    let projects: Date?
+}
+
 /// A proposal made from completed scan results. It can change ticks and open a review, never move anything.
 nonisolated struct RoomMakeRoomPlan: Equatable, Sendable {
     static let preferenceKey = "RoomLastSpacePlanBytes"
@@ -22,7 +27,7 @@ nonisolated struct RoomMakeRoomPlan: Equatable, Sendable {
             switch self {
             case .rebuilds: "Apps and tools make these again."
             case .downloadsAgain: "Apps and tools fetch these again."
-            case .oldInstallers: "Installers you can usually get again."
+            case .oldInstallers: "Installers with a recorded download source."
             case .oldBuilds: "Your tools rebuild these when needed."
             }
         }
@@ -71,6 +76,7 @@ nonisolated struct RoomMakeRoomPlan: Equatable, Sendable {
     let freeNow: Int64?
     let freeAfter: Int64?
     let managedIDs: Set<String>
+    let scan: RoomSpacePlanScan?
     private let available: Int64
 
     var pickedIDs: Set<String> { Set(groups.flatMap(\.items).map(\.id)) }
@@ -79,7 +85,7 @@ nonisolated struct RoomMakeRoomPlan: Equatable, Sendable {
         ticks.subtracting(managedIDs).union(pickedIDs)
     }
 
-    static func plan(from items: [Candidate], target: Int64, freeNow: Int64? = nil) -> Self {
+    static func plan(from items: [Candidate], target: Int64, freeNow: Int64? = nil, scan: RoomSpacePlanScan? = nil) -> Self {
         let target = max(0, target)
         let eligible = items.compactMap { item in item.tier.map { (tier: $0, item: item) } }
         let tiers = Dictionary(grouping: eligible, by: \.tier)
@@ -123,7 +129,7 @@ nonisolated struct RoomMakeRoomPlan: Equatable, Sendable {
             Group(tier: tier, items: picked.filter { $0.tier == tier }.map(\.item))
         }, target: target, total: total, shortfall: remaining, freeNow: freeNow,
         freeAfter: otherDisk ? nil : freeNow.map { RoomDeveloperBuildFolders.sum([$0, total]) },
-        managedIDs: Set(ordered.map(\.item.id)), available: RoomDeveloperBuildFolders.sum(ordered.map(\.item.bytes)))
+        managedIDs: Set(ordered.map(\.item.id)), scan: scan, available: RoomDeveloperBuildFolders.sum(ordered.map(\.item.bytes)))
     }
 
     private static func ancestors(_ path: String) -> [String] {

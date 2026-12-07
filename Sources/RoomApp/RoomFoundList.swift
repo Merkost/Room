@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import RoomCore
 
@@ -5,6 +6,12 @@ import RoomCore
 nonisolated struct RoomRunningApp: Equatable, Sendable {
     let bundleID: String
     let name: String
+
+    static func current() -> [Self] {
+        NSWorkspace.shared.runningApplications.compactMap { app in
+            app.bundleIdentifier.map { Self(bundleID: $0, name: app.localizedName ?? $0) }
+        }
+    }
 }
 
 /// One folder Room has no cleanup rule for, as Clean Up lists it.
@@ -50,7 +57,7 @@ nonisolated enum RoomFoundList {
                 left.append(RoomFoundRow(item: item, category: category, tickable: false))
                 continue
             }
-            let open = openApp(owning: item, said: said, running: running)
+            let open = openApp(owning: ownerNames(for: item, said: said), running: running)
             junk[category, default: []].append(RoomFoundRow(item: item, category: category,
                                                             tickable: canMove && open == nil, openApp: open))
         }
@@ -66,8 +73,11 @@ nonisolated enum RoomFoundList {
         protected.contains { $0 == path || $0.hasPrefix(path + "/") || path.hasPrefix($0 + "/") }
     }
 
-    private static func openApp(owning item: RoomLeftItem, said: FolderDescription?, running: [RoomRunningApp]) -> String? {
-        let names = Set([item.url.lastPathComponent, item.name, said?.owner].compactMap { $0?.lowercased() })
+    static func ownerNames(for item: RoomLeftItem, said: FolderDescription?) -> Set<String> {
+        Set([item.url.lastPathComponent, item.name, said?.owner].compactMap { $0?.lowercased() })
+    }
+
+    static func openApp(owning names: Set<String>, running: [RoomRunningApp]) -> String? {
         return running.first { app in
             let identifier = app.bundleID.lowercased()
             // A maker's folder ("JetBrains", "Google") belongs to every app of theirs.

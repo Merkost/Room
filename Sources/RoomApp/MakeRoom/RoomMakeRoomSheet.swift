@@ -8,6 +8,7 @@ struct RoomMakeRoomSheet: View {
     @Binding var target: Int
     let status: Status
     let candidates: [RoomMakeRoomPlan.Candidate]
+    let scanOrigin: RoomSpacePlanScan?
     let disk: RoomVolumeCapacity?
     let scan: () -> Void
     var sortThrough: (() -> Void)?
@@ -19,7 +20,8 @@ struct RoomMakeRoomSheet: View {
     @State private var previewTarget: Int?
 
     var body: some View {
-        let plan = RoomMakeRoomPlan.plan(from: candidates, target: Int64(previewTarget ?? target), freeNow: disk?.freeBytes)
+        let plan = RoomMakeRoomPlan.plan(from: candidates, target: Int64(previewTarget ?? target), freeNow: disk?.freeBytes,
+                                         scan: scanOrigin)
         VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
             RoomSheetHeading(title: "How much room do you need?", subtitle: lead)
                 .lineLimit(1)

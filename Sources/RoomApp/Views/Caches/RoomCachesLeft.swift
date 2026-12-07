@@ -189,13 +189,10 @@ extension RoomViewModel {
             !trashed.contains(item.url.standardizedFileURL.path) || FileManager.default.fileExists(atPath: item.url.path)
         }
         let items = descriptions.items.filter(present)
-        let running = NSWorkspace.shared.runningApplications.compactMap { app in
-            app.bundleIdentifier.map { RoomRunningApp(bundleID: $0, name: app.localizedName ?? $0) }
-        }
         return RoomFoundList.make(items: items, words: { descriptions.description(of: $0) },
                                   subject: { descriptions.subject(of: $0) },
                                   installers: installers.filter(present),
-                                  protected: protectedSources.map(\.path), running: running,
+                                  protected: protectedSources.map(\.path), running: RoomRunningApp.current(),
                                   canMove: folderTrash != nil && RoomFolderTrashModel.isAvailable,
                                   movable: { folderTrash?.protection(for: $0) == nil })
     }

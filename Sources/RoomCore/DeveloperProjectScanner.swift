@@ -476,6 +476,50 @@ public enum DeveloperProjectScanner {
         return newest
     }
 
+    /// Make room checks project metadata since its scan and the age of the whole build folder, including its contents.
+    /// Other known builds are excluded from the project walk. The only new directory stamps it accepts are from this move.
+    package static func plannedBuildIsCurrent(_ build: URL, project: URL, scannedAt: Date, olderThan: Date,
+                                             buildPaths: Set<String>, movedParents: [String: FolderTrashStamp.Time]) -> Bool {
+        let deadline = Date().addingTimeInterval(5)
+        let device = FolderTrashEngine.identity(of: project)?.device
+        guard let device, project.resolvingSymlinksInPath().path == project.path else { return false }
+
+        func time(_ value: timespec) -> Date {
+            Date(timeIntervalSince1970: TimeInterval(value.tv_sec) + TimeInterval(value.tv_nsec) / 1_000_000_000)
+        }
+        func check(_ url: URL, isBuild: Bool) -> Bool {
+            var info = stat()
+            guard !Task.isCancelled, Date() < deadline, lstat(url.path, &info) == 0, UInt64(info.st_dev) == device else {
+                return false
+            }
+            let directory = info.st_mode & S_IFMT == S_IFDIR
+            guard !directory || info.st_flags & UInt32(SF_DATALESS) == 0 else { return false }
+            let changed = info.st_ctimespec
+            if !isBuild, directory, !movedParents.isEmpty,
+               movedParents[url.standardizedFileURL.path] == .init(seconds: changed.tv_sec, nanoseconds: changed.tv_nsec) {
+                return true
+            }
+            return time(changed) <= scannedAt && time(info.st_mtimespec) <= olderThan
+        }
+        func walk(_ root: URL, isBuild: Bool) -> Bool {
+            guard check(root, isBuild: isBuild) else { return false }
+            var unread = false
+            guard let entries = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil,
+                                                                errorHandler: { _, _ in unread = true; return false })
+            else { return false }
+            for (index, entry) in entries.enumerated() {
+                guard index < Limits().maximumEntriesPerFolder, !Task.isCancelled, Date() < deadline,
+                      let url = entry as? URL else { return false }
+                // The enumerator can return a physical path for an input using macOS's /var or /tmp alias.
+                if !isBuild, buildPaths.contains(url.standardizedFileURL.path) {
+                    entries.skipDescendants()
+                } else if !check(url, isBuild: isBuild) { return false }
+            }
+            return !unread && check(root, isBuild: isBuild)
+        }
+        return walk(project, isBuild: false) && walk(build, isBuild: true)
+    }
+
     // MARK: Measuring
 
     struct Size: Equatable, Sendable {
