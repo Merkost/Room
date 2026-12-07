@@ -36,7 +36,9 @@ struct RoomCleanupReviewSheet: View {
         spacePlan?.rows ?? mapCleanup?.rows ?? (cacheScanIsCurrent ? model.cleanupRows : cacheSnapshot?.rows ?? [])
     }
     private var selectedRows: Set<String> {
-        if mapCleanup != nil || spacePlan != nil { return reviewSelection ?? Set(reviewRows.map(\.id)) }
+        if mapCleanup != nil || spacePlan != nil {
+            return reviewSelection ?? Set(reviewRows.map(\.id)).subtracting(mapCleanup?.unticked ?? [])
+        }
         return cacheScanIsCurrent ? model.selection : cacheSnapshot?.selected ?? []
     }
 
@@ -90,8 +92,10 @@ struct RoomCleanupReviewSheet: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(review.rows.enumerated()), id: \.element.id) { index, row in
+                        let keptNote = mapCleanup?.unticked.contains(row.id) == true && !review.selected.contains(row.id)
+                            ? "Unticked because you chose Keep" : nil
                         reviewRow(row, review: review, parent: parents[index], ticked: ticked.contains(row.id), editable: review.canCancel
-                                  && model.canEditSelection && issue == nil, note: reclaim.rowNotes[.cache(row.id)])
+                                  && model.canEditSelection && issue == nil, note: reclaim.rowNotes[.cache(row.id)] ?? keptNote)
                     }
                     VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
                         // Shown with Hide on too: nothing should move before its consequence could be read.
@@ -279,7 +283,13 @@ struct RoomCleanupReviewSheet: View {
         }
         #if ROOM_APP_STORE
         let ids = Set(reviewRows.filter { updated.contains($0.id) }.flatMap(\.entryIDs))
-        if let mapCleanup { model.updateStoreMapCleanupReview(mapCleanup, entryIDs: ids) }
+        if let mapCleanup {
+            if model.hasStoreCleanupReview {
+                model.updateStoreMapCleanupReview(mapCleanup, entryIDs: ids)
+            } else {
+                Task { await prepareStoreReview() }
+            }
+        }
         if let spacePlan { model.updateStoreSpacePlanReview(spacePlan, entryIDs: ids) }
         #endif
     }

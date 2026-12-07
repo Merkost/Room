@@ -516,12 +516,16 @@ final class RoomViewModel {
     func untickCaches(overlapping keptPaths: [RoomProtectionPath]) {
         guard !keptPaths.isEmpty else { return }
         let conflicts = selectedEntryIDs.filter { id in
-            guard let item = cleanupCandidatesByID[id] else { return false }
-            let path = RoomProtectionPath(item.url.path)
-            return keptPaths.contains { $0.overlaps(path) }
+            cleanupCandidatesByID[id].map { Self.touches($0.url, keptPaths) } ?? false
         }
         excludedEntryIDs.formUnion(conflicts)
         selection = selection.filter { !selectedIDs(for: $0).isEmpty }
+    }
+
+    /// Keeps are recorded by standardized path, so the other side is compared the same way.
+    private static func touches(_ url: URL, _ keptPaths: [RoomProtectionPath]) -> Bool {
+        let path = RoomProtectionPath(url.standardizedFileURL.path)
+        return keptPaths.contains { $0.overlaps(path) }
     }
 
     func clearSelection() {
@@ -592,7 +596,12 @@ final class RoomViewModel {
         }
         guard !rows.isEmpty else { return nil }
         rows.sort { $0.bytes == $1.bytes ? ($0.location ?? "") < ($1.location ?? "") : $0.bytes > $1.bytes }
-        return RoomMapCleanup(location: url, reportID: report.id, rows: rows, includesContents: includesContents)
+        let kept = sortKeeps.map { RoomSortKeep.currentPaths($0.records, at: .now) } ?? []
+        let unticked = rows.filter { row in
+            !kept.isEmpty && row.location.map { Self.touches(URL(fileURLWithPath: $0), kept) } == true
+        }
+        return RoomMapCleanup(location: url, reportID: report.id, rows: rows, includesContents: includesContents,
+                              unticked: Set(unticked.map(\.id)))
     }
 
     func canCleanMapSelection(_ request: RoomMapCleanup, entryIDs: Set<UUID>) -> Bool {
@@ -1352,6 +1361,11 @@ final class RoomViewModel {
             .map { $0.url.deletingLastPathComponent().path })
         try reconcileCleanupReview(reportID: report.id, entryIDs: Set(selected.map(\.id)),
                                    locations: locations, expandedParents: expandedParents)
+    }
+
+    /// A review that opened with nothing ticked has not listed any folders to allow yet.
+    var hasStoreCleanupReview: Bool {
+        if case .cleanup = storeReviewKey { true } else { false }
     }
 
     func updateStoreMapCleanupReview(_ request: RoomMapCleanup, entryIDs: Set<UUID>) {

@@ -183,6 +183,8 @@ struct RoomDiskMapView: View {
             }
         }
         .task { await insights.observeTreeChanges() }
+        // Ticks end with the screen, so none can outlive a move made somewhere else.
+        .onDisappear { model.ticks.clear() }
         .onChange(of: hidden) { _, _ in protectionNote = nil }
         .onChange(of: insights.isScanningDisk) { _, scanning in
             if scanning { protectionNote = nil }

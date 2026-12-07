@@ -94,7 +94,12 @@ nonisolated struct RoomMakeRoomPlan: Equatable, Sendable {
 
     static func plan(from items: [Candidate], target: Int64, disk: RoomVolumeCapacity? = nil, scan: RoomSpacePlanScan? = nil) -> Self {
         let target = max(0, target)
-        let eligible = items.compactMap { item in item.tier.map { (tier: $0, item: item) } }
+        // Moving something on another disk makes no room on this one.
+        let here = items.filter { item in
+            guard let device = disk?.device, let scanned = item.scannedDevice else { return true }
+            return scanned == device
+        }
+        let eligible = here.compactMap { item in item.tier.map { (tier: $0, item: item) } }
         let tiers = Dictionary(grouping: eligible, by: \.tier)
         let ordered = Tier.allCases.flatMap { tier in
             (tiers[tier] ?? []).sorted {

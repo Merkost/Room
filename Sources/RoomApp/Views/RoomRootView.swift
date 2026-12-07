@@ -397,6 +397,8 @@ struct RoomRootView: View {
         .onChange(of: canPresentSpacePlan && insights.requestedSpacePlan, initial: true) { _, _ in
             if insights.takeSpacePlanRequest(whenAvailable: canPresentSpacePlan) { startMakeRoom() }
         }
+        // A request still waiting when the window goes would open the sheet much later, unasked.
+        .onDisappear { insights.requestedSpacePlan = false }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didLaunchApplicationNotification)) { _ in
             if showsSpacePlan { spacePlanActivity += 1 }
         }

@@ -58,6 +58,8 @@ nonisolated struct RoomMapCleanup: Equatable, Sendable {
     let reportID: UUID
     let rows: [RoomCleanupReview.Row]
     var includesContents = true
+    /// Rows that touch something the person chose to keep. They are theirs to tick.
+    var unticked: Set<String> = []
 
     func includes(_ entryIDs: Set<UUID>) -> Bool {
         !entryIDs.isEmpty && entryIDs.isSubset(of: Set(rows.flatMap(\.entryIDs)))

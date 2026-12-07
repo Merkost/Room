@@ -82,8 +82,13 @@ struct RoomMakeRoomPlanTests {
         external.paths = ["/sample/mounted/cache"]
         external.scannedDevice = 12
         let mixed = RoomMakeRoomPlan.plan(from: [cache, external], target: 6 * gb, disk: disk)
-        #expect(mixed.total == 7 * gb)
-        #expect(mixed.spaceLine == nil)
+        #expect(mixed.pickedIDs == ["cache"])
+        #expect(mixed.spaceLine == sameDisk.spaceLine)
+
+        external.scannedDevice = nil
+        let unplaced = RoomMakeRoomPlan.plan(from: [cache, external], target: 6 * gb, disk: disk)
+        #expect(unplaced.total == 7 * gb)
+        #expect(unplaced.spaceLine == nil)
     }
 
     @Test(arguments: [UInt64(12), nil])
@@ -94,12 +99,21 @@ struct RoomMakeRoomPlanTests {
         var other = item("other", 3)
         other.scannedDevice = otherDevice
         let plan = RoomMakeRoomPlan.plan(from: [local, other], target: 7 * gb, disk: disk)
-        #expect(plan.pickedIDs == ["local", "other"])
+        #expect(plan.pickedIDs == (otherDevice == nil ? ["local", "other"] : ["local"]))
         #expect(plan.shortfall == 2 * gb)
         #expect(plan.resultLine == "2 GB short")
         let bar = try #require(plan.dotBar(hidden: false))
         #expect(Double(bar.filledTiers.count) < bar.goal)
         #expect(RoomMakeRoomPlan.plan(from: [local, other], target: 7 * gb).shortfall == 7 * gb)
+    }
+
+    @Test func aThingOnAnotherDiskIsLeftOutOfThePlan() throws {
+        let disk = try #require(RoomVolumeCapacity(capacityBytes: 100 * gb, freeBytes: 10 * gb, device: 14))
+        let input = [item("elsewhere", 10, scannedDevice: 12), item("here", 10)]
+        let plan = RoomMakeRoomPlan.plan(from: input, target: 10 * gb, disk: disk)
+        #expect(plan.pickedIDs == ["here"])
+        #expect(plan.shortfall == 0)
+        #expect(plan.replacingTicks(["elsewhere"]) == ["elsewhere", "here"])
     }
 
     @Test func amountStartsAtTheGapThenRemembersTheLastChoice() {
