@@ -104,7 +104,59 @@ public enum StorageClassification {
         if !names.isDisjoint(with: [".codex", ".claude", ".agents", ".cursor", ".gemini"]) ||
             path.hasSuffix("/application support/codex") || path.contains("/application support/codex/") ||
             path.hasSuffix("/application support/claude") || path.contains("/application support/claude/") { return .agents }
-        let ext = url.pathExtension.lowercased()
+        return category(forExtension: url.pathExtension.lowercased())
+    }
+
+    /// Carries directory-based classification into the next level without splitting every file's full path.
+    struct PathContext {
+        private var parent = ""
+        private var inherited: StorageCategory?
+
+        init(path: String) {
+            for component in path.split(separator: "/") {
+                self = appending(component.lowercased())
+            }
+        }
+
+        func appending(_ component: String) -> Self {
+            var next = self
+            next.parent = component
+            if inherited == .applications { return next }
+            if component.hasSuffix(".app") || component.hasSuffix(".framework") {
+                next.inherited = .applications
+                return next
+            }
+            switch component {
+            case ".rustup", "toolchains", "sdks", "ms-playwright":
+                next.inherited = .applications
+            case "build", ".build", "deriveddata", "_cacache", "_npx":
+                next.inherited = .cachesBuilds
+            case "caches" where parent == "library" || parent == ".gradle":
+                next.inherited = .cachesBuilds
+            case "cache" where parent == ".codex" || parent == ".claude":
+                next.inherited = .cachesBuilds
+            default:
+                if inherited != .cachesBuilds {
+                    switch component {
+                    case ".codex", ".claude", ".agents", ".cursor", ".gemini":
+                        next.inherited = .agents
+                    case "codex", "claude":
+                        if parent == "application support" { next.inherited = .agents }
+                    default: break
+                    }
+                }
+            }
+            return next
+        }
+
+        func category(for name: String) -> StorageCategory {
+            if inherited == .applications { return .applications }
+            if let category = appending(name.lowercased()).inherited { return category }
+            return StorageClassification.category(forExtension: (name as NSString).pathExtension.lowercased())
+        }
+    }
+
+    private static func category(forExtension ext: String) -> StorageCategory {
         if archiveExtensions.contains(ext) { return .archives }
         if mediaExtensions.contains(ext) { return .media }
         if documentExtensions.contains(ext) { return .documents }
