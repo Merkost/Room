@@ -421,20 +421,46 @@ final class RoomInsightsModel {
             defer { self.isChoosingDiskFolder = false }
             guard let url = await self.folderPicker(selectsHome ? "Select your home folder" : "Choose a folder",
                 "Room looks at names and sizes. Nothing is changed or deleted.", "Select", initialURL) else { return }
-            let approved: URL
-            do {
-                approved = try self.fileAccess.remember(url)
-            } catch {
-                self.fileAccess.setNote("Access could not be remembered. Choose this folder again next time.")
-                approved = url
-            }
-            guard mapAfterApproval else { return }
-            self.scanAuthorizedDisk(url: approved, scope: approved)
-            if self.isScanningDisk,
-               navigation == .diskMap || (navigation == .diskMapForNonHome &&
-                   approved.standardizedFileURL != self.suggestedHome.standardizedFileURL) {
-                self.requestedDestination = .disk
-            }
+            self.acceptSelectedFolder(url, mapAfterApproval: mapAfterApproval, navigation: navigation)
+        }
+    }
+
+    func mapDroppedFolder(_ urls: [URL], implicitlyScoped: Bool = false) async -> RoomFolderDrop.Refusal? {
+        var passedToScan = false
+        defer {
+            if implicitlyScoped, !passedToScan { urls.forEach { $0.stopAccessingSecurityScopedResource() } }
+        }
+        guard canChooseDiskLocation else { return .busy }
+        isChoosingDiskFolder = true
+        defer { isChoosingDiskFolder = false }
+        let accessing = urls.count == 1 && urls[0].isFileURL && urls[0].startAccessingSecurityScopedResource()
+        defer { if accessing { urls[0].stopAccessingSecurityScopedResource() } }
+        switch await RoomFolderDrop.validate(urls) {
+        case .failure(let refusal): return refusal
+        case .success(let folder):
+            guard !Task.isCancelled, !savedHistorySuspended else { return .busy }
+            acceptSelectedFolder(folder, mapAfterApproval: true, navigation: .diskMap,
+                                 implicitScope: implicitlyScoped ? folder : nil)
+            passedToScan = true
+            return nil
+        }
+    }
+
+    private func acceptSelectedFolder(_ url: URL, mapAfterApproval: Bool, navigation: DiskPickerNavigation,
+                                      implicitScope: URL? = nil) {
+        let approved: URL
+        do {
+            approved = try fileAccess.remember(url)
+        } catch {
+            fileAccess.setNote("Access could not be remembered. Choose this folder again next time.")
+            approved = url
+        }
+        guard mapAfterApproval else { return }
+        scanAuthorizedDisk(url: approved, scope: approved, implicitScope: implicitScope)
+        if isScanningDisk,
+           navigation == .diskMap || (navigation == .diskMapForNonHome &&
+               approved.standardizedFileURL != suggestedHome.standardizedFileURL) {
+            requestedDestination = .disk
         }
     }
 
@@ -473,7 +499,7 @@ final class RoomInsightsModel {
         return scope
     }
 
-    private func scanAuthorizedDisk(url: URL, scope: URL, spliceAt: String? = nil) {
+    private func scanAuthorizedDisk(url: URL, scope: URL, spliceAt: String? = nil, implicitScope: URL? = nil) {
         guard !savedHistorySuspended else { return }
         diskTask?.cancel()
         isReviewingCompletedDiskScan = false
@@ -505,6 +531,7 @@ final class RoomInsightsModel {
         let approved = fileAccess.folders.map(\.url)
         let policy = DiskScanPolicy(skipApplicationContainers: true, separatelyMappedFolders: homeMediaFolders)
         diskTask = Task { [weak self, diskEngine] in
+            defer { implicitScope?.stopAccessingSecurityScopedResource() }
             #if ROOM_APP_STORE
             let scopes = (approved + [scope]).map { ($0, $0.startAccessingSecurityScopedResource()) }
             defer { for (url, active) in scopes where active { url.stopAccessingSecurityScopedResource() } }

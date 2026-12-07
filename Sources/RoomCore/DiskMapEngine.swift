@@ -663,7 +663,7 @@ private struct DiskMetadata {
     }
 }
 
-func withoutDatalessMaterialization<T>(_ body: () throws -> T) throws -> T {
+package func withoutDatalessMaterialization<T>(_ body: () throws -> T) throws -> T {
     let type = IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES
     let scope = IOPOL_SCOPE_THREAD
     let previous = getiopolicy_np(type, scope)

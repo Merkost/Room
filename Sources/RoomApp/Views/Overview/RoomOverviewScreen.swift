@@ -73,6 +73,7 @@ struct RoomOverviewScreen: View {
 
     @State private var space = RoomSpaceModel()
     @State private var showsSpace = false
+    @State private var sharePicture: RoomSharePicture?
 
     @AppStorage(RoomMenuBarSettings.goalBytesKey) private var storedGoal = Int(RoomMenuBarSettings.defaultGoalBytes)
     @AppStorage("RoomGoalEnabled") private var goalEnabled = true
@@ -144,6 +145,13 @@ struct RoomOverviewScreen: View {
             Button("Where is my space ›") { showsSpace = true }
                 .roomLink(accent)
                 .accessibilityIdentifier("RoomOverviewSpace")
+            if capacity != nil && !hide.isOn {
+                Button("Share a picture") {
+                    sharePicture = RoomSharePicture.overview(capacity: capacity, homeKinds: insights.homeKinds)
+                }
+                .roomLink(accent)
+                .accessibilityIdentifier("RoomOverviewSharePicture")
+            }
             if waitingBytes > 0 {
                 Button { navigate(.history) } label: { RoomMaskable("\(RoomFormat.gb(waitingBytes)) in Trash ›") }
                     .roomLink(accent)
@@ -191,6 +199,9 @@ struct RoomOverviewScreen: View {
         .roomDock(dockMain(running: running), side: dockSide(running: running))
         .sheet(isPresented: $showsSpace) {
             RoomSpaceSheet(insights: insights, space: space, navigate: navigate, openTrash: openTrash)
+        }
+        .sheet(isPresented: Binding(get: { sharePicture != nil }, set: { if !$0 { sharePicture = nil } })) {
+            if let sharePicture { RoomSharePictureSheet(picture: sharePicture, date: .now) }
         }
         .onChange(of: insights.requestedSpace, initial: true) { _, requested in
             guard requested else { return }
