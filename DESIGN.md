@@ -49,7 +49,7 @@ Every sheet starts the same way: a serif heading that says what it is about, one
 
 ## Interaction and truth
 
-Clean Up’s list and room details, Disk Map’s Biggest and Untouched lists, and the folder review show thumbnails for local files in the icon column. Folders keep a glyph. Space and ⌘Y open Quick Look for a file under the pointer or with keyboard focus, and its row menu offers Quick Look. Previews require a file that is already on this Mac and stay off whenever Hide is on.
+Clean Up’s list and room details, Disk Map’s Biggest and Untouched lists, and the folder review show thumbnails for local files in the icon column. Folders and cache rows that cover several roots keep a glyph. Space and ⌘Y open Quick Look for the focused file. With no focused control, they can open the frontmost file under the pointer. Rows behind a review or sheet have no preview shortcuts. The row menu offers Quick Look when the file is local. Room checks again when opening a preview and leaves the key to its usual action if the file is unavailable. Previews stay off whenever Hide is on.
 
 Motion communicates a selection, measurement update, disclosure, or transition. Use short, interruptible native transitions. Avoid perpetual decorative motion; reduced motion keeps immediate feedback without spatial movement.
 

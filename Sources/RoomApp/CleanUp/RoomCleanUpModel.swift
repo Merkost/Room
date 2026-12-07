@@ -107,23 +107,23 @@ extension RoomCleanUpModel {
     }
 
     private func cacheItems(_ cache: RoomViewModel) -> [RoomCleanUpItem] {
-        func item(_ key: String, _ sourceID: String, _ name: String, _ note: String, _ path: String, _ bytes: Int64,
+        func item(_ key: String, _ sourceID: String, _ name: String, _ note: String, _ url: URL?, _ bytes: Int64,
                   _ matches: (Eligibility) -> Bool) -> RoomCleanUpItem {
             let loss = cache.lossLabel(of: sourceID, matches).loss.title
             let category = cache.sources.first { $0.id == sourceID }?.category
-            let first = path.split(separator: "\n").first.map(String.init)
             return RoomCleanUpItem(id: key, part: .caches, name: name, note: note.isEmpty ? loss + "." : "\(loss). \(note).",
-                                   url: first.map { URL(fileURLWithPath: $0) }, bytes: bytes,
+                                   url: url, bytes: bytes,
                                    goingBytes: cache.selectedBytes(for: key), kind: category == .apps ? .apps : .developer,
                                    changedAt: cache.newestChange(in: sourceID, matches))
         }
         func sentence(_ text: String) -> String { text.prefix(1).uppercased() + text.dropFirst() }
         return cache.sources.filter(\.isAvailable).map {
-            item($0.id, $0.id, $0.name, cache.putBack.contains($0.id) ? "You put this back before" : "", $0.path, $0.eligibleBytes, \.isEligible)
+            item($0.id, $0.id, $0.name, cache.putBack.contains($0.id) ? "You put this back before" : "",
+                 $0.previewURL, $0.eligibleBytes, \.isEligible)
         } + cache.recentRows.map {
-            item($0.id, $0.sourceID, $0.name, sentence($0.note), $0.path, $0.bytes, \.isRecent)
+            item($0.id, $0.sourceID, $0.name, sentence($0.note), $0.previewURL, $0.bytes, \.isRecent)
         } + cache.offeredRows.map {
-            item($0.id, $0.sourceID, $0.name, sentence($0.note), $0.path, $0.bytes, \.isOffered)
+            item($0.id, $0.sourceID, $0.name, sentence($0.note), $0.previewURL, $0.bytes, \.isOffered)
         }
     }
 

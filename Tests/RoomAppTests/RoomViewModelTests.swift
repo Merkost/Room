@@ -196,12 +196,36 @@ struct RoomViewModelTests {
         try await waitForScan(model)
         #expect(model.sources.first?.name == "Codex")
         #expect(model.sources.first?.path == fixture.cache.path)
+        #expect(model.sources.first?.previewURL == fixture.cache)
         let protected = try #require(model.protectedSources.first)
         #expect(protected.path == fixture.protected.path)
         #expect(protected.bytes > 0)
         #expect(model.sources.allSatisfy { !$0.path.contains(fixture.protected.lastPathComponent) })
         #expect(model.scanIssues.isEmpty)
         #expect(model.lastScanned != nil)
+    }
+
+    @Test func groupedCacheRowsHaveNoPreviewURL() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let other = fixture.directory.appending(path: "second-cache", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: false)
+        try Data(repeating: 1, count: 4_096).write(to: other.appending(path: "recent"))
+        let root = CacheRoot(id: "codex-second-fixture", title: "Second fixture", subtitle: "", symbol: "terminal",
+                             category: "agents", url: other, consequence: "Rebuildable test cache.",
+                             guardedProcesses: ["room-preview-fixture"])
+        let configuration = CacheConfiguration(roots: fixture.configuration.roots + [root], homeDirectory: fixture.directory)
+        let model = RoomViewModel(engine: CacheEngine(configuration: configuration,
+            activityDirectory: fixture.directory.appending(path: "activity"), processProvider: { [] }),
+            cachesCheckStore: fixture.cachesCheckStore)
+        model.scan()
+        try await waitForScan(model)
+
+        let source = try #require(model.sources.first)
+        #expect(model.sources.count == 1)
+        #expect(Set(source.path.components(separatedBy: "\n")) == [fixture.cache.path, other.path])
+        #expect(source.previewURL == nil)
+        #expect(try #require(model.recentRows.first).previewURL == nil)
     }
 
     @Test func cancelledRescanKeepsMeasurementsWithoutAllowingCleanup() async throws {

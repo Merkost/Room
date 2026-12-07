@@ -26,14 +26,16 @@ struct RoomMenuModelTests {
         #expect(items.filter { $0.section == .go }.dropFirst(2).prefix(6).map { $0.shortcut?.key } == RoomDock.items.map(\.shortcut))
     }
 
-    @Test func commandYPreviewsTheFocusedFileAndShowsHistoryElsewhere() {
+    @Test func commandYCanReachHistoryAfterAnUnavailablePreview() {
         let ordinary = Menu.make(.init(window: .main))
         #expect(ordinary.filter { $0.enabled && $0.shortcut == .init("y") }.map(\.id) == [.showHistory])
 
         for window in [Menu.Window.main, .modal] {
             let preview = Menu.make(.init(window: window, canQuickLook: true))
-            #expect(preview.filter { $0.enabled && $0.shortcut == .init("y") }.map(\.id) == [.quickLook])
-            #expect(preview.first { $0.id == .showHistory }?.shortcut == nil)
+            #expect(preview.first { $0.id == .quickLook }?.enabled == true)
+            #expect(preview.first { $0.id == .quickLook }?.shortcut == nil)
+            #expect(preview.filter { $0.enabled && $0.shortcut == .init("y") }.map(\.id)
+                    == (window == .main ? [.showHistory] : []))
         }
     }
 

@@ -148,7 +148,7 @@ struct RoomCommands: Commands {
         case .privacy:
             if let url = links.privacy { NSWorkspace.shared.open(url) }
         case .quickLook:
-            if (window == .main || window == .modal) && !hide.state.isOn { quickLook?.perform() }
+            if (window == .main || window == .modal) && !hide.state.isOn { quickLook?.request() }
         default:
             guard window != .modal else { return }
             performRoomAction(item.id, window: window)

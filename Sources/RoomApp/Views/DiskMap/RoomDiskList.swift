@@ -69,6 +69,7 @@ private struct RoomDiskListRow: View {
     let pin: (() -> Void)?
     @Environment(\.roomHide) private var hide
     @State private var hovering = false
+    @FocusState private var previewFocused: Bool
 
     var body: some View {
         let url = thing.isFolder ? nil : thing.url
@@ -87,6 +88,7 @@ private struct RoomDiskListRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .focused($previewFocused)
             .disabled(covered)
             .accessibilityLabel(hide.masksNow ? "Item, name hidden" : [thing.room.name, thing.note].compactMap { $0 }.joined(separator: ", "))
             .accessibilityValue(hide.masksNow ? "size hidden" : RoomFormat.gb(thing.room.bytes))
@@ -109,7 +111,7 @@ private struct RoomDiskListRow: View {
         .padding(.horizontal, -RoomTokens.Space.row)
         .onHover { hovering = $0 }
         .help(hide.masksNow ? "" : thing.url.map { ($0.path as NSString).abbreviatingWithTildeInPath } ?? "")
-        .roomQuickLook(url) {
+        .roomQuickLook(url, focusedRow: { $previewFocused.wrappedValue }) {
             if thing.canStepInside { Button("Open", action: open) }
             Button("Show in Finder", action: reveal).disabled(hide.masksNow)
             if let pin, thing.canStepInside { Button("Pin", action: pin) }

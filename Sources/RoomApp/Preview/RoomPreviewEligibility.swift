@@ -51,6 +51,12 @@ nonisolated enum RoomPreviewEligibility {
 }
 
 nonisolated struct RoomPreviewTarget: Hashable, Sendable {
+    struct File: Sendable {
+        let access: RoomPreviewAccess
+        let version: RoomPreviewEligibility.FileVersion
+        var url: URL { access.url }
+    }
+
     let url: URL
     let scope: URL?
 
@@ -64,10 +70,10 @@ nonisolated struct RoomPreviewTarget: Hashable, Sendable {
         self.scope = scope
     }
 
-    @concurrent func openIfEligible() async -> RoomPreviewAccess? {
+    @concurrent func openIfEligible() async -> File? {
         guard !Task.isCancelled, let access = RoomPreviewAccess(url: url, scope: scope),
-              RoomPreviewEligibility.canRead(url), !Task.isCancelled else { return nil }
-        return access
+              case .file(let version) = RoomPreviewEligibility.item(at: url), !Task.isCancelled else { return nil }
+        return File(access: access, version: version)
     }
 }
 

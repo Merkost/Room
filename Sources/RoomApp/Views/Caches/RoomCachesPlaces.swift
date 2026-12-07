@@ -59,7 +59,7 @@ struct RoomCachesPlaces: View {
                     row(key: source.id, source: source, name: source.name,
                         note: note(source.id, \.isEligible, model.putBack.contains(source.id) && !model.selection.contains(source.id)
                             ? "Not ticked: you put this back before" : source.subtitle),
-                        path: source.path, bytes: source.eligibleBytes)
+                        url: source.previewURL, bytes: source.eligibleBytes)
                         .roomEnter(2 + index)
                         .transition(transition(index))
                 }
@@ -68,7 +68,7 @@ struct RoomCachesPlaces: View {
                 head("Used recently", bytes: model.recentBytes, hint: "tick if you want them gone", first: safe.isEmpty)
                 ForEach(model.recentRows) { item in
                     row(key: item.id, source: model.sources.first { $0.id == item.sourceID }, name: item.name,
-                        note: note(item.sourceID, \.isRecent, item.note), path: item.path, bytes: item.bytes)
+                        note: note(item.sourceID, \.isRecent, item.note), url: item.previewURL, bytes: item.bytes)
                 }
             }
             if !model.offeredRows.isEmpty {
@@ -76,7 +76,7 @@ struct RoomCachesPlaces: View {
                      first: safe.isEmpty && model.recentRows.isEmpty)
                 ForEach(model.offeredRows) { item in
                     row(key: item.id, source: model.sources.first { $0.id == item.sourceID }, name: item.name,
-                        note: note(item.sourceID, \.isOffered, item.note), path: item.path, bytes: item.bytes)
+                        note: note(item.sourceID, \.isOffered, item.note), url: item.previewURL, bytes: item.bytes)
                 }
             }
             if !model.inUseRows.isEmpty {
@@ -111,10 +111,9 @@ struct RoomCachesPlaces: View {
         RoomCachesHead(title: title, bytes: bytes, hint: model.canEditSelection ? hint : "", first: first)
     }
 
-    private func row(key: String, source: RoomSource?, name: String, note: String, path: String, bytes: Int64) -> some View {
+    private func row(key: String, source: RoomSource?, name: String, note: String, url: URL?, bytes: Int64) -> some View {
         let on = model.selection.contains(key)
         let partial = model.partiallySelectedSource(key)
-        let url = URL(filePath: path, directoryHint: .notDirectory)
         return Button {
             model.toggleSelection(id: key)
         } label: {
@@ -136,7 +135,7 @@ struct RoomCachesPlaces: View {
         .accessibilityValue("\(hide.masksNow ? "size hidden" : RoomFormat.gb(bytes)), \(on ? (partial ? "partly chosen" : "chosen") : "not chosen")")
         .accessibilityAddTraits(on ? [.isSelected] : [])
         .accessibilityHint("Toggles this place in the review")
-        .roomQuickLook(url) {
+        .roomQuickLook(url, focusedRow: { $focused.wrappedValue == key }) {
             if let source {
                 Button("Show Details…") { inspect(source) }
                 Button("Show in Finder") { model.reveal(source: source) }
@@ -178,7 +177,7 @@ struct RoomCachesPlaces: View {
 
     /// Not a button: there is nothing to tick until its app is closed.
     private func waitingRow(_ item: RoomCacheRow) -> some View {
-        let url = URL(filePath: item.path, directoryHint: .notDirectory)
+        let url = item.previewURL
         return RoomEvidenceRow(name: item.name, meta: hide.masksNow ? "Details hidden" : item.note, bytes: item.bytes, dimmed: true,
                         nameColumn: RoomTokens.Screen2.listNameColumnLoss) {
             HStack(spacing: RoomTokens.Space.row) {

@@ -262,6 +262,7 @@ struct RoomRootView: View {
             }
         }
         .environment(\.roomDisk, insights.volumeCapacity)
+        .environment(\.roomPreviewScan, RoomPreviewScan(caches: model.lastScanned, disk: insights.diskMap.current?.scannedAt))
         .alert(model.operationAlert?.title ?? "Room couldn’t complete that",
                isPresented: Binding(get: { model.operationAlert != nil || model.errorMessage != nil }, set: { if !$0 { dismissAlert() } })) {
             if let alert = model.operationAlert {

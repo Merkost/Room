@@ -228,6 +228,7 @@ final class RoomApplicationDelegate: NSObject, NSApplicationDelegate {
     }
     private(set) var statusMonitor: RoomStatusMonitor?
     let commandWindow = RoomCommandWindowContext()
+    private let quickLookKeys = RoomQuickLookKeys()
 
     func configureMonitor(insights: RoomInsightsModel, cacheModel: RoomViewModel,
                           rooms: RoomRoomsModel, enabled: Bool, openRoom: @escaping () -> Void,
@@ -248,6 +249,7 @@ final class RoomApplicationDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         appearanceRoot.install()
+        quickLookKeys.start()
         if let iconURL = Bundle.main.url(forResource: "Room", withExtension: "icns"),
            let icon = NSImage(contentsOf: iconURL) {
             NSApp.applicationIconImage = icon
@@ -283,6 +285,7 @@ final class RoomApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        quickLookKeys.stop()
         #if !ROOM_APP_STORE
         agentWork?.shutdown()
         RoomWeeklyCheckScheduler.shared.stop()

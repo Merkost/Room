@@ -5,6 +5,48 @@ import Testing
 @testable import RoomApp
 
 struct RoomPreviewTests {
+    @Test func focusedRowWinsOverThePointer() {
+        let rows = [
+            RoomQuickLookRoute("B", pointed: true),
+            RoomQuickLookRoute("A", focused: true)
+        ]
+        #expect(RoomQuickLookRoute.candidates(in: rows, focusIsFree: false) == ["A"])
+    }
+
+    @Test func aFocusedControlLeavesTheShortcutAlone() {
+        let rows = [RoomQuickLookRoute("B", pointed: true)]
+        #expect(RoomQuickLookRoute.candidates(in: rows, focusIsFree: false).isEmpty)
+    }
+
+    @Test func hoverUsesTheFrontmostRowOutsideTheCoveredContent() {
+        let rows = [
+            RoomQuickLookRoute("Covered", focused: true, pointed: true, behindSheet: true),
+            RoomQuickLookRoute("Front", pointed: true),
+            RoomQuickLookRoute("Back", pointed: true)
+        ]
+        #expect(RoomQuickLookRoute.candidates(in: rows, focusIsFree: true) == ["Front", "Back"])
+        #expect(RoomQuickLookRoute.candidates(in: Array(rows.prefix(1)), focusIsFree: true).isEmpty)
+    }
+
+    #if !ROOM_APP_STORE
+    @Test @MainActor func theSameRowOpensOnlyWhileItsFileIsLocal() async throws {
+        let fixture = try Fixture()
+        let url = fixture.directory.appending(path: "arrives-later.txt")
+        let target = try #require(RoomPreviewTarget(url: url, hide: .off))
+        var shown: [URL] = []
+        let action = RoomQuickLookAction(rowID: UUID(), target: target, request: {}) { access, wantsPreview in
+            if let access, wantsPreview { shown.append(access.url) }
+        }
+
+        #expect(await !action.open())
+        try Data("Local".utf8).write(to: url)
+        #expect(await action.open())
+        try FileManager.default.removeItem(at: url)
+        #expect(await !action.open())
+        #expect(shown == [url])
+    }
+    #endif
+
     @Test func allowsALocalRegularFile() throws {
         let fixture = try Fixture()
         #expect(RoomPreviewEligibility.canRead(fixture.file))

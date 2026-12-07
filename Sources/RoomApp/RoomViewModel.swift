@@ -873,7 +873,9 @@ final class RoomViewModel {
             let eligible = allowsCleanup ? entries.filter { $0.eligibility.isEligible && !ignoredEntryIDs.contains($0.id) } : []
             let reasons = Array(Set(entries.compactMap(\.eligibility.reason))).sorted()
             let title = Self.familyTitle(key, fallback: groups.first?.title ?? key)
-            let paths = groups.map { $0.rootURL.path }.sorted().joined(separator: "\n")
+            let roots = groups.map(\.rootURL)
+            let paths = roots.map(\.path).sorted().joined(separator: "\n")
+            let previewURL = Set(roots).count == 1 ? roots.first : nil
             let consequences = Array(Set(groups.map(\.consequence))).sorted().joined(separator: "\n\n")
             let cleanupConsequences = Array(Set(groups.filter { group in
                 group.eligibleEntries.contains { !ignoredEntryIDs.contains($0.id) && !movedEntryIDs.contains($0.id) }
@@ -901,6 +903,7 @@ final class RoomViewModel {
                 name: title,
                 subtitle: familySubtitle(key, fallback: groups.count == 1 ? groups.first?.subtitle : nil),
                 path: paths,
+                previewURL: previewURL,
                 notes: ([consequences, eligibilityNote] + reasons + issues).filter { !$0.isEmpty }.joined(separator: "\n\n"),
                 symbol: groups.first?.symbol ?? "shippingbox",
                 category: RoomCategory(rawValue: groups.first?.category ?? "developer") ?? .developer,
@@ -936,20 +939,20 @@ final class RoomViewModel {
             let entries = listed(source.id, \.isRecent)
             guard let newest = entries.map(\.modifiedAt).max() else { return nil }
             return RoomCacheRow(id: RoomCacheRow.recentKey(source.id), sourceID: source.id, name: source.name,
-                                path: source.path, note: RoomCacheRow.recentNote(newest: newest, now: now),
+                                previewURL: source.previewURL, note: RoomCacheRow.recentNote(newest: newest, now: now),
                                 bytes: entries.reduce(0) { $0 + $1.byteCount })
         }.sorted { $0.bytes == $1.bytes ? $0.id < $1.id : $0.bytes > $1.bytes }
         offeredRows = sources.compactMap { source in
             let entries = listed(source.id, \.isOffered)
             guard let newest = entries.map(\.modifiedAt).max() else { return nil }
             return RoomCacheRow(id: RoomCacheRow.offeredKey(source.id), sourceID: source.id, name: source.name,
-                                path: source.path, note: RoomCacheRow.unchangedNote(newest: newest, now: now),
+                                previewURL: source.previewURL, note: RoomCacheRow.unchangedNote(newest: newest, now: now),
                                 bytes: entries.reduce(0) { $0 + $1.byteCount })
         }.sorted { $0.bytes == $1.bytes ? $0.id < $1.id : $0.bytes > $1.bytes }
         inUseRows = sources.compactMap { source in
             let entries = listed(source.id, \.isInUse)
             guard let reason = entries.max(by: { $0.byteCount < $1.byteCount })?.eligibility.reason else { return nil }
-            return RoomCacheRow(id: "inuse:" + source.id, sourceID: source.id, name: source.name, path: source.path,
+            return RoomCacheRow(id: "inuse:" + source.id, sourceID: source.id, name: source.name, previewURL: source.previewURL,
                                 note: RoomCacheRow.inUseNote(reason), bytes: entries.reduce(0) { $0 + $1.byteCount })
         }.sorted { $0.bytes == $1.bytes ? $0.id < $1.id : $0.bytes > $1.bytes }
         protectedSources = result.protectedData.map {

@@ -40,6 +40,7 @@ struct RoomCachesLeft: View {
     @Environment(\.roomHide) private var hide
     @State private var showsAll: Set<String> = []
     @State private var open: String?
+    @FocusState private var previewFocused: String?
 
     static let collapsedRows = 5
 
@@ -133,13 +134,14 @@ struct RoomCachesLeft: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .focused($previewFocused, equals: item.id)
             .accessibilityHint(isLeft ? "Shows what Room knows about this folder. Room doesn’t remove it"
                                       : isInstaller ? "Shows it in Finder" : "Shows what Room knows about this folder")
             .popover(isPresented: Binding(get: { open == item.id }, set: { if !$0 { open = nil } }), arrowEdge: .bottom) {
                 details(item)
             }
         }
-        .roomQuickLook(previewURL) {
+        .roomQuickLook(previewURL, focusedRow: { $previewFocused.wrappedValue == item.id }) {
             if !isInstaller { Button("Show Details…") { open = item.id } }
             Button("Show in Finder") { reveal(item) }
         }

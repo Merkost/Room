@@ -360,8 +360,8 @@ nonisolated enum RoomMenuModel {
             add(.go, .pinnedRooms, enabled: canStart && input.canOpenPinnedRooms)
         }
         let previewShortcut = input.canQuickLook && (main || modal)
-        add(.go, .showHistory, previewShortcut ? nil : .init("y"), enabled: main)
-        if previewShortcut { add(.go, .quickLook, .init("y")) }
+        add(.go, .showHistory, .init("y"), enabled: main)
+        if previewShortcut { add(.go, .quickLook) }
         add(.go, .goTo, .init("k"), enabled: main)
         add(.go, .enclosing, .init("↑"), enabled: main && input.destination == .disk && canStart && input.canEnclose && !input.isScanning)
 
