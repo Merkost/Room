@@ -460,8 +460,8 @@ struct StoreScreenshotFixture: View {
             RoomFolderReviewSheet(review: .init(requests: chosen.map { name, size in
                 FolderTrashRequest(url: home.appendingPathComponent(name), bytes: Self.gb(size), device: 0, inode: 0)
             }, names: chosen.map(\.0), origin: RoomFolderTrashModel.Review.cleanUp), model: RoomFolderTrashModel(),
-                                  caches: .init(rows: [.init(id: "xcode", name: "Xcode", url: nil, bytes: Self.gb(9)),
-                                                       .init(id: "npm", name: "npm", url: nil, bytes: Self.gb(4))], move: { 0 })) { _ in }
+                                  caches: .init(rows: [.init(id: "xcode", name: "Xcode", url: nil, bytes: Self.gb(9), candidates: []),
+                                                       .init(id: "npm", name: "npm", url: nil, bytes: Self.gb(4), candidates: [])], move: { 0 })) { _ in }
         case "source":
             if let source = caches.sources.first { RoomSourceSheet(source: source, model: caches) }
         case "issues":
