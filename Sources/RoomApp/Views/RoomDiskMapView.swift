@@ -59,6 +59,7 @@ struct RoomDiskMapView: View {
     @Environment(\.roomHide) private var privacy
     @Environment(\.roomMotion) private var motion
     @Environment(\.roomScreenInsets) private var screenInsets
+    @Environment(\.roomAcceptsFolderDrop) private var acceptsFolderDrop
     private var hidden: Bool { privacy.masksNow }
     @State private var layout: Display = .map
     @State private var filter: String?
@@ -134,8 +135,14 @@ struct RoomDiskMapView: View {
                                 footer(tickedLine)
                                 Button("Clear") { selection.clear() }.roomLink(accent).font(RoomTokens.Typography.body)
                             } else {
-                                footer(footerNote)
-                                describeLink
+                                if protectionNote == nil {
+                                    footer(footerNote).fixedSize(horizontal: true, vertical: false)
+                                    dropHint
+                                    Spacer(minLength: 0)
+                                } else {
+                                    footer(footerNote)
+                                }
+                                describeLink.fixedSize(horizontal: true, vertical: false)
                             }
                         }
                     }
@@ -354,7 +361,7 @@ struct RoomDiskMapView: View {
 
     private var folders: some View {
         Menu("Folders") {
-            Button("Choose a Folder to Scan…", action: insights.chooseDiskFolder)
+            Button(RoomCommandBar.Action.chooseFolder.title, action: insights.chooseDiskFolder)
                 .disabled(!insights.canChooseDiskLocation)
             if showsMap, model.current != nil {
                 Button(model.current?.cancelled == true ? "Scan This Folder Again" : "Scan This Folder Again", action: insights.rescanDisk)
@@ -471,11 +478,11 @@ struct RoomDiskMapView: View {
     /// dock keeps its own button.
     private func startScreen(title: String, message: String, pending: URL? = nil) -> some View {
         RoomScreenFrame(headline: .words(title), supporting: message, note: "A scan only reads. Nothing moves.",
-                        noteAccessory: AnyView(startChoices)) {
+                        noteAccessory: AnyView(startChoices.fixedSize(horizontal: true, vertical: false))) {
             RoomDiskStartMap(places: startPlaces(pending: pending))
                 .disabled(!insights.canChooseDiskLocation)
         } action: {
-            EmptyView()
+            dropHint
         }
         // This screen already keeps clear of the bars.
         .environment(\.roomScreenInsets, EdgeInsets())
@@ -643,7 +650,10 @@ struct RoomDiskMapView: View {
                     Text("in all")
                 }
             } else if things.contains(where: \.tickable) {
-                Text("Tick what can go")
+                ViewThatFits(in: .horizontal) {
+                    Text("Tick what can go").fixedSize()
+                    Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
+                }
             }
         }
         .id(level.relativePath + "|" + (picked?.id ?? "") + (showsOld ? "|old" : ""))
@@ -759,6 +769,19 @@ struct RoomDiskMapView: View {
             .foregroundStyle(RoomTokens.Ink.secondary)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, minHeight: RoomTokens.Overview.actionHeight, alignment: .leading)
+    }
+
+    @ViewBuilder private var dropHint: some View {
+        if acceptsFolderDrop {
+            ViewThatFits(in: .horizontal) {
+                Text("Drop a folder here to scan it")
+                    .font(RoomTokens.Typography.body)
+                    .foregroundStyle(RoomTokens.Ink.secondary)
+                    .fixedSize()
+                    .accessibilityIdentifier("RoomDiskDropHint")
+                Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
+            }
+        }
     }
 
     private var describeLink: some View {

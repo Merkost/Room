@@ -21,6 +21,8 @@ Room reads sizes, draws them so you can follow the space to the folder, and move
 - **Memory** shows pressure over time, compression, swap, and what uses the most.
 - **History** keeps a receipt for every move, so unchanged items can be put back until you empty Trash.
 - **Menu bar** shows free space or memory.
+- **Make room** suggests what to review for a space goal. You can drop a folder into Room to scan it or share a picture of your storage without file names.
+- **In the direct edition**, Sort through lets you work through big files one at a time. Apps you haven't opened shows apps macOS last recorded opening at least six months ago, or has no record of opening.
 
 On a Mac with Apple Intelligence ready, an on-device model can describe large folders. It sees names, sizes, dates and file types, never file contents, and it can never make something removable on its own say.
 

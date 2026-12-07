@@ -118,7 +118,7 @@ struct RoomSortView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: RoomTokens.Screen2.supportingGap) {
             HStack(alignment: .top, spacing: RoomTokens.Space.group) {
-                RoomHeadlineView(headline: .words("Sort through"), compact: true)
+                RoomHeadlineView(headline: .words(RoomCommandBar.Action.sortThrough.title), compact: true)
                 Spacer()
                 HStack(spacing: RoomTokens.Space.row) {
                     if isReady, session.current != nil {

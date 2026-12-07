@@ -8,21 +8,21 @@ import Testing
 struct RoomScreenHierarchyTests {
     @Test func overviewLeadsWithFreeSpaceAndTheGoalDistance() {
         let above = RoomOverviewWords.make(freeBytes: 64_000_000_000, capacityBytes: 494_000_000_000, goalBytes: 50_000_000_000,
-                                           cachesChecked: true, change: .since(label: "Monday", usedBytes: -8_000_000_000))
+                                           change: .since(label: "Monday", usedBytes: -8_000_000_000))
         #expect(above.headline == RoomHeadline(figure: "64 GB", words: "free"))
         #expect(above.supporting == "of 494 GB, 14 GB above your goal")
-        #expect(above.note == "8 GB more free than Monday")
+        #expect(above.changeNote == "8 GB more free than Monday")
+        #expect(RoomOverviewWords.reviewPromise == "Nothing moves without a review")
 
         let below = RoomOverviewWords.make(freeBytes: 30_000_000_000, capacityBytes: 494_000_000_000, goalBytes: 50_000_000_000,
-                                           cachesChecked: true, change: .tracking)
+                                           change: .tracking)
         #expect(below.supporting == "of 494 GB, 20 GB below your goal")
-        #expect(below.note == "Nothing moves without a review")
+        #expect(below.changeNote == nil)
 
-        let unread = RoomOverviewWords.make(freeBytes: nil, capacityBytes: nil, goalBytes: nil, cachesChecked: false,
-                                            change: .tracking)
+        let unread = RoomOverviewWords.make(freeBytes: nil, capacityBytes: nil, goalBytes: nil, change: .tracking)
         #expect(unread.headline.figure == nil, "a missing measurement is never a zero")
         #expect(unread.supporting == nil)
-        #expect(unread.note == "A scan only reads. Nothing moves.")
+        #expect(unread.changeNote == nil)
     }
 
     @Test func floorPlanSortsKindsAndKeepsFreeLast() {

@@ -25,7 +25,7 @@ struct RoomSharePictureSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
-            RoomSheetHeading(title: "Share a picture", subtitle: "A picture of your storage, without names.")
+            RoomSheetHeading(title: RoomCommandBar.Action.sharePicture.title, subtitle: "A picture of your storage, without names.")
             if !hide.isOn {
                 ZStack {
                     if let preview {

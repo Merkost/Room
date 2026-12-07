@@ -128,7 +128,24 @@ struct RoomRootView: View {
     #endif
 
     private var commandItems: [RoomCommandBar.Item] {
-        RoomCommandBar.items(values: dockValues)
+        RoomCommandBar.items(values: dockValues, availability: screenActionAvailability)
+    }
+
+    private var screenActionAvailability: RoomCommandBar.Availability {
+        var availability = screenActionVisibility
+        availability.canOpenFlows = canOpenScreenFlow
+        return availability
+    }
+
+    private var screenActionVisibility: RoomCommandBar.Availability {
+        #if ROOM_APP_STORE
+        let foundUnusedApps = false
+        #else
+        let foundUnusedApps = model.hasReport && unusedApps.phase == .results
+        #endif
+        return RoomCommandBar.Availability(overviewScanVisible: scanEverything.isPresented, cleanUpScanning: model.isScanning,
+            canChooseFolder: insights.canChooseDiskLocation, hasCapacity: insights.volumeCapacity != nil,
+            hide: hide, foundUnusedApps: foundUnusedApps)
     }
 
     /// Every receipt, with what is still in Trash of it.
@@ -250,10 +267,11 @@ struct RoomRootView: View {
     var body: some View {
         #if !ROOM_APP_STORE
         let request = unusedAppsRequest
+        let appsEntry = screenActionVisibility.includes(.unusedApps) ? RoomUnusedAppsEntry(model: unusedApps, open: {
+            openUnusedApps(keyboard: RoomSelectionOrigin.controlActivation == .keyboard)
+        }) : nil
         windowBody
-            .environment(\.roomUnusedAppsEntry, RoomUnusedAppsEntry(model: unusedApps, open: {
-                openUnusedApps(keyboard: RoomSelectionOrigin.controlActivation == .keyboard)
-            }))
+            .environment(\.roomUnusedAppsEntry, appsEntry)
             .task(id: request, priority: .utility) {
                 if let request { await unusedApps.refresh(for: request) }
             }
@@ -326,6 +344,7 @@ struct RoomRootView: View {
                     .modifier(RoomAccentRoot())
                     .preferredColorScheme(colorScheme)
             case .protectedSources: RoomWhatStaysSheet(model: model)
+            case .sharePicture(let picture): RoomSharePictureSheet(picture: picture, date: .now)
             #if ROOM_APP_STORE
             case .restore(let record): RoomStoreRestoreSheet(model: model, record: record)
             #endif
@@ -548,6 +567,18 @@ struct RoomRootView: View {
         navigation.select(.room(id), origin: .controlActivation)
     }
 
+    private var makeRoomEntry: (() -> Void)? {
+        screenActionVisibility.includes(.makeRoom) ? { startMakeRoom() } : nil
+    }
+
+    private var sharePictureEntry: (() -> Void)? {
+        screenActionVisibility.includes(.sharePicture) ? { openSharePicture() } : nil
+    }
+
+    private var screenSortEntry: (() -> Void)? {
+        screenActionVisibility.includes(.sortThrough) ? sortEntry : nil
+    }
+
     @ViewBuilder private var screenContent: some View {
         switch destination {
         case .overview:
@@ -557,8 +588,9 @@ struct RoomRootView: View {
                                couldGo: cleanUp.items(cache: model, developer: developer,
                                                       folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil,
                                                       home: insights.suggestedHome),
-                               makeRoom: startMakeRoom, scan: scanEverything,
-                               openTrash: model.openTrash, waitingBytes: waitingBytes, sortThrough: sortEntry)
+                               makeRoom: makeRoomEntry, scan: scanEverything,
+                               openTrash: model.openTrash, waitingBytes: waitingBytes, sortThrough: screenSortEntry,
+                               sharePicture: sharePictureEntry)
         case .clean:
             if let sort {
                 sortScreen(sort)
@@ -569,8 +601,8 @@ struct RoomRootView: View {
                     agentWorktreeBytes: heavyAgentWorktreeBytes, reviewWorktrees: reviewAgentWorktrees,
                     cleanUp: cleanUp, developer: developer, insights: insights,
                     folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil, check: checkCleanUp,
-                    moved: showMoved, waiting: allActivity.filter { $0.waitingBytes > 0 }, sortThrough: sortEntry,
-                    makeRoom: startMakeRoom, plannedFolders: $plannedFolders)
+                    moved: showMoved, waiting: allActivity.filter { $0.waitingBytes > 0 }, sortThrough: screenSortEntry,
+                    makeRoom: makeRoomEntry, plannedFolders: $plannedFolders)
                     .roomPanelArrival(enabled: navigation.selectionOrigin == .pointer, from: RoomTokens.Space.tight)
             }
         case .memory:
@@ -830,10 +862,12 @@ struct RoomRootView: View {
                           pick: { if offeredSpacePlan == nil { offeredSpacePlan = $0 } }, close: closeSpacePlan)
     }
 
-    private var canPresentSpacePlan: Bool {
-        !blocksBackground && !showsGoTo && review == nil && sheet == nil && plannedFolders == nil
+    private var canOpenScreenFlow: Bool {
+        !blocksBackground && review == nil && sheet == nil && plannedFolders == nil
             && windowContext?.window != .modal && RoomCommandWindowContext.current != .modal
     }
+
+    private var canPresentSpacePlan: Bool { canOpenScreenFlow && !showsGoTo }
 
     private func startMakeRoom() {
         guard canPresentSpacePlan else { return }
@@ -908,14 +942,21 @@ struct RoomRootView: View {
 
     #if !ROOM_APP_STORE
     private func openUnusedApps(keyboard: Bool) {
-        guard !blocksBackground, review == nil, sheet == nil else { return }
+        guard screenActionAvailability.includes(.unusedApps) else { return }
         requestedUnusedApps = true
         reviewByKeyboard = keyboard
         showsUnusedApps = true
     }
     #endif
 
+    private func openSharePicture() {
+        guard screenActionAvailability.includes(.sharePicture),
+              let picture = RoomSharePicture.overview(capacity: insights.volumeCapacity, homeKinds: insights.homeKinds) else { return }
+        sheet = .sharePicture(picture)
+    }
+
     private func runCommand(_ item: RoomCommandBar.Item, keyboard: Bool) {
+        if case .action(let action) = item.target, !screenActionAvailability.includes(action) { return }
         closeGoTo(keyboard: keyboard)
         let origin: RoomSelectionOrigin = keyboard ? .keyboard : .pointer
         func go(_ place: RoomDestination) {
@@ -946,6 +987,10 @@ struct RoomRootView: View {
         case .action(.space):
             go(.overview)
             insights.requestedSpace = true
+        case .action(.sharePicture):
+            openSharePicture()
+        case .action(.chooseFolder):
+            if destination == .disk { insights.chooseDiskFolder() } else { insights.chooseDiskFolderAndOpenMap() }
         case .action(.untouched):
             UserDefaults.standard.set(true, forKey: RoomDiskMapView.untouchedKey)
             go(.disk)
@@ -1064,6 +1109,7 @@ private struct RoomMapCleanupContext {
 private enum RoomSheet: Identifiable {
     case review, source(RoomSource), welcome, protectedSources
     case mapCleanup(RoomMapCleanupContext)
+    case sharePicture(RoomSharePicture)
     #if ROOM_APP_STORE
     case restore(RoomActivity)
     #endif
@@ -1074,6 +1120,7 @@ private enum RoomSheet: Identifiable {
         case .source(let source): "source-\(source.id)"
         case .welcome: "welcome"
         case .protectedSources: "protected"
+        case .sharePicture: "share-picture"
         #if ROOM_APP_STORE
         case .restore(let record): "restore-\(record.id)"
         #endif

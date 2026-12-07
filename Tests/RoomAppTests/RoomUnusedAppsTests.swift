@@ -8,7 +8,7 @@ struct RoomUnusedAppsTests {
     @Test func goToFindsTheAppsSheetOnlyInTheDirectEdition() {
         var bar = RoomCommandBar()
         bar.type("Apps you haven't opened")
-        let results = bar.results(in: RoomCommandBar.items(values: .init()))
+        let results = bar.results(in: RoomCommandBar.items(values: .init(), availability: .init(foundUnusedApps: true)))
         #if ROOM_APP_STORE
         #expect(results.isEmpty)
         #else

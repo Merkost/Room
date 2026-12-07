@@ -179,14 +179,11 @@ struct RoomUnusedAppsLink: View {
     var body: some View {
         if let entry, let summary = entry.model.summary(hide: hide) {
             Button(action: entry.open) {
-                HStack(spacing: RoomTokens.Space.tight) {
-                    Text(verbatim: summary)
-                    Image(systemName: "chevron.right").accessibilityHidden(true)
-                }
-                .font(RoomTokens.Typography.caption)
+                RoomFooterLinkLabel(symbol: "square.grid.2x2") { Text(RoomUnusedAppsModel.title) }
             }
             .roomLink(accent)
-            .accessibilityLabel(summary)
+            .accessibilityLabel(RoomUnusedAppsModel.title)
+            .accessibilityValue(hide.masksNow ? "" : summary)
             .accessibilityIdentifier("RoomCleanUpUnusedApps")
         }
     }
