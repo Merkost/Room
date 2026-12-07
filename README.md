@@ -2,7 +2,7 @@
 
 <h1 align="center">Room</h1>
 
-<p align="center"><strong>See what fills your Mac, and decide what stays.</strong><br>A native disk space analyzer and memory monitor for macOS.</p>
+<p align="center"><strong>See what fills your Mac, and decide what stays.</strong><br>Make space on your Mac. Storage and memory, native for macOS.</p>
 
 <p align="center"><a href="https://apps.apple.com/app/id6825292305"><img src="docs/media/mac-app-store-badge.svg" height="40" alt="Download on the Mac App Store"></a></p>
 
@@ -21,6 +21,8 @@ Room reads sizes, draws them so you can follow the space to the folder, and move
 - **Memory** shows pressure over time, compression, swap, and what uses the most.
 - **History** keeps a receipt for every move, so unchanged items can be put back until you empty Trash.
 - **Menu bar** shows free space or memory.
+- **Make room** suggests what to review for a space goal. You can drop a folder into Room to scan it or share a picture of your storage without file names.
+- **In the direct edition**, Sort through lets you work through big files one at a time. Apps you haven't opened shows apps macOS last recorded opening at least six months ago, or has no record of opening.
 
 On a Mac with Apple Intelligence ready, an on-device model can describe large folders. It sees names, sizes, dates and file types, never file contents, and it can never make something removable on its own say.
 
@@ -41,6 +43,7 @@ The App Store edition is sandboxed. The direct edition, built from this reposito
 | Memory | Monitoring and suggestions. | Also a review for quitting selected apps normally. |
 | Alerts | None. | Optional notice when the disk is filling. |
 | Access | Folders you choose. | Your home folder; Full Disk Access is optional. |
+| Updates | Through the App Store. | Room asks to check GitHub once a day, then offers each new release. Every update is signature-checked. |
 
 ## How Room keeps your files safe
 
@@ -67,7 +70,7 @@ Build a local, ad hoc signed app bundle:
 ./scripts/build-store.sh "$PWD/.build/Room Store.app"   # sandboxed Store preview
 ```
 
-macOS ties permissions such as Full Disk Access to the signature, so expect to grant them again after a new local build. Store distribution uses the [archive workflow](scripts/STORE-ARCHIVE.md).
+macOS ties permissions such as Full Disk Access to the signature, so expect to grant them again after a new local build. A local direct build also offers newer releases from GitHub. Store distribution uses the [archive workflow](scripts/STORE-ARCHIVE.md).
 
 Run the tests for both editions:
 
@@ -77,6 +80,12 @@ ROOM_EDITION=store swift test --no-parallel --scratch-path .build/store-tests
 ```
 
 A few tests open real windows or use the real Trash, and need an unlocked screen.
+
+Package a direct release and its update feed (see [Release notes](docs/RELEASE.md#direct-releases-and-updates)):
+
+```sh
+./scripts/release-direct.sh v1.4.0 .build/release notes.md
+```
 
 ## Project layout
 

@@ -31,15 +31,18 @@ final class RoomStateWriter {
 
     var hasPendingWrites: Bool { !pending.isEmpty || !active.isEmpty }
 
-    func submit<Value: Codable & Sendable>(_ value: Value, to file: RoomStateFile) {
+    func submit<Value: Codable & Sendable>(_ value: Value, to file: RoomStateFile,
+                                           completion: (@MainActor (Bool) -> Void)? = nil) {
         guard !isForgettingHistory || file.survivesForget else { return }
         let generation = generations[file.name, default: 0] + 1
         generations[file.name] = generation
         pending[file.name] = Pending(generation: generation, history: !file.survivesForget) { [store] in
             do {
                 try await store.write(value, to: file, generation: generation)
+                await completion?(true)
             } catch {
                 RoomStateStore.logger.error("Could not write \(file.name, privacy: .private): \(error.localizedDescription, privacy: .private)")
+                await completion?(false)
             }
         }
 

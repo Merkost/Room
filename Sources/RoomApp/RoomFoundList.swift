@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import RoomCore
 
@@ -5,6 +6,12 @@ import RoomCore
 nonisolated struct RoomRunningApp: Equatable, Sendable {
     let bundleID: String
     let name: String
+
+    static func current() -> [Self] {
+        NSWorkspace.shared.runningApplications.compactMap { app in
+            app.bundleIdentifier.map { Self(bundleID: $0, name: app.localizedName ?? $0) }
+        }
+    }
 }
 
 /// One folder Room has no cleanup rule for, as Clean Up lists it.
@@ -26,6 +33,32 @@ nonisolated struct RoomFoundGroup: Identifiable, Equatable, Sendable {
 }
 
 nonisolated enum RoomFoundList {
+    struct Input: Sendable {
+        let items: [RoomLeftItem]
+        let words: [String: FolderDescription]
+        let subjects: [String: FolderSubject]
+        let installers: [RoomLeftItem]
+        let protected: [String]
+        let trashed: Set<String>
+        let running: [RoomRunningApp]
+        let folderTrash: RoomFolderTrashModel?
+
+        func groups() -> [RoomFoundGroup] {
+            // What was moved from here is gone until it is put back.
+            func present(_ item: RoomLeftItem) -> Bool {
+                !Task.isCancelled && (!trashed.contains(item.url.standardizedFileURL.path)
+                    || FileManager.default.fileExists(atPath: item.url.path))
+            }
+            return RoomFoundList.make(items: items.filter(present), words: { words[$0.id] },
+                                      subject: { subjects[$0.id] }, installers: installers.filter(present),
+                                      protected: protected, running: running,
+                                      canMove: folderTrash != nil && RoomFolderTrashModel.isAvailable,
+                                      movable: { !Task.isCancelled && folderTrash?.protection(for: $0) == nil })
+        }
+
+        @concurrent func readGroups() async -> [RoomFoundGroup] { groups() }
+    }
+
     /// Sorts the leftovers into the junk groups, in a fixed order, and what Room leaves last. `canMove` is false in the
     /// App Store edition, which names the groups and offers no tick. `movable` says whether the Trash would take it.
     static func make(items: [RoomLeftItem], words: (RoomLeftItem) -> FolderDescription?,
@@ -50,7 +83,7 @@ nonisolated enum RoomFoundList {
                 left.append(RoomFoundRow(item: item, category: category, tickable: false))
                 continue
             }
-            let open = openApp(owning: item, said: said, running: running)
+            let open = openApp(owning: ownerNames(for: item, said: said), running: running)
             junk[category, default: []].append(RoomFoundRow(item: item, category: category,
                                                             tickable: canMove && open == nil, openApp: open))
         }
@@ -66,8 +99,11 @@ nonisolated enum RoomFoundList {
         protected.contains { $0 == path || $0.hasPrefix(path + "/") || path.hasPrefix($0 + "/") }
     }
 
-    private static func openApp(owning item: RoomLeftItem, said: FolderDescription?, running: [RoomRunningApp]) -> String? {
-        let names = Set([item.url.lastPathComponent, item.name, said?.owner].compactMap { $0?.lowercased() })
+    static func ownerNames(for item: RoomLeftItem, said: FolderDescription?) -> Set<String> {
+        Set([item.url.lastPathComponent, item.name, said?.owner].compactMap { $0?.lowercased() })
+    }
+
+    static func openApp(owning names: Set<String>, running: [RoomRunningApp]) -> String? {
         return running.first { app in
             let identifier = app.bundleID.lowercased()
             // A maker's folder ("JetBrains", "Google") belongs to every app of theirs.
@@ -100,6 +136,13 @@ nonisolated struct RoomFoundSelection: Equatable, Sendable {
 
     /// Forgets ticks on anything that can no longer be ticked, so none comes back by itself.
     mutating func keep(_ tickable: Set<String>) { ticks = ticks.filter { tickable.contains($0.key) } }
+
+    mutating func removeMoved(_ receipt: FolderTrashReceipt) {
+        let paths = receipt.items.filter { $0.status == .trashed }.map(\.originalPath)
+        ticks = ticks.filter { tick in
+            !paths.contains { tick.key == $0 || tick.key.hasPrefix($0 + "/") }
+        }
+    }
 
     func isTicked(_ row: RoomFoundRow) -> Bool { row.tickable && ticks[row.id] == row.category }
 

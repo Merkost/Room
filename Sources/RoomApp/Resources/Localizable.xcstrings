@@ -497,6 +497,17 @@
         }
       }
     },
+    "menu.updates": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check for Updates…"
+          }
+        }
+      }
+    },
     "menu.welcome": {
       "extractionState": "manual",
       "localizations": {

@@ -40,6 +40,7 @@ struct RoomCachesLeft: View {
     @Environment(\.roomHide) private var hide
     @State private var showsAll: Set<String> = []
     @State private var open: String?
+    @FocusState private var previewFocused: String?
 
     static let collapsedRows = 5
 
@@ -106,6 +107,7 @@ struct RoomCachesLeft: View {
         let item = found.item
         // An installer was found by its name and age, so there is nothing more to describe: pressing it shows it.
         let isInstaller = found.category == .installers
+        let previewURL = isInstaller ? item.url : nil
         let hidden = hide.masksNow
         let ticked = model.found.isTicked(found)
         let words = found.openApp.map { "Quit \($0) to tick it" }
@@ -127,18 +129,19 @@ struct RoomCachesLeft: View {
             } label: {
                 RoomEvidenceRow(name: item.name, meta: hidden ? "Details hidden" : words, bytes: item.bytes,
                                 dimmed: !ticked, showsBar: false) {
-                    RoomThingIcon(path: item.url.path, name: hidden ? nil : item.name, fallback: .box)
+                    RoomThumbnail(url: previewURL, fallback: isInstaller ? .doc : .folder)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .focused($previewFocused, equals: item.id)
             .accessibilityHint(isLeft ? "Shows what Room knows about this folder. Room doesn’t remove it"
                                       : isInstaller ? "Shows it in Finder" : "Shows what Room knows about this folder")
             .popover(isPresented: Binding(get: { open == item.id }, set: { if !$0 { open = nil } }), arrowEdge: .bottom) {
                 details(item)
             }
         }
-        .contextMenu {
+        .roomQuickLook(previewURL, focusedRow: { $previewFocused.wrappedValue == item.id }) {
             if !isInstaller { Button("Show Details…") { open = item.id } }
             Button("Show in Finder") { reveal(item) }
         }
@@ -147,7 +150,7 @@ struct RoomCachesLeft: View {
     private func details(_ item: RoomLeftItem) -> some View {
         let said = descriptions.description(of: item)
         return RoomFolderDetails(item: item, description: said, described: descriptions.describedDate(of: item),
-                                 loss: RoomLossLabel.of(said, descriptions.subject(of: item)))
+                                 loss: RoomLossLabel.of(said, descriptions.subject(of: item)), showsReclaim: true)
     }
 
     @ViewBuilder private var footer: some View {
@@ -180,20 +183,17 @@ struct RoomCachesLeft: View {
 extension RoomViewModel {
     /// The folders Clean Up sorted into groups, as they stand now.
     func foundGroups(_ folderTrash: RoomFolderTrashModel?) -> [RoomFoundGroup] {
-        // What was moved from here is gone until it is put back.
-        let trashed = folderTrash?.trashedPaths ?? []
-        func present(_ item: RoomLeftItem) -> Bool {
-            !trashed.contains(item.url.standardizedFileURL.path) || FileManager.default.fileExists(atPath: item.url.path)
-        }
-        let items = descriptions.items.filter(present)
-        let running = NSWorkspace.shared.runningApplications.compactMap { app in
-            app.bundleIdentifier.map { RoomRunningApp(bundleID: $0, name: app.localizedName ?? $0) }
-        }
-        return RoomFoundList.make(items: items, words: { descriptions.description(of: $0) },
-                                  subject: { descriptions.subject(of: $0) },
-                                  installers: installers.filter(present),
-                                  protected: protectedSources.map(\.path), running: running,
-                                  canMove: folderTrash != nil && RoomFolderTrashModel.isAvailable,
-                                  movable: { folderTrash?.protection(for: $0) == nil })
+        foundGroupsInput(folderTrash).groups()
+    }
+
+    func foundGroupsInput(_ folderTrash: RoomFolderTrashModel?) -> RoomFoundList.Input {
+        let items = descriptions.items
+        return .init(items: items,
+                     words: Dictionary(items.compactMap { item in descriptions.description(of: item).map { (item.id, $0) } },
+                                       uniquingKeysWith: { first, _ in first }),
+                     subjects: Dictionary(items.compactMap { item in descriptions.subject(of: item).map { (item.id, $0) } },
+                                          uniquingKeysWith: { first, _ in first }),
+                     installers: installers, protected: protectedSources.map(\.path),
+                     trashed: folderTrash?.trashedPaths ?? [], running: RoomRunningApp.current(), folderTrash: folderTrash)
     }
 }

@@ -96,6 +96,30 @@ struct RoomViewModelTests {
         #expect(!model.canCleanMapSelection(request, entryIDs: targetIDs))
     }
 
+    @Test func diskMapReviewStartsAKeptItemUnticked() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        _ = try fixture.addOldCache(named: "another-cache")
+        let kept = fixture.cache.appendingPathComponent("old-cache")
+        let writer = RoomStateWriter(store: RoomStateStore(directory: fixture.directory.appendingPathComponent("keeps")))
+        let keeps = RoomSortStore(writer: writer)
+        await keeps.load()
+        keeps.remember(.init(url: kept, bytes: 1, changedAt: .now, fileCount: 1, kind: .documents, installer: false,
+                             stamp: .init(device: 1, inode: 2, modifiedAt: .init(seconds: 1), changedAt: .init(seconds: 1),
+                                          isDirectory: true)), at: .now)
+        let model = RoomViewModel(engine: CacheEngine(configuration: fixture.configuration,
+            activityDirectory: fixture.directory.appendingPathComponent("activity")),
+            cachesCheckStore: fixture.cachesCheckStore, sortKeeps: keeps)
+        model.scan()
+        try await waitForScan(model)
+
+        let review = try #require(model.makeMapCleanup(at: fixture.cache))
+        #expect(review.rows.count > 1)
+        #expect(review.unticked == Set(review.rows.filter { $0.location == kept.path }.map(\.id)))
+        #expect(!review.unticked.isEmpty)
+        await writer.flush(deadline: .seconds(5))
+    }
+
     #if !ROOM_APP_STORE
     @Test func diskMapCleanupMovesOnlyReviewedItemsAndKeepsOtherCacheSelections() async throws {
         let fixture = try Fixture()
@@ -196,12 +220,36 @@ struct RoomViewModelTests {
         try await waitForScan(model)
         #expect(model.sources.first?.name == "Codex")
         #expect(model.sources.first?.path == fixture.cache.path)
+        #expect(model.sources.first?.previewURL == fixture.cache)
         let protected = try #require(model.protectedSources.first)
         #expect(protected.path == fixture.protected.path)
         #expect(protected.bytes > 0)
         #expect(model.sources.allSatisfy { !$0.path.contains(fixture.protected.lastPathComponent) })
         #expect(model.scanIssues.isEmpty)
         #expect(model.lastScanned != nil)
+    }
+
+    @Test func groupedCacheRowsHaveNoPreviewURL() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let other = fixture.directory.appending(path: "second-cache", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: false)
+        try Data(repeating: 1, count: 4_096).write(to: other.appending(path: "recent"))
+        let root = CacheRoot(id: "codex-second-fixture", title: "Second fixture", subtitle: "", symbol: "terminal",
+                             category: "agents", url: other, consequence: "Rebuildable test cache.",
+                             guardedProcesses: ["room-preview-fixture"])
+        let configuration = CacheConfiguration(roots: fixture.configuration.roots + [root], homeDirectory: fixture.directory)
+        let model = RoomViewModel(engine: CacheEngine(configuration: configuration,
+            activityDirectory: fixture.directory.appending(path: "activity"), processProvider: { [] }),
+            cachesCheckStore: fixture.cachesCheckStore)
+        model.scan()
+        try await waitForScan(model)
+
+        let source = try #require(model.sources.first)
+        #expect(model.sources.count == 1)
+        #expect(Set(source.path.components(separatedBy: "\n")) == [fixture.cache.path, other.path])
+        #expect(source.previewURL == nil)
+        #expect(try #require(model.recentRows.first).previewURL == nil)
     }
 
     @Test func cancelledRescanKeepsMeasurementsWithoutAllowingCleanup() async throws {

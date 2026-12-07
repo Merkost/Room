@@ -1,6 +1,35 @@
 import Foundation
 import RoomCore
 
+nonisolated enum RoomReviewNames {
+    static func parents(for rows: [(name: String, parent: URL?)]) -> [URL?] {
+        let counts = Dictionary(rows.map { ($0.name, 1) }, uniquingKeysWith: +)
+        return rows.map { counts[$0.name, default: 0] > 1 ? $0.parent : nil }
+    }
+
+    static func spoken(_ name: String, parent: URL?, hidden: Bool) -> String {
+        guard !hidden else { return "Place, name hidden" }
+        return [name, parent?.path].compactMap { $0 }.joined(separator: ", ")
+    }
+}
+
+nonisolated enum RoomReviewPrivacy {
+    struct Permission {
+        let path: String?
+        let allowLabel: String
+
+        init(_ url: URL, inTrash: Bool, hidden: Bool) {
+            path = hidden ? nil : inTrash ? "Item in Trash · \(url.path)" : url.path
+            allowLabel = hidden ? "Allow this folder" : "Allow exactly \(url.path)"
+        }
+    }
+
+    static func error(_ message: String?, hidden: Bool) -> String? {
+        guard let message else { return nil }
+        return hidden ? "Room couldn’t complete that." : message
+    }
+}
+
 /// Availability is queried on map selection changes. Index eligible items and their enclosing folders once per report.
 nonisolated struct RoomMapCleanupPathIndex {
     private let items: Set<String>
@@ -29,6 +58,8 @@ nonisolated struct RoomMapCleanup: Equatable, Sendable {
     let reportID: UUID
     let rows: [RoomCleanupReview.Row]
     var includesContents = true
+    /// Rows that touch something the person chose to keep. They are theirs to tick.
+    var unticked: Set<String> = []
 
     func includes(_ entryIDs: Set<UUID>) -> Bool {
         !entryIDs.isEmpty && entryIDs.isSubset(of: Set(rows.flatMap(\.entryIDs)))
@@ -48,6 +79,12 @@ nonisolated enum RoomMapCleanupAction: Equatable {
 }
 
 nonisolated struct RoomCleanupReview: Equatable, Sendable {
+    struct CacheSnapshot: Equatable, Sendable {
+        let reportID: UUID
+        let rows: [Row]
+        let selected: Set<String>
+    }
+
     struct Row: Equatable, Sendable, Identifiable {
         var id: String                 // RoomSource.id (family)
         var name: String
@@ -59,6 +96,10 @@ nonisolated struct RoomCleanupReview: Equatable, Sendable {
         var location: String? = nil
 
         var selectedBytes: Int64 { pickedBytes ?? bytes }
+        var reviewParent: URL? {
+            if let location { return URL(fileURLWithPath: location, isDirectory: false).deletingLastPathComponent() }
+            return parentFolders.count == 1 ? parentFolders.first.map { URL(fileURLWithPath: $0, isDirectory: true) } : nil
+        }
     }
     enum Phase: Equatable, Sendable { case reviewing, preparingAccess, moving, finished }
     enum Commit: Equatable, Sendable {
@@ -147,11 +188,10 @@ nonisolated enum RoomReviewWords {
         return parts.joined(separator: ", ")
     }
 
-    /// `pictured`: the sheet already shows what comes back, and when.
     /// `named`: the list itself says which of them may be an only copy.
     /// `comesBack` matters to cache reviews only: logs and diagnostics are gone for good once Trash is emptied.
-    static func body(_ kind: Kind, comesBack: Bool = false, named: Bool = false, pictured: Bool = false) -> String {
-        let end = pictured ? " until you empty Trash." : " until you empty Trash, which is when the space returns."
+    static func body(_ kind: Kind, comesBack: Bool = false, named: Bool = false) -> String {
+        let end = " until you empty Trash."
         return switch kind {
         case .caches:
             (comesBack ? "Rebuildable caches. " : "")

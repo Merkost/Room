@@ -19,13 +19,13 @@ struct RoomShortfallView: View {
                     .accessibilityHint("Shows the usual reasons space does not come back")
             }
             if showsWhy {
-                ForEach(RoomShortfall.reasons(snapshots: snapshots), id: \.self) { reason in
-                    Text(reason).foregroundStyle(RoomTokens.Ink.secondary).fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
+                    ForEach(RoomShortfall.reasons(snapshots: snapshots), id: \.self) { reason in
+                        Text(reason).foregroundStyle(RoomTokens.Ink.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .task {
-                    #if !ROOM_APP_STORE
-                    snapshots = await Task.detached(priority: .utility) { RoomSpaceReader.snapshots() }.value
-                    #endif
+                    snapshots = await RoomLocalSnapshots.session.value()
                 }
             }
         }

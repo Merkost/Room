@@ -2,132 +2,67 @@
   {
     "name": "01-overview",
     "capture": "overview.png",
-    "eyebrow": "Disk space analyzer",
-    "headline": "See what’s [filling your Mac]",
-    "field": "2F6673",
-    "accent": "89E3EF",
-    "badges": [
-      {
-        "text": "Free, no ads"
-      },
-      {
-        "text": "Private, on your Mac"
-      },
-      {
-        "text": "Nothing moves without you"
-      }
-    ]
+    "headline": "Make space.",
+    "sub": "See what’s filling your Mac.",
+    "tone": "black",
+    "mark": true,
+    "width": 2360
   },
   {
-    "name": "02-system-data",
-    "capture": "space.png",
-    "eyebrow": "Where is my space",
-    "headline": "[System Data],\nexplained",
-    "field": "EEF2F3",
-    "accent": "1F7A8C",
-    "callouts": [
-      {
-        "crop": [
-          0.01,
-          0.726,
-          0.326,
-          0.148
-        ],
-        "zoom": 1.5,
-        "centre": [
-          900,
-          1480
-        ]
-      }
-    ]
-  },
-  {
-    "name": "03-large-files",
+    "name": "02-large-files",
     "capture": "disk-map.png",
-    "eyebrow": "Disk map",
-    "headline": "Find [large files] and folders",
-    "field": "61C9D5",
-    "accent": "17191A",
-    "accentStyle": "marker"
+    "headline": "Find the big stuff.",
+    "sub": "Every folder, sized and sorted.",
+    "tone": "white"
+  },
+  {
+    "name": "03-system-data",
+    "capture": "space.png",
+    "headline": "System Data, explained.",
+    "sub": "What fills it, under names you know.",
+    "tone": "black",
+    "width": 2000
   },
   {
     "name": "04-forgotten-files",
     "capture": "caches.png",
-    "eyebrow": "Big and untouched",
-    "headline": "[Forgotten files], all in one place",
-    "field": "F1C12E",
-    "accent": "17191A",
-    "accentStyle": "marker"
+    "headline": "Forgotten files.",
+    "sub": "Big, old and easy to miss.",
+    "tone": "white",
+    "crop": [0.0455, 0.263, 0.7125, 0.572],
+    "width": 2420
   },
   {
     "name": "05-developer",
     "capture": "developer.png",
-    "eyebrow": "For developers",
-    "headline": "Size up [Xcode and simulators]",
-    "field": "2A2F33",
-    "accent": "F1C12E",
-    "callouts": [
-      {
-        "crop": [
-          0.455,
-          0.325,
-          0.49,
-          0.17
-        ],
-        "zoom": 1.3,
-        "centre": [
-          1877,
-          992
-        ]
-      }
-    ]
+    "headline": "Developer files, sized.",
+    "sub": "Builds, simulators and AI tools.",
+    "tone": "black"
   },
   {
     "name": "06-put-back",
     "capture": "history.png",
-    "eyebrow": "Safe cleanup",
-    "headline": "Moved it? [Put it back.]",
-    "field": "EEF2F3",
-    "accent": "1F7A8C"
+    "headline": "Changed your mind?",
+    "sub": "Put it back, until you empty Trash.",
+    "tone": "white"
   },
   {
-    "name": "07-memory",
-    "capture": "memory.png",
-    "eyebrow": "Memory monitor",
-    "headline": "Know when [memory] runs tight",
-    "field": "90D472",
-    "accent": "17191A",
-    "accentStyle": "marker",
-    "callouts": [
-      {
-        "crop": [
-          0.045,
-          0.735,
-          0.385,
-          0.1
-        ],
-        "zoom": 1.5,
-        "centre": [
-          950,
-          1488
-        ]
-      }
-    ]
+    "name": "07-share",
+    "capture": "share.png",
+    "headline": "Share the picture.",
+    "sub": "Your storage, with no names in it.",
+    "tone": "black",
+    "layout": "beside",
+    "width": 1240
   },
   {
     "name": "08-menu-bar",
     "capture": "monitor.png",
-    "eyebrow": "Menu bar",
-    "headline": "Free space,\n[always in view]",
-    "field": "2F6673",
-    "accent": "89E3EF",
+    "headline": "Always in view.",
+    "sub": "Free space and memory in your menu bar.",
+    "tone": "white",
     "layout": "beside",
-    "crop": [
-      0,
-      0.07,
-      1,
-      0.93
-    ],
-    "maxScale": 1.9
+    "width": 1040,
+    "crop": [0, 0.07, 1, 0.93]
   }
 ]

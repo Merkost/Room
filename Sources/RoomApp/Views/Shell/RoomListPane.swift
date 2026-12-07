@@ -47,6 +47,8 @@ struct RoomListPane<Trailing: View, Rows: View>: View {
                             .buttonStyle(.plain)
                             .font(RoomTokens.Screen2.figure)
                             .foregroundStyle(tab.isOn ? RoomTokens.Ink.graphite : RoomTokens.Ink.tertiary)
+                            .lineLimit(1)
+                            .fixedSize()
                             .accessibilityAddTraits(tab.isOn ? .isSelected : [])
                             .padding(.trailing, RoomTokens.Space.tight)
                     }

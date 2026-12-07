@@ -69,6 +69,8 @@ nonisolated struct RoomCachesWords: Equatable, Sendable {
         var foundBytes: Int64 = 0
         var selectedBytes: Int64 = 0
         var freeBytes: Int64?
+        var disk: RoomVolumeCapacity?
+        var selectedDevice: UInt64?
         var measured = 0
         var readable = 0
         var checked = 0
@@ -109,9 +111,16 @@ nonisolated struct RoomCachesWords: Equatable, Sendable {
                     return RoomCachesWords(headline: RoomHeadline(figure: RoomFormat.lowerBound(i.foundBytes), words: "found"),
                                            supporting: "Finish the scan to review", note: note)
                 }
+                let supporting: String
+                if i.selectedBytes <= 0 {
+                    supporting = "Pick what you no longer need"
+                } else if let disk = i.disk, let future = disk.projectedFree(gaining: i.selectedBytes, from: i.selectedDevice) {
+                    supporting = RoomCleanUpList.beforeMove(freeBytes: disk.freeBytes, freeAfter: future)
+                } else {
+                    supporting = "Review what you’ve chosen"
+                }
                 return RoomCachesWords(headline: RoomCleanUpList.headline(going: i.selectedBytes, found: i.foundBytes),
-                                       supporting: RoomCleanUpList.supporting(going: i.selectedBytes, freeBytes: i.freeBytes),
-                                       note: note)
+                                       supporting: supporting, note: note)
             }
             if i.partial && i.totalBytes == 0 {
                 return RoomCachesWords(headline: .words("Scan incomplete"),

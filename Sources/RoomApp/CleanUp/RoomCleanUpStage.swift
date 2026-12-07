@@ -62,7 +62,7 @@ nonisolated struct RoomCleanUpStage: Equatable, Sendable {
     var order: [String] = []
 
     /// The smallest round amount that keeps the picture under `mostDots` dots.
-    static func unit(for total: Int64) -> Int64 {
+    static func unit(for total: Int64, mostDots: Int = Self.mostDots) -> Int64 {
         let steps: [Int64] = [1, 2, 5].flatMap { step in (0...6).map { step * Int64(pow(10, Double($0))) * 1_000_000 } }.sorted()
         return steps.first { total / $0 <= Int64(mostDots) } ?? steps[steps.count - 1]
     }

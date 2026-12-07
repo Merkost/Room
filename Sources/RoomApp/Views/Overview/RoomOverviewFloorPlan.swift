@@ -132,7 +132,7 @@ struct RoomOverviewFloorPlanView: View {
             ZStack(alignment: .topLeading) {
                 ForEach(plan.rooms) { room in
                     let frame = frames[room.id] ?? .zero
-                    roomView(room, pitch: pitch)
+                    roomView(room, pitch: pitch, compact: frame.width < RoomTokens.Screen2.planMinFreeWidth)
                         .frame(width: frame.width, height: frame.height)
                         // Pointing at a room tints that room and nothing else, so the page never shifts or flashes.
                         .overlay {
@@ -160,7 +160,7 @@ struct RoomOverviewFloorPlanView: View {
         return hide.masksNow ? name : "\(name) is \(plan.percent(of: room))% of this Mac"
     }
 
-    private func roomView(_ room: RoomOverviewFloorPlan.Room, pitch: CGFloat) -> some View {
+    private func roomView(_ room: RoomOverviewFloorPlan.Room, pitch: CGFloat, compact: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: RoomTokens.Screen2.planRadius)
         return ZStack(alignment: .topLeading) {
             if room.isFree {
@@ -180,10 +180,10 @@ struct RoomOverviewFloorPlanView: View {
                 .opacity(room.fill == .notMapped && prompt == nil ? 0 : 1)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    if case .kind(let raw) = room.fill {
+                    if !compact, case .kind(let raw) = room.fill {
                         RoomGlyphView(glyph: RoomOverviewFloorPlan.glyph(raw), size: 14, weight: 1.5)
                             .foregroundStyle(kindColor(raw))
-                    } else if room.fill == .other {
+                    } else if !compact, room.fill == .other {
                         RoomGlyphView(glyph: .box, size: 14, weight: 1.5).foregroundStyle(RoomTokens.Ink.secondary)
                     }
                     Text(room.title)
@@ -192,17 +192,12 @@ struct RoomOverviewFloorPlanView: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                 }
-                HStack(spacing: RoomTokens.Space.row) {
-                    RoomMaskable(RoomFormat.gb(room.bytes)).foregroundStyle(RoomTokens.Ink.secondary)
-                    if room.couldGo > 0 {
-                        Spacer(minLength: 0)
-                        RoomMaskable(RoomFormat.gb(room.couldGo)).fontWeight(.semibold).foregroundStyle(dotColor(room))
-                    }
-                }
-                .font(RoomTokens.Typography.captionNumeric)
-                .lineLimit(1)
+                roomAmounts(room)
+                    .font(RoomTokens.Typography.captionNumeric)
+                    .lineLimit(1)
             }
-            .padding(RoomTokens.Screen2.planPad)
+            .padding(.horizontal, compact ? RoomTokens.Space.row : RoomTokens.Screen2.planPad)
+            .padding(.vertical, RoomTokens.Screen2.planPad)
             if room.fill == .notMapped, let prompt {
                 Group {
                     if let action = prompt.action {
@@ -223,6 +218,21 @@ struct RoomOverviewFloorPlanView: View {
         .accessibilityLabel(room.title)
         .accessibilityValue(hide.masksNow ? "size hidden" : RoomFormat.gb(room.bytes)
             + (room.couldGo > 0 ? ", \(RoomFormat.gb(room.couldGo)) could go" : ""))
+    }
+
+    private func roomAmounts(_ room: RoomOverviewFloorPlan.Room) -> some View {
+        let measured = RoomMaskable(RoomFormat.gb(room.bytes)).foregroundStyle(RoomTokens.Ink.secondary)
+        return ViewThatFits(in: .horizontal) {
+            if room.couldGo > 0 {
+                HStack(spacing: RoomTokens.Space.tight) {
+                    measured.fixedSize()
+                    Spacer(minLength: 0)
+                    RoomMaskable(RoomFormat.gb(room.couldGo))
+                        .fontWeight(.semibold).foregroundStyle(dotColor(room)).fixedSize()
+                }
+            }
+            measured
+        }
     }
 
     private func kindColor(_ raw: String) -> Color {

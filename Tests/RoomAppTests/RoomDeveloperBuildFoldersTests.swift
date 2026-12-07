@@ -37,6 +37,20 @@ import Testing
         #expect(RoomDeveloperBuildFolders.suggested(DeveloperProjectScan(projects: [half], partial: true), now: now).isEmpty)
     }
 
+    @Test func aBuildFolderOverlappingAKeepIsNeverTickedForYou() {
+        let held = project("held", age: 45, folders: [("node_modules", 1)])
+        let available = project("available", age: 45, folders: [("node_modules", 1)])
+        let item = RoomSortItem(url: held.url.appendingPathComponent("NODE_MODULES/output"), bytes: 1,
+                                changedAt: now, fileCount: 1, kind: .documents, installer: false,
+                                stamp: .init(device: 1, inode: 2, modifiedAt: .init(seconds: 100),
+                                             changedAt: .init(seconds: 100), isDirectory: false))
+        let scan = DeveloperProjectScan(projects: [held, available], partial: false)
+        let keep = RoomSortKeep(item, keptAt: now)
+        #expect(RoomDeveloperBuildFolders.suggested(scan, now: now, keeps: [keep]) == [available.id])
+        #expect(RoomDeveloperBuildFolders.suggested(scan, now: now.addingTimeInterval(181 * day), keeps: [keep])
+                == [held.id, available.id])
+    }
+
     @Test func agesReadAsPeopleSayThem() {
         let words = [0.2, 1.5, 4, 20, 100, 800].map { RoomDeveloperBuildFolders.age(now.addingTimeInterval(-$0 * day), now: now) }
         #expect(words == ["today", "yesterday", "4 days ago", "2 weeks ago", "3 months ago", "2 years ago"])

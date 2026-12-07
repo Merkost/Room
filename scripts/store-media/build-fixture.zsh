@@ -14,6 +14,7 @@ tools_dir="${0:A:h}"
 repo="${tools_dir:h:h}"
 build_dir="${1:A}"
 scratch="$build_dir/swiftpm"
+scratch="${scratch:A}"
 name='Room Screenshot Fixture.app'
 if [[ -e "$build_dir/$name" || -e "$build_dir/capture-window" ]]; then
     print -u2 'Choose a new build directory or move the previous fixture outputs before rebuilding.'
@@ -42,7 +43,13 @@ bundle="$stage/$name"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 cp "$tools_dir/FixtureInfo.plist" "$bundle/Contents/Info.plist"
 ditto "$products/Room_RoomApp.bundle" "$bundle/Contents/Resources/Room_RoomApp.bundle"
-xcrun swiftc -parse-as-library -swift-version 6 -target arm64-apple-macos26.0 "${defines[@]}" \
+# The direct edition's code links Sparkle; the Store edition has none of it.
+frameworks=()
+if [[ $edition != store ]]; then
+    ditto "$products/Sparkle.framework" "$bundle/Contents/Frameworks/Sparkle.framework"
+    frameworks=(-F "$products" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks)
+fi
+xcrun swiftc -parse-as-library -swift-version 6 -target arm64-apple-macos26.0 "${defines[@]}" "${frameworks[@]}" \
     -I "$app_objects" -I "$products" \
     "$tools_dir/StoreScreenshotFixture.swift" "${objects[@]}" "$products/RoomCore.o" \
     -o "$bundle/Contents/MacOS/StoreScreenshotFixture"

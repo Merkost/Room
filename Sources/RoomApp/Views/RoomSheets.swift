@@ -49,7 +49,8 @@ struct RoomSourceSheet: View {
             VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
                 RoomListPart(title: "Largest items")
                 ForEach(source.largestEntries, id: \.path) { entry in
-                    line(hidden ? "Item name hidden" : entry.name, size(entry.bytes))
+                    line(hidden ? "Item name hidden" : entry.name, size(entry.bytes),
+                         url: URL(filePath: entry.path, directoryHint: .notDirectory))
                         .help(hidden ? "Location hidden" : entry.path + (entry.reason.map { "\n" + $0 } ?? ""))
                 }
             }
@@ -82,13 +83,18 @@ struct RoomSourceSheet: View {
         .font(RoomTokens.Typography.bodyStrong)
     }
 
-    private func line(_ text: String, _ value: String) -> some View {
+    private func line(_ text: String, _ value: String, url: URL? = nil) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: RoomTokens.Space.group) {
             Text(text).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             Text(value).monospacedDigit().foregroundStyle(RoomTokens.Ink.secondary).fixedSize()
         }
+        .padding(.leading, url == nil ? 0 : RoomTokens.Screen2.tick + RoomTokens.Space.row)
+        .overlay(alignment: .leading) {
+            if let url { RoomThumbnail(url: url, size: RoomTokens.Screen2.tick) }
+        }
         .accessibilityElement(children: .combine)
+        .roomQuickLook(url, focusRow: true) { EmptyView() }
     }
 
     /// What tells two items with one name apart: the item's own file name, or else the folder it is in.
@@ -126,6 +132,7 @@ struct RoomSourceSheet: View {
                     Button { model.toggleEntrySelection(id: item.id, sourceID: source.id) } label: {
                         HStack(spacing: RoomTokens.Space.row) {
                             RoomTick(on: on)
+                            RoomThumbnail(url: item.url, size: RoomTokens.Screen2.tick)
                             RoomMaskable(item.name, kind: .name).lineLimit(1).truncationMode(.middle)
                             if let place = twins[item.name] != nil ? Self.place(of: item.url, named: item.name) : nil {
                                 RoomMaskable(place, kind: .name)
@@ -143,6 +150,7 @@ struct RoomSourceSheet: View {
                     .accessibilityAddTraits(on ? .isSelected : [])
                     .disabled(!model.canEditSelection)
                     .help(hidden ? "Location hidden" : item.url.path)
+                    .roomQuickLook(item.url)
                 }
             }
         }

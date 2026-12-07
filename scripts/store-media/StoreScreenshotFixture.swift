@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import Darwin
 import Foundation
 import ImageIO
 @testable import RoomApp
@@ -42,7 +43,7 @@ struct StoreScreenshotEntry {
         window.setContentSize(fixture.windowSize)
         window.center()
         // A popover and a sheet have no window buttons of their own.
-        if let scene = CommandLine.arguments.dropFirst().first, scene == "monitor" || scene == "space" {
+        if let scene = CommandLine.arguments.dropFirst().first, ["monitor", "space", "share"].contains(scene) {
             for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
                 window.standardWindowButton(button)?.isHidden = true
             }
@@ -62,6 +63,18 @@ struct StoreScreenshotEntry {
         }
         try String(ProcessInfo.processInfo.processIdentifier).write(
             to: directory.appendingPathComponent("pid"), atomically: true, encoding: .utf8)
+        // The share scene can also write the exact, unadorned PNG sent by the app.
+        if let picture = StoreScreenshotFixture.option("--picture") {
+            Task { @MainActor in
+                do {
+                    try await fixture.exportSharePicture(to: URL(fileURLWithPath: picture))
+                    if capture == nil && StoreScreenshotFixture.option("--shot") == nil { exit(0) }
+                } catch {
+                    FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
+                    exit(1)
+                }
+            }
+        }
         if let capture {
             let wait = StoreScreenshotFixture.option("--wait").flatMap(Double.init) ?? 6
             Task { @MainActor in
@@ -166,10 +179,18 @@ struct StoreScreenshotEntry {
 struct StoreScreenshotFixture: View {
     private enum Screen: String {
         case overview, diskMap = "disk-map", cachesReview = "caches-review", developer, aiTools = "ai-tools", memory, monitor
-        case caches, history, onboarding, space, tools, part
+        case caches, history, onboarding, space, share, tools, part, sort, makeRoom = "makeroom"
+        #if !ROOM_APP_STORE
+        case apps
+        #endif
     }
     /// `--light` captures the light appearance (the nav-v3 mockup frames are light).
     private static var light: Bool { CommandLine.arguments.contains("--light") }
+    private static let sampleDevice: UInt64 = 1
+    private static let reviewedFolders: [(name: String, size: Double, isDirectory: Bool)] = [
+        ("Wedding export.mov", 12, false), ("Old laptop.dmg", 9, false), ("Spring raw photos", 6, true)
+    ]
+    private static let reviewedCaches: [(String, String, Double)] = [("xcode", "Xcode", 9), ("npm", "npm", 4)]
 
     private let screen: Screen
     private let navigation: RoomWindowNavigation
@@ -181,6 +202,7 @@ struct StoreScreenshotFixture: View {
     private let workspace: URL
     private let approvalID: String?
     private let treeStore: RoomTreeStore
+    private let folderTrash: RoomFolderTrashModel
     #if ROOM_APP_STORE
     private let memoryActions = MemoryActionsModel()
     #else
@@ -188,6 +210,10 @@ struct StoreScreenshotFixture: View {
     #endif
     #if !ROOM_APP_STORE
     private let agentWork = AgentWorkModel()
+    private let sortModel: RoomSortModel?
+    private let sortHome: URL
+    private let sortTrash: RoomFolderTrashModel
+    @State private var showSort = true
     #endif
     /// nav-v3 media: rich sample data on every screen (Disk Map home, six caches, Developer rooms, receipts).
     /// `--sparse` keeps the old Store media set.
@@ -199,6 +225,7 @@ struct StoreScreenshotFixture: View {
     static var cleared: Bool { CommandLine.arguments.contains("--cleared") }
     static var scanning: Bool { CommandLine.arguments.contains("--scanning") }
     static var stopped: Bool { CommandLine.arguments.contains("--stopped") }
+    private static var shortPlan: Bool { CommandLine.arguments.contains("--short") }
     static func option(_ name: String) -> String? {
         let arguments = CommandLine.arguments
         guard let index = arguments.firstIndex(of: name), index + 1 < arguments.count else { return nil }
@@ -206,17 +233,39 @@ struct StoreScreenshotFixture: View {
     }
     @State private var ready = false
     @State private var showReview = false
+    /// What the review showed when it opened, as the app passes it.
+    @State private var reviewSnapshot: RoomCleanupReview.CacheSnapshot?
 
     init(directory: URL) throws {
         let scene = CommandLine.arguments.dropFirst().first ?? "overview"
         screen = Screen(rawValue: scene) ?? .overview
+        #if !ROOM_APP_STORE
+        let sample = screen == .apps && !Self.empty ? Self.sampleUnusedApps() : []
+        let hold = screen == .apps && Self.scanning
+        RoomUnusedAppsModel.debugInjected = RoomUnusedAppsModel(find: {
+            if hold { try? await Task.sleep(for: .seconds(60)) }
+            return sample
+        }, reveal: { _ in })
+        RoomUnusedAppsModel.debugShowsSheet = screen == .apps
+        #endif
         let defaults = UserDefaults.standard
         defaults.set(false, forKey: RoomOverviewPreferences.roomsChapterKey)
         defaults.set(RoomOnboardingFlow.version, forKey: "RoomOnboardingVersion")
         defaults.set(Self.light ? "light" : "dark", forKey: "RoomAppearance")
         defaults.set("teal", forKey: "RoomAccent")
+        if screen == .makeRoom {
+            defaults.set(Self.gb(Self.shortPlan ? 20 : 28), forKey: RoomMakeRoomPlan.preferenceKey)
+        }
 
         let sampleHome = directory.appendingPathComponent("Sample Home", isDirectory: true)
+        #if ROOM_APP_STORE
+        if screen == .sort { throw CocoaError(.featureUnsupported) }
+        #else
+        sortHome = sampleHome
+        sortTrash = RoomFolderTrashModel(home: sampleHome, directory: directory.appendingPathComponent("Sort receipts"),
+                                        trash: { _ in throw CocoaError(.fileWriteNoPermission) })
+        sortModel = screen == .sort ? try Self.sampleSort(home: sampleHome, state: RoomStateStore(directory: directory)) : nil
+        #endif
         workspace = sampleHome.appendingPathComponent("Studio Projects", isDirectory: true)
         try FileManager.default.createDirectory(at: workspace.appendingPathComponent("Mobile Studio", isDirectory: true),
             withIntermediateDirectories: true)
@@ -237,23 +286,33 @@ struct StoreScreenshotFixture: View {
         activity = RoomActivityCenter()
         let pressureStore = RoomPressureHistoryStore(directory: directory)
         pressureStore.save(Self.pressureHistory())
+        #if ROOM_APP_STORE
+        let smallCacheReview = screen == .cachesReview
+        #else
+        let smallCacheReview = screen == .cachesReview && !Self.rich
+        #endif
         insights = RoomInsightsModel(access: access, treeStore: treeStore,
-            capacityReader: { RoomVolumeCapacity(capacityBytes: Self.rich ? 494_000_000_000 : 500_000_000_000,
-                freeBytes: Self.rich ? 64_000_000_000 : 120_000_000_000,
-                volumeID: "sample-volume", volumeName: "Macintosh HD") },
+            capacityReader: {
+                RoomVolumeCapacity(capacityBytes: Self.rich ? 494_000_000_000 : 500_000_000_000,
+                    freeBytes: smallCacheReview ? 64_950_000_000 : Self.rich ? 64_000_000_000 : 120_000_000_000,
+                    volumeID: "sample-volume", volumeName: "Macintosh HD", device: Self.sampleDevice)
+            },
             pressureStore: pressureStore, activityCenter: activity, readMemory: { Self.memoryReport() })
         rooms = RoomRoomsModel(store: RoomRoomsStore(directory: directory), access: access)
 
         navigation = RoomWindowNavigation(defaults: sampleDefaults)
         switch screen {
-        case .overview, .monitor: navigation.select(.overview)
+        case .overview, .monitor, .makeRoom: navigation.select(.overview)
         case .diskMap: navigation.select(.disk)
         case .cachesReview: navigation.select(.clean)
         case .developer, .aiTools: navigation.select(.developer)
         case .memory: navigation.select(.memory)
-        case .caches: navigation.select(.clean)
+        case .caches, .sort: navigation.select(.clean)
+        #if !ROOM_APP_STORE
+        case .apps: navigation.select(.clean)
+        #endif
         case .history: navigation.select(.history)
-        case .onboarding, .space, .tools, .part: navigation.select(.overview)
+        case .onboarding, .space, .share, .tools, .part: navigation.select(.overview)
         }
         let approvedCaches: [URL]
         if screen == .cachesReview || screen == .caches {
@@ -267,8 +326,25 @@ struct StoreScreenshotFixture: View {
             activityDirectory: directory.appendingPathComponent("Activity"),
             processProvider: { [] }, fixtureTrashDirectory: sampleHome.appendingPathComponent(".Trash"),
             trashProvider: { _ in throw CocoaError(.fileWriteNoPermission) })
+        let sampleInstallers: [OldInstaller]
+        if screen == .makeRoom && !Self.shortPlan && RoomFolderTrashModel.isAvailable {
+            let url = workspace.appendingPathComponent("Downloads/Studio Tools.dmg", isDirectory: false)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data([0]).write(to: url)
+            let source = try PropertyListSerialization.data(fromPropertyList: ["https://example.com/studio-tools.dmg"],
+                                                            format: .binary, options: 0)
+            let written = source.withUnsafeBytes {
+                setxattr(url.path, "com.apple.metadata:kMDItemWhereFroms", $0.baseAddress, $0.count, 0, 0)
+            }
+            guard written == 0 else { throw CocoaError(.fileWriteUnknown) }
+            var installer = OldInstaller(url: url, bytes: Self.gb(3), changedAt: Date().addingTimeInterval(-60 * 86_400))
+            installer.scannedDevice = Self.sampleDevice
+            sampleInstallers = [installer]
+        } else {
+            sampleInstallers = []
+        }
         caches = RoomViewModel(engine: engine, cachesCheckStore: RoomCachesCheckStore(defaults: sampleDefaults), activityCenter: activity,
-                               ignoreStore: RoomIgnoreStore(state: state))
+                               ignoreStore: RoomIgnoreStore(state: state), findInstallers: { sampleInstallers })
         if Self.scanning, screen == .overview { RoomScanEverything.debugInjected = Self.heldBoard() }
         let developerEngine = DeveloperResourcesEngine()
         developer = RoomDeveloperModel(access: access, defaults: sampleDefaults,
@@ -277,15 +353,19 @@ struct StoreScreenshotFixture: View {
                 if request.scope == .aiTools { return await developerEngine.scan(request: request, progress: progress) }
                 return Self.developerReport(workspace: sampleHome.appendingPathComponent("Studio Projects"))
             })
-        if Self.scanning { RoomDeveloperModel.debugInjected = developer }
+        if Self.scanning || screen == .makeRoom { RoomDeveloperModel.debugInjected = developer }
         // Never the receipts of whoever takes the pictures.
-        RoomFolderTrashModel.debugInjected = RoomFolderTrashModel(home: workspace, directory: directory.appendingPathComponent("Folder receipts"))
+        folderTrash = RoomFolderTrashModel(home: workspace, directory: directory.appendingPathComponent("Folder receipts"),
+                                          trash: { _ in throw CocoaError(.fileWriteNoPermission) })
+        RoomFolderTrashModel.debugInjected = folderTrash
         if Self.rich, !Self.empty {
             // A scan stopped early has only read the devices.
             let stopped = Self.stopped && screen == .developer
             developer.debugInstall(review: stopped ? nil : Self.richReview(workspace: workspace), devices: Self.richDevices(home: sampleHome),
                                    storage: stopped ? nil : Self.richStorage(home: sampleHome), aiTools: stopped ? nil : Self.richAI(home: sampleHome))
-            if !Self.cleared, !stopped { developer.debugInstall(projects: Self.richBuildFolders(workspace: workspace)) }
+            if !Self.cleared, !stopped, screen != .cachesReview {
+                developer.debugInstall(projects: Self.richBuildFolders(workspace: workspace))
+            }
             developer.debugRemember(workspace, role: .project)
             RoomDeveloperModel.debugInjected = developer
             let cleanUp = RoomCleanUpModel()
@@ -318,14 +398,15 @@ struct StoreScreenshotFixture: View {
     }
 
     var windowSize: CGSize {
-        if screen == .monitor { return CGSize(width: 340, height: 440) }
-        if screen == .space { return CGSize(width: RoomTokens.SpaceSheet.width, height: 620) }
-        if screen == .tools { return CGSize(width: 560, height: 620) }
-        if screen == .part { return CGSize(width: 760, height: 640) }
-        if screen == .onboarding { return CGSize(width: RoomTokens.Onboarding.width, height: RoomTokens.Onboarding.height) }
         if let raw = Self.option("--size"), case let parts = raw.split(separator: "x").compactMap({ Double($0) }), parts.count == 2 {
             return CGSize(width: parts[0], height: parts[1])
         }
+        if screen == .monitor { return CGSize(width: 340, height: 440) }
+        if screen == .space { return CGSize(width: RoomTokens.SpaceSheet.width, height: 620) }
+        if screen == .share { return CGSize(width: RoomTokens.SharePicture.sheetWidth, height: 620) }
+        if screen == .tools { return CGSize(width: 560, height: 620) }
+        if screen == .part { return CGSize(width: 760, height: 640) }
+        if screen == .onboarding { return CGSize(width: RoomTokens.Onboarding.width, height: RoomTokens.Onboarding.height) }
         return CGSize(width: 1_180, height: 720)
     }
 
@@ -334,18 +415,63 @@ struct StoreScreenshotFixture: View {
             .modifier(RoomMotionRoot())
             .modifier(RoomAccentRoot())
             .environment(\.roomActivityCenter, activity)
-            // A view's own bitmap cannot hold Liquid Glass.
+            // A view's own bitmap cannot composite translucent surfaces over the window.
             .environment(\.roomSolidBars, Self.option("--shot") != nil)
             .preferredColorScheme(Self.light ? .light : .dark)
             .task { await prepare() }
             .roomSheetOverlay(isPresented: showReview, animated: CommandLine.arguments.contains("--tour")) {
-                RoomCleanupReviewSheet(model: caches, close: { showReview = false })
+                RoomCleanupReviewSheet(model: caches, cacheSnapshot: reviewSnapshot, close: { showReview = false })
+                    .background {
+                        if Self.option("--shot") != nil {
+                            RoundedRectangle(cornerRadius: RoomTokens.Screen2.sheetRadius, style: .continuous)
+                                .fill(RoomTokens.Surface.canvas)
+                        }
+                    }
             }
             .environment(\.roomDisk, insights.volumeCapacity)
+            .environment(\.roomReviewFixtureMeasurement, reviewMeasurement)
             .modifier(RoomHideRoot())
     }
 
+    private var reviewMeasurement: RoomReviewReclaim? {
+        if screen == .cachesReview {
+            let bytes = caches.selectedBytes
+            let estimate = ReclaimEstimate(allocated: bytes, comesBackNow: bytes / 3, complete: true)
+            return .init([estimate], snapshots: nil, scannedBytes: bytes, onDisk: true)
+        }
+        guard screen == .part, Self.option("--part") == "review" else { return nil }
+        let estimates = Self.reviewedFolders.enumerated().map { index, folder in
+            let bytes = Self.gb(folder.size)
+            return ReclaimEstimate(allocated: bytes, comesBackNow: index == 0 ? bytes / 3 : bytes, complete: true)
+        } + Self.reviewedCaches.map { _, _, size in
+            ReclaimEstimate(allocated: Self.gb(size), comesBackNow: Self.gb(size), complete: true)
+        }
+        let notes = RoomReclaimWords.note(estimates[0], snapshots: 0, hidden: false).map {
+            [RoomReviewReclaim.RowID.folder(0): $0]
+        } ?? [:]
+        return .init(estimates, snapshots: 0, scannedBytes: estimates.reduce(0) { $0 + $1.allocated },
+                     onDisk: true, rowNotes: notes)
+    }
+
     @ViewBuilder private var fixtureContent: some View {
+        #if !ROOM_APP_STORE
+        if let sortModel, showSort {
+            RoomShellView(navigation: navigation, insights: insights) {
+                RoomScreenScaffold(title: "Sort through", subtitle: nil, scrolls: false, chip: AnyView(
+                    Text("Sample files").font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+                )) {
+                    RoomSortView(model: sortModel, home: sortHome, folderTrash: sortTrash, close: { showSort = false })
+                }
+            }
+        } else {
+            otherContent
+        }
+        #else
+        otherContent
+        #endif
+    }
+
+    @ViewBuilder private var otherContent: some View {
         if screen == .onboarding {
             RoomOnboardingView(capacity: insights.volumeCapacity, isWorking: false, needsPicker: true,
                                onFinish: { _ in false }, debugStep: Self.option("--step").flatMap(Int.init)
@@ -371,6 +497,12 @@ struct StoreScreenshotFixture: View {
             RoomSpaceSheet(insights: insights, space: Self.sampleSpace(), navigate: { _ in }, openTrash: {})
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(RoomTokens.Surface.canvas)
+        } else if screen == .share {
+            if let picture = Self.sampleSharePicture {
+                RoomSharePictureSheet(picture: picture, date: Self.shareDate)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(RoomTokens.Surface.canvas)
+            }
         } else if screen == .part {
             part.frame(maxWidth: .infinity, maxHeight: .infinity).background(RoomTokens.Surface.canvas)
         } else if screen == .tools {
@@ -398,13 +530,13 @@ struct StoreScreenshotFixture: View {
         case "folders": RoomFolderAccessSettingsView(insights: insights, rooms: rooms, isWorking: { false }).frame(width: RoomTokens.Settings.width)
         case "about": RoomAboutSettingsView(model: caches, insights: insights).frame(width: RoomTokens.Settings.width)
         case "review":
-            let home = URL(fileURLWithPath: NSHomeDirectory())
-            let chosen: [(String, Double)] = [("Wedding export.mov", 12.0), ("Old laptop.dmg", 9), ("Spring raw photos", 6)]
-            RoomFolderReviewSheet(review: .init(requests: chosen.map { name, size in
-                FolderTrashRequest(url: home.appendingPathComponent(name), bytes: Self.gb(size), device: 0, inode: 0)
-            }, names: chosen.map(\.0), origin: RoomFolderTrashModel.Review.cleanUp), model: RoomFolderTrashModel(),
-                                  caches: .init(rows: [.init(id: "xcode", name: "Xcode", path: "/Applications/Xcode.app", bytes: Self.gb(9)),
-                                                       .init(id: "npm", name: "npm", path: nil, bytes: Self.gb(4))], move: { 0 })) { _ in }
+            RoomFolderReviewSheet(review: .init(requests: Self.reviewedFolders.map { name, size, isDirectory in
+                FolderTrashRequest(url: workspace.appendingPathComponent(name, isDirectory: isDirectory),
+                                   bytes: Self.gb(size), device: 0, inode: 0)
+            }, names: Self.reviewedFolders.map(\.name), origin: RoomFolderTrashModel.Review.cleanUp), model: folderTrash,
+                                  caches: .init(rows: Self.reviewedCaches.map { id, name, size in
+                .init(id: id, name: name, url: nil, bytes: Self.gb(size), candidates: [])
+            }, move: { nil })) { _, _ in }
         case "source":
             if let source = caches.sources.first { RoomSourceSheet(source: source, model: caches) }
         case "issues":
@@ -436,10 +568,27 @@ struct StoreScreenshotFixture: View {
         }
     }
 
+    private func presentReview() {
+        reviewSnapshot = caches.cacheReviewSnapshot
+        showReview = true
+    }
+
     private func prepare() async {
         guard !ready else { return }
         ready = true
+        if screen == .sort {
+            if CommandLine.arguments.contains("--hide") != RoomHideControl.shared.state.isOn { RoomHideControl.shared.toggle() }
+            return
+        }
         insights.refreshDiskCapacity()
+        if screen == .share {
+            if CommandLine.arguments.contains("--hide") != RoomHideControl.shared.state.isOn { RoomHideControl.shared.toggle() }
+            return
+        }
+        if screen == .makeRoom {
+            await prepareSpacePlan()
+            return
+        }
         if Self.scanning || Self.stopped {
             await prepareScanning()
             return
@@ -475,7 +624,7 @@ struct StoreScreenshotFixture: View {
             while caches.isScanning, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(30)) }
             caches.selectRecommended()
             if caches.canReviewCleanup {
-                showReview = true
+                presentReview()
                 #if ROOM_APP_STORE
                 await caches.prepareStoreCleanupReview()
                 #endif
@@ -486,14 +635,48 @@ struct StoreScreenshotFixture: View {
             caches.scan()
             while caches.isScanning, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(30)) }
             caches.selectRecommended()
-        case .history, .onboarding, .space, .tools, .part:
+        case .history, .onboarding, .space, .share, .tools, .part, .sort, .makeRoom:
             break
+        #if !ROOM_APP_STORE
+        case .apps:
+            break
+        #endif
         case .memory, .monitor:
             if screen == .monitor {
                 caches.cachesCheckStore.save(.init(at: Date().addingTimeInterval(-2_400), bytes: 156_000_000, partial: false))
             }
             insights.scanMemory()
         }
+    }
+
+    private func prepareSpacePlan() async {
+        if CommandLine.arguments.contains("--hide") != RoomHideControl.shared.state.isOn { RoomHideControl.shared.toggle() }
+        if !Self.empty {
+            let old = Date().addingTimeInterval(-60 * 86_400)
+            #if ROOM_APP_STORE
+            let places = [("store-npm-sha512-0a-1f", "npm downloads", 15)]
+            #else
+            let places = [("ccache", "Compiler cache", 10), ("npm", "npm downloads", Self.shortPlan ? 5 : 7)]
+            #endif
+            let groups = places.map { id, name, size in
+                let root = workspace.appendingPathComponent(id)
+                let entry = CacheEntry(id: UUID(), url: root.appendingPathComponent("Build archive"), name: name,
+                                       byteCount: Self.gb(Double(size)), modifiedAt: old, eligibility: .eligible, fileCount: 120,
+                                       scannedDevice: Self.sampleDevice)
+                return CacheGroup(id: id, title: name, subtitle: "", symbol: "shippingbox", category: "developer",
+                                  rootURL: root, consequence: "", entries: [entry], issues: [])
+            }
+            caches.debugInstall(Self.sampleReport(home: workspace, groups: groups))
+            await caches.refreshInstallers()
+            let project = workspace.appendingPathComponent("Sample Studio")
+            var folder = DeveloperBuildFolder(url: project.appendingPathComponent("node_modules"), name: "node_modules",
+                                              kind: .node, bytes: Self.gb(10), partial: false, sharesFiles: false)
+            folder.scannedDevice = Self.sampleDevice
+            let sample = DeveloperFoundProject(url: project, kinds: [.node], buildFolders: [folder], lastChanged: old)
+            developer.debugInstall(projects: .init(projects: Self.shortPlan ? [] : [sample], partial: false))
+            RoomDeveloperModel.debugInjected = developer
+        }
+        insights.requestedSpacePlan = true
     }
 
     private func prepareScanning() async {
@@ -572,7 +755,7 @@ struct StoreScreenshotFixture: View {
             while caches.isScanning, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(30)) }
             caches.selectRecommended()
             #endif
-            showReview = true
+            presentReview()
         default: break
         }
     }
@@ -593,12 +776,154 @@ struct StoreScreenshotFixture: View {
             await wait(2); withAnimation(RoomTokens.Motion.zoom) { _ = insights.diskMap.go(to: "Developer") }
             await wait(2); withAnimation(RoomTokens.Motion.zoom) { _ = insights.diskMap.go(to: "") }
             await wait(2); go(.clean)
-            await wait(1.5); withAnimation(motion.animation(RoomTokens.Motion.glass, fallback: RoomTokens.Motion.fade)) { showReview = true }
+            await wait(1.5); withAnimation(motion.animation(RoomTokens.Motion.glass, fallback: RoomTokens.Motion.fade)) { presentReview() }
             await wait(2); withAnimation(motion.animation(RoomTokens.Motion.glass, fallback: RoomTokens.Motion.fade)) { showReview = false }
         }
     }
 
-    private static func gb(_ value: Double) -> Int64 { Int64(value * 1e9) }
+    private static func gb(_ value: Double) -> Int64 { Int64((value * 1e9).rounded()) }
+
+    private static let shareDate = Date(timeIntervalSince1970: 1_797_249_600)
+
+    private static var sampleSharePicture: RoomSharePicture? {
+        let capacity = RoomVolumeCapacity(capacityBytes: gb(494), freeBytes: gb(128))
+        let kinds: [(String, Double)] = [("developer", 100), ("media", 72), ("documents", 58), ("apps", 46),
+                                         ("archives", 22), ("system", 11), ("hidden", 8)]
+        let home = RoomHomeKinds(kinds: kinds, mappedBytes: gb(317), notMappedBytes: gb(49), mappedAt: shareDate)
+        return RoomSharePicture.overview(capacity: capacity, homeKinds: home)
+    }
+
+    func exportSharePicture(to url: URL) async throws {
+        guard screen == .share, !CommandLine.arguments.contains("--hide"), let picture = Self.sampleSharePicture else {
+            throw CocoaError(.featureUnsupported)
+        }
+        let artwork = RoomSharePictureArtwork(picture: picture, date: Self.shareDate, scheme: Self.light ? .light : .dark)
+        guard let image = artwork.rasterize(),
+              let png = await RoomSharePicturePNG.encode(image) else { throw CocoaError(.fileWriteUnknown) }
+        try png.data.write(to: url, options: .atomic)
+    }
+
+    #if !ROOM_APP_STORE
+    private static func sampleUnusedApps() -> [UnusedApp] {
+        let examples: [(String, Double, Int?, Color, String)] = [
+            ("Lark Studio", 5.8, 3, .blue, "waveform"),
+            ("Terrain Atlas", 3.2, 1, .green, "mountain.2.fill"),
+            ("Glasshouse", 1.9, nil, .purple, "camera.aperture"),
+            ("Northstar Notes", 1.3, 2, .indigo, "sparkle"),
+            ("Paper Mill", 0.64, nil, .orange, "book.closed.fill")
+        ]
+        return examples.enumerated().map { index, example in
+            let (name, size, month, tint, symbol) = example
+            let renderer = ImageRenderer(content:
+                Image(systemName: symbol)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 30, height: 30)
+                    .background(tint.gradient, in: RoundedRectangle(cornerRadius: 7))
+                    .frame(width: 32, height: 32))
+            renderer.scale = 2
+            let icon = renderer.cgImage.flatMap {
+                NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:])
+            }
+            let opened = month.flatMap {
+                Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: $0, day: 15))
+            }
+            return UnusedApp(url: URL(fileURLWithPath: "/Sample/Applications/\(name).app"),
+                             bundleIdentifier: "com.example.sample-\(index)", name: name,
+                             allocatedBytes: gb(size), lastOpened: opened, dateAdded: .distantPast, iconData: icon)
+        }
+    }
+
+    private static func sampleSort(home: URL, state: RoomStateStore) throws -> RoomSortModel {
+        let pictures = home.appendingPathComponent("Pictures", isDirectory: true)
+        let folderCard = CommandLine.arguments.contains("--folder")
+        let current = pictures.appendingPathComponent(folderCard ? "Field studies" : "North coast panorama.png",
+                                                     isDirectory: folderCard)
+        try FileManager.default.createDirectory(at: folderCard ? current : pictures, withIntermediateDirectories: true)
+        if folderCard {
+            for index in 0..<6 {
+                try sampleCoast(at: current.appendingPathComponent("Study \(index + 1).png"), phase: Double(index))
+            }
+        } else {
+            try sampleCoast(at: current, phase: 0)
+        }
+        let changed = Date().addingTimeInterval(-420 * 86_400)
+        let kinds: [StorageKind] = [.media, .archives, .documents]
+        let items = (0..<48).map { index in
+            let stamp = FolderTrashStamp(device: 1, inode: UInt64(index + 1), modifiedAt: .init(seconds: 1),
+                                         changedAt: .init(seconds: 1), isDirectory: folderCard && index == 11)
+            return RoomSortItem(url: index == 11 ? current : pictures.appendingPathComponent("Archive \(index + 1).zip"),
+                                bytes: gb(3.5 - Double(index) * 0.065),
+                                changedAt: changed, fileCount: stamp.isDirectory ? 214 : 1,
+                                kind: kinds[index % kinds.count], installer: false, stamp: stamp)
+        }
+        var session = RoomSortSession(items)
+        for _ in 0..<9 { session.choose(.trash) }
+        session.choose(.keep)
+        session.choose(.later)
+        if CommandLine.arguments.contains("--done") {
+            while session.current != nil { session.choose(.keep) }
+        }
+        let model = RoomSortModel(store: RoomSortStore(writer: RoomStateWriter(store: state)))
+        model.debugInstall(session)
+        return model
+    }
+
+    /// A made-up coastal survey image. Each study uses a different stretch of the same coast.
+    private static func sampleCoast(at url: URL, phase: Double) throws {
+        let width = 960, height = 640
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let image = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                              bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        let sea = [CGColor(red: 0.06, green: 0.24, blue: 0.30, alpha: 1),
+                   CGColor(red: 0.22, green: 0.54, blue: 0.57, alpha: 1)]
+        image.drawLinearGradient(CGGradient(colorsSpace: space, colors: sea as CFArray, locations: nil)!,
+                                 start: .zero, end: CGPoint(x: width, y: height), options: [])
+        func coast(_ x: Double) -> Double {
+            225 + 0.18 * x + 60 * sin(x / 175 + phase) + 24 * sin(x / 51 + phase)
+        }
+        let land = CGMutablePath()
+        land.move(to: CGPoint(x: 0, y: 0))
+        for x in 0...width { land.addLine(to: CGPoint(x: Double(x), y: coast(Double(x)))) }
+        land.addLine(to: CGPoint(x: width, y: 0))
+        land.closeSubpath()
+        image.saveGState()
+        image.addPath(land)
+        image.clip()
+        let dunes = [CGColor(red: 0.22, green: 0.34, blue: 0.28, alpha: 1),
+                     CGColor(red: 0.87, green: 0.73, blue: 0.50, alpha: 1)]
+        image.drawLinearGradient(CGGradient(colorsSpace: space, colors: dunes as CFArray, locations: nil)!,
+                                 start: .zero, end: CGPoint(x: width / 2, y: height / 2), options: [.drawsAfterEndLocation])
+        image.restoreGState()
+        for layer in 0..<16 {
+            let offset = Double(layer) * 5
+            let line = CGMutablePath()
+            line.move(to: CGPoint(x: 0, y: coast(0) + offset))
+            for x in stride(from: 2, through: width, by: 2) {
+                let x = Double(x)
+                let wave = sin(x / 95 + Double(layer) / 3) * offset / 5
+                line.addLine(to: CGPoint(x: x, y: coast(x) + offset + wave))
+            }
+            image.addPath(line)
+            image.setStrokeColor(CGColor(red: 0.83, green: 0.95, blue: 0.89, alpha: 0.66 / Double(layer + 1)))
+            image.setLineWidth(layer == 0 ? 4 : 2)
+            image.strokePath()
+        }
+        image.setBlendMode(.softLight)
+        for index in 0..<11_000 {
+            let x = (index * 2_591) % width
+            let y = (index * 6_481 + index / width * 11) % height
+            image.setFillColor(CGColor(gray: index % 2 == 0 ? 0 : 1, alpha: 0.2))
+            image.fill(CGRect(x: x, y: y, width: 2, height: 2).intersection(bounds))
+        }
+        guard let rendered = image.makeImage(),
+              let output = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
+        else { throw CocoaError(.fileWriteUnknown) }
+        CGImageDestinationAddImage(output, rendered, nil)
+        guard CGImageDestinationFinalize(output) else { throw CocoaError(.fileWriteUnknown) }
+    }
+    #endif
 
     /// Made-up volume and folder sizes that fit the sample disk of 494 GB with 64 GB free.
     private static func sampleSpace() -> RoomSpaceModel {
@@ -627,7 +952,7 @@ struct StoreScreenshotFixture: View {
                 subtitle: root.path, symbol: "shippingbox", category: "developer", rootURL: root,
                 consequence: NPMContentPolicy.consequence, entries: [
                     CacheEntry(id: UUID(), url: root.appendingPathComponent("a"), name: "npm download", byteCount: gb(size),
-                               modifiedAt: old, eligibility: .eligible, fileCount: 800)], issues: [])
+                               modifiedAt: old, eligibility: .eligible, fileCount: 800, scannedDevice: sampleDevice)], issues: [])
         }
         return sampleReport(home: home, groups: groups)
     }
@@ -650,9 +975,9 @@ struct StoreScreenshotFixture: View {
             return CacheGroup(id: id, title: title, subtitle: subtitle, symbol: "shippingbox", category: "developer",
                 rootURL: root, consequence: "Rebuilds on next use.", entries: [
                     CacheEntry(id: UUID(), url: root.appendingPathComponent("a"), name: title, byteCount: gb(size * 0.7),
-                               modifiedAt: old, eligibility: .eligible, fileCount: 1200),
+                               modifiedAt: old, eligibility: .eligible, fileCount: 1200, scannedDevice: sampleDevice),
                     CacheEntry(id: UUID(), url: root.appendingPathComponent("b"), name: title, byteCount: gb(size * 0.3),
-                               modifiedAt: old, eligibility: .eligible, fileCount: 300)], issues: [])
+                               modifiedAt: old, eligibility: .eligible, fileCount: 300, scannedDevice: sampleDevice)], issues: [])
         }
         // One group used this week and one whose app is open, so all three sections show.
         let waiting: [(String, String, String, Double, String, Eligibility)] = [
@@ -664,7 +989,8 @@ struct StoreScreenshotFixture: View {
             return CacheGroup(id: id, title: title, subtitle: subtitle, symbol: "shippingbox", category: "developer",
                 rootURL: root, consequence: "Rebuilds on next use.", entries: [
                     CacheEntry(id: UUID(), url: root.appendingPathComponent("a"), name: title, byteCount: gb(size),
-                               modifiedAt: Date().addingTimeInterval(-2 * 86_400), eligibility: eligibility, fileCount: 400)],
+                               modifiedAt: Date().addingTimeInterval(-2 * 86_400), eligibility: eligibility, fileCount: 400,
+                               scannedDevice: sampleDevice)],
                 issues: [])
         }
         return sampleReport(home: home, groups: groups + later)

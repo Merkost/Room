@@ -49,6 +49,7 @@ struct RoomApp: App {
         #endif
         let cacheModel = RoomViewModel(engine: fixtureEngine, cachesCheckStore: RoomCachesCheckStore(writer: .shared),
             makeRoomStore: ledger, activityCenter: activity, ignoreStore: RoomIgnoreStore(), mapStore: .shared,
+            sortKeeps: RoomFolderTrashModel.isAvailable ? .shared : nil,
             descriptions: RoomDescribeModel(library: .shared, most: RoomDescribeModel.everyFolder),
             findInstallers: Self.installerFinder(isFixture: fixtureEngine != nil))
         _model = State(initialValue: cacheModel)
@@ -58,6 +59,7 @@ struct RoomApp: App {
         let agentModel = AgentWorkModel()
         _agentWork = State(initialValue: agentModel)
         _rooms = State(initialValue: RoomRoomsModel(isWorking: { cacheModel.isWorking || agentModel.isWorking }))
+        RoomUpdater.shared.start(isBusy: { cacheModel.isWorking || agentModel.isWorking })
         #endif
     }
 
@@ -97,13 +99,14 @@ struct RoomApp: App {
     @ViewBuilder private var rootView: some View {
         #if ROOM_APP_STORE
         RoomRootView(model: model, insights: insights, memoryActions: memoryActions, rooms: rooms, navigation: navigation,
+                     windowContext: delegate.commandWindow,
                      isOnboardingBusy: isOnboardingBusy, enableOnboardingMonitor: enableOnboardingMonitor,
-                     showOnboardingMonitor: { delegate.statusMonitor?.showMonitor() })
+                     showOnboardingMonitor: { delegate.statusMonitor?.showMonitor() }, folderDelivery: delegate.folderDelivery)
         #else
         RoomRootView(model: model, insights: insights, memoryActions: memoryActions, rooms: rooms,
-                     navigation: navigation, agentWork: agentWork, isOnboardingBusy: isOnboardingBusy,
+                     navigation: navigation, agentWork: agentWork, windowContext: delegate.commandWindow, isOnboardingBusy: isOnboardingBusy,
                      enableOnboardingMonitor: enableOnboardingMonitor,
-                     showOnboardingMonitor: { delegate.statusMonitor?.showMonitor() })
+                     showOnboardingMonitor: { delegate.statusMonitor?.showMonitor() }, folderDelivery: delegate.folderDelivery)
         #endif
     }
 
@@ -121,6 +124,7 @@ struct RoomApp: App {
                 .onAppear {
                     delegate.model = model
                     delegate.insights = insights
+                    delegate.openFolderWindow = openMainWindow
                     insights.recordCapacityOnLaunch()
                     #if !ROOM_APP_STORE
                     delegate.agentWork = agentWork
@@ -228,6 +232,9 @@ final class RoomApplicationDelegate: NSObject, NSApplicationDelegate {
     }
     private(set) var statusMonitor: RoomStatusMonitor?
     let commandWindow = RoomCommandWindowContext()
+    let folderDelivery = RoomDockFolderDelivery()
+    var openFolderWindow: (() -> Void)?
+    private let quickLookKeys = RoomQuickLookKeys()
 
     func configureMonitor(insights: RoomInsightsModel, cacheModel: RoomViewModel,
                           rooms: RoomRoomsModel, enabled: Bool, openRoom: @escaping () -> Void,
@@ -248,6 +255,7 @@ final class RoomApplicationDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         appearanceRoot.install()
+        quickLookKeys.start()
         if let iconURL = Bundle.main.url(forResource: "Room", withExtension: "icns"),
            let icon = NSImage(contentsOf: iconURL) {
             NSApp.applicationIconImage = icon
@@ -283,6 +291,7 @@ final class RoomApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        quickLookKeys.stop()
         #if !ROOM_APP_STORE
         agentWork?.shutdown()
         RoomWeeklyCheckScheduler.shared.stop()
@@ -320,6 +329,11 @@ final class RoomApplicationDelegate: NSObject, NSApplicationDelegate {
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        folderDelivery.receive(urls)
+        openFolderWindow?()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

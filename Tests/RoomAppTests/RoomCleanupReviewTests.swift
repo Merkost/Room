@@ -3,6 +3,20 @@ import Testing
 @testable import RoomApp
 
 struct RoomCleanupReviewTests {
+    @Test func hiddenReviewDetailsOmitPathsAndUseAGenericError() {
+        let folder = URL(fileURLWithPath: "/sample/Private Project")
+        let error = "Could not read \(folder.path)"
+        let hidden = RoomReviewPrivacy.Permission(folder, inTrash: true, hidden: true)
+        let visible = RoomReviewPrivacy.Permission(folder, inTrash: true, hidden: false)
+        #expect(hidden.path == nil)
+        #expect(hidden.allowLabel == "Allow this folder")
+        #expect(visible.path == "Item in Trash · /sample/Private Project")
+        #expect(visible.allowLabel == "Allow exactly /sample/Private Project")
+        #expect(RoomReviewPrivacy.error(error, hidden: true) == "Room couldn’t complete that.")
+        #expect(RoomReviewPrivacy.error(error, hidden: false) == error)
+        #expect(RoomReviewPrivacy.error(nil, hidden: true) == nil)
+    }
+
     @Test func indexedMapLookupMatchesSelectionBoundaries() {
         let entries = ["/cache-backup/a", "/cache/子/a", "/cache/file", "/cache/child-sibling/a", "/cache/child/z",
                        "/unicode/\u{0301}early", "/unicode/子", "/accent-only/\u{0301}early", "/café/entry"]

@@ -175,6 +175,7 @@ final class RoomDeveloperModel {
     }
     private static let worktreesProgress = "Scanning agent worktrees…"
     private static let buildFoldersProgress = "Measuring build folders…"
+    private let sortKeeps: RoomSortStore?
     var errorMessage: String?
 
     init(access: RoomFileAccess = .shared, defaults: UserDefaults = .standard,
@@ -184,7 +185,7 @@ final class RoomDeveloperModel {
          discovery: RoomDeveloperDiscovery? = nil,
          scanner: (@Sendable (DeveloperResourcesRequest, (@Sendable (DeveloperResourcesProgress) -> Void)?) async -> DeveloperResourcesReport)? = nil,
          activitySampler: (@Sendable () async -> DeveloperActivitySnapshot)? = nil,
-         descriptions: RoomDescribeModel? = nil) {
+         descriptions: RoomDescribeModel? = nil, sortKeeps: RoomSortStore? = nil) {
         self.otherDescriptions = descriptions ?? RoomDescribeModel(defaults: defaults, automatic: false)
         self.access = access
         self.defaults = defaults
@@ -197,6 +198,7 @@ final class RoomDeveloperModel {
         else { self.sampleActivity = { await DeveloperResourcesEngine.activitySnapshot() } }
         // Only the app passes this: without it a model reads just the folders attached to it.
         self.discovery = discovery
+        self.sortKeeps = sortKeeps
         skippedPaths = defaults.stringArray(forKey: "RoomDeveloperSkipped") ?? []
         let engine = DeveloperResourcesEngine()
         self.scanResources = scanner ?? { request, progress in await engine.scan(request: request, progress: progress) }
@@ -637,11 +639,13 @@ final class RoomDeveloperModel {
         buildTask = Task { [weak self] in
             defer { close() }
             let result = await read(home, skipped, progress)
+            await self?.sortKeeps?.load()
             guard let self, self.generation == token else { return }
             let cancelled = Task.isCancelled
             self.projectScan = result
             // A stopped search suggests nothing: what it saw of each project may be too little to judge.
-            self.buildSelection = cancelled ? [] : RoomDeveloperBuildFolders.suggested(result, now: Date())
+            self.buildSelection = cancelled ? [] : RoomDeveloperBuildFolders.suggested(
+                result, now: Date(), keeps: self.sortKeeps?.records ?? [])
             self.buildFoldersState = cancelled ? .stopped : .done
         }
     }
@@ -656,6 +660,13 @@ final class RoomDeveloperModel {
     func toggleBuildFolders(_ projectID: String) {
         guard !isScanning, projectScan?.projects.contains(where: { $0.id == projectID && $0.buildBytes > 0 }) == true else { return }
         if buildSelection.remove(projectID) == nil { buildSelection.insert(projectID) }
+    }
+
+    func untickBuilds(overlapping kept: RoomProtectionPath) {
+        let projects = (projectScan?.projects ?? []).filter {
+            buildSelection.contains($0.id) && RoomDeveloperBuildFolders.overlaps($0, keptPaths: [kept])
+        }
+        buildSelection.subtract(projects.map(\.id))
     }
 
     var selectedBuildBytes: Int64 {

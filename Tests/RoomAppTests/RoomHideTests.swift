@@ -3,11 +3,20 @@ import Testing
 @testable import RoomApp
 
 struct RoomHideTests {
-    @Test func figureAndNameKeepPunctuationAndUnits() {
+    @Test func figuresKeepPunctuationAndNamesKeepTheirSpacing() {
         let hide = RoomHideState(isOn: true)
         #expect(RoomHideMask.display("≥ 21.6 GB", kind: .figure, hide: hide) == "≥ ••.• GB")
-        #expect(RoomHideMask.display("~/Build 2", kind: .name, hide: hide) == "~/••••• •")
+        #expect(RoomHideMask.display("Build 2", kind: .name, hide: hide) == "••••• •")
         #expect(RoomHideMask.display("≥ 21.6 GB", kind: .figure, hide: .off) == "≥ 21.6 GB")
+    }
+
+    @Test func namesMaskEmojiAndPunctuationOneGraphemeAtATime() {
+        let name = "👩🏾‍💻 ⚡!#"
+        let hide = RoomHideState(isOn: true)
+        #expect(RoomHideMask.display(name, kind: .name, hide: hide) == "• •••")
+        #expect(RoomHideMask.maskableCount(name, kind: .name) == 4)
+        #expect(RoomHideMask.display("A-💾.txt", kind: .name, hide: hide) == "•••••••")
+        #expect(RoomHideMask.display(name, kind: .name, hide: .off) == name)
     }
 
     @Test func reduceMotionMasksAtOnce() {

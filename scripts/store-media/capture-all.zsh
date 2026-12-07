@@ -52,9 +52,15 @@ shoot() {
     print -r -- "$name"
 }
 
-for scene in overview disk-map caches caches-review memory monitor history; do shoot $scene $scene; done
-# Points from the window's top left: the Devices room, and "About these sizes", where macOS's System Data is named.
-shoot developer developer --press 443,498
-shoot space space --press 75,577
+# Light windows go on the black frames and dark windows on the white ones (see shots.json).
+shoot overview overview --light
+shoot disk-map disk-map
+shoot caches caches
+shoot history history
+shoot share share --light
+shoot monitor monitor
+# The Devices room, in points from the window's top left.
+shoot developer developer --press 443,498 --light
+shoot space space --light
 
 swift "$repo/scripts/store-media/render-screenshots.swift" "$out/captures" "$out/screenshots"

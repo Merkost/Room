@@ -140,6 +140,10 @@ check_app() {
     architecture="$(/usr/bin/xcrun lipo -archs "$app/Contents/MacOS/$expected_executable" 2>/dev/null)" \
         || fail "The app executable is missing or unreadable."
     [[ "$architecture" == "$expected_arch" ]] || fail "The executable architecture does not match the Store project."
+    # The Store updates its own apps, so the direct edition's updater must not ship in this one.
+    [[ ! -e "$app/Contents/Frameworks/Sparkle.framework" ]] && ! plist :SUFeedURL "$bundle_info" >/dev/null \
+        && ! /usr/bin/otool -L "$app/Contents/MacOS/$expected_executable" | /usr/bin/grep Sparkle >/dev/null \
+        || fail "The Store app carries the direct edition's updater."
 
     /usr/bin/codesign --verify --deep --strict --all-architectures "$app" >/dev/null 2>&1 \
         || fail "The app's sealed code signature did not verify."

@@ -4,10 +4,14 @@ import SwiftUI
 struct RoomGoalRulerView: View {
     @Binding var value: Int
     let capacityBytes: Int64
+    var forAmount = false
+    var preview: (Int?) -> Void = { _ in }
     var haptic: () -> Void = { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
 
     @Environment(\.roomMotion) private var motion
+    @Environment(\.roomHide) private var hide
     @Environment(\.roomAccent) private var accent
+    @FocusState private var amountFocused: Bool
     @State private var dragStart: Double?
     @State private var display: Double?
     @State private var samples: [DragGesture.Value] = []
@@ -19,26 +23,45 @@ struct RoomGoalRulerView: View {
     private let width: CGFloat = 236
     private let height: CGFloat = 44
     private var capacity: Double { RoomGoalRulerBridge.gb(capacityBytes) }
-    private var upper: Double { RoomGoalRulerBridge.upperDetentGB(capacityGB: capacity) }
-    private var storedGB: Double {
-        RoomGoalRulerBridge.gb(RoomGoalRulerBridge.storedBytes(restingGB: RoomGoalRulerBridge.gb(Int64(value)), capacityGB: capacity))
+    private var lower: Double { forAmount ? 0 : RoomGoalRuler.minimumGB }
+    private var upper: Double { forAmount ? RoomGoalRuler.maximumGB : RoomGoalRulerBridge.upperDetentGB(capacityGB: capacity) }
+    private var position: Double { display ?? RoomGoalRulerBridge.gb(forAmount ? Int64(value) : detentBytes(RoomGoalRulerBridge.gb(Int64(value)))) }
+    private var visibleBytes: Int64 { forAmount && display == nil ? Int64(value) : detentBytes(position) }
+    private var hidesAmount: Bool { forAmount && hide.masksNow }
+
+    private func detentBytes(_ gb: Double) -> Int64 {
+        forAmount ? RoomGoalRulerBridge.amountBytes(gb) : RoomGoalRulerBridge.storedBytes(restingGB: gb, capacityGB: capacity)
     }
-    private var position: Double { display ?? storedGB }
-    private var visibleValue: Int {
-        Int(RoomGoalRulerBridge.gb(RoomGoalRulerBridge.storedBytes(restingGB: position, capacityGB: capacity)))
+
+    private var amountText: String {
+        visibleBytes == 0 ? "0 GB" : RoomFormat.gb(visibleBytes, hero: visibleBytes % RoomGoalRulerBridge.bytesPerGB != 0)
+    }
+
+    private var amountParts: (number: String, unit: String) {
+        let text = hidesAmount ? "0 GB" : amountText
+        guard let split = text.lastIndex(of: " ") else { return (text, "") }
+        return (String(text[..<split]), String(text[text.index(after: split)...]))
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
             HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(visibleValue.formatted()).font(RoomTokens.Typography.figure)
-                    .contentTransition(motion.isFull ? .numericText(value: Double(visibleValue)) : .identity)
-                    .animation(motion.isFull ? RoomTokens.Motion.odometerColumn : nil, value: visibleValue)
-                Text("GB").font(RoomTokens.Typography.caption).foregroundStyle(.secondary)
+                if forAmount {
+                    RoomMaskable(amountParts.number).font(RoomTokens.Typography.hero)
+                        .tracking(RoomTokens.Typography.heroTracking)
+                    Text(amountParts.unit).font(RoomTokens.Typography.caption).foregroundStyle(.secondary)
+                } else {
+                    let visibleValue = Int(RoomGoalRulerBridge.gb(visibleBytes))
+                    Text(visibleValue.formatted()).font(RoomTokens.Typography.figure)
+                        .contentTransition(motion.isFull ? .numericText(value: Double(visibleValue)) : .identity)
+                        .animation(motion.isFull ? RoomTokens.Motion.odometerColumn : nil, value: visibleValue)
+                    Text("GB").font(RoomTokens.Typography.caption).foregroundStyle(.secondary)
+                }
             }.accessibilityHidden(true)
 
-            RoomGoalRulerTickScale(position: position, upper: upper)
-                .frame(width: width, height: height)
+            RoomGoalRulerTickScale(position: position, lower: lower, upper: upper)
+                .opacity(hidesAmount ? 0 : 1)
+                .frame(width: forAmount ? nil : width, height: height)
                 .mask(LinearGradient(stops: [
                     .init(color: .clear, location: 0), .init(color: .black, location: 0.22),
                     .init(color: .black, location: 0.78), .init(color: .clear, location: 1),
@@ -53,19 +76,28 @@ struct RoomGoalRulerView: View {
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 1).onChanged(drag).onEnded(release))
                 .focusable()
+                .focused($amountFocused)
                 .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .pageUp, .pageDown, .home, .end],
                             phases: [.down, .repeat], action: keyPressed)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Free-space goal")
-                .accessibilityValue("\(visibleValue) gigabytes")
+                .accessibilityLabel(forAmount ? "Room needed" : "Free-space goal")
+                .accessibilityValue(forAmount ? RoomHideSpeech.value(amountText, hide: hide)
+                    : "\(Int(RoomGoalRulerBridge.gb(visibleBytes))) gigabytes")
+                .disabled(hidesAmount)
                 .accessibilityAdjustableAction { direction in
+                    guard !hidesAmount else { return }
                     switch direction {
                     case .increment: step(.right)
                     case .decrement: step(.left)
                     @unknown default: break
                     }
                 }
-        }.onDisappear {
+        }
+        .onAppear { if forAmount && !hidesAmount { amountFocused = true } }
+        .onChange(of: display) { _, next in
+            if forAmount { preview(next.map { Int(detentBytes($0)) }) }
+        }
+        .onDisappear {
             scrollSettle?.cancel()
             coastHaptics?.cancel()
         }
@@ -82,7 +114,7 @@ struct RoomGoalRulerView: View {
         guard let dragStart else { return }
         samples.append(event)
         if samples.count > 6 { samples.removeFirst() }
-        let next = RoomGoalRuler.dragValue(startGB: dragStart, dragPoints: event.translation.width, capacityGB: capacity)
+        let next = RoomGoalRuler.dragValue(startGB: dragStart, dragPoints: event.translation.width, capacityGB: capacity, forAmount: forAmount)
         fireHaptics(from: position, to: next)
         display = next
     }
@@ -93,14 +125,14 @@ struct RoomGoalRulerView: View {
         if let first = samples.first, let last = samples.last, last.time > first.time {
             velocity = (last.translation.width - first.translation.width) / (last.time.timeIntervalSince(first.time) * 1_000)
         } else { velocity = 0 }
-        let resting = RoomGoalRuler.restingGB(currentGB: current, releaseVelocityPtPerMS: velocity, capacityGB: capacity)
+        let resting = RoomGoalRuler.restingGB(currentGB: current, releaseVelocityPtPerMS: velocity, capacityGB: capacity, forAmount: forAmount)
         dragStart = nil
         samples = []
         settle(restingGB: resting, from: current)
     }
 
     private func scroll(by points: Double) {
-        guard dragStart == nil else { return }
+        guard dragStart == nil, !hidesAmount else { return }
         scrollSettle?.cancel()
         coastHaptics?.cancel()
         if scrollOrigin == nil {
@@ -109,7 +141,7 @@ struct RoomGoalRulerView: View {
         }
         guard let scrollOrigin else { return }
         scrollPoints += points
-        let next = RoomGoalRuler.dragValue(startGB: scrollOrigin, dragPoints: scrollPoints, capacityGB: capacity)
+        let next = RoomGoalRuler.dragValue(startGB: scrollOrigin, dragPoints: scrollPoints, capacityGB: capacity, forAmount: forAmount)
         fireHaptics(from: position, to: next)
         display = next
         scrollSettle = Task { @MainActor in
@@ -121,7 +153,7 @@ struct RoomGoalRulerView: View {
     }
 
     private func settle(restingGB: Double, from current: Double) {
-        let bytes = RoomGoalRulerBridge.storedBytes(restingGB: restingGB, capacityGB: capacity)
+        let bytes = detentBytes(restingGB)
         let target = RoomGoalRulerBridge.gb(bytes)
         let distance = target - current
         coastHaptics?.cancel()
@@ -150,8 +182,8 @@ struct RoomGoalRulerView: View {
     }
 
     private func detentsCrossed(from old: Double, to new: Double) -> Int {
-        let before = min(upper, max(RoomGoalRuler.minimumGB, old))
-        let after = min(upper, max(RoomGoalRuler.minimumGB, new))
+        let before = min(upper, max(lower, old))
+        let after = min(upper, max(lower, new))
         return RoomGoalRulerBridge.detentsCrossed(from: before, to: after)
     }
 
@@ -174,7 +206,8 @@ struct RoomGoalRulerView: View {
         coastHaptics?.cancel()
         scrollOrigin = nil
         display = nil
-        let next = RoomGoalRulerBridge.step(Int64(value), key: key, capacityGB: capacity)
+        let next = forAmount ? RoomGoalRulerBridge.stepAmount(Int64(value), key: key)
+            : RoomGoalRulerBridge.step(Int64(value), key: key, capacityGB: capacity)
         fireHaptics(from: position, to: RoomGoalRulerBridge.gb(next))
         value = Int(next)
     }
@@ -182,6 +215,7 @@ struct RoomGoalRulerView: View {
 
 private struct RoomGoalRulerTickScale: View, Animatable {
     var position: Double
+    let lower: Double
     let upper: Double
 
     var animatableData: Double {
@@ -191,7 +225,7 @@ private struct RoomGoalRulerTickScale: View, Animatable {
 
     var body: some View {
         Canvas { context, size in
-            for tick in stride(from: RoomGoalRuler.minimumGB, through: upper, by: RoomGoalRuler.stepGB) {
+            for tick in stride(from: lower, through: upper, by: RoomGoalRuler.stepGB) {
                 let x = size.width / 2 + (tick - position) * RoomGoalRuler.pointsPerGB
                 guard (0...size.width).contains(x) else { continue }
                 let major = tick.truncatingRemainder(dividingBy: RoomGoalRuler.labelEveryGB) == 0

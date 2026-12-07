@@ -185,6 +185,12 @@ struct RoomStoreAccessTests {
         #expect(calls.withLock { $0 } == 0)
         #expect(try Data(contentsOf: item) == data)
         model.discardStoreReview()
+        // A review that opens with nothing ticked lists no folders until something is ticked.
+        await model.prepareStoreMapCleanupReview(request, entryIDs: [])
+        #expect(!model.hasStoreCleanupReview)
+        await model.prepareStoreMapCleanupReview(request, entryIDs: ids)
+        #expect(model.hasStoreCleanupReview)
+        model.discardStoreReview()
     }
 }
 

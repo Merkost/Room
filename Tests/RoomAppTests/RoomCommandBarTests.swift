@@ -8,7 +8,7 @@ struct RoomCommandBarTests {
     private var items: [RoomCommandBar.Item] {
         var values = RoomPlaceValue.Input()
         values.freeBytes = 64_000_000_000
-        return RoomCommandBar.items(values: values)
+        return RoomCommandBar.items(values: values, availability: .init(hasCapacity: true))
     }
 
     @Test func settingsIsStillFoundAndOpensTheWindow() {
@@ -38,6 +38,54 @@ struct RoomCommandBarTests {
         bar.type("zzz")
         #expect(bar.results(in: items).isEmpty)
         #expect(bar.chosen(in: []) == nil)
+    }
+
+    @Test func goToUsesTheNamesOfTheScreenActions() {
+        var bar = RoomCommandBar()
+        #if !ROOM_APP_STORE
+        bar.type("sort through")
+        #expect(bar.results(in: items).map(\.title) == ["Sort through"])
+        #endif
+        bar.type("share a picture")
+        #expect(bar.results(in: items).map(\.title) == ["Share a picture"])
+        bar.type("choose a folder to scan")
+        #expect(bar.results(in: items).map(\.title) == ["Choose a folder to scan…"])
+    }
+
+    @Test func goToOffersOnlyTheActionsAvailableOnScreen() {
+        func titles(_ availability: RoomCommandBar.Availability) -> Set<String> {
+            Set(RoomCommandBar.items(values: .init(), availability: availability).map(\.title))
+        }
+
+        var state = RoomCommandBar.Availability(canChooseFolder: false)
+        #expect(titles(state).contains("Make room"), "Make room can offer a first scan")
+        #expect(!titles(state).contains("Share a picture"))
+        #expect(!titles(state).contains("Choose a folder to scan…"))
+        #expect(!titles(state).contains("Apps you haven't opened"))
+
+        state.canChooseFolder = true
+        state.hasCapacity = true
+        state.foundUnusedApps = true
+        #expect(titles(state).isSuperset(of: ["Share a picture", "Choose a folder to scan…"]))
+        #if ROOM_APP_STORE
+        #expect(titles(state).isDisjoint(with: ["Sort through", "Apps you haven't opened"]))
+        #else
+        #expect(titles(state).isSuperset(of: ["Sort through", "Apps you haven't opened"]))
+        #endif
+
+        state.hide = .init(isOn: true, isPeeking: true)
+        #expect(!titles(state).contains("Share a picture"), "peeking does not expose the share action")
+        state.hide = .off
+        state.overviewScanVisible = true
+        #expect(titles(state).isDisjoint(with: ["Make room", "Sort through", "Share a picture"]))
+        state.overviewScanVisible = false
+        state.cleanUpScanning = true
+        #expect(titles(state).isDisjoint(with: ["Make room", "Sort through", "Apps you haven't opened"]))
+        #expect(titles(state).contains("Share a picture"), "an individual Clean Up scan leaves Overview available")
+
+        state.canOpenFlows = false
+        #expect(titles(state).isDisjoint(with: ["Make room", "Sort through", "Share a picture",
+                                               "Choose a folder to scan…", "Apps you haven't opened"]))
     }
 
     @Test func typingAlsoFindsBigThingsBiggestFirst() {

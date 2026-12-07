@@ -54,6 +54,11 @@ public struct CacheEntry: Identifiable, Codable, Equatable, Sendable {
     /// Whether a place Room lists on its own sits inside this item. Its size may leave that place out, so the item is
     /// never offered as a whole.
     public var holdsOtherPlaces: Bool? = nil
+    /// Identity recorded by the scan, when available.
+    package var scannedIdentity: FileIdentity? = nil
+    package var scannedFingerprint: String? = nil
+    /// Known only when the measured subtree stayed on one device.
+    package var scannedDevice: UInt64? = nil
 }
 
 public struct CacheGroup: Identifiable, Codable, Equatable, Sendable {
@@ -161,6 +166,15 @@ public struct FileIdentity: Codable, Equatable, Sendable {
     public let changedNanoseconds: Int64
     public let byteCount: Int64
     public let mode: UInt16
+}
+
+extension FileIdentity {
+    package init(_ info: stat) {
+        self.init(device: UInt64(UInt32(bitPattern: info.st_dev)), inode: info.st_ino,
+                  modifiedSeconds: Int64(info.st_mtimespec.tv_sec), modifiedNanoseconds: Int64(info.st_mtimespec.tv_nsec),
+                  changedSeconds: Int64(info.st_ctimespec.tv_sec), changedNanoseconds: Int64(info.st_ctimespec.tv_nsec),
+                  byteCount: Int64(info.st_size), mode: info.st_mode)
+    }
 }
 
 public enum ActivityStatus: String, Codable, Sendable {
@@ -401,4 +415,24 @@ extension URL {
         }
         return URL(fileURLWithPath: "/" + components.joined(separator: "/"), isDirectory: hasDirectoryPath)
     }
+}
+
+/// A comparison key for protection rules on case-insensitive, normalization-insensitive volumes.
+/// Keep the original path for filesystem calls.
+package struct RoomProtectionPath: Hashable, Sendable {
+    private static let locale = Locale(identifier: "en_US_POSIX")
+    private let folded: String
+
+    package init(_ path: String) {
+        // Decomposed first, so folding sees the same marks in the same order however the name was stored.
+        folded = path.decomposedStringWithCanonicalMapping.folding(options: .caseInsensitive, locale: Self.locale)
+            .precomposedStringWithCanonicalMapping
+    }
+
+    package func contains(_ other: Self) -> Bool {
+        let prefix = folded.hasSuffix("/") ? folded : folded + "/"
+        return self == other || other.folded.utf8.starts(with: prefix.utf8)
+    }
+
+    package func overlaps(_ other: Self) -> Bool { contains(other) || other.contains(self) }
 }

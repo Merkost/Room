@@ -17,6 +17,7 @@ nonisolated enum RoomMenuModel {
 
     enum ID: String, CaseIterable, Sendable {
         case about
+        case checkForUpdates
         case settings
         case monitor
         case services
@@ -60,6 +61,7 @@ nonisolated enum RoomMenuModel {
         case history
         case pinnedRooms
         case showHistory
+        case quickLook
         case goTo
         case enclosing
         case minimize
@@ -96,6 +98,7 @@ nonisolated enum RoomMenuModel {
         var title: String {
             switch self {
             case .about: "About Room"
+            case .checkForUpdates: String(localized: "menu.updates", defaultValue: "Check for Updates…", bundle: RoomCopy.bundle)
             case .settings: "Settings…"
             case .monitor: String(localized: "menu.monitor", defaultValue: "Show Monitor", bundle: RoomCopy.bundle)
             case .services: "Services"
@@ -139,6 +142,7 @@ nonisolated enum RoomMenuModel {
             case .history: String(localized: "menu.history", defaultValue: "History", bundle: RoomCopy.bundle)
             case .pinnedRooms: String(localized: "Rooms")
             case .showHistory: String(localized: "menu.showHistory", defaultValue: "Show History", bundle: RoomCopy.bundle)
+            case .quickLook: String(localized: "Quick Look")
             case .goTo: String(localized: "menu.goTo", defaultValue: "Go to…", bundle: RoomCopy.bundle)
             case .enclosing: String(localized: "menu.enclosing", defaultValue: "Enclosing Folder", bundle: RoomCopy.bundle)
             case .minimize: "Minimize"
@@ -273,6 +277,9 @@ nonisolated enum RoomMenuModel {
         var canGoForward = false
         var hasPinnedRooms = false
         var canOpenPinnedRooms = true
+        var canQuickLook = false
+        var updatesAvailable = false
+        var canCheckForUpdates = false
     }
 
     struct Item: Equatable, Sendable {
@@ -302,6 +309,9 @@ nonisolated enum RoomMenuModel {
         let canStart = !modal && !input.isWorking
 
         add(.room, .about, native: true)
+        if input.edition == .direct && input.updatesAvailable {
+            add(.room, .checkForUpdates, enabled: input.canCheckForUpdates && !modal)
+        }
         add(.room, .monitor, .init("m", [.shift, .command]), enabled: input.menuBarEnabled && !modal)
         add(.room, .settings, .init(","), native: true)
         add(.room, .services, native: true)
@@ -356,7 +366,9 @@ nonisolated enum RoomMenuModel {
         if input.hasPinnedRooms {
             add(.go, .pinnedRooms, enabled: canStart && input.canOpenPinnedRooms)
         }
+        let previewShortcut = input.canQuickLook && (main || modal)
         add(.go, .showHistory, .init("y"), enabled: main)
+        if previewShortcut { add(.go, .quickLook) }
         add(.go, .goTo, .init("k"), enabled: main)
         add(.go, .enclosing, .init("↑"), enabled: main && input.destination == .disk && canStart && input.canEnclose && !input.isScanning)
 

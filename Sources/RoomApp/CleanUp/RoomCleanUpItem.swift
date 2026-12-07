@@ -31,6 +31,7 @@ nonisolated struct RoomCleanUpItem: Identifiable, Equatable, Sendable {
     var tickable = true
     /// Whether the list already shows it among the folders Clean Up sorted.
     var isFound = false
+    var scannedDevice: UInt64?
 
     var isTicked: Bool { goingBytes > 0 }
 }
@@ -43,6 +44,15 @@ nonisolated enum RoomCleanUpList {
 
     static func bytes(_ items: [RoomCleanUpItem]) -> Int64 { items.reduce(0) { $0 + $1.bytes } }
     static func goingBytes(_ items: [RoomCleanUpItem]) -> Int64 { items.reduce(0) { $0 + $1.goingBytes } }
+
+    static func commonDevice(_ devices: some Sequence<UInt64?>) -> UInt64? {
+        var iterator = devices.makeIterator()
+        guard let device = iterator.next() ?? nil else { return nil }
+        while let next = iterator.next() {
+            guard next == device else { return nil }
+        }
+        return device
+    }
 
     static func untouchedNote(_ item: UntouchedItem, home: URL, now: Date) -> String {
         let inside = item.url.deletingLastPathComponent().standardizedFileURL.pathComponents
@@ -60,10 +70,16 @@ nonisolated enum RoomCleanUpList {
 }
 
 nonisolated extension RoomCleanUpList {
-    /// "17 GB to clear", and what that does to the free space.
+    /// The size of what is chosen, before the review measures what may come back.
     static func headline(going: Int64, found: Int64) -> RoomHeadline {
-        going > 0 ? RoomHeadline(figure: RoomFormat.gb(going), words: "to clear")
+        going > 0 ? RoomHeadline(figure: RoomFormat.gb(going), words: "chosen")
             : RoomHeadline(figure: RoomFormat.gb(found), words: "could go")
+    }
+
+    static func beforeMove(freeBytes: Int64, freeAfter: Int64) -> String {
+        let current = RoomReviewReclaim.freeFigure(freeBytes)
+        let future = RoomReviewReclaim.afterTrash(freeBytes: freeBytes, gaining: freeAfter - freeBytes, capacityBytes: freeAfter)
+        return "\(current) free now. \(future)"
     }
 
     static func supporting(going: Int64, freeBytes: Int64?) -> String {

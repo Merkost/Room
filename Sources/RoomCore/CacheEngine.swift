@@ -228,7 +228,9 @@ public actor CacheEngine {
                             let entry = CacheEntry(id: UUID(), url: url.roomLexicallyNormalized,
                                 name: relative, byteCount: measured.byteCount,
                                 modifiedAt: measured.latestModification, eligibility: eligibility, fileCount: measured.fileCount,
-                                isDirectory: measured.isDirectory, holdsOtherPlaces: holds ? true : nil)
+                                isDirectory: measured.isDirectory, holdsOtherPlaces: holds ? true : nil,
+                                scannedIdentity: measured.identity, scannedFingerprint: measured.fingerprint,
+                                scannedDevice: measured.isSingleDevice ? measured.identity.device : nil)
                             entries.append(entry)
                             if eligibility.isSelectable {
                                 pendingCandidates[entry.id] = Candidate(entry: entry, root: root,
@@ -364,6 +366,20 @@ public actor CacheEngine {
         #endif
     }
 
+    /// Report candidates whose owning app or tool is now active, using the same guard as the move.
+    package func heldSpacePlanEntries(_ ids: Set<UUID>) -> Set<UUID> {
+        guard !Task.isCancelled else { return ids }
+        let guarded = ids.compactMap { id -> (UUID, CacheRoot)? in
+            guard let root = candidates[id]?.root, !root.guardedProcesses.isEmpty else { return nil }
+            return (id, root)
+        }
+        guard !guarded.isEmpty else { return [] }
+        let processes = Result { try processProvider() }
+        let roots = Dictionary(guarded.map { ($0.1.id, $0.1) }, uniquingKeysWith: { first, _ in first })
+        let held = Set(roots.values.filter { isBlockedByOwner($0, processes: processes) }.map(\.id))
+        return Set(guarded.filter { held.contains($0.1.id) }.map(\.0))
+    }
+
     /// `includingRecent` names the recently used items the person ticked by hand. Any other item
     /// still inside its age rule stays, and every other check applies to both.
     public func clean(entryIDs: Set<UUID>, includingRecent: Set<UUID> = [], progress: (@Sendable (UUID, ActivityStatus) async -> Void)? = nil) async -> ActivityReceipt {
@@ -426,6 +442,7 @@ public actor CacheEngine {
                 if candidate.root.contentValidation != nil {
                     try NPMContentPolicy.verify(source: candidate.entry.url, originalURL: candidate.entry.url,
                         root: candidate.root, identity: candidate.snapshot.identity, budget: contentBudget)
+                    try requireInactive(candidate.root)
                     guard try Self.metadata(candidate.entry.url).identity == candidate.snapshot.identity,
                           Self.sameObject(try Self.metadata(candidate.entry.url.deletingLastPathComponent()).identity, candidate.parentIdentity) else {
                         throw EngineError.move(.changed, "The npm object or its parent changed after verification. Nothing moved.")
@@ -703,9 +720,8 @@ public actor CacheEngine {
         if candidate.root.childNameRule != nil, current.identity.mode & UInt16(S_IFMT) != UInt16(S_IFDIR) {
             throw EngineError.move(.changed, "This generated cache is no longer a folder. Nothing moved.")
         }
-        guard current.identity == candidate.snapshot.identity,
-              current.fingerprint == candidate.snapshot.fingerprint,
-              current.issues.isEmpty, !current.hasSymbolicLink, !current.hasForeignOwner,
+        guard current.matches(identity: candidate.snapshot.identity, fingerprint: candidate.snapshot.fingerprint),
+              !current.hasSymbolicLink, !current.hasForeignOwner,
               !current.hasUnsupportedType, !current.hasMultipleLinks else {
             throw EngineError.move(.changed, "The item or its contents changed after scanning. Scan again.")
         }
@@ -721,6 +737,15 @@ public actor CacheEngine {
                 root: candidate.root, identity: candidate.snapshot.identity,
                 budget: contentBudget ?? NPMContentBudget(npmContentLimits))
         }
+    }
+
+    /// The reclaim review uses the same metadata stamp as the move, with its own walk budget.
+    package static func matchesScan(of url: URL, identity: FileIdentity, fingerprint: String, limit: Int) -> Bool {
+        guard let current = try? withoutDatalessMaterialization({
+            try Self.snapshot(url, measurementBudget: .init(maximumNodes: limit + 1, deadline: .distantFuture),
+                              maximumDepth: Reclaim.maximumOpenDirectories + 1)
+        }) else { return false }
+        return current.matches(identity: identity, fingerprint: fingerprint)
     }
 
     private func requireInactive(_ root: CacheRoot) throws {
@@ -879,6 +904,11 @@ private struct TreeSnapshot: Sendable {
     let visitedNodes: Int
     let children: [SnapshotUnit]
     let partitionComplete: Bool
+    let isSingleDevice: Bool
+
+    func matches(identity: FileIdentity, fingerprint: String) -> Bool {
+        self.identity == identity && self.fingerprint == fingerprint && issues.isEmpty && !measurementLimited
+    }
 }
 
 private struct SnapshotUnit: Sendable { let url: URL; let snapshot: TreeSnapshot }
@@ -903,11 +933,13 @@ private final class SnapshotAccumulator {
     var nodes = 0
     var children: [SnapshotUnit] = []
     var partitionComplete = true
+    var isSingleDevice = true
     init(url: URL, initial: Metadata) { self.url = url; self.initial = initial; self.latest = initial.modifiedAt }
     func append(_ current: URL, metadata value: Metadata, countAllocation: Bool, fingerprintIdentity: FileIdentity? = nil) {
         nodes += 1
         digest.append(current.path == url.path ? "." : String(current.path.dropFirst(url.path.count + 1)))
         digest.append(current.path == url.path ? (fingerprintIdentity ?? value.identity) : value.identity)
+        isSingleDevice = isSingleDevice && value.identity.device == initial.identity.device
         latest = max(latest, value.modifiedAt)
         foreignOwner = foreignOwner || value.owner != getuid()
         symlink = symlink || value.isSymbolicLink
@@ -923,7 +955,8 @@ private final class SnapshotAccumulator {
             byteCount: bytes, fileCount: files, hasSymbolicLink: symlink, hasForeignOwner: foreignOwner,
             hasMultipleLinks: multipleLinks, hasUnsupportedType: unsupported, hasPersonalFiles: personalFiles,
             isDirectory: initial.isDirectory, issues: issues,
-            measurementLimited: measurementLimited, visitedNodes: nodes, children: children, partitionComplete: partitionComplete)
+            measurementLimited: measurementLimited, visitedNodes: nodes, children: children, partitionComplete: partitionComplete,
+            isSingleDevice: isSingleDevice)
     }
 }
 
@@ -1005,10 +1038,7 @@ extension CacheEngine {
     }
 
     private static func metadata(_ info: stat) -> Metadata {
-        return Metadata(identity: FileIdentity(device: UInt64(UInt32(bitPattern: info.st_dev)),
-            inode: UInt64(info.st_ino), modifiedSeconds: Int64(info.st_mtimespec.tv_sec),
-            modifiedNanoseconds: Int64(info.st_mtimespec.tv_nsec), changedSeconds: Int64(info.st_ctimespec.tv_sec),
-            changedNanoseconds: Int64(info.st_ctimespec.tv_nsec), byteCount: Int64(info.st_size), mode: info.st_mode),
+        return Metadata(identity: FileIdentity(info),
             owner: info.st_uid, allocatedBytes: Int64(info.st_blocks) * 512, linkCount: info.st_nlink)
     }
 
@@ -1076,7 +1106,8 @@ extension CacheEngine {
     private static func snapshot(_ url: URL, checkCancellation: Bool = true,
                                  exactTrashItem: Bool = false, recordedTrashRootIdentity: FileIdentity? = nil,
                                  measurementBudget: MeasurementBudget? = nil,
-                                 partitionDepth: Int = 0, maximumPartitionUnits: Int = 20_000, excluding: [URL] = []) throws -> TreeSnapshot {
+                                 partitionDepth: Int = 0, maximumPartitionUnits: Int = 20_000, excluding: [URL] = [],
+                                 maximumDepth: Int = 512) throws -> TreeSnapshot {
         if checkCancellation { try Task.checkCancellation() }
         // Exact Trash items are separately contained and ancestry-validated.
         let parentFD: Int32? = exactTrashItem ? nil : try openDirectoryWithoutFollowingLinks(url.deletingLastPathComponent())
@@ -1108,7 +1139,7 @@ extension CacheEngine {
             var active = parents
             var captured: SnapshotAccumulator?
             do {
-                guard depth < 512 else { throw EngineError.message("This cache has an unusually deep folder tree. Review it in Finder.") }
+                guard depth < maximumDepth else { throw EngineError.message("This cache has an unusually deep folder tree. Review it in Finder.") }
                 let value: Metadata
                 if let parentFD { value = try metadata(at: parentFD, name: name) }
                 else { value = try metadata(current) }

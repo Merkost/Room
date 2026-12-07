@@ -129,7 +129,7 @@ struct RoomDescribeSafetyTests {
         await model.descriptions.settle()
         #expect(model.descriptions.items.map { $0.url.lastPathComponent } == [unknown.lastPathComponent])
         let row = try #require(model.offeredRows.first)
-        #expect(row.path.contains(offered.lastPathComponent))
+        #expect(row.previewURL?.lastPathComponent == offered.lastPathComponent)
         let before = Snapshot(model)
 
         for description in Self.everyDescription() {

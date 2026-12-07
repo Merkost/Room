@@ -4,6 +4,23 @@ import Testing
 
 @Suite("Disk Map streaming reference")
 struct RoomTreeBuilderTests {
+    @Test func aFolderWithMeasuredEntriesOnAnotherDeviceHasNoSingleDevice() throws {
+        var builder = RoomTreeBuilder(rootName: "Home")
+        builder.setRootDevice(42)
+        builder.enterDirectory("Documents", device: 42)
+        builder.measureFile("Local", bytes: 900, kind: nil, device: 42)
+        builder.enterDirectory("Mounted", device: 12)
+        builder.measureFile("Other", bytes: 200, kind: nil, device: 12)
+        builder.leaveDirectory()
+        builder.leaveDirectory()
+        let root = builder.finish()
+        let documents = try #require(root.children.first)
+        #expect(root.allocatedBytes == 1_100)
+        #expect(documents.scannedDevice == nil)
+        #expect(documents.children.first { $0.name == "Local" }?.scannedDevice == 42)
+        #expect(documents.children.first { $0.name == "Mounted" }?.scannedDevice == 12)
+    }
+
     let GB: Int64 = 1_000_000_000
     func gb(_ x: Double) -> Int64 { Int64((x * 1e9).rounded()) }
     func fmt(_ b: Int64) -> String { String(format: "%.1f GB", Double(b) / 1e9) }

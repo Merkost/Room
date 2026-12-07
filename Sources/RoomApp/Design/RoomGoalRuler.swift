@@ -15,17 +15,20 @@ nonisolated enum RoomGoalRuler {
     static func upperGB(capacityGB: Double) -> Double { min(maximumGB, max(minimumGB, capacityGB - stepGB)) }
 
     /// Value shown while dragging: 1:1 inside the range, rubber-banded outside it.
-    static func dragValue(startGB: Double, dragPoints: Double, capacityGB: Double) -> Double {
-        let v = startGB - dragPoints / pointsPerGB, hi = upperGB(capacityGB: capacityGB)
-        if v < minimumGB { return minimumGB - RoomPure.rubber(minimumGB - v, dimension: rubberDimension) }
+    static func dragValue(startGB: Double, dragPoints: Double, capacityGB: Double, forAmount: Bool = false) -> Double {
+        let lo = forAmount ? 0 : minimumGB
+        let v = startGB - dragPoints / pointsPerGB, hi = forAmount ? maximumGB : upperGB(capacityGB: capacityGB)
+        if v < lo { return lo - RoomPure.rubber(lo - v, dimension: rubberDimension) }
         if v > hi { return hi + RoomPure.rubber(v - hi, dimension: rubberDimension) }
         return v
     }
 
     /// Where a release comes to rest: Apple's projection, then the nearest 10 GB detent inside the range.
-    static func restingGB(currentGB: Double, releaseVelocityPtPerMS v: Double, capacityGB: Double) -> Double {
+    static func restingGB(currentGB: Double, releaseVelocityPtPerMS v: Double, capacityGB: Double,
+                          forAmount: Bool = false) -> Double {
         let clamped = max(-maxReleaseVelocity, min(maxReleaseVelocity, v))
         let target = currentGB - RoomPure.project(velocityPtPerMS: clamped) / pointsPerGB
+        if forAmount { return RoomPure.nearestStep(target, step: 1, min: 0, max: maximumGB) }
         return RoomPure.nearestStep(target, step: stepGB, min: minimumGB, max: upperGB(capacityGB: capacityGB))
     }
 
@@ -70,6 +73,24 @@ nonisolated enum RoomGoalRulerBridge {
         case .end: next = hi
         }
         return storedBytes(restingGB: RoomPure.nearestStep(next, step: 10, min: RoomGoalRuler.minimumGB, max: hi), capacityGB: capacityGB)
+    }
+
+    static func amountBytes(_ gb: Double) -> Int64 {
+        Int64(min(RoomGoalRuler.maximumGB, max(0, gb.rounded()))) * bytesPerGB
+    }
+
+    static func stepAmount(_ bytes: Int64, key: Key) -> Int64 {
+        let current = gb(bytes)
+        let next: Double
+        switch key {
+        case .left: next = current - 1
+        case .right: next = current + 1
+        case .pageDown: next = current - 10
+        case .pageUp: next = current + 10
+        case .home: next = 0
+        case .end: next = RoomGoalRuler.maximumGB
+        }
+        return amountBytes(next)
     }
 
     /// Detents crossed between two continuous values: one haptic `.alignment` per crossing (PE-13).

@@ -47,6 +47,8 @@ final class RoomInsightsModel {
     func setDiskInspectorVisible(_ visible: Bool) { diskInspectorVisible = visible }
     func compareDiskMap() { diskComparisonRequest += 1 }
     private(set) var homeTree: RoomStoredTree?
+    private var homeMapRevision = UUID()
+    var sortMapRevision: UUID? { isMappingHome || homeTree == nil ? nil : homeMapRevision }
     private(set) var applicationsTree: RoomStoredTree?
     private(set) var isMappingHome = false
     private(set) var stoppedMappingHome = false
@@ -79,6 +81,13 @@ final class RoomInsightsModel {
     var requestedWelcome = false
     /// A disk-filling notice was opened: Overview shows where the space is.
     var requestedSpace = false
+    var requestedSpacePlan = false
+
+    func takeSpacePlanRequest(whenAvailable available: Bool) -> Bool {
+        guard requestedSpacePlan, available else { return false }
+        requestedSpacePlan = false
+        return true
+    }
 
     @ObservationIgnored private let readMemory: @MainActor () async -> MemoryReport
     @ObservationIgnored private let waitForMemoryTick: @MainActor () async throws -> Void
@@ -319,7 +328,7 @@ final class RoomInsightsModel {
 
     func clearDiskHistory() async {
         await treeStore.clearMemory()
-        homeTree = nil
+        replaceHomeTree(nil)
         applicationsTree = nil
         diskURL = nil
         diskReport = nil
@@ -420,20 +429,83 @@ final class RoomInsightsModel {
             defer { self.isChoosingDiskFolder = false }
             guard let url = await self.folderPicker(selectsHome ? "Select your home folder" : "Choose a folder",
                 "Room looks at names and sizes. Nothing is changed or deleted.", "Select", initialURL) else { return }
-            let approved: URL
+            self.acceptSelectedFolder(url, mapAfterApproval: mapAfterApproval, navigation: navigation)
+        }
+    }
+
+    func mapDroppedFolder(_ urls: [URL], implicitlyScoped: Bool = false,
+                          isRoomBusy: @MainActor () -> Bool = { false }) async -> RoomFolderDrop.Refusal? {
+        var openedURL: URL?
+        var hasImplicitGrant = implicitlyScoped
+        func endDropAccess() {
+            openedURL?.stopAccessingSecurityScopedResource()
+            openedURL = nil
+            if hasImplicitGrant {
+                urls.forEach { $0.stopAccessingSecurityScopedResource() }
+                hasImplicitGrant = false
+            }
+        }
+        defer { endDropAccess() }
+        guard canChooseDiskLocation, !isRoomBusy() else { return .busy }
+        isChoosingDiskFolder = true
+        defer { isChoosingDiskFolder = false }
+        if urls.count == 1, let url = urls.first, url.isFileURL, url.startAccessingSecurityScopedResource() {
+            openedURL = url
+        }
+        let folder: URL
+        switch await RoomFolderDrop.validate(urls) {
+        case .failure(let refusal): return refusal
+        case .success(let url): folder = url
+        }
+        func canProceed() -> Bool {
+            !Task.isCancelled && !isScanningDisk && !savedHistorySuspended && !isRoomBusy()
+        }
+        guard canProceed() else { return .busy }
+        let bookmark = try? await fileAccess.prepareDropBookmark(for: folder)
+        // The system can grant write access for the drop. End that access before opening the read bookmark.
+        endDropAccess()
+        guard canProceed() else { return .busy }
+
+        #if ROOM_APP_STORE
+        guard let readBookmark = bookmark, readBookmark.url.startAccessingSecurityScopedResource() else { return .readAccess }
+        let scope = readBookmark.url
+        let scopePreopened = true
+        #else
+        let scope = bookmark?.url ?? URL(filePath: folder.path, directoryHint: .isDirectory)
+        let scopePreopened = false
+        #endif
+        if let bookmark {
             do {
-                approved = try self.fileAccess.remember(url)
+                try fileAccess.rememberDropBookmark(bookmark)
             } catch {
-                self.fileAccess.setNote("Access could not be remembered. Choose this folder again next time.")
-                approved = url
+                #if ROOM_APP_STORE
+                scope.stopAccessingSecurityScopedResource()
+                #endif
+                return error
             }
-            guard mapAfterApproval else { return }
-            self.scanAuthorizedDisk(url: approved, scope: approved)
-            if self.isScanningDisk,
-               navigation == .diskMap || (navigation == .diskMapForNonHome &&
-                   approved.standardizedFileURL != self.suggestedHome.standardizedFileURL) {
-                self.requestedDestination = .disk
-            }
+        } else {
+            fileAccess.setNote("Access could not be remembered. Choose this folder again next time.")
+        }
+        scanAuthorizedDisk(url: scope, scope: scope, scopePreopened: scopePreopened)
+        guard isScanningDisk else { return .busy }
+        requestedDestination = .disk
+        return nil
+    }
+
+    private func acceptSelectedFolder(_ url: URL, mapAfterApproval: Bool, navigation: DiskPickerNavigation) {
+        let approved: URL
+        do {
+            approved = try fileAccess.remember(url)
+        } catch {
+            fileAccess.setNote("Access could not be remembered. Choose this folder again next time.")
+            approved = url
+        }
+        guard mapAfterApproval else { return }
+        scanAuthorizedDisk(url: approved, scope: approved)
+        if isScanningDisk,
+           navigation == .diskMap || (navigation == .diskMapForNonHome &&
+               approved.standardizedFileURL != suggestedHome.standardizedFileURL) {
+            requestedDestination = .disk
         }
     }
 
@@ -472,8 +544,11 @@ final class RoomInsightsModel {
         return scope
     }
 
-    private func scanAuthorizedDisk(url: URL, scope: URL, spliceAt: String? = nil) {
-        guard !savedHistorySuspended else { return }
+    private func scanAuthorizedDisk(url: URL, scope: URL, spliceAt: String? = nil, scopePreopened: Bool = false) {
+        guard !savedHistorySuspended else {
+            if scopePreopened { scope.stopAccessingSecurityScopedResource() }
+            return
+        }
         diskTask?.cancel()
         isReviewingCompletedDiskScan = false
         clearAnalysis()
@@ -501,11 +576,11 @@ final class RoomInsightsModel {
         statusMessage = nil
         let scanLabel = spliceAt == nil ? displayPath : diskDisplayPath(url)
         activityCenter?.reportScanLabel(.diskMap, label: scanLabel, files: 0, bytes: 0)
-        let approved = fileAccess.folders.map(\.url)
+        let approved = scopePreopened ? [] : fileAccess.folders.map(\.url)
         let policy = DiskScanPolicy(skipApplicationContainers: true, separatelyMappedFolders: homeMediaFolders)
         diskTask = Task { [weak self, diskEngine] in
             #if ROOM_APP_STORE
-            let scopes = (approved + [scope]).map { ($0, $0.startAccessingSecurityScopedResource()) }
+            let scopes = scopePreopened ? [(scope, true)] : (approved + [scope]).map { ($0, $0.startAccessingSecurityScopedResource()) }
             defer { for (url, active) in scopes where active { url.stopAccessingSecurityScopedResource() } }
             #else
             let scopedAccess = scope.startAccessingSecurityScopedResource()
@@ -537,7 +612,8 @@ final class RoomInsightsModel {
                 // The saved map takes the new sizes too, so Overview and a relaunch show them.
                 if !result.cancelled, let splicedRootID,
                    let saved = await self.treeStore.splice(rootID: splicedRootID, at: spliceAt, with: mapped.tree) {
-                    if self.homeTree?.rootID == saved.rootID { self.homeTree = saved }
+                    guard self.diskGeneration == generation else { return }
+                    if self.homeTree?.rootID == saved.rootID { self.replaceHomeTree(saved) }
                     if self.applicationsTree?.rootID == saved.rootID { self.applicationsTree = saved }
                 }
                 guard self.diskGeneration == generation else { return }
@@ -550,7 +626,7 @@ final class RoomInsightsModel {
             self.isReviewingCompletedDiskScan = !result.cancelled
             if mapsHome {
                 // A stopped walk never takes the place of a complete home map; only Disk Map shows what it measured.
-                if !result.cancelled || self.homeTree?.cancelled != false { self.homeTree = self.diskMap.current }
+                if !result.cancelled || self.homeTree?.cancelled != false { self.replaceHomeTree(self.diskMap.current) }
                 self.isMappingHome = false
                 self.stoppedMappingHome = result.cancelled
                 self.volumeHistory.recordKinds(mapped.tree.kindBytes, at: mapped.report.scannedAt,
@@ -572,7 +648,7 @@ final class RoomInsightsModel {
             // After a relaunch the complete map may only be on disk when a rescan is stopped.
             if mapsHome, result.cancelled, let saved = await self.treeStore.home(), !saved.cancelled,
                self.diskGeneration == generation {
-                self.homeTree = saved
+                self.replaceHomeTree(saved)
             }
             guard self.diskGeneration == generation else { return }
             // A stopped walk still publishes measured items. Once a completed
@@ -904,12 +980,21 @@ final class RoomInsightsModel {
 
     func refreshHomeMap() async {
         // A stopped first map exists only here; a complete one is read again, so a forgotten folder leaves it.
-        if !isMappingHome, !stoppedMappingHome || homeTree?.cancelled == false { homeTree = await treeStore.home() }
+        if !isMappingHome, !stoppedMappingHome || homeTree?.cancelled == false {
+            let revision = homeMapRevision
+            let saved = await treeStore.home()
+            if !isMappingHome, revision == homeMapRevision, homeTree != saved { replaceHomeTree(saved) }
+        }
         #if !ROOM_APP_STORE
         if let scope = fileAccess.scope(for: applicationsFolder) {
             applicationsTree = await treeStore.current(rootID: diskRootID(url: applicationsFolder, scope: scope))
         }
         #endif
+    }
+
+    private func replaceHomeTree(_ tree: RoomStoredTree?) {
+        homeTree = tree
+        homeMapRevision = UUID()
     }
 
     func previousHomeTreeForHistory() async -> RoomStoredTree? {

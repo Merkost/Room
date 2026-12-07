@@ -16,6 +16,19 @@ final class RoomCleanUpModel {
         if ticked.remove(id) == nil { ticked.insert(id) }
     }
 
+    func untick(overlapping path: String, cache: RoomViewModel, diskMap: RoomDiskMapModel, developer: RoomDeveloperModel) {
+        let kept = RoomProtectionPath(path)
+        func overlaps(_ path: String) -> Bool { kept.overlaps(RoomProtectionPath(path)) }
+        ticked = ticked.filter { !overlaps($0) }
+        cache.found.keep(cache.found.ticked.filter { !overlaps($0) })
+        cache.untickCaches(overlapping: [kept])
+        developer.untickBuilds(overlapping: kept)
+        diskMap.ticks.keep { relativePath in
+            guard let url = diskMap.url(for: relativePath) else { return false }
+            return !overlaps(url.path)
+        }
+    }
+
     /// Reads dates on disk, off the main thread. `scopes` are the folders macOS lets Room read.
     func look(in map: RoomStoredTree?, home: URL, excluding: Set<String>, scopes: [URL], now: Date = Date()) async {
         #if DEBUG
@@ -38,8 +51,11 @@ final class RoomCleanUpModel {
 
     /// Takes what moved to Trash off the list, so it never counts twice.
     func removeMoved(_ receipt: FolderTrashReceipt) {
-        let moved = Set(receipt.items.filter { $0.status == .trashed }.map(\.originalPath))
-        install(untouched.filter { !moved.contains($0.url.standardizedFileURL.path) })
+        let moved = receipt.items.filter { $0.status == .trashed }.map(\.originalPath)
+        install(untouched.filter { item in
+            let path = item.url.standardizedFileURL.path
+            return !moved.contains { path == $0 || path.hasPrefix($0 + "/") }
+        })
     }
 
     private func install(_ items: [UntouchedItem]) {
@@ -75,7 +91,7 @@ extension RoomCleanUpModel {
                                    name: row.item.name, note: note, url: row.item.url, bytes: row.item.bytes,
                                    goingBytes: cache.found.isTicked(row) ? row.item.bytes : 0,
                                    kind: row.category == .installers ? .archives : .apps, changedAt: row.item.modifiedAt,
-                                   isFound: true)
+                                   isFound: true, scannedDevice: row.item.scannedDevice)
         }
         let canMove = folderTrash != nil
         items += (developer.projectScan?.projects ?? []).filter { $0.buildBytes > 0 && RoomDeveloperBuildFolders.isStale($0, now: now) }
@@ -83,7 +99,8 @@ extension RoomCleanUpModel {
                 RoomCleanUpItem(id: Self.build + project.id, part: .builds, name: "\(project.name) builds",
                                 note: RoomCleanUpList.buildNote(project, now: now), url: project.url, bytes: project.buildBytes,
                                 goingBytes: canMove && developer.buildSelection.contains(project.id) ? project.buildBytes : 0,
-                                kind: .developer, changedAt: project.lastChanged, tickable: canMove)
+                                kind: .developer, changedAt: project.lastChanged, tickable: canMove,
+                                scannedDevice: RoomCleanUpList.commonDevice(project.buildFolders.lazy.map(\.scannedDevice)))
             }
         let trashed = folderTrash?.trashedPaths ?? []
         items += untouched.filter { !trashed.contains($0.url.standardizedFileURL.path)
@@ -92,7 +109,7 @@ extension RoomCleanUpModel {
                             note: RoomCleanUpList.untouchedNote(item, home: home, now: now), url: item.url, bytes: item.bytes,
                             goingBytes: canMove && ticked.contains(item.id) ? item.bytes : 0,
                             kind: item.kind.flatMap(StorageKind.init(rawValue:)) ?? .documents, changedAt: item.changedAt,
-                            tickable: canMove)
+                            tickable: canMove, scannedDevice: item.scannedDevice)
         }
         return RoomCleanUpList.sorted(items)
     }
@@ -107,23 +124,23 @@ extension RoomCleanUpModel {
     }
 
     private func cacheItems(_ cache: RoomViewModel) -> [RoomCleanUpItem] {
-        func item(_ key: String, _ sourceID: String, _ name: String, _ note: String, _ path: String, _ bytes: Int64,
+        func item(_ key: String, _ sourceID: String, _ name: String, _ note: String, _ url: URL?, _ bytes: Int64,
                   _ matches: (Eligibility) -> Bool) -> RoomCleanUpItem {
             let loss = cache.lossLabel(of: sourceID, matches).loss.title
             let category = cache.sources.first { $0.id == sourceID }?.category
-            let first = path.split(separator: "\n").first.map(String.init)
             return RoomCleanUpItem(id: key, part: .caches, name: name, note: note.isEmpty ? loss + "." : "\(loss). \(note).",
-                                   url: first.map { URL(fileURLWithPath: $0) }, bytes: bytes,
+                                   url: url, bytes: bytes,
                                    goingBytes: cache.selectedBytes(for: key), kind: category == .apps ? .apps : .developer,
-                                   changedAt: cache.newestChange(in: sourceID, matches))
+                                   changedAt: cache.newestChange(in: sourceID, matches), scannedDevice: cache.selectedDevice(for: key))
         }
         func sentence(_ text: String) -> String { text.prefix(1).uppercased() + text.dropFirst() }
         return cache.sources.filter(\.isAvailable).map {
-            item($0.id, $0.id, $0.name, cache.putBack.contains($0.id) ? "You put this back before" : "", $0.path, $0.eligibleBytes, \.isEligible)
+            item($0.id, $0.id, $0.name, cache.putBack.contains($0.id) ? "You put this back before" : "",
+                 $0.previewURL, $0.eligibleBytes, \.isEligible)
         } + cache.recentRows.map {
-            item($0.id, $0.sourceID, $0.name, sentence($0.note), $0.path, $0.bytes, \.isRecent)
+            item($0.id, $0.sourceID, $0.name, sentence($0.note), $0.previewURL, $0.bytes, \.isRecent)
         } + cache.offeredRows.map {
-            item($0.id, $0.sourceID, $0.name, sentence($0.note), $0.path, $0.bytes, \.isOffered)
+            item($0.id, $0.sourceID, $0.name, sentence($0.note), $0.previewURL, $0.bytes, \.isOffered)
         }
     }
 
@@ -145,18 +162,95 @@ extension RoomCleanUpModel {
         }
     }
 
-    /// The files and folders ticked here, as one review. Caches are moved by their own engine.
-    func review(cache: RoomViewModel, developer: RoomDeveloperModel, folderTrash: RoomFolderTrashModel?,
-                now: Date = Date()) -> RoomFolderTrashModel.Review? {
-        guard let folderTrash else { return nil }
-        // Only what this screen lists: a fresh project ticked on Developer is reviewed there.
-        let listed = Set((developer.projectScan?.projects ?? []).filter { RoomDeveloperBuildFolders.isStale($0, now: now) }.map(\.url))
-        let builds = developer.selectedBuildFolders.filter { listed.contains($0.project) }
-        let found = cache.found.chosen(in: cache.foundGroups(folderTrash))
-        let own = untouched.filter { ticked.contains($0.id) }
-        return .joining([folderTrash.review(buildFolders: builds), folderTrash.review(found: found),
-                         folderTrash.review(untouched: own)],
-                        chosen: builds.map { ($0.url, $0.name) } + found.map { ($0.item.url, $0.item.name) }
-                            + own.map { ($0.url, $0.url.lastPathComponent) })
+    /// Only known move routes enter a plan. New kinds in Clean Up stay outside it until explicitly supported.
+    func spacePlanCandidates(cache: RoomViewModel, developer: RoomDeveloperModel,
+                             folderTrash: RoomFolderTrashModel?, keeps: [RoomSortKeep], found: [RoomFoundRow],
+                             now: Date = Date(), liveCaches: [RoomMakeRoomPlan.Candidate]? = nil) -> [RoomMakeRoomPlan.Candidate] {
+        guard cache.canEditSelection else { return [] }
+        let keptPaths = RoomSortKeep.currentPaths(keeps, at: now)
+        let ignored = cache.ignoreStore?.rules ?? []
+        func held(_ path: String) -> Bool {
+            RoomIgnoreFilter.keeps(path: path, rules: ignored) || keptPaths.contains { $0.overlaps(RoomProtectionPath(path)) }
+        }
+        var items = (liveCaches ?? cache.spacePlanCandidates).filter { !$0.paths.contains(where: held) }
+        guard let folderTrash, RoomFolderTrashModel.isAvailable, !folderTrash.isMoving else { return items }
+
+        for row in found where row.tickable && !held(row.item.url.path) {
+            let path = row.item.url.standardizedFileURL.path
+            let kind: RoomMakeRoomPlan.Candidate.Kind
+            switch row.category {
+            case .installers:
+                guard cache.downloadedInstallerPaths.contains(path) else { continue }
+                kind = .oldInstaller
+            case .cache, .downloads, .models:
+                guard let changed = row.item.modifiedAt,
+                      now.timeIntervalSince(changed) >= TimeInterval(RoomDeveloperBuildFolders.staleDays) * 86_400 else { continue }
+                kind = .cache(RoomLossLabel.of(cache.descriptions.description(of: row.item),
+                                              cache.descriptions.subject(of: row.item)))
+            case .logs, .buildOutput, .appData, .yourFiles, .unknown:
+                continue
+            }
+            items.append(.init(id: Self.found + row.id, bytes: row.item.bytes, kind: kind, paths: [path],
+                               scannedDevice: row.item.scannedDevice))
+        }
+
+        if !developer.isScanning {
+            for project in developer.projectScan?.projects ?? []
+            where project.fullyRead && !project.partial && RoomDeveloperBuildFolders.isStale(project, now: now) {
+                let paths = project.buildFolders.map { $0.url.standardizedFileURL.path }
+                guard !paths.contains(where: held) else { continue }
+                items.append(.init(id: Self.build + project.id, bytes: project.buildBytes, kind: .oldBuild, paths: paths,
+                                   scannedDevice: RoomCleanUpList.commonDevice(project.buildFolders.lazy.map(\.scannedDevice))))
+            }
+        }
+        return items
+    }
+
+    func applySpacePlan(_ plan: RoomMakeRoomPlan, cache: RoomViewModel, developer: RoomDeveloperModel,
+                        found: [RoomFoundRow]) {
+        guard cache.canEditSelection else { return }
+        cache.applySpacePlan(plan)
+        guard RoomFolderTrashModel.isAvailable else { return }
+        let picked = plan.pickedIDs
+        for row in found {
+            let id = Self.found + row.id
+            if plan.managedIDs.contains(id), picked.contains(id) != cache.found.isTicked(row) { cache.found.toggle(row) }
+        }
+        for project in developer.projectScan?.projects ?? [] {
+            let id = Self.build + project.id
+            if plan.managedIDs.contains(id), picked.contains(id) != developer.buildSelection.contains(project.id) {
+                developer.toggleBuildFolders(project.id)
+            }
+        }
+    }
+
+    nonisolated struct FolderSelection: Sendable {
+        let builds: [(url: URL, project: URL, name: String, bytes: Int64)]
+        let found: [RoomFoundRow]
+        let own: [UntouchedItem]
+
+        func review(using trash: RoomFolderTrashModel) -> RoomFolderTrashModel.Review? {
+            .joining([trash.review(buildFolders: builds), trash.review(found: found), trash.review(untouched: own)],
+                     chosen: builds.map { ($0.url, $0.name) } + found.map { ($0.item.url, $0.item.name) }
+                         + own.map { ($0.url, $0.url.lastPathComponent) })
+        }
+
+        @concurrent func prepareReview(using trash: RoomFolderTrashModel) async -> RoomFolderTrashModel.Review? {
+            review(using: trash)
+        }
+    }
+
+    /// Snapshot the selected rows. Both a plan's picks and hand ticks make the same requests from here.
+    func folderSelection(cache: RoomViewModel, developer: RoomDeveloperModel, found: [RoomFoundRow],
+                         picked: Set<String>? = nil, now: Date = Date()) -> FolderSelection {
+        let builds = (developer.projectScan?.projects ?? []).filter { project in
+            RoomDeveloperBuildFolders.isStale(project, now: now)
+                && (picked?.contains(Self.build + project.id) ?? developer.buildSelection.contains(project.id))
+        }.flatMap { project in
+            project.buildFolders.map { ($0.url, project.url, project.name + " · " + $0.name, $0.bytes) }
+        }
+        let chosen = found.filter { $0.tickable && (picked?.contains(Self.found + $0.id) ?? cache.found.isTicked($0)) }
+        let own = picked == nil ? untouched.filter { ticked.contains($0.id) } : []
+        return FolderSelection(builds: builds, found: chosen, own: own)
     }
 }

@@ -59,7 +59,7 @@ struct RoomCachesPlaces: View {
                     row(key: source.id, source: source, name: source.name,
                         note: note(source.id, \.isEligible, model.putBack.contains(source.id) && !model.selection.contains(source.id)
                             ? "Not ticked: you put this back before" : source.subtitle),
-                        path: source.path, bytes: source.eligibleBytes)
+                        url: source.previewURL, bytes: source.eligibleBytes)
                         .roomEnter(2 + index)
                         .transition(transition(index))
                 }
@@ -68,7 +68,7 @@ struct RoomCachesPlaces: View {
                 head("Used recently", bytes: model.recentBytes, hint: "tick if you want them gone", first: safe.isEmpty)
                 ForEach(model.recentRows) { item in
                     row(key: item.id, source: model.sources.first { $0.id == item.sourceID }, name: item.name,
-                        note: note(item.sourceID, \.isRecent, item.note), path: item.path, bytes: item.bytes)
+                        note: note(item.sourceID, \.isRecent, item.note), url: item.previewURL, bytes: item.bytes)
                 }
             }
             if !model.offeredRows.isEmpty {
@@ -76,7 +76,7 @@ struct RoomCachesPlaces: View {
                      first: safe.isEmpty && model.recentRows.isEmpty)
                 ForEach(model.offeredRows) { item in
                     row(key: item.id, source: model.sources.first { $0.id == item.sourceID }, name: item.name,
-                        note: note(item.sourceID, \.isOffered, item.note), path: item.path, bytes: item.bytes)
+                        note: note(item.sourceID, \.isOffered, item.note), url: item.previewURL, bytes: item.bytes)
                 }
             }
             if !model.inUseRows.isEmpty {
@@ -111,7 +111,7 @@ struct RoomCachesPlaces: View {
         RoomCachesHead(title: title, bytes: bytes, hint: model.canEditSelection ? hint : "", first: first)
     }
 
-    private func row(key: String, source: RoomSource?, name: String, note: String, path: String, bytes: Int64) -> some View {
+    private func row(key: String, source: RoomSource?, name: String, note: String, url: URL?, bytes: Int64) -> some View {
         let on = model.selection.contains(key)
         let partial = model.partiallySelectedSource(key)
         return Button {
@@ -121,7 +121,7 @@ struct RoomCachesPlaces: View {
                             dimmed: !on, nameColumn: RoomTokens.Screen2.listNameColumnLoss) {
                 HStack(spacing: RoomTokens.Space.row) {
                     RoomTick(on: on, partial: partial)
-                    RoomThingIcon(path: path, name: name, fallback: .box)
+                    RoomThumbnail(url: url, fallback: .box)
                 }
             }
             .padding(.horizontal, RoomTokens.Space.row)
@@ -135,7 +135,7 @@ struct RoomCachesPlaces: View {
         .accessibilityValue("\(hide.masksNow ? "size hidden" : RoomFormat.gb(bytes)), \(on ? (partial ? "partly chosen" : "chosen") : "not chosen")")
         .accessibilityAddTraits(on ? [.isSelected] : [])
         .accessibilityHint("Toggles this place in the review")
-        .contextMenu {
+        .roomQuickLook(url, focusedRow: { $focused.wrappedValue == key }) {
             if let source {
                 Button("Show Details…") { inspect(source) }
                 Button("Show in Finder") { model.reveal(source: source) }
@@ -146,14 +146,16 @@ struct RoomCachesPlaces: View {
 
     /// Where this edition can't move it, pressing the row shows it in Finder.
     private func otherRow(_ item: RoomCleanUpItem) -> some View {
-        Button {
+        let note = hide.masksNow ? "Details hidden" : item.note
+        let url = item.part == .builds ? nil : item.url
+        return Button {
             if item.tickable { toggle(item) } else { reveal(item) }
         } label: {
-            RoomEvidenceRow(name: item.name, meta: hide.masksNow ? "Details hidden" : item.note, bytes: item.bytes,
+            RoomEvidenceRow(name: item.name, meta: note, bytes: item.bytes,
                             barColor: accent.text, dimmed: !item.isTicked, nameColumn: RoomTokens.Screen2.listNameColumnLoss) {
                 HStack(spacing: RoomTokens.Space.row) {
                     if item.tickable { RoomTick(on: item.isTicked) }
-                    RoomThingIcon(path: item.url?.path, name: hide.masksNow ? nil : item.name, fallback: .box)
+                    RoomThumbnail(url: url, fallback: item.part == .builds || item.url?.hasDirectoryPath == true ? .folder : .doc)
                 }
             }
             .padding(.horizontal, RoomTokens.Space.row)
@@ -162,11 +164,11 @@ struct RoomCachesPlaces: View {
         .buttonStyle(RoomHoverButtonStyle(cornerRadius: RoomTokens.Radius.row))
         .padding(.horizontal, -RoomTokens.Space.row)
         .disabled(item.tickable && !model.canEditSelection)
-        .accessibilityLabel(RoomCachesPlaceWords.label(item.name, note: item.note, hidden: hide.masksNow))
+        .accessibilityLabel(RoomCachesPlaceWords.label(item.name, note: note, hidden: hide.masksNow))
         .accessibilityValue("\(hide.masksNow ? "size hidden" : RoomFormat.gb(item.bytes)), \(item.isTicked ? "chosen" : "not chosen")")
         .accessibilityAddTraits(item.isTicked ? [.isSelected] : [])
         .accessibilityHint(item.tickable ? "Toggles this in the review" : "Shows it in Finder")
-        .contextMenu { Button("Show in Finder") { reveal(item) } }
+        .roomQuickLook(url) { Button("Show in Finder") { reveal(item) } }
     }
 
     private func reveal(_ item: RoomCleanUpItem) {
@@ -175,17 +177,18 @@ struct RoomCachesPlaces: View {
 
     /// Not a button: there is nothing to tick until its app is closed.
     private func waitingRow(_ item: RoomCacheRow) -> some View {
-        RoomEvidenceRow(name: item.name, meta: hide.masksNow ? "Details hidden" : item.note, bytes: item.bytes, dimmed: true,
+        let url = item.previewURL
+        return RoomEvidenceRow(name: item.name, meta: hide.masksNow ? "Details hidden" : item.note, bytes: item.bytes, dimmed: true,
                         nameColumn: RoomTokens.Screen2.listNameColumnLoss) {
             HStack(spacing: RoomTokens.Space.row) {
                 Circle()
                     .strokeBorder(RoomTokens.Ink.tertiary, style: StrokeStyle(lineWidth: 1.5, dash: [2.5, 2.5]))
                     .frame(width: RoomTokens.Screen2.tick, height: RoomTokens.Screen2.tick)
                     .accessibilityHidden(true)
-                RoomThingIcon(path: item.path, name: item.name, fallback: .box)
+                RoomThumbnail(url: url, fallback: .box)
             }
         }
-        .contextMenu {
+        .roomQuickLook(url, focusRow: true) {
             if let source = model.sources.first(where: { $0.id == item.sourceID }) {
                 Button("Show Details…") { inspect(source) }
                 Button("Show in Finder") { model.reveal(source: source) }

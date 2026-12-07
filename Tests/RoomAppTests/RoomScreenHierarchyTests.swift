@@ -8,21 +8,21 @@ import Testing
 struct RoomScreenHierarchyTests {
     @Test func overviewLeadsWithFreeSpaceAndTheGoalDistance() {
         let above = RoomOverviewWords.make(freeBytes: 64_000_000_000, capacityBytes: 494_000_000_000, goalBytes: 50_000_000_000,
-                                           cachesChecked: true, change: .since(label: "Monday", usedBytes: -8_000_000_000))
+                                           change: .since(label: "Monday", usedBytes: -8_000_000_000))
         #expect(above.headline == RoomHeadline(figure: "64 GB", words: "free"))
         #expect(above.supporting == "of 494 GB, 14 GB above your goal")
-        #expect(above.note == "8 GB more free than Monday")
+        #expect(above.changeNote == "8 GB more free than Monday")
+        #expect(RoomOverviewWords.reviewPromise == "Nothing moves without a review")
 
         let below = RoomOverviewWords.make(freeBytes: 30_000_000_000, capacityBytes: 494_000_000_000, goalBytes: 50_000_000_000,
-                                           cachesChecked: true, change: .tracking)
+                                           change: .tracking)
         #expect(below.supporting == "of 494 GB, 20 GB below your goal")
-        #expect(below.note == "Nothing moves without a review")
+        #expect(below.changeNote == nil)
 
-        let unread = RoomOverviewWords.make(freeBytes: nil, capacityBytes: nil, goalBytes: nil, cachesChecked: false,
-                                            change: .tracking)
+        let unread = RoomOverviewWords.make(freeBytes: nil, capacityBytes: nil, goalBytes: nil, change: .tracking)
         #expect(unread.headline.figure == nil, "a missing measurement is never a zero")
         #expect(unread.supporting == nil)
-        #expect(unread.note == "A scan only reads. Nothing moves.")
+        #expect(unread.changeNote == nil)
     }
 
     @Test func floorPlanSortsKindsAndKeepsFreeLast() {
@@ -82,10 +82,15 @@ struct RoomScreenHierarchyTests {
         input.foundBytes = 31_400_000_000
         input.selectedBytes = 22_400_000_000
         input.freeBytes = 64_000_000_000
+        input.disk = RoomVolumeCapacity(capacityBytes: 70_000_000_000, freeBytes: input.freeBytes, device: 42)
         let found = RoomCachesWords.make(input)
-        #expect(found.headline == RoomHeadline(figure: "22 GB", words: "to clear"))
-        #expect(found.supporting == "64 GB free becomes 86 GB once Trash is emptied")
+        #expect(found.headline == RoomHeadline(figure: "22 GB", words: "chosen"))
+        #expect(found.supporting == "Review what you’ve chosen")
         #expect(found.note == "Nothing moves without a review. Everything goes to Trash.")
+        input.selectedDevice = 7
+        #expect(RoomCachesWords.make(input).supporting == "Review what you’ve chosen")
+        input.selectedDevice = 42
+        #expect(RoomCachesWords.make(input).supporting == "64 GB free now. Up to 70 GB once you empty Trash")
 
         input.selectedBytes = 0
         #expect(RoomCachesWords.make(input).headline == RoomHeadline(figure: "31 GB", words: "could go"))

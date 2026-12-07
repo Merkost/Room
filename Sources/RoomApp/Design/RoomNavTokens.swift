@@ -291,6 +291,33 @@ extension RoomTokens.Surface {
 
 extension RoomTokens {
     /// Clean Up's picture: rooms of dots, and the dots that fly into the space you get back.
+    enum Sort {
+        nonisolated static let stageSpace = "RoomSortStage"
+        static let previewWidth: CGFloat = 420
+        static let previewHeight: CGFloat = 300
+        static let previewMinHeight: CGFloat = 146
+        static let previewInset: CGFloat = 12
+        static let finishedWidth: CGFloat = 310
+        static let wideStage: CGFloat = 760
+        static let pileWidth: CGFloat = 250
+        static let pilePadding: CGFloat = 16
+        static let compactPileHeight: CGFloat = 112
+        static let compactDetailsHeight: CGFloat = 294
+        static let wideDetailsHeight: CGFloat = 136
+        static let folderTile: CGFloat = 96
+        static let folderCaptionSpace: CGFloat = 46
+        static let dotDiameter: CGFloat = 5
+        static let goalLabelHeight: CGFloat = 16
+        static let dotHeight: CGFloat = 58
+        static let compactDotHeight: CGFloat = 30
+        static let closeTarget: CGFloat = 32
+        static let choiceHeight: CGFloat = 38
+        static let dragStart: CGFloat = 8
+        static let swipeThreshold: CGFloat = 64
+        static let dragTravel: CGFloat = 0.7
+        static let flightScale: CGFloat = 0.24
+    }
+
     enum CleanUp {
         static let flight: TimeInterval = 0.62
         /// Between one dot leaving and the next.
@@ -336,6 +363,25 @@ extension RoomTokens {
         static let pitch: CGFloat = 9
         static let dots: CGFloat = 31
     }
+
+    enum SpacePlan {
+        static let sheetWidth: CGFloat = 492
+        static let barHeight: CGFloat = 24
+        static let dotDiameter: CGFloat = 5
+        static let goalLabelHeight: CGFloat = 16
+        static let goalStroke: CGFloat = 1
+    }
+
+    #if !ROOM_APP_STORE
+    enum UnusedApps {
+        static let width: CGFloat = 584
+        static let rowHeight: CGFloat = 50
+        static let listHeight = rowHeight * 5
+        static let icon: CGFloat = 32
+        static let rule: CGFloat = 0.5
+        static let figure = Font.custom(RoomDS.displayFamilyName, fixedSize: 34).weight(.medium).monospacedDigit()
+    }
+    #endif
 
     /// What a room of dots needs before it says its name, and its size under it.
     enum DotTile {

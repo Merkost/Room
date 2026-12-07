@@ -92,7 +92,11 @@ public struct StorageAnalysisReport: Identifiable, Equatable, Sendable {
 /// Organization labels do not establish disposability or authorize any cleanup.
 public enum StorageClassification {
     public static func category(for url: URL) -> StorageCategory {
-        let path = url.path.lowercased()
+        category(forPath: url.path, pathExtension: url.pathExtension.lowercased())
+    }
+
+    private static func category(forPath original: String, pathExtension: @autoclosure () -> String) -> StorageCategory {
+        let path = original.lowercased()
         let components = path.split(separator: "/").map(String.init)
         let names = Set(components)
         if components.contains(where: { $0.hasSuffix(".app") || $0.hasSuffix(".framework") }) ||
@@ -104,7 +108,75 @@ public enum StorageClassification {
         if !names.isDisjoint(with: [".codex", ".claude", ".agents", ".cursor", ".gemini"]) ||
             path.hasSuffix("/application support/codex") || path.contains("/application support/codex/") ||
             path.hasSuffix("/application support/claude") || path.contains("/application support/claude/") { return .agents }
-        let ext = url.pathExtension.lowercased()
+        return category(forExtension: pathExtension())
+    }
+
+    /// Carries directory-based classification into the next level without splitting every file's full path.
+    struct PathContext {
+        private var parent = ""
+        private var inherited: StorageCategory?
+        private var requiresFullPath = false
+
+        init(path: String) {
+            // A combining mark can make a slash part of a larger Swift Character.
+            requiresFullPath = path.utf8.count(where: { $0 == 47 }) != path.count(where: { $0 == "/" })
+            for component in path.split(separator: "/") {
+                self = appending(component.lowercased())
+            }
+        }
+
+        func appending(_ component: String) -> Self {
+            var next = self
+            next.parent = component
+            next.requiresFullPath = requiresFullPath || !Self.hasPathBoundary(after: parent, before: component)
+            if inherited == .applications { return next }
+            if component.hasSuffix(".app") || component.hasSuffix(".framework") {
+                next.inherited = .applications
+                return next
+            }
+            switch component {
+            case ".rustup", "toolchains", "sdks", "ms-playwright":
+                next.inherited = .applications
+            case "build", ".build", "deriveddata", "_cacache", "_npx":
+                next.inherited = .cachesBuilds
+            case "caches" where parent == "library" || parent == ".gradle":
+                next.inherited = .cachesBuilds
+            case "cache" where parent == ".codex" || parent == ".claude":
+                next.inherited = .cachesBuilds
+            default:
+                if inherited != .cachesBuilds {
+                    switch component {
+                    case ".codex", ".claude", ".agents", ".cursor", ".gemini":
+                        next.inherited = .agents
+                    case "codex", "claude":
+                        if parent == "application support" { next.inherited = .agents }
+                    default: break
+                    }
+                }
+            }
+            return next
+        }
+
+        func category(for name: String, path: @autoclosure () -> String, pathExtension: String?) -> StorageCategory {
+            if requiresFullPath || !Self.hasPathBoundary(after: parent, before: name) {
+                return StorageClassification.category(forPath: path(),
+                    pathExtension: pathExtension ?? (name as NSString).pathExtension.lowercased())
+            }
+            if inherited == .applications { return .applications }
+            if let category = appending(name.lowercased()).inherited { return category }
+            return StorageClassification.category(forExtension: pathExtension ?? (name as NSString).pathExtension.lowercased())
+        }
+
+        /// Whether the slash between two names is a character of its own. A mark can join it to the name that follows,
+        /// and a prefix such as U+0600 to the one before; then only the full path can be trusted.
+        private static func hasPathBoundary(after parent: String, before name: String) -> Bool {
+            if let first = name.utf8.first, first >= 128, ("/" + name).first != "/" { return false }
+            if let last = parent.utf8.last, last >= 128, (parent + "/").last != "/" { return false }
+            return true
+        }
+    }
+
+    private static func category(forExtension ext: String) -> StorageCategory {
         if archiveExtensions.contains(ext) { return .archives }
         if mediaExtensions.contains(ext) { return .media }
         if documentExtensions.contains(ext) { return .documents }

@@ -4,6 +4,12 @@ source_dir="${0:A:h:h}"
 configuration="${ROOM_CONFIGURATION:-release}"
 task_build_dir="${ROOM_BUILD_DIR:-${TMPDIR:-/tmp}/Room-build}"
 app_destination="${1:-${source_dir:h}/Room.app}"
+# "-" signs for this Mac only. A Developer ID identity also turns on the hardened runtime, ready to notarize.
+sign_identity="${ROOM_SIGN_IDENTITY:--}"
+if [[ "${ROOM_EDITION:-}" == store ]]; then
+    print -u2 "error: build.sh packages the direct edition; use scripts/build-store.sh for the Store"
+    exit 1
+fi
 task_bundle_stage="$(mktemp -d "${TMPDIR:-/tmp}/Room-bundle.XXXXXX")"
 trap 'if [[ -d "$task_bundle_stage" ]]; then rm -r -- "$task_bundle_stage"; fi' EXIT
 staged_app="$task_bundle_stage/Room.app"
@@ -27,6 +33,22 @@ for asset in Fraunces-Variable.ttf OFL-Fraunces.txt; do
     cp "$resources/$asset" "$staged_app/Contents/Resources/"
 done
 cp "$source_dir/Resources/Info.plist" "$staged_app/Contents/Info.plist"
+# Sparkle installs updates. Room is not sandboxed, so its sandbox helpers are left out.
+mkdir -p "$staged_app/Contents/Frameworks"
+sparkle="$staged_app/Contents/Frameworks/Sparkle.framework"
+ditto "$binary_dir/Sparkle.framework" "$sparkle"
+rm -r -- "$sparkle/Versions/B/XPCServices" "$sparkle/XPCServices"
+cp "$task_build_dir/artifacts/sparkle/Sparkle/LICENSE" "$staged_app/Contents/Resources/LICENSE-Sparkle.txt"
+# Replace the build folder's search paths, which name this Mac, with the one inside the app.
+binary="$staged_app/Contents/MacOS/Room"
+for rpath in ${(f)"$(otool -l "$binary" | awk '/LC_RPATH/ { getline; getline; sub(/^ *path /, ""); sub(/ \(offset [0-9]+\)$/, ""); print }')"}; do
+    if [[ "$rpath" == /Users/* || "$rpath" == /private/* || "$rpath" == /var/* ]]; then
+        install_name_tool -delete_rpath "$rpath" "$binary"
+    fi
+done
+install_name_tool -add_rpath @executable_path/../Frameworks "$binary"
+# Debug symbols name this Mac's source folders.
+strip -S "$binary"
 # The Icon Composer document gives macOS 26 its layered icon with dark, tinted and clear appearances.
 if xcrun --find actool >/dev/null 2>&1; then
     xcrun actool "$source_dir/Resources/Room.icon" --compile "$staged_app/Contents/Resources" --platform macosx \
@@ -36,7 +58,17 @@ else
     cp "$source_dir/Resources/Room.icns" "$staged_app/Contents/Resources/Room.icns"
 fi
 xattr -cr "$staged_app"
-codesign --force --sign - "$staged_app"
+sign_options=(--force --sign "$sign_identity")
+if [[ "$sign_identity" != - ]]; then
+    sign_options+=(--options runtime --timestamp)
+elif [[ "${ROOM_HARDENED_RUNTIME:-}" == 1 ]]; then
+    # For Xcode to sign again later: it keeps the hardened runtime that notarizing needs.
+    sign_options+=(--options runtime)
+fi
+# Inside out: each piece must be signed before what contains it.
+for piece in "$sparkle/Versions/B/Autoupdate" "$sparkle/Versions/B/Updater.app" "$sparkle" "$staged_app"; do
+    codesign "${sign_options[@]}" "$piece"
+done
 codesign --verify --deep --strict "$staged_app"
 mkdir -p "${app_destination:h}"
 ditto --norsrc --noextattr "$staged_app" "$app_destination"

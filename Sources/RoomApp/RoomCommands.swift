@@ -44,6 +44,7 @@ final class RoomCommandWindowContext {
 
 struct RoomCommands: Commands {
     @FocusedValue(\.roomScreen) private var screen
+    @FocusedValue(\.roomQuickLookAction) private var quickLook
     let windowContext: RoomCommandWindowContext
     let menuBarEnabled: Bool
     let isWorking: () -> Bool
@@ -62,8 +63,10 @@ struct RoomCommands: Commands {
     private var items: [RoomMenuModel.Item] {
         #if ROOM_APP_STORE
         let edition = RoomMenuModel.Edition.store
+        let updates = (available: false, canCheck: false)
         #else
         let edition = RoomMenuModel.Edition.direct
+        let updates = (available: RoomUpdater.shared.isAvailable, canCheck: RoomUpdater.shared.canCheck)
         #endif
         return RoomMenuModel.make(.init(destination: screen?.destination, canRescan: screen?.canRescan ?? false,
             isScanning: screen?.isScanning ?? false, canEnclose: screen?.canEnclose ?? false,
@@ -74,7 +77,8 @@ struct RoomCommands: Commands {
             canPin: rooms.canChooseFolder, supportAvailable: links.support != nil, privacyAvailable: links.privacy != nil,
             canGoBack: navigation.canGoBack,
             canGoForward: navigation.canGoForward, hasPinnedRooms: !rooms.visibleRooms.isEmpty,
-            canOpenPinnedRooms: canOpenPinnedRooms()))
+            canOpenPinnedRooms: canOpenPinnedRooms(), canQuickLook: !hide.state.isOn && quickLook != nil,
+            updatesAvailable: updates.available, canCheckForUpdates: updates.canCheck))
     }
 
     var body: some Commands {
@@ -146,6 +150,8 @@ struct RoomCommands: Commands {
             if let url = links.support { NSWorkspace.shared.open(url) }
         case .privacy:
             if let url = links.privacy { NSWorkspace.shared.open(url) }
+        case .quickLook:
+            if (window == .main || window == .modal) && !hide.state.isOn { quickLook?.request() }
         default:
             guard window != .modal else { return }
             performRoomAction(item.id, window: window)
@@ -162,6 +168,9 @@ struct RoomCommands: Commands {
         case .back: if window == .main { navigation.back() }
         case .forward: if window == .main { navigation.forward() }
         case .monitor: if menuBarEnabled { showMonitor() }
+        #if !ROOM_APP_STORE
+        case .checkForUpdates: RoomUpdater.shared.check()
+        #endif
         case .pin: if !isWorking() { rooms.chooseFolder() }
         case .trash: openTrash()
         case .welcome: if !isWorking() { showWelcome() }

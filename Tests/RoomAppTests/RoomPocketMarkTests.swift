@@ -14,14 +14,15 @@ struct RoomPocketMarkTests {
         #expect(hollowOpaque < halfOpaque && halfOpaque < fullOpaque)
     }
 
-    @Test func fullPocketHasNoPartlyTransparentCentrePixels() throws {
+    @Test func fullPocketLeavesNoSeam() throws {
         let full = try alpha(fill: 1)
-        #expect(centrePartial(full) == 0)
+        #expect(pocketPixels().count > 100)
+        #expect(pocketPixels().allSatisfy { full[$0.y][$0.x] > 0.96 })
     }
 
     @Test func fullPocketCoversTheWholeBody() throws {
         let full = try alpha(fill: 1)
-        #expect(count(full) { $0 > 0.96 } > 620)
+        #expect(count(full) { $0 > 0.96 } > 520)
     }
 
     @Test func hollowMarkHasThePocketCutOut() throws {
@@ -30,17 +31,22 @@ struct RoomPocketMarkTests {
     }
 
     @Test func halfPocketFillsFromTheBottomUp() throws {
-        // At 32 px: row 10 / column 16 sits in the pocket's upper slot, row 21 / column 11 in its lower arm.
-        // Half full keeps the lower arm solid and erases the upper slot; hollow erases both; full keeps both.
+        // At 32 px: row 9 / column 18 sits in the pocket's upper arm, row 22 / column 9 in its lower arm.
+        // Half full keeps the lower arm solid and erases the upper one; hollow erases both; full keeps both.
         let hollow = try alpha(fill: 0), half = try alpha(fill: 0.5), full = try alpha(fill: 1)
-        #expect(hollow[10][16] < 0.05 && hollow[21][11] < 0.05)
-        #expect(half[10][16] < 0.05 && half[21][11] > 0.96)
-        #expect(full[10][16] > 0.96 && full[21][11] > 0.96)
+        #expect(hollow[9][18] < 0.05 && hollow[22][9] < 0.05)
+        #expect(half[9][18] < 0.05 && half[22][9] > 0.96)
+        #expect(full[9][18] > 0.96 && full[22][9] > 0.96)
     }
 
     @Test func halfPocketHasACleanFillLine() throws {
         let half = try alpha(fill: 0.5)
-        #expect(centrePartial(half) <= 4)
+        #expect(pocketPixels().filter { half[$0.y][$0.x] > 0.04 && half[$0.y][$0.x] < 0.96 }.count <= 6)
+    }
+
+    @Test func theLiftedPieceStaysSolidAtEveryFill() throws {
+        // Row 24 / column 24 is inside the piece lifted from the corner.
+        for fill in [0, 0.5, 1] { #expect(try alpha(fill: fill)[24][24] > 0.96) }
     }
 
     @Test func markStaysInsideItsBoxAndIsATemplate() throws {
@@ -74,7 +80,7 @@ struct RoomPocketMarkTests {
     @Test(.enabled("NSImage cannot load Resources/RoomMark.svg on this system") {
         await RoomPocketMarkTests.canLoadSVG()
     })
-    func hollowMarkMatchesTheSVG() throws {
+    func theFullMarkMatchesTheSVG() throws {
         // AppKit rasterises the SVG at a lower fidelity than Core Graphics at small sizes
         // (about 4.4% mean alpha difference at 32 px, 0.6% at 256 px, converging), so the
         // geometry is compared at 256 px where antialiasing no longer dominates.
@@ -87,8 +93,8 @@ struct RoomPocketMarkTests {
         let unit = canvas / 64
         let reference = try alpha(image: image, pixels: pixels,
             source: NSRect(x: 8 * unit, y: 8 * unit, width: 48 * unit, height: 48 * unit))
-        let hollow = try alpha(image: RoomPocketMark.image(fill: 0, pointSize: 16), pixels: pixels)
-        let differences = zip(reference.joined(), hollow.joined()).map { abs($0 - $1) }
+        let full = try alpha(image: RoomPocketMark.image(fill: 1, pointSize: 16), pixels: pixels)
+        let differences = zip(reference.joined(), full.joined()).map { abs($0 - $1) }
         #expect(differences.reduce(0, +) / Double(differences.count) <= 0.01)
     }
 
@@ -131,13 +137,14 @@ struct RoomPocketMarkTests {
         grid.joined().filter(predicate).count
     }
 
-    private func centrePartial(_ grid: [[Double]]) -> Int {
-        var result = 0
-        for y in 8..<24 {
-            for x in 8..<24 where grid[y][x] > 0.04 && grid[y][x] < 0.96 {
-                result += 1
+    /// Pixels of the 32 px image that lie wholly inside the pocket, in rows from the top.
+    private func pocketPixels() -> [(x: Int, y: Int)] {
+        let pocket = RoomPocketMark.pocketPath { x, y in CGPoint(x: (x - 8) * 2 / 3, y: (y - 8) * 2 / 3) }
+        return (0..<32).flatMap { y in
+            (0..<32).compactMap { x in
+                let corners = [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)]
+                return corners.allSatisfy { pocket.contains(CGPoint(x: $0.0, y: $0.1)) } ? (x: x, y: y) : nil
             }
         }
-        return result
     }
 }

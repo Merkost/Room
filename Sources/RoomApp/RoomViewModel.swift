@@ -16,11 +16,18 @@ struct RoomCacheLocationGroup: Identifiable {
     var locations: [Location]
 }
 
-struct RoomCleanupCandidate: Identifiable {
+nonisolated struct RoomCleanupCandidate: Equatable, Identifiable, Sendable {
     let id: UUID
     let name: String
     let url: URL
     let bytes: Int64
+    let identity: FileIdentity?
+    let fingerprint: String?
+    let scannedDevice: UInt64?
+
+    var reclaimTarget: RoomReclaimTarget {
+        RoomReclaimTarget(url: url, scanned: identity, fingerprint: fingerprint, bytes: bytes)
+    }
 }
 
 @Observable
@@ -29,6 +36,7 @@ final class RoomViewModel {
     let cachesCheckStore: RoomCachesCheckStore
     let makeRoomStore: RoomMakeRoomStore?
     @ObservationIgnored private let mapStore: RoomTreeStore?
+    private let sortKeeps: RoomSortStore?
     let activityCenter: RoomActivityCenter?
     let ignoreStore: RoomIgnoreStore?
     private(set) var sources: [RoomSource] = []
@@ -66,7 +74,7 @@ final class RoomViewModel {
     @ObservationIgnored private var engine: CacheEngine
     @ObservationIgnored private var recoveryEngine: CacheEngine
     @ObservationIgnored private let usesInjectedEngine: Bool
-    @ObservationIgnored private var report: ScanReport?
+    private var report: ScanReport?
     @ObservationIgnored private(set) var scanTask: Task<Void, Never>?
     @ObservationIgnored private var scanGeneration = UUID()
     @ObservationIgnored private let beforeScanPublication: (@MainActor (ScanReport) async -> Void)?
@@ -74,8 +82,12 @@ final class RoomViewModel {
     @ObservationIgnored private var movedEntryIDs: Set<UUID> = []
     @ObservationIgnored private var ignoredEntryIDs: Set<UUID> = []
     @ObservationIgnored private var mapCleanupPaths = RoomMapCleanupPathIndex([])
+    @ObservationIgnored private(set) var cleanupCandidatesByID: [UUID: RoomCleanupCandidate] = [:]
     @ObservationIgnored private var candidateIndex: [String: CandidateIndex] = [:] {
         didSet {
+            cleanupCandidatesByID = candidateIndex.values.reduce(into: [:]) { byID, index in
+                for item in index.items { byID[item.id] = item }
+            }
             // Disk Map offers only what is ticked for you; the rest is chosen on Clean Up.
             mapCleanupPaths = RoomMapCleanupPathIndex(candidateIndex.filter { !RoomCacheRow.isHandPicked($0.key) }.values.flatMap { index in
                 index.items.compactMap { $0.bytes > 0 ? $0.url.path : nil }
@@ -89,6 +101,12 @@ final class RoomViewModel {
         let ids: Set<UUID>
         let bytesByID: [UUID: Int64]
         let bytes: Int64
+        let idsByDevice: [UInt64?: Set<UUID>]
+
+        func device(excluding excluded: Set<UUID> = []) -> UInt64? {
+            let devices = idsByDevice.lazy.filter { !$0.value.isSubset(of: excluded) }.map(\.key)
+            return RoomCleanUpList.commonDevice(devices)
+        }
     }
     #if !ROOM_APP_STORE
     @ObservationIgnored private var checkingWeekly = false
@@ -138,7 +156,7 @@ final class RoomViewModel {
 
     var isDeepScan: Bool { scanScope == .full }
     var clearableBytes: Int64 { sources.reduce(0) { $0 + $1.eligibleBytes } }
-    /// What Make room would tick: what can be cleared, less what the person put back.
+    /// Cache suggestions, leaving out what the person put back.
     var suggestedBytes: Int64 { sources.filter { !putBack.contains($0.id) }.reduce(0) { $0 + $1.eligibleBytes } }
     private(set) var recentRows: [RoomCacheRow] = []
     private(set) var offeredRows: [RoomCacheRow] = []
@@ -155,6 +173,7 @@ final class RoomViewModel {
     var found = RoomFoundSelection()
     /// Installers left in Downloads, as of the last finished check. Never ticked.
     private(set) var installers: [RoomLeftItem] = []
+    private(set) var downloadedInstallerPaths: Set<String> = []
     @ObservationIgnored private let findInstallers: (@Sendable () -> [OldInstaller])?
     var heldBytes: Int64 { max(0, totalBytes - clearableBytes) }
     var hasPartialMeasurements: Bool {
@@ -227,6 +246,10 @@ final class RoomViewModel {
         #endif
     }
     var canReviewCleanup: Bool { canEditSelection && selectedBytes > 0 }
+    var cacheReviewSnapshot: RoomCleanupReview.CacheSnapshot? {
+        guard canReviewCleanup, let report else { return nil }
+        return .init(reportID: report.id, rows: cleanupRows, selected: selection)
+    }
     var cleanupRows: [RoomCleanupReview.Row] {
         sources.filter(\.isAvailable).map { source in
             cleanupRow(source.id, name: source.name, bytes: source.eligibleBytes,
@@ -269,7 +292,7 @@ final class RoomViewModel {
 
     init(engine: CacheEngine? = nil, cachesCheckStore: RoomCachesCheckStore = RoomCachesCheckStore(),
          makeRoomStore: RoomMakeRoomStore? = nil, activityCenter: RoomActivityCenter? = nil,
-         ignoreStore: RoomIgnoreStore? = nil, mapStore: RoomTreeStore? = nil,
+         ignoreStore: RoomIgnoreStore? = nil, mapStore: RoomTreeStore? = nil, sortKeeps: RoomSortStore? = nil,
          access: RoomFileAccess? = nil, beforeScanPublication: (@MainActor (ScanReport) async -> Void)? = nil,
          storePicker: (@MainActor (URL, Bool) async -> URL?)? = nil, descriptions: RoomDescribeModel? = nil,
          findInstallers: (@Sendable () -> [OldInstaller])? = nil) {
@@ -280,6 +303,7 @@ final class RoomViewModel {
         self.activityCenter = activityCenter
         self.ignoreStore = ignoreStore
         self.mapStore = mapStore
+        self.sortKeeps = sortKeeps
         self.beforeScanPublication = beforeScanPublication
         #if ROOM_APP_STORE
         let access = access ?? .shared
@@ -389,6 +413,7 @@ final class RoomViewModel {
         currentScanPath = "Preparing cache and temporary locations…"
         scanTask = Task { [weak self, engine] in
             await self?.ignoreStore?.load()
+            await self?.sortKeeps?.load()
             guard self?.scanGeneration == generation else { return }
             #if ROOM_APP_STORE
             let scopes = approvedFolders.map { ($0, $0.startAccessingSecurityScopedResource()) }
@@ -478,9 +503,29 @@ final class RoomViewModel {
 
     func selectRecommended() {
         guard canEditSelection else { return }
+        setRecommendedSelection()
+        selectionChanged()
+    }
+
+    private func setRecommendedSelection() {
         selection = Set(candidateIndex.keys.filter(isTickedForYou))
         excludedEntryIDs = []
-        selectionChanged()
+        if let sortKeeps { untickCaches(overlapping: RoomSortKeep.currentPaths(sortKeeps.records, at: .now)) }
+    }
+
+    func untickCaches(overlapping keptPaths: [RoomProtectionPath]) {
+        guard !keptPaths.isEmpty else { return }
+        let conflicts = selectedEntryIDs.filter { id in
+            cleanupCandidatesByID[id].map { Self.touches($0.url, keptPaths) } ?? false
+        }
+        excludedEntryIDs.formUnion(conflicts)
+        selection = selection.filter { !selectedIDs(for: $0).isEmpty }
+    }
+
+    /// Keeps are recorded by standardized path, so the other side is compared the same way.
+    private static func touches(_ url: URL, _ keptPaths: [RoomProtectionPath]) -> Bool {
+        let path = RoomProtectionPath(url.standardizedFileURL.path)
+        return keptPaths.contains { $0.overlaps(path) }
     }
 
     func clearSelection() {
@@ -501,6 +546,18 @@ final class RoomViewModel {
 
     func cleanupCandidates(for sourceID: String) -> [RoomCleanupCandidate] {
         candidateIndex[sourceID]?.items ?? []
+    }
+
+    func cleanupCandidates(matching ids: Set<UUID>) -> [UUID: RoomCleanupCandidate] {
+        ids.reduce(into: [:]) { $0[$1] = cleanupCandidatesByID[$1] }
+    }
+
+    var reclaimScopes: [URL] {
+        #if ROOM_APP_STORE
+        fileAccess.folders.map(\.url)
+        #else
+        RoomFileAccess.shared.folders.map(\.url)
+        #endif
     }
 
     func mapCleanupAction(at url: URL, includesContents: Bool = true) -> RoomMapCleanupAction? {
@@ -539,7 +596,12 @@ final class RoomViewModel {
         }
         guard !rows.isEmpty else { return nil }
         rows.sort { $0.bytes == $1.bytes ? ($0.location ?? "") < ($1.location ?? "") : $0.bytes > $1.bytes }
-        return RoomMapCleanup(location: url, reportID: report.id, rows: rows, includesContents: includesContents)
+        let kept = sortKeeps.map { RoomSortKeep.currentPaths($0.records, at: .now) } ?? []
+        let unticked = rows.filter { row in
+            !kept.isEmpty && row.location.map { Self.touches(URL(fileURLWithPath: $0), kept) } == true
+        }
+        return RoomMapCleanup(location: url, reportID: report.id, rows: rows, includesContents: includesContents,
+                              unticked: Set(unticked.map(\.id)))
     }
 
     func canCleanMapSelection(_ request: RoomMapCleanup, entryIDs: Set<UUID>) -> Bool {
@@ -561,6 +623,84 @@ final class RoomViewModel {
         return false
     }
 
+    var spacePlanReportID: UUID? {
+        !isScanning && !isPartialScan ? report?.id : nil
+    }
+
+    var spacePlanCandidates: [RoomMakeRoomPlan.Candidate] {
+        guard canEditSelection else { return [] }
+        return sources.filter { $0.isAvailable && !$0.isPartial && !$0.isInspectionOnly && !putBack.contains($0.id) }
+            .compactMap { source in
+                guard let index = candidateIndex[source.id] else { return nil }
+                return .init(id: source.id, bytes: source.eligibleBytes, kind: .cache(lossLabel(of: source.id, \.isEligible)),
+                             paths: index.items.map { $0.url.standardizedFileURL.path }, scannedDevice: index.device())
+            }
+    }
+
+    func liveSpacePlanCandidates() async -> [RoomMakeRoomPlan.Candidate] {
+        guard canEditSelection, let scan = spacePlanReportID else { return [] }
+        let offered = spacePlanCandidates.filter { $0.tier != nil }
+        let idsBySource = offered.map { ($0.id, candidateIndex[$0.id]?.ids ?? []) }
+        let ids = idsBySource.reduce(into: Set<UUID>()) { $0.formUnion($1.1) }
+        #if ROOM_APP_STORE
+        let scopes = beginStoreReadAccess()
+        defer { Self.endStoreReadAccess(scopes) }
+        #endif
+        let held = await engine.heldSpacePlanEntries(ids)
+        guard !Task.isCancelled, canEditSelection, scan == spacePlanReportID else { return [] }
+        let available = Set(idsBySource.filter { $0.1.isDisjoint(with: held) }.map(\.0))
+        return spacePlanCandidates.filter { available.contains($0.id) }
+    }
+
+    /// Replace only the source ticks the plan manages, including any partial ticks within them.
+    func applySpacePlan(_ plan: RoomMakeRoomPlan) {
+        guard canEditSelection else { return }
+        let managed = plan.managedIDs.intersection(candidateIndex.keys)
+        selection = plan.replacingTicks(selection).intersection(candidateIndex.keys)
+        for id in managed {
+            if let items = candidateIndex[id] { excludedEntryIDs.subtract(items.ids) }
+        }
+        selectionChanged()
+    }
+
+    func makeSpacePlanCacheReview(_ plan: RoomMakeRoomPlan) -> RoomSpacePlanCacheReview? {
+        guard canEditSelection, let scan = plan.scan, spacePlanReportID == scan.caches else { return nil }
+        let sources = spacePlanCandidates.filter { $0.tier != nil && plan.pickedIDs.contains($0.id) }
+        var seen: Set<UUID> = []
+        let rows = sources.flatMap { source in
+            cleanupCandidates(for: source.id).filter { seen.insert($0.id).inserted }.map { item in
+                RoomCleanupReview.Row(id: item.id.uuidString, name: item.name, bytes: item.bytes, consequence: "",
+                                      entryIDs: [item.id], parentFolders: [item.url.deletingLastPathComponent().path],
+                                      location: item.url.path)
+            }
+        }
+        guard !rows.isEmpty else { return nil }
+        return RoomSpacePlanCacheReview(scan: scan, sourceIDs: Set(sources.map(\.id)), rows: rows)
+    }
+
+    func isCurrentSpacePlanReview(_ review: RoomSpacePlanCacheReview, entryIDs: Set<UUID>) -> Bool {
+        guard spacePlanReportID == review.scan.caches, entryIDs.isSubset(of: review.entryIDs) else { return false }
+        let available = review.sourceIDs.reduce(into: Set<UUID>()) { ids, sourceID in
+            if !putBack.contains(sourceID), let index = candidateIndex[sourceID] { ids.formUnion(index.ids) }
+        }
+        return entryIDs.isSubset(of: available)
+    }
+
+    func setSpacePlanReviewSelection(_ review: RoomSpacePlanCacheReview, row: RoomCleanupReview.Row, selected: Bool) {
+        guard canEditSelection, review.rows.contains(row),
+              isCurrentSpacePlanReview(review, entryIDs: row.entryIDs) else { return }
+        if selected {
+            for key in review.sourceIDs {
+                guard let index = candidateIndex[key], !index.ids.isDisjoint(with: row.entryIDs) else { continue }
+                if selection.insert(key).inserted { excludedEntryIDs.formUnion(index.ids) }
+            }
+            excludedEntryIDs.subtract(row.entryIDs)
+        } else {
+            excludedEntryIDs.formUnion(row.entryIDs)
+            selection = selection.filter { !selectedIDs(for: $0).isEmpty }
+        }
+    }
+
     func source(containing path: String) -> RoomSource? {
         guard path.hasPrefix("/") else { return nil }
         let url = URL(fileURLWithPath: path)
@@ -579,6 +719,11 @@ final class RoomViewModel {
     func selectedBytes(for sourceID: String) -> Int64 {
         guard selection.contains(sourceID), let index = candidateIndex[sourceID] else { return 0 }
         return index.bytes - excludedEntryIDs.intersection(index.ids).reduce(0) { $0 + (index.bytesByID[$1] ?? 0) }
+    }
+
+    func selectedDevice(for sourceID: String) -> UInt64? {
+        guard selection.contains(sourceID) else { return nil }
+        return candidateIndex[sourceID]?.device(excluding: excludedEntryIDs)
     }
 
     func partiallySelectedSource(_ sourceID: String) -> Bool {
@@ -607,22 +752,30 @@ final class RoomViewModel {
         #endif
     }
 
-    func cleanSelected() async {
-        guard canReviewCleanup else { return }
-        await performCleanup(selectedEntryIDs, keepsCacheSelection: false)
+    @discardableResult
+    func cleanSelected(reviewedIDs: Set<UUID>? = nil, showsAlert: Bool = true,
+                       stillAllowed: () -> Bool = { true }) async -> ActivityReceipt? {
+        let selected = selectedEntryIDs
+        let ids = reviewedIDs ?? selected
+        guard canReviewCleanup, ids.isSubset(of: selected) else { return nil }
+        let recent = candidateIndex.filter { RoomCacheRow.isRecentKey($0.key) }
+            .reduce(into: Set<UUID>()) { $0.formUnion($1.value.ids) }
+        return await performCleanup(ids, includingRecent: ids.intersection(recent), keepsCacheSelection: ids != selected,
+                                    showsAlert: showsAlert, stillAllowed: stillAllowed)
     }
 
     func cleanMapSelection(_ request: RoomMapCleanup, entryIDs: Set<UUID>) async {
         guard canCleanMapSelection(request, entryIDs: entryIDs) else { return }
-        await performCleanup(entryIDs, keepsCacheSelection: true)
+        _ = await performCleanup(entryIDs, keepsCacheSelection: true)
     }
 
-    private func performCleanup(_ ids: Set<UUID>, keepsCacheSelection: Bool) async {
-        guard !ids.isEmpty, !isWorking else { return }
+    private func performCleanup(_ ids: Set<UUID>, includingRecent: Set<UUID> = [], keepsCacheSelection: Bool,
+                                showsAlert: Bool = true, stillAllowed: () -> Bool = { true }) async -> ActivityReceipt? {
+        guard !ids.isEmpty, !isWorking, stillAllowed() else { return nil }
         operationAlert = nil
         #if ROOM_APP_STORE
         lastStoreMoveCompleted = false
-        guard hasStoreCleanupApproval(for: ids) else { errorMessage = RoomStoreAccessError.approvalRequired.localizedDescription; return }
+        guard hasStoreCleanupApproval(for: ids) else { errorMessage = RoomStoreAccessError.approvalRequired.localizedDescription; return nil }
         let scopes = beginStoreReadAccess()
         #endif
         working = true
@@ -638,14 +791,12 @@ final class RoomViewModel {
             let required = try await engine.authorizationLocations(entryIDs: Array(ids))
             guard storeScanGrants.isSubset(of: Set(storeAccessRevision)) else { throw RoomStoreAccessError.reviewChanged }
             try storeReview.validate(exactly: required)
-        } catch { errorMessage = error.localizedDescription; return }
+        } catch { errorMessage = error.localizedDescription; return nil }
         #endif
         await cachesCheckStore.invalidateBeforeFileChange(at: Date())
+        guard !Task.isCancelled, stillAllowed() else { return nil }
         cleanupProgress = [:]
-        // Only what was ticked by hand on Clean Up may skip the age rule.
-        let recent = keepsCacheSelection ? [] : candidateIndex.filter { RoomCacheRow.isRecentKey($0.key) }
-            .reduce(into: Set<UUID>()) { $0.formUnion($1.value.ids) }
-        let receipt = await engine.clean(entryIDs: ids, includingRecent: ids.intersection(recent)) { [weak self] id, status in
+        let receipt = await engine.clean(entryIDs: ids, includingRecent: includingRecent) { [weak self] id, status in
             await self?.reportCleanupProgress(id: id, status: status)
         }
         await makeRoomStore?.recordMove(receipt: receipt)
@@ -670,9 +821,12 @@ final class RoomViewModel {
             withoutRecoveryInfo: receipt.items.filter { $0.status == .trashed && $0.trashIdentity == nil }.count)
         activityCenter?.clear(.caches)
         activityCenter?.post(outcome.pill(receiptID: receipt.id, format: RoomFormat.gb), from: .makeRoom)
-        operationAlert = outcome.alert(format: RoomFormat.gb)
-        if !receipt.issues.isEmpty { errorMessage = receipt.issues.prefix(4).map(\.message).joined(separator: "\n\n") }
+        if showsAlert {
+            operationAlert = outcome.alert(format: RoomFormat.gb)
+            if !receipt.issues.isEmpty { errorMessage = receipt.issues.prefix(4).map(\.message).joined(separator: "\n\n") }
+        }
         await refreshHistory()
+        return receipt
     }
 
     private func reportCleanupProgress(id: UUID, status: ActivityStatus) {
@@ -848,9 +1002,13 @@ final class RoomViewModel {
     private static func candidates(in entries: [CacheEntry]) -> CandidateIndex? {
         guard entries.contains(where: { $0.byteCount > 0 }) else { return nil }
         let items = entries.sorted { $0.byteCount == $1.byteCount ? $0.url.path < $1.url.path : $0.byteCount > $1.byteCount }
-            .map { RoomCleanupCandidate(id: $0.id, name: $0.name, url: $0.url, bytes: $0.byteCount) }
+            .map { RoomCleanupCandidate(id: $0.id, name: $0.name, url: $0.url, bytes: $0.byteCount,
+                                        identity: $0.scannedIdentity, fingerprint: $0.scannedFingerprint,
+                                        scannedDevice: $0.scannedDevice) }
         let sizes = Dictionary(items.map { ($0.id, $0.bytes) }, uniquingKeysWith: { first, _ in first })
-        return CandidateIndex(items: items, ids: Set(sizes.keys), bytesByID: sizes, bytes: sizes.values.reduce(0, +))
+        let byDevice = items.reduce(into: [UInt64?: Set<UUID>]()) { $0[$1.scannedDevice, default: []].insert($1.id) }
+        return CandidateIndex(items: items, ids: Set(sizes.keys), bytesByID: sizes, bytes: sizes.values.reduce(0, +),
+                              idsByDevice: byDevice)
     }
 
     private func apply(_ result: ScanReport, selectInitially: Bool, allowsCleanup: Bool = true) {
@@ -873,7 +1031,9 @@ final class RoomViewModel {
             let eligible = allowsCleanup ? entries.filter { $0.eligibility.isEligible && !ignoredEntryIDs.contains($0.id) } : []
             let reasons = Array(Set(entries.compactMap(\.eligibility.reason))).sorted()
             let title = Self.familyTitle(key, fallback: groups.first?.title ?? key)
-            let paths = groups.map { $0.rootURL.path }.sorted().joined(separator: "\n")
+            let roots = groups.map(\.rootURL)
+            let paths = roots.map(\.path).sorted().joined(separator: "\n")
+            let previewURL = Set(roots).count == 1 ? roots.first : nil
             let consequences = Array(Set(groups.map(\.consequence))).sorted().joined(separator: "\n\n")
             let cleanupConsequences = Array(Set(groups.filter { group in
                 group.eligibleEntries.contains { !ignoredEntryIDs.contains($0.id) && !movedEntryIDs.contains($0.id) }
@@ -901,6 +1061,7 @@ final class RoomViewModel {
                 name: title,
                 subtitle: familySubtitle(key, fallback: groups.count == 1 ? groups.first?.subtitle : nil),
                 path: paths,
+                previewURL: previewURL,
                 notes: ([consequences, eligibilityNote] + reasons + issues).filter { !$0.isEmpty }.joined(separator: "\n\n"),
                 symbol: groups.first?.symbol ?? "shippingbox",
                 category: RoomCategory(rawValue: groups.first?.category ?? "developer") ?? .developer,
@@ -936,20 +1097,20 @@ final class RoomViewModel {
             let entries = listed(source.id, \.isRecent)
             guard let newest = entries.map(\.modifiedAt).max() else { return nil }
             return RoomCacheRow(id: RoomCacheRow.recentKey(source.id), sourceID: source.id, name: source.name,
-                                path: source.path, note: RoomCacheRow.recentNote(newest: newest, now: now),
+                                previewURL: source.previewURL, note: RoomCacheRow.recentNote(newest: newest, now: now),
                                 bytes: entries.reduce(0) { $0 + $1.byteCount })
         }.sorted { $0.bytes == $1.bytes ? $0.id < $1.id : $0.bytes > $1.bytes }
         offeredRows = sources.compactMap { source in
             let entries = listed(source.id, \.isOffered)
             guard let newest = entries.map(\.modifiedAt).max() else { return nil }
             return RoomCacheRow(id: RoomCacheRow.offeredKey(source.id), sourceID: source.id, name: source.name,
-                                path: source.path, note: RoomCacheRow.unchangedNote(newest: newest, now: now),
+                                previewURL: source.previewURL, note: RoomCacheRow.unchangedNote(newest: newest, now: now),
                                 bytes: entries.reduce(0) { $0 + $1.byteCount })
         }.sorted { $0.bytes == $1.bytes ? $0.id < $1.id : $0.bytes > $1.bytes }
         inUseRows = sources.compactMap { source in
             let entries = listed(source.id, \.isInUse)
             guard let reason = entries.max(by: { $0.byteCount < $1.byteCount })?.eligibility.reason else { return nil }
-            return RoomCacheRow(id: "inuse:" + source.id, sourceID: source.id, name: source.name, path: source.path,
+            return RoomCacheRow(id: "inuse:" + source.id, sourceID: source.id, name: source.name, previewURL: source.previewURL,
                                 note: RoomCacheRow.inUseNote(reason), bytes: entries.reduce(0) { $0 + $1.byteCount })
         }.sorted { $0.bytes == $1.bytes ? $0.id < $1.id : $0.bytes > $1.bytes }
         protectedSources = result.protectedData.map {
@@ -971,10 +1132,13 @@ final class RoomViewModel {
             }
         }
         candidateIndex = candidates
-        let available = Set(candidateIndex.keys)
-        selection = selectInitially ? available.filter(isTickedForYou) : selection.intersection(available)
-        excludedEntryIDs.formIntersection(candidateIndex.values.reduce(into: Set<UUID>()) { $0.formUnion($1.ids) })
-        selection = selection.filter { !selectedIDs(for: $0).isEmpty }
+        if selectInitially {
+            setRecommendedSelection()
+        } else {
+            selection.formIntersection(candidateIndex.keys)
+            excludedEntryIDs.formIntersection(candidateIndex.values.reduce(into: Set<UUID>()) { $0.formUnion($1.ids) })
+            selection = selection.filter { !selectedIDs(for: $0).isEmpty }
+        }
         if allowsCleanup {
             #if ROOM_APP_STORE
             let scopes = fileAccess.folders.map(\.url)
@@ -986,6 +1150,7 @@ final class RoomViewModel {
         } else {
             descriptions.reset()
             installers = []
+            downloadedInstallerPaths = []
         }
     }
 
@@ -1003,12 +1168,22 @@ final class RoomViewModel {
 
     /// Looks for old installers again. The folder walk runs off the main thread.
     func refreshInstallers() async {
-        guard let findInstallers else { return }
-        let found = await Task.detached(priority: .utility) { findInstallers() }.value
+        guard let findInstallers, !isScanning else { return }
+        let generation = scanGeneration
+        let reportID = report?.id
+        let lookup = Task.detached(priority: .utility) {
+            let found = findInstallers()
+            let downloaded = Set(found.filter { OldInstallerFinder.hasDownloadSource($0.url) }.map { $0.url.standardizedFileURL.path })
+            return (found, downloaded)
+        }
+        let (found, downloaded) = await withTaskCancellationHandler { await lookup.value } onCancel: { lookup.cancel() }
+        guard !Task.isCancelled, !isScanning, scanGeneration == generation, report?.id == reportID else { return }
+        downloadedInstallerPaths = downloaded
         let rules = ignoreStore?.rules ?? []
         installers = found.filter { !RoomIgnoreFilter.keeps(path: $0.url.path, rules: rules) }.map { installer in
             RoomLeftItem(url: installer.url, place: .mapped, name: installer.url.lastPathComponent,
-                         bytes: installer.bytes, files: 1, reason: Self.unchangedSince(installer.changedAt))
+                         bytes: installer.bytes, files: 1, reason: Self.unchangedSince(installer.changedAt),
+                         scannedDevice: installer.scannedDevice)
         }
     }
 
@@ -1026,7 +1201,8 @@ final class RoomViewModel {
                 let name = group.id.hasPrefix(CacheRoot.appCachePrefix) ? group.title : entry.url.lastPathComponent
                 return RoomLeftItem(url: entry.url, place: place, name: name, bytes: entry.byteCount,
                                     files: entry.fileCount, modifiedAt: entry.modifiedAt, reason: reason,
-                                    isPartial: group.isPartial, holdsOtherPlaces: entry.holdsOtherPlaces == true)
+                                    isPartial: group.isPartial, holdsOtherPlaces: entry.holdsOtherPlaces == true,
+                                    scannedDevice: entry.scannedDevice)
             }
         }
     }
@@ -1156,8 +1332,8 @@ final class RoomViewModel {
         await prepareStoreCleanupReview(for: entryIDs) { mapIsCurrent() && self.isCurrentMapSelection(request, entryIDs: entryIDs) }
     }
 
-    private func prepareStoreCleanupReview(for ids: Set<UUID>, isCurrent: () -> Bool) async {
-        guard !isPreparingStoreReview, let report else { return }
+    func prepareStoreCleanupReview(for ids: Set<UUID>, isCurrent: () -> Bool) async {
+        guard canEditSelection, !ids.isEmpty, isCurrent(), let report else { return }
         discardStoreReview()
         errorMessage = nil
         lastStoreMoveCompleted = false
@@ -1187,12 +1363,26 @@ final class RoomViewModel {
                                    locations: locations, expandedParents: expandedParents)
     }
 
+    /// A review that opened with nothing ticked has not listed any folders to allow yet.
+    var hasStoreCleanupReview: Bool {
+        if case .cleanup = storeReviewKey { true } else { false }
+    }
+
     func updateStoreMapCleanupReview(_ request: RoomMapCleanup, entryIDs: Set<UUID>) {
-        guard case .cleanup(let reportID, let previousIDs) = storeReviewKey, reportID == request.reportID,
-              entryIDs.isEmpty || canCleanMapSelection(request, entryIDs: entryIDs) else { return }
-        let rows = request.rows.filter { !$0.entryIDs.isDisjoint(with: entryIDs) }
-        let locations = Set(rows.flatMap(\.parentFolders))
-        let expandedParents = Set(rows.filter { !$0.entryIDs.isSubset(of: previousIDs) }.flatMap(\.parentFolders))
+        guard entryIDs.isEmpty || canCleanMapSelection(request, entryIDs: entryIDs) else { return }
+        updateStoreCleanupReview(reportID: request.reportID, entryIDs: entryIDs, rows: request.rows)
+    }
+
+    func updateStoreSpacePlanReview(_ review: RoomSpacePlanCacheReview, entryIDs: Set<UUID>) {
+        guard isCurrentSpacePlanReview(review, entryIDs: entryIDs) else { return }
+        updateStoreCleanupReview(reportID: review.scan.caches, entryIDs: entryIDs, rows: review.rows)
+    }
+
+    private func updateStoreCleanupReview(reportID: UUID, entryIDs: Set<UUID>, rows: [RoomCleanupReview.Row]) {
+        guard case .cleanup(reportID, let previousIDs) = storeReviewKey else { return }
+        let selected = rows.filter { !$0.entryIDs.isDisjoint(with: entryIDs) }
+        let locations = Set(selected.flatMap(\.parentFolders))
+        let expandedParents = Set(selected.filter { !$0.entryIDs.isSubset(of: previousIDs) }.flatMap(\.parentFolders))
         do {
             try reconcileCleanupReview(reportID: reportID, entryIDs: entryIDs,
                                        locations: locations, expandedParents: expandedParents)

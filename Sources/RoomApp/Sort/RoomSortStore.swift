@@ -1,0 +1,78 @@
+import Foundation
+import Observation
+import RoomCore
+
+nonisolated struct RoomSortKeep: Codable, Equatable, Sendable {
+    private static let lifetime: TimeInterval = 180 * 86_400
+    let path: String
+    let stamp: FolderTrashStamp
+    let keptAt: Date
+
+    init(_ item: RoomSortItem, keptAt: Date) {
+        path = item.id
+        stamp = item.stamp
+        self.keptAt = keptAt
+    }
+
+    func isCurrent(at now: Date) -> Bool { now.timeIntervalSince(keptAt) < Self.lifetime }
+
+    static func currentPaths(_ keeps: [Self], at now: Date) -> [RoomProtectionPath] {
+        keeps.filter { $0.isCurrent(at: now) }.map { RoomProtectionPath($0.path) }
+    }
+
+    func matches(_ item: RoomSortItem, now: Date) -> Bool {
+        isCurrent(at: now) && RoomProtectionPath(path) == RoomProtectionPath(item.id)
+            && (stamp == item.stamp || (!path.utf8.elementsEqual(item.id.utf8) && sameFileAndModification(as: item.stamp)))
+    }
+
+    func sameFileAndModification(as live: FolderTrashStamp) -> Bool {
+        stamp.device == live.device && stamp.inode == live.inode && stamp.isDirectory == live.isDirectory
+            && stamp.modifiedAt == live.modifiedAt
+    }
+}
+
+@Observable @MainActor
+final class RoomSortStore {
+    static let shared = RoomSortStore()
+
+    private(set) var records: [RoomSortKeep] = []
+    private(set) var writeFailed = false
+    @ObservationIgnored private let writer: RoomStateWriter
+    @ObservationIgnored private var pendingLoad: Task<RoomStateLoad<[RoomSortKeep]>, Never>?
+    @ObservationIgnored private var loaded = false
+    @ObservationIgnored private var generation: UInt64 = 0
+
+    init(writer: RoomStateWriter = .shared) { self.writer = writer }
+
+    func load() async {
+        guard !loaded else { return }
+        if pendingLoad == nil {
+            pendingLoad = Task { [state = writer.store] in await state.load([RoomSortKeep].self, from: .sortKeeps) }
+        }
+        let result = await pendingLoad?.value
+        guard !loaded else { return }
+        records = result?.value ?? []
+        loaded = true
+        pendingLoad = nil
+    }
+
+    func remember(_ item: RoomSortItem, at now: Date) {
+        records.removeAll { $0.path == item.id || !$0.isCurrent(at: now) }
+        records.append(RoomSortKeep(item, keptAt: now))
+        save()
+    }
+
+    func forget(_ item: RoomSortItem, at now: Date) {
+        records.removeAll { $0.matches(item, now: now) || !$0.isCurrent(at: now) }
+        save()
+    }
+
+    private func save() {
+        generation &+= 1
+        let write = generation
+        writer.submit(records, to: .sortKeeps) { [weak self] success in
+            guard let self, generation == write else { return }
+            writeFailed = !success
+        }
+    }
+}

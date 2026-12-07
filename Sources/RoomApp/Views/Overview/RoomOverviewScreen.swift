@@ -2,15 +2,15 @@ import AppKit
 import RoomCore
 import SwiftUI
 
-/// Overview's words, kept pure: the headline, the goal distance and the three next steps.
+/// Overview's words: the headline, the goal distance and the change since a previous reading.
 nonisolated struct RoomOverviewWords: Equatable, Sendable {
+    static let reviewPromise = "Nothing moves without a review"
     let headline: RoomHeadline
     let supporting: String?
-    let note: String
-    /// Whether the note holds a size that Hide masks.
-    let noteHasSize: Bool
+    let changeNote: String?
+    let changeHasSize: Bool
 
-    static func make(freeBytes: Int64?, capacityBytes: Int64?, goalBytes: Int64?, cachesChecked: Bool,
+    static func make(freeBytes: Int64?, capacityBytes: Int64?, goalBytes: Int64?,
                      change: RoomVolumeChange) -> RoomOverviewWords {
         let headline: RoomHeadline = freeBytes.map { RoomHeadline(figure: RoomFormat.gb($0), words: "free") }
             ?? .words("Free space unavailable")
@@ -26,18 +26,18 @@ nonisolated struct RoomOverviewWords: Equatable, Sendable {
             }
             supporting = line
         }
-        var noteHasSize = false
-        let note: String
+        var changeHasSize = false
+        let note: String?
         switch change {
         case .since(let label, let used) where abs(used) >= 1_000_000_000:
             note = used < 0 ? "\(RoomFormat.gb(-used)) more free than \(label)" : "\(RoomFormat.gb(used)) less free than \(label)"
-            noteHasSize = true
+            changeHasSize = true
         case .since(let label, _):
             note = "About the same as \(label)"
         case .tracking, .volumeChanged:
-            note = cachesChecked ? "Nothing moves without a review" : "A scan only reads. Nothing moves."
+            note = nil
         }
-        return RoomOverviewWords(headline: headline, supporting: supporting, note: note, noteHasSize: noteHasSize)
+        return RoomOverviewWords(headline: headline, supporting: supporting, changeNote: note, changeHasSize: changeHasSize)
     }
 }
 
@@ -64,11 +64,13 @@ struct RoomOverviewScreen: View {
     var cacheModel: RoomViewModel? = nil
     /// Everything Clean Up would list.
     var couldGo: [RoomCleanUpItem] = []
-    var makeRoom: () -> Void = {}
+    var makeRoom: (() -> Void)? = nil
     var scan: RoomScanEverything? = nil
     var openTrash: () -> Void = {}
     /// What Room moved that is still in Trash.
     var waitingBytes: Int64 = 0
+    var sortThrough: (() -> Void)? = nil
+    var sharePicture: (() -> Void)? = nil
 
     @State private var space = RoomSpaceModel()
     @State private var showsSpace = false
@@ -87,7 +89,6 @@ struct RoomOverviewScreen: View {
     private var words: RoomOverviewWords {
         RoomOverviewWords.make(freeBytes: capacity?.freeBytes, capacityBytes: capacity?.capacityBytes,
                                goalBytes: goalEnabled ? RoomMenuBarSettings.clampGoalBytes(Int64(storedGoal)) : nil,
-                               cachesChecked: cachesChecked,
                                change: insights.volumeHistory.log.change(now: Date(), calendar: .current))
     }
 
@@ -103,15 +104,27 @@ struct RoomOverviewScreen: View {
     /// What there is to have on top of what is free.
     private var more: some View {
         Button { navigate(.clean) } label: {
-            VStack(alignment: .trailing, spacing: 0) {
+            HStack(alignment: .lastTextBaseline, spacing: RoomTokens.Space.tight) {
                 RoomMaskable("+\(RoomFormat.gb(couldGoBytes))").font(RoomTokens.Screen2.sheetTitle).foregroundStyle(accent.text)
                 Text("if you want it").font(RoomTokens.Typography.body).foregroundStyle(RoomTokens.Ink.secondary)
             }
+            .accessibilityElement(children: .combine)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityHint("Opens Clean Up")
         .accessibilityIdentifier("RoomOverviewMore")
+    }
+
+    private var headlineActions: some View {
+        HStack(alignment: .lastTextBaseline, spacing: RoomTokens.Space.inner) {
+            if couldGoBytes > 0 { more }
+            if let makeRoom {
+                Button(RoomCommandBar.Action.makeRoom.title, action: makeRoom)
+                    .roomDropdown(chevron: false)
+                    .accessibilityIdentifier("RoomOverviewSpacePlan")
+            }
+        }
     }
 
     /// What the last disk-filling notice named, for two days.
@@ -129,17 +142,41 @@ struct RoomOverviewScreen: View {
 
     private var links: some View {
         HStack(spacing: RoomTokens.Space.group) {
-            Button("Where is my space ›") { showsSpace = true }
+            Button { showsSpace = true } label: {
+                RoomFooterLinkLabel(symbol: "chart.pie") { Text(RoomCommandBar.Action.space.title) }
+            }
+            .roomLink(accent)
+            .accessibilityIdentifier("RoomOverviewSpace")
+            if let sharePicture {
+                Button(action: sharePicture) {
+                    RoomFooterLinkLabel(symbol: "photo") { Text(RoomCommandBar.Action.sharePicture.title) }
+                }
                 .roomLink(accent)
-                .accessibilityIdentifier("RoomOverviewSpace")
+                .accessibilityIdentifier("RoomOverviewSharePicture")
+            }
             if waitingBytes > 0 {
-                Button { navigate(.history) } label: { RoomMaskable("\(RoomFormat.gb(waitingBytes)) in Trash ›") }
-                    .roomLink(accent)
-                    .accessibilityHint("Opens History")
-                    .accessibilityIdentifier("RoomOverviewTrash")
+                let title = "\(RoomFormat.gb(waitingBytes)) in Trash"
+                Button { navigate(.history) } label: {
+                    RoomFooterLinkLabel(symbol: "chevron.right") { RoomMaskable(title) }
+                }
+                .roomLink(accent)
+                .accessibilityLabel(hide.masksNow ? "In Trash, size hidden" : title)
+                .accessibilityHint("Opens History")
+                .accessibilityIdentifier("RoomOverviewTrash")
             }
         }
-        .font(RoomTokens.Typography.body.weight(.medium))
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func volumeChange(_ words: RoomOverviewWords) -> some View {
+        Group {
+            if let note = words.changeNote {
+                if words.changeHasSize { RoomMaskable(note) } else { Text(note) }
+            }
+        }
+        .font(RoomTokens.Typography.body)
+        .foregroundStyle(RoomTokens.Ink.secondary)
+        .lineLimit(1)
     }
 
     var body: some View {
@@ -149,10 +186,11 @@ struct RoomOverviewScreen: View {
         RoomScreenFrame(headline: isScanShowing ? .words(running ? "Scanning your Mac" : "Scan finished") : words.headline,
                         supporting: isScanShowing ? RoomScanTile.progress(tiles) : words.supporting,
                         supportingMasked: !isScanShowing,
-                        note: isScanShowing ? "A scan only reads. Nothing moves." : words.note,
-                        noteMasked: !isScanShowing && words.noteHasSize,
+                        note: isScanShowing ? "A scan only reads. Nothing moves." : RoomOverviewWords.reviewPromise,
                         noteAccessory: isScanShowing ? nil : AnyView(links),
-                        headlineAccessory: isScanShowing || couldGoBytes == 0 ? nil : AnyView(more)) {
+                        separatesNoteAccessory: !isScanShowing,
+                        headlineAccessory: isScanShowing ? nil : AnyView(headlineActions),
+                        headlineLineLimit: 1) {
             VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
                 if isScanShowing {
                     RoomScanBoard(tiles: tiles, color: Self.color) { id in
@@ -163,9 +201,12 @@ struct RoomOverviewScreen: View {
                     VStack(spacing: RoomTokens.Screen2.planGap) {
                         RoomOverviewFloorPlanView(plan: plan, prompt: mapPrompt)
                         if couldGoBytes > 0 {
-                            RoomOverviewWays(ways: RoomOverviewWays.ways(couldGo, dots: plan.dots)) { navigate(.clean) }
+                            RoomOverviewWays(ways: RoomOverviewWays.ways(couldGo, dots: plan.dots), open: { part in
+                                if part == .untouched, let sortThrough { sortThrough() } else { navigate(.clean) }
+                            }, sortsUntouched: sortThrough != nil)
                         }
                     }
+                    volumeChange(words)
                     grew
                 } else {
                     Button("Read free space again", action: retryCapacity).roomLink(accent)
@@ -226,7 +267,7 @@ struct RoomOverviewScreen: View {
         case .makeRoom:
             return RoomDockAction(title: "Clean Up", enabled: cacheModel?.isWorking != true,
                                   hint: "Opens Clean Up, where you pick what goes",
-                                  identifier: "RoomOverviewMakeRoom", perform: makeRoom)
+                                  identifier: "RoomOverviewMakeRoom", perform: { navigate(.clean) })
         case .trash:
             return .trash(openTrash)
         }

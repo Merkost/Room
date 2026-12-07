@@ -45,6 +45,7 @@ struct RoomSource: Identifiable, Sendable {
     let name: String
     let subtitle: String
     let path: String
+    let previewURL: URL?
     let notes: String
     let symbol: String
     let category: RoomCategory
@@ -72,7 +73,7 @@ struct RoomCacheRow: Identifiable, Sendable, Equatable {
     let id: String
     let sourceID: String
     let name: String
-    let path: String
+    let previewURL: URL?
     let note: String
     let bytes: Int64
 
