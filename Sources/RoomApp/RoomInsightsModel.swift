@@ -47,6 +47,8 @@ final class RoomInsightsModel {
     func setDiskInspectorVisible(_ visible: Bool) { diskInspectorVisible = visible }
     func compareDiskMap() { diskComparisonRequest += 1 }
     private(set) var homeTree: RoomStoredTree?
+    private var homeMapRevision = UUID()
+    var sortMapRevision: UUID? { isMappingHome || homeTree == nil ? nil : homeMapRevision }
     private(set) var applicationsTree: RoomStoredTree?
     private(set) var isMappingHome = false
     private(set) var stoppedMappingHome = false
@@ -320,7 +322,7 @@ final class RoomInsightsModel {
 
     func clearDiskHistory() async {
         await treeStore.clearMemory()
-        homeTree = nil
+        replaceHomeTree(nil)
         applicationsTree = nil
         diskURL = nil
         diskReport = nil
@@ -538,7 +540,8 @@ final class RoomInsightsModel {
                 // The saved map takes the new sizes too, so Overview and a relaunch show them.
                 if !result.cancelled, let splicedRootID,
                    let saved = await self.treeStore.splice(rootID: splicedRootID, at: spliceAt, with: mapped.tree) {
-                    if self.homeTree?.rootID == saved.rootID { self.homeTree = saved }
+                    guard self.diskGeneration == generation else { return }
+                    if self.homeTree?.rootID == saved.rootID { self.replaceHomeTree(saved) }
                     if self.applicationsTree?.rootID == saved.rootID { self.applicationsTree = saved }
                 }
                 guard self.diskGeneration == generation else { return }
@@ -551,7 +554,7 @@ final class RoomInsightsModel {
             self.isReviewingCompletedDiskScan = !result.cancelled
             if mapsHome {
                 // A stopped walk never takes the place of a complete home map; only Disk Map shows what it measured.
-                if !result.cancelled || self.homeTree?.cancelled != false { self.homeTree = self.diskMap.current }
+                if !result.cancelled || self.homeTree?.cancelled != false { self.replaceHomeTree(self.diskMap.current) }
                 self.isMappingHome = false
                 self.stoppedMappingHome = result.cancelled
                 self.volumeHistory.recordKinds(mapped.tree.kindBytes, at: mapped.report.scannedAt,
@@ -573,7 +576,7 @@ final class RoomInsightsModel {
             // After a relaunch the complete map may only be on disk when a rescan is stopped.
             if mapsHome, result.cancelled, let saved = await self.treeStore.home(), !saved.cancelled,
                self.diskGeneration == generation {
-                self.homeTree = saved
+                self.replaceHomeTree(saved)
             }
             guard self.diskGeneration == generation else { return }
             // A stopped walk still publishes measured items. Once a completed
@@ -905,12 +908,21 @@ final class RoomInsightsModel {
 
     func refreshHomeMap() async {
         // A stopped first map exists only here; a complete one is read again, so a forgotten folder leaves it.
-        if !isMappingHome, !stoppedMappingHome || homeTree?.cancelled == false { homeTree = await treeStore.home() }
+        if !isMappingHome, !stoppedMappingHome || homeTree?.cancelled == false {
+            let revision = homeMapRevision
+            let saved = await treeStore.home()
+            if !isMappingHome, revision == homeMapRevision, homeTree != saved { replaceHomeTree(saved) }
+        }
         #if !ROOM_APP_STORE
         if let scope = fileAccess.scope(for: applicationsFolder) {
             applicationsTree = await treeStore.current(rootID: diskRootID(url: applicationsFolder, scope: scope))
         }
         #endif
+    }
+
+    private func replaceHomeTree(_ tree: RoomStoredTree?) {
+        homeTree = tree
+        homeMapRevision = UUID()
     }
 
     func previousHomeTreeForHistory() async -> RoomStoredTree? {

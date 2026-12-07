@@ -402,3 +402,21 @@ extension URL {
         return URL(fileURLWithPath: "/" + components.joined(separator: "/"), isDirectory: hasDirectoryPath)
     }
 }
+
+/// A comparison key for protection rules on case-insensitive, normalization-insensitive volumes.
+/// Keep the original path for filesystem calls.
+package struct RoomProtectionPath: Hashable, Sendable {
+    private static let locale = Locale(identifier: "en_US_POSIX")
+    private let folded: String
+
+    package init(_ path: String) {
+        folded = path.folding(options: .caseInsensitive, locale: Self.locale).precomposedStringWithCanonicalMapping
+    }
+
+    package func contains(_ other: Self) -> Bool {
+        let prefix = folded.hasSuffix("/") ? folded : folded + "/"
+        return self == other || other.folded.utf8.starts(with: prefix.utf8)
+    }
+
+    package func overlaps(_ other: Self) -> Bool { contains(other) || other.contains(self) }
+}

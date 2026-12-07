@@ -178,7 +178,7 @@ final class RoomFolderTrashModel {
         var found: [Set<FolderCaution>] = []
         for request in review.requests {
             guard !Task.isCancelled else { return [] }
-            found.append(request.project == nil ? await engine.cautions(for: request.url) : [])
+            found.append(request.project == nil ? await engine.cautions(for: request) : [])
         }
         return Task.isCancelled ? [] : found
     }

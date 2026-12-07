@@ -5,6 +5,7 @@ import SwiftUI
 struct RoomSortPreview: View {
     let item: RoomSortItem
     let size: CGSize
+    let home: URL
     @Environment(\.roomHide) private var hide
     @State private var files: [URL] = []
 
@@ -30,7 +31,9 @@ struct RoomSortPreview: View {
             files = []
             guard let folder else { return }
             let scope = RoomFileAccess.shared.scope(for: folder)
-            let search = Task.detached(priority: .utility) { RoomSortFolderPreviews.largest(in: folder, scope: scope) }
+            let search = Task.detached(priority: .utility) { [home] in
+                RoomSortFolderPreviews.largest(in: folder, home: home, scope: scope)
+            }
             let found = await withTaskCancellationHandler { await search.value } onCancel: { search.cancel() }
             if !Task.isCancelled { files = found }
         }
@@ -57,11 +60,15 @@ struct RoomSortPreview: View {
 }
 
 private nonisolated enum RoomSortFolderPreviews {
-    static func largest(in folder: URL, scope: URL?) -> [URL] {
+    static func largest(in folder: URL, home: URL, scope: URL?) -> [URL] {
         let held = scope?.startAccessingSecurityScopedResource() == true
         defer { if held { scope?.stopAccessingSecurityScopedResource() } }
+        return (try? withoutDatalessMaterialization { localLargest(in: folder, home: home) }) ?? []
+    }
+
+    private static func localLargest(in folder: URL, home: URL) -> [URL] {
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .totalFileAllocatedSizeKey]
-        guard localDirectory(folder), folder.resolvingSymlinksInPath().path == folder.path,
+        guard let info = localSortMetadata(folder, under: home), info.st_mode & S_IFMT == S_IFDIR,
               let walk = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: Array(keys),
                                                         options: [.skipsHiddenFiles, .skipsPackageDescendants])
         else { return [] }

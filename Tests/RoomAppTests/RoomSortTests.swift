@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import CoreGraphics
 @testable import RoomCore
@@ -48,7 +49,10 @@ struct RoomSortTests {
         let originalCard = model.cardID
         model.choose(.trash, forCard: originalCard)
         let pile = model.session.pile
-        #expect(model.canReview(pile))
+        #expect(model.canReview(pile, revision: nil))
+        let rule = RoomIgnoreRule(id: UUID(), path: a.id.lowercased(), accessFolderID: nil, addedAt: now)
+        #expect(!model.canReview(pile, revision: nil, rules: [rule]))
+        #expect(!model.canReview(pile, revision: nil, trashed: [a.id.lowercased()]))
         model.choose(.trash, forCard: originalCard)
         #expect(model.session.current == b)
         model.undo()
@@ -59,7 +63,7 @@ struct RoomSortTests {
         model.choose(.trash)
         model.undo()
         #expect(model.session.pile == pile)
-        #expect(!model.canReview(pile))
+        #expect(!model.canReview(pile, revision: nil))
     }
 
     @Test @MainActor func aReceiptThatCouldNotFinishWritingSurvivesHistoryReload() async throws {
@@ -194,6 +198,10 @@ struct RoomSortTests {
         #expect(installer.bytes == 10_485_760)
         #expect(installer.fileCount == 1)
         #expect(installer.stamp == FolderTrashEngine.stamp(of: package))
+        let rule = RoomIgnoreRule(id: UUID(), path: content.path.uppercased(), accessFolderID: nil, addedAt: after)
+        let protected = RoomSortSearch.find(in: tree, root: root, rules: [rule], trashed: [], keeps: [], now: after, smallest: 1)
+        let offersInstaller = protected.contains { $0.installer }
+        #expect(!offersInstaller)
         let limited = RoomSortSearch.find(in: tree, root: root, rules: [], trashed: [], keeps: [],
                                           now: after, smallest: 1, installerReads: 1, ownReads: 0)
         #expect(limited.isEmpty)
@@ -225,12 +233,28 @@ struct RoomSortTests {
             RoomStoredTree(rootID: "sample", displayPath: "~", scannedAt: date, cancelled: false, issueCount: 0,
                            tree: node("", children: [node("Movies", children: [node("Movies/" + url.lastPathComponent)])]))
         }
-        await model.load(map: map(for: a, date: now), home: root, scopes: [], ignored: nil, trash: trash, now: now)
+        let originalRevision = UUID()
+        let originalMap = map(for: a, date: now)
+        await model.load(map: originalMap, revision: originalRevision,
+                         home: root, scopes: [], ignored: nil, trash: trash, now: now)
+        #expect(model.isLoaded(revision: originalRevision))
         #expect(model.session.current?.url == a)
         model.choose(.trash)
-        await model.load(map: map(for: b, date: now.addingTimeInterval(1)), home: root, scopes: [], ignored: nil, trash: trash, now: now)
+        let pile = model.session.pile
+        let rescannedRevision = UUID()
+        #expect(model.canReview(pile, revision: originalRevision))
+        #expect(!model.isLoaded(revision: rescannedRevision))
+        await model.load(map: originalMap, revision: rescannedRevision,
+                         home: root, scopes: [], ignored: nil, trash: trash, now: now)
+        #expect(model.session.pile == pile)
+        #expect(!model.canReview(pile, revision: originalRevision))
+        #expect(model.canReview(pile, revision: rescannedRevision))
+        await model.load(map: map(for: b, date: now), revision: UUID(),
+                         home: root, scopes: [], ignored: nil, trash: trash, now: now)
         #expect(model.session.current?.url == b)
         #expect(model.session.pile.isEmpty)
+        await model.load(map: nil, revision: nil, home: root, scopes: [], ignored: nil, trash: trash, now: now)
+        #expect(!model.isLoaded(revision: nil))
     }
 
     @Test func sortRejectsAStaleMapSizeAndAnInstallerWithNewContents() throws {
@@ -390,6 +414,40 @@ struct RoomSortTests {
         #expect(UntouchedFinder.find(in: tree, root: root, now: now).isEmpty)
         try Data([3, 4]).write(to: urls[1])
         #expect(Set(find()) == [urls[0], urls[1]])
+    }
+
+    @Test func caseOnlyRenameKeepsTheItemAndItsContainingFolderOutOfSort() throws {
+        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("Movies/Clips", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let original = folder.appendingPathComponent("Clip.mov")
+        let renamed = folder.appendingPathComponent("clip.mov")
+        try Data([1]).write(to: original)
+        let now = Date().addingTimeInterval(400 * 86_400)
+        let stamp = try #require(FolderTrashEngine.stamp(of: original))
+        let kept = RoomSortKeep(.init(url: original, bytes: 4096, changedAt: now, fileCount: 1,
+                                      kind: .media, installer: false, stamp: stamp), keptAt: now)
+        try #require(rename(original.path, renamed.path) == 0)
+        #expect(FolderTrashEngine.identity(of: renamed)?.inode == stamp.inode)
+        func node(_ path: String, children: [RoomTreeNode] = []) -> RoomTreeNode {
+            .init(name: (path as NSString).lastPathComponent, relativePath: path, allocatedBytes: 90_000_000,
+                  fileCount: 1, kindBytes: [:], isPartial: false, isDirectory: !children.isEmpty, children: children, other: nil)
+        }
+        let clips = node("Movies/Clips", children: [node("Movies/Clips/clip.mov")])
+        let tree = node("", children: [node("Movies", children: [clips])])
+        func find(rules: [RoomIgnoreRule] = [], keeps: [RoomSortKeep] = []) -> [RoomSortItem] {
+            RoomSortSearch.find(in: tree, root: root, rules: rules, trashed: [], keeps: keeps, now: now, smallest: 1)
+        }
+        #expect(find().map(\.url) == [folder])
+        #expect(find(keeps: [kept]).isEmpty)
+        let rule = RoomIgnoreRule(id: UUID(), path: original.path, accessFolderID: nil, addedAt: now)
+        #expect(find(rules: [rule]).isEmpty)
+        #expect(RoomSortSearch.overlaps(original.path, renamed.path))
+        if FolderTrashEngine.identity(of: original)?.inode == stamp.inode {
+            try Data([2, 3]).write(to: renamed)
+            #expect(find(keeps: [kept]).map(\.url) == [folder])
+        }
     }
 
     @Test func aChangedDescendantFailsAndTheOtherItemCanBeRestored() async throws {

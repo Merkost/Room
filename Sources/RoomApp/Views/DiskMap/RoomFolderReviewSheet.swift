@@ -154,7 +154,8 @@ struct RoomFolderReviewSheet: View {
     private var reclaimTargets: [RoomReclaimTarget]? {
         guard phase == .reviewing, !hide.masksNow else { return nil }
         return review.requests.compactMap {
-            RoomReclaimTarget(url: $0.url, expected: .init(device: $0.device, inode: $0.inode))
+            RoomReclaimTarget(url: $0.url, expected: .init(device: $0.device, inode: $0.inode),
+                              sortHome: $0.expectedStamp == nil ? nil : model.home)
         } + cacheURLs.compactMap { RoomReclaimTarget(url: $0) }
     }
 
@@ -279,6 +280,11 @@ struct RoomFolderReviewSheet: View {
             movedCaches = await caches?.move() ?? 0
             // Everything else dropped out of the review, so there is no folder receipt to write.
             if review.requests.isEmpty { return close(nil) }
+            if review.requests.contains(where: { $0.expectedStamp != nil }), !stillAllowed() {
+                changed = true
+                phase = .reviewing
+                return
+            }
             let receipt = await model.move(review.accepting(cautions))
             if let receipt, receipt.failedCount == 0, !receipt.receiptWriteFailed, RoomFolderTrashModel.stranded(receipt) == nil {
                 close(receipt)

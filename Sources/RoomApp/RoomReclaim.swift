@@ -11,8 +11,9 @@ nonisolated struct RoomReclaimTarget: Equatable, Sendable {
     let url: URL
     let scope: URL?
     let expected: Identity?
+    let sortHome: URL?
 
-    @MainActor init?(url: URL?, expected: Identity? = nil) {
+    @MainActor init?(url: URL?, expected: Identity? = nil, sortHome: URL? = nil) {
         guard let url, url.isFileURL else { return nil }
         let scope = RoomFileAccess.shared.scope(for: url)
         #if ROOM_APP_STORE
@@ -21,6 +22,7 @@ nonisolated struct RoomReclaimTarget: Equatable, Sendable {
         self.url = url
         self.scope = scope
         self.expected = expected
+        self.sortHome = sortHome
     }
 }
 
@@ -51,6 +53,16 @@ actor RoomReclaimCache {
         #if ROOM_APP_STORE
         guard hasScope else { return nil }
         #endif
+        if let home = target.sortHome {
+            return try? withoutDatalessMaterialization {
+                guard localSortMetadata(target.url, under: home) != nil else { return nil }
+                return estimateLocal(target, refresh: refresh)
+            }
+        }
+        return estimateLocal(target, refresh: refresh)
+    }
+
+    private func estimateLocal(_ target: RoomReclaimTarget, refresh: Bool) -> ReclaimEstimate? {
         guard let version = Version(target.url),
               target.expected == nil || target.expected == version.identity else { return nil }
         if !refresh, let (cachedVersion, cached) = estimates[version.identity], cachedVersion == version {
