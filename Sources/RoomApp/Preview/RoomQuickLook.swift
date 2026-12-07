@@ -66,12 +66,11 @@ private struct RoomQuickLook<Menu: View>: ViewModifier {
     @State private var pending: UUID?
     @State private var preview: RoomPreviewAccess?
     @State private var hovering = false
-    @State private var visible = false
 
     private struct Refresh: Equatable {
         let target: RoomPreviewTarget?
         let scan: RoomPreviewScan
-        let watch: Bool
+        let attended: Bool
     }
 
     private struct Snapshot: Equatable {
@@ -89,7 +88,6 @@ private struct RoomQuickLook<Menu: View>: ViewModifier {
         let target = url?.hasDirectoryPath == true ? nil : RoomPreviewTarget(url: url, hide: hide)
         let activeTarget = behindSheet ? nil : target
         let focused = focusedRow?() ?? rowFocused
-        let watch = visible || focused || hovering
         let fileState = activeTarget == checked?.target && scan == checked?.scan ? checked?.fileState : nil
         let available = fileState != nil && fileState != .unavailable
         let action = target.map { target in
@@ -104,7 +102,6 @@ private struct RoomQuickLook<Menu: View>: ViewModifier {
             .environment(\.roomPreviewFileState, fileState)
             .focusedValue(\.roomQuickLookAction, focused && available ? action : nil)
             .onHover { hovering = $0 }
-            .onScrollVisibilityChange(threshold: 0.01) { visible = $0 }
             .background {
                 if let action {
                     RoomQuickLookRow(action: action, focused: focusedRow ?? { $rowFocused.wrappedValue },
@@ -121,14 +118,11 @@ private struct RoomQuickLook<Menu: View>: ViewModifier {
             }
             .quickLookPreview(Binding(get: { activeTarget == nil ? nil : preview?.url },
                                       set: { if $0 == nil { preview = nil } }))
-            .task(id: Refresh(target: activeTarget, scan: scan, watch: watch)) {
+            .task(id: Refresh(target: activeTarget, scan: scan, attended: focused || hovering)) {
                 guard let action, activeTarget != nil else { return }
-                // A scan refreshes mounted rows. Keep watching the ones someone can see or interact with.
-                repeat {
-                    _ = await action.open(wantsPreview: false)
-                    guard watch else { return }
-                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
-                } while !Task.isCancelled
+                // Looked at when the row appears, after a scan, and when someone points at it or focuses it.
+                // Opening a preview checks again, so nothing here needs to watch the file.
+                _ = await action.open(wantsPreview: false)
             }
             .task(id: Opening(target: activeTarget, id: pending)) {
                 guard pending != nil, let action, activeTarget != nil else { return }
