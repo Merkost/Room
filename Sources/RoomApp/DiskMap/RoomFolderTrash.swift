@@ -89,6 +89,10 @@ final class RoomFolderTrashModel {
         static let cleanUp = "cleanup"
         var isCleanUp: Bool { origin == Self.cleanUp }
         var bytes: Int64 { requests.reduce(0) { $0 + $1.bytes } }
+        var repeatedNameParents: [URL?] {
+            let counts = Dictionary(names.map { ($0, 1) }, uniquingKeysWith: +)
+            return names.indices.map { counts[names[$0], default: 0] > 1 ? requests[$0].url.deletingLastPathComponent() : nil }
+        }
 
         /// Several reviews as one. A single one stays what it was, so its own words still fit.
         /// What was chosen and is in none of them is named as dropped, even when nothing is left to move.
@@ -148,7 +152,9 @@ final class RoomFolderTrashModel {
     #endif
 
     func load() async {
-        receipts = await engine.history()
+        let history = await engine.history()
+        guard !Task.isCancelled else { return }
+        receipts = history
         await look()
     }
 
@@ -171,9 +177,10 @@ final class RoomFolderTrashModel {
     func cautions(for review: Review) async -> [Set<FolderCaution>] {
         var found: [Set<FolderCaution>] = []
         for request in review.requests {
+            guard !Task.isCancelled else { return [] }
             found.append(request.project == nil ? await engine.cautions(for: request.url) : [])
         }
-        return found
+        return Task.isCancelled ? [] : found
     }
 
     /// Builds the review from ticked rooms, capturing each folder's identity now; rooms Room cannot verify drop out.
@@ -259,7 +266,9 @@ final class RoomFolderTrashModel {
             message = "Room could not save a receipt, so nothing moved."
             return nil
         }
-        if receipt.movedCount > 0 { receipts.insert(receipt, at: 0) }
+        if receipt.movedCount > 0, !receipts.contains(where: { $0.id == receipt.id }) {
+            receipts.insert(receipt, at: 0)
+        }
         message = Self.summary(receipt)
         if receipt.canRestore { lastMovedID = receipt.id }
         await look()

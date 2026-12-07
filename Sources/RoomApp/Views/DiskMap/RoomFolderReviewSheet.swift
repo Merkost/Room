@@ -47,10 +47,11 @@ struct RoomFolderReviewSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     let (own, rebuilt) = parts
+                    let parents = review.repeatedNameParents
                     if hasParts { part("May be your only copy") }
-                    ForEach(own, id: \.self) { row(index: $0, request: review.requests[$0]) }
+                    ForEach(own, id: \.self) { row(index: $0, request: review.requests[$0], parent: parents[$0]) }
                     if hasParts { part("Your apps and tools make these again").padding(.top, RoomTokens.Space.row) }
-                    ForEach(rebuilt, id: \.self) { row(index: $0, request: review.requests[$0]) }
+                    ForEach(rebuilt, id: \.self) { row(index: $0, request: review.requests[$0], parent: parents[$0]) }
                     ForEach(caches?.rows ?? []) { cacheRow($0) }
                 }
             }
@@ -111,7 +112,10 @@ struct RoomFolderReviewSheet: View {
         .frame(width: RoomTokens.Screen2.sheetWidth + 60)
         .interactiveDismissDisabled(phase == .moving)
         .onExitCommand { if phase == .reviewing { dismiss() } }
-        .task(id: review.id) { cautions = await model.cautions(for: review) }
+        .task(id: review.id) {
+            let found = await model.cautions(for: review)
+            if !Task.isCancelled { cautions = found }
+        }
     }
 
     /// The person's own things, then what comes back by itself.
@@ -184,14 +188,24 @@ struct RoomFolderReviewSheet: View {
         .roomQuickLook(url, focusRow: true) { EmptyView() }
     }
 
-    private func row(index: Int, request: FolderTrashRequest) -> some View {
+    private func row(index: Int, request: FolderTrashRequest, parent: URL?) -> some View {
         let item: FolderTrashItem? = if case .outcome(let receipt) = phase { receipt?.items[safe: index] } else { nil }
         let isFolder = request.project != nil || request.url.hasDirectoryPath
         let url = phase == .reviewing && !isFolder ? request.url : nil
         return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: RoomTokens.Space.row) {
                 RoomThumbnail(url: url, size: RoomTokens.Screen2.iconSmall, fallback: isFolder ? .folder : .doc)
-                RoomMaskable(review.names[index], kind: .name).lineLimit(1)
+                VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
+                    RoomMaskable(review.names[index], kind: .name).lineLimit(1)
+                    if let parent {
+                        let path = (parent.path as NSString).abbreviatingWithTildeInPath
+                        RoomMaskable(path, kind: .name)
+                            .font(RoomTokens.Typography.caption)
+                            .foregroundStyle(RoomTokens.Ink.secondary)
+                            .lineLimit(1).truncationMode(.middle)
+                            .help(hide.masksNow ? "" : path)
+                    }
+                }
                 Spacer(minLength: RoomTokens.Space.row)
                 if let item, item.status != .trashed {
                     Text("Stayed").foregroundStyle(RoomTokens.Ink.secondary)

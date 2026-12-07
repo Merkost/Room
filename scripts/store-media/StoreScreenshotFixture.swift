@@ -665,7 +665,7 @@ struct StoreScreenshotFixture: View {
         if CommandLine.arguments.contains("--done") {
             while session.current != nil { session.choose(.keep) }
         }
-        let model = RoomSortModel(store: RoomSortStore(state: state))
+        let model = RoomSortModel(store: RoomSortStore(writer: RoomStateWriter(store: state)))
         model.debugInstall(session)
         return model
     }

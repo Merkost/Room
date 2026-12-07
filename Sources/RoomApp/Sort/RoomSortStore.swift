@@ -27,17 +27,17 @@ final class RoomSortStore {
 
     private(set) var records: [RoomSortKeep] = []
     private(set) var writeFailed = false
-    @ObservationIgnored private let state: RoomStateStore
+    @ObservationIgnored private let writer: RoomStateWriter
     @ObservationIgnored private var pendingLoad: Task<RoomStateLoad<[RoomSortKeep]>, Never>?
     @ObservationIgnored private var loaded = false
     @ObservationIgnored private var generation: UInt64 = 0
 
-    init(state: RoomStateStore = .shared) { self.state = state }
+    init(writer: RoomStateWriter = .shared) { self.writer = writer }
 
     func load() async {
         guard !loaded else { return }
         if pendingLoad == nil {
-            pendingLoad = Task { [state] in await state.load([RoomSortKeep].self, from: .sortKeeps) }
+            pendingLoad = Task { [state = writer.store] in await state.load([RoomSortKeep].self, from: .sortKeeps) }
         }
         let result = await pendingLoad?.value
         guard !loaded else { return }
@@ -46,27 +46,23 @@ final class RoomSortStore {
         pendingLoad = nil
     }
 
-    @discardableResult func remember(_ item: RoomSortItem, at now: Date) -> Task<Void, Never> {
+    func remember(_ item: RoomSortItem, at now: Date) {
         records.removeAll { $0.path == item.id || !$0.isCurrent(at: now) }
         records.append(RoomSortKeep(item, keptAt: now))
-        return save()
+        save()
     }
 
-    @discardableResult func forget(_ item: RoomSortItem, at now: Date) -> Task<Void, Never> {
+    func forget(_ item: RoomSortItem, at now: Date) {
         records.removeAll { $0.matches(item, now: now) || !$0.isCurrent(at: now) }
-        return save()
+        save()
     }
 
-    private func save() -> Task<Void, Never> {
+    private func save() {
         generation &+= 1
         let write = generation
-        return Task { [state, records] in
-            do {
-                try await state.write(records, to: .sortKeeps, generation: write)
-                if generation == write { writeFailed = false }
-            } catch {
-                if generation == write { writeFailed = true }
-            }
+        writer.submit(records, to: .sortKeeps) { [weak self] success in
+            guard let self, generation == write else { return }
+            writeFailed = !success
         }
     }
 }

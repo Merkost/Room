@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// An installer that has sat in Downloads for a while. Most can be fetched again; Room only lists them.
@@ -25,22 +26,35 @@ public enum OldInstallerFinder {
 
     /// Looks in each folder and in the folders straight inside it. Largest first.
     public static func find(in folders: [URL], now: Date, mostLookedAt: Int = 4_000) -> [OldInstaller] {
-        var found: [OldInstaller] = []
+        let found: [OldInstaller] = candidates(in: folders, mostLookedAt: mostLookedAt).compactMap { item in
+            guard !Task.isCancelled, let values = try? item.resourceValues(forKeys: Set(keys)),
+                  let changed = changed(values), now.timeIntervalSince(changed) >= minimumAge else { return nil }
+            let (bytes, files) = values.isDirectory == true ? size(of: item) : (Int64(values.totalFileAllocatedSize ?? 0), 1)
+            return bytes >= smallest ? OldInstaller(url: item, bytes: bytes, changedAt: changed, fileCount: files) : nil
+        }
+        return found.sorted { $0.bytes == $1.bytes ? $0.url.path < $1.url.path : $0.bytes > $1.bytes }
+    }
+
+    /// Bounded shallow discovery. Sort sizes packages separately with its shared observation budget.
+    package static func candidates(in folders: [URL], mostLookedAt: Int = 4_000) -> [URL] {
+        var found: [URL] = []
         var looked = 0
         func look(_ folder: URL, deeper: Bool) {
-            guard !Task.isCancelled, looked < mostLookedAt else { return }
-            let items = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys,
-                                                                      options: [.skipsHiddenFiles])) ?? []
+            var info = stat()
+            var parent = stat()
+            guard !Task.isCancelled, looked < mostLookedAt, lstat(folder.path, &info) == 0,
+                  info.st_mode & S_IFMT == S_IFDIR, info.st_flags & UInt32(SF_DATALESS) == 0,
+                  lstat(folder.deletingLastPathComponent().path, &parent) == 0, parent.st_dev == info.st_dev,
+                  let items = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys,
+                      options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants]) else { return }
             // Everything right here is seen before any folder is entered, so a crowded one can't use up the budget.
             var inside: [URL] = []
-            for item in items {
+            for case let item as URL in items {
                 looked += 1
                 guard looked <= mostLookedAt, !Task.isCancelled else { return }
                 guard let values = try? item.resourceValues(forKeys: Set(keys)), values.isSymbolicLink != true else { continue }
                 if extensions.contains(item.pathExtension.lowercased()) {
-                    guard let changed = changed(values), now.timeIntervalSince(changed) >= minimumAge else { continue }
-                    let (bytes, files) = values.isDirectory == true ? size(of: item) : (Int64(values.totalFileAllocatedSize ?? 0), 1)
-                    if bytes >= smallest { found.append(OldInstaller(url: item, bytes: bytes, changedAt: changed, fileCount: files)) }
+                    found.append(item)
                 } else if deeper, values.isDirectory == true {
                     inside.append(item)
                 }
@@ -48,7 +62,7 @@ public enum OldInstallerFinder {
             for folder in inside { look(folder, deeper: false) }
         }
         for folder in folders { look(folder, deeper: true) }
-        return found.sorted { $0.bytes == $1.bytes ? $0.url.path < $1.url.path : $0.bytes > $1.bytes }
+        return found
     }
 
     /// Asked again just before it moves: whatever sits at this path now must itself have sat unchanged.

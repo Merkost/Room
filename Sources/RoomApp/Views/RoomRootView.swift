@@ -485,9 +485,13 @@ struct RoomRootView: View {
     }
 
     private func sortScreen(_ sort: RoomSortModel) -> some View {
-        let map = insights.homeTree
+        let map = insights.isMappingHome ? nil : insights.homeTree
         return RoomSortView(model: sort, home: insights.suggestedHome, folderTrash: folderTrash,
                             ignored: model.ignoreStore, hasMap: map != nil, isScanning: insights.isMappingHome,
+                            isCurrentMap: {
+                                !insights.isMappingHome && insights.homeTree?.scannedAt != nil
+                                    && insights.homeTree?.scannedAt == sort.loadedMapDate
+                            },
                             canScan: insights.canChooseDiskLocation, scan: insights.scanHome, stop: insights.cancelDiskScan,
                             close: { self.sort = nil }) { receipt in
             cleanUp.removeMoved(receipt)
@@ -496,7 +500,6 @@ struct RoomRootView: View {
         }
         .task { await insights.refreshHomeMap() }
         .task(id: map?.scannedAt) {
-            guard let map else { return }
             await sort.load(map: map, home: insights.suggestedHome, scopes: insights.readableFolders,
                             ignored: model.ignoreStore, trash: folderTrash)
         }
