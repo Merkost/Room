@@ -71,18 +71,18 @@ A clearer picture, faster.
 
 ## Screenshots
 
-Eight, in this order, from [`shots.json`](../scripts/store-media/shots.json). Black and white only: one short headline, one quieter line, and the app as large as it can be, so it still reads at search-result size. Light windows sit on black and dark windows on white; the colour is the app's own. No badges, callouts or gradients. The first frame carries the mark and the name's promise.
+Eight, in this order, from [`shots.json`](../scripts/store-media/shots.json). Black and white only, with large headlines that still read at search-result size. Light windows sit on black and dark windows on white; the colour is the app's own. No badges or callouts. The first frame leans its window back to catch the eye. Every other frame is flat and arranges words and picture its own way.
 
-| # | Headline | Line under it | Frame |
+| # | Headline | Layout | Frame |
 | --- | --- | --- | --- |
-| 1 | Make space. | See what’s filling your Mac. | Black |
-| 2 | Find the big stuff. | Every folder, sized and sorted. | White |
-| 3 | System Data, explained. | What fills it, under names you know. | Black |
-| 4 | Forgotten files. | Big, old and easy to miss. | White |
-| 5 | Developer files, sized. | Builds, simulators and AI tools. | Black |
-| 6 | Changed your mind? | Put it back, until you empty Trash. | White |
-| 7 | Share the picture. | Your storage, with no names in it. | Black |
-| 8 | Always in view. | Free space and memory in your menu bar. | White |
+| 1 | Mac full? Make space. | Words above the leaning window | Black |
+| 2 | Spot the space hogs. | Words beside the Biggest list | White |
+| 3 | System Data, decoded. | Picture first, words below | Black |
+| 4 | Forgot about these? | Close-up running off the edges | White |
+| 5 | Your code is small. Your builds aren’t. | Small line, huge line, whole window | Black |
+| 6 | Oops? Put it back. *Until you empty Trash.* | Words above and below the list | White |
+| 7 | Flex your free space. | The picture fills the frame, with a small headline | Black |
+| 8 | Space, at a glance. | Menu bar panel top right, words bottom left | White |
 
 ## Product page links
 
@@ -116,7 +116,7 @@ media_dir=$(mktemp -d "${TMPDIR:-/tmp}/room-store-media.XXXXXX")
 zsh scripts/store-media/capture-all.zsh "$media_dir"
 ```
 
-`capture-all.zsh` builds the fixture, captures every scene into `captures/`, and renders the eight 2880×1800 opaque sRGB listing screenshots into `screenshots/` from the [shot manifest](../scripts/store-media/shots.json). The System Data frame is taken with “About these sizes” open and the developer frame with Devices chosen; both are pressed by window position, so check those two after a layout change. Window capture needs an unlocked screen; each sample window comes to the front for a moment and captures itself, so no Screen Recording permission is needed. On a locked or headless Mac add `--render`: each window is drawn into a bitmap instead, which cannot hold Liquid Glass, so recapture the real windows before submitting a listing.
+`capture-all.zsh` builds the fixture, captures every scene into `captures/`, and renders the eight 2880×1800 opaque sRGB listing screenshots into `screenshots/` from the [shot manifest](../scripts/store-media/shots.json). The developer frame is taken with Devices chosen, pressed by window position. Frames 2, 4, 6, 7 and 8 show a crop given as fractions of the capture, so check them and the developer frame after a layout change. Window capture needs an unlocked screen; each sample window comes to the front for a moment and captures itself, so no Screen Recording permission is needed. On a locked or headless Mac add `--render`: each window is drawn into a bitmap instead, which cannot hold Liquid Glass, so recapture the real windows before submitting a listing.
 
 The ad hoc signed fixture displays the Store UI with made-up storage, projects and memory history, and only cleanup the Store edition can do. It has a separate bundle identifier, writes its sample data under a neutral temporary folder because the review sheet shows sample paths, and rejects moves to Trash. The Monitor composition shows the native readout without the macOS menu bar anchor. [Apple screenshot specifications](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/)
 
