@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import RoomCore
 
 nonisolated enum RoomPreviewEligibility {
     struct FileVersion: Hashable, Sendable {
@@ -24,7 +25,12 @@ nonisolated enum RoomPreviewEligibility {
         return false
     }
 
+    /// Looking is never a reason for macOS to fetch a cloud file or folder.
     static func item(at url: URL, readStat: (URL) -> stat? = readStat) -> Item {
+        (try? withoutDatalessMaterialization { localItem(at: url, readStat: readStat) }) ?? .unavailable
+    }
+
+    private static func localItem(at url: URL, readStat: (URL) -> stat?) -> Item {
         guard url.isFileURL, let info = readStat(url) else { return .unavailable }
         let kind = info.st_mode & mode_t(S_IFMT)
         if kind == mode_t(S_IFDIR) { return .folder }

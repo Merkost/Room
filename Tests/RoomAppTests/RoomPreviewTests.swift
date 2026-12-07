@@ -74,6 +74,16 @@ struct RoomPreviewTests {
         }))
     }
 
+    @Test func lookingNeverMakesMacOSFetchACloudItem() throws {
+        let fixture = try Fixture()
+        var policy: Int32?
+        _ = RoomPreviewEligibility.item(at: fixture.file, readStat: { _ in
+            policy = getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD)
+            return nil
+        })
+        #expect(policy == IOPOL_MATERIALIZE_DATALESS_FILES_OFF)
+    }
+
     @Test func foldersKeepTheirGlyphWithoutCallingTheGenerator() async throws {
         let fixture = try Fixture()
         let probe = GeneratorProbe()

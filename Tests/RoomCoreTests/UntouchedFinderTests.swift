@@ -44,6 +44,27 @@ struct UntouchedFinderTests {
         #expect(found == ["Downloads/old.zip", "Movies/wedding.mov"])
     }
 
+    @Test func sortLeavesOutNamesThatChangedCaseSinceTheScan() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        try write("Movies/clip.mov", in: home)
+        try write("Movies/Renders/a.mov", in: home)
+        func offered(file: String, folder: String) -> [String] {
+            var remaining = 1_000
+            let tree = node("", gb: 100, directory: true, [node("Movies", gb: 9, directory: true, [
+                node("Movies/\(file)", gb: 5),
+                node("Movies/\(folder)", gb: 4, directory: true, [node("Movies/\(folder)/a.mov", gb: 4)])])])
+            return UntouchedFinder.findForSort(in: tree, root: home, excluding: [], reinstating: [], now: later,
+                                               smallest: 1, remaining: &remaining).map(\.0.url.lastPathComponent).sorted()
+        }
+        #expect(offered(file: "clip.mov", folder: "Renders") == ["Renders", "clip.mov"])
+        #expect(offered(file: "Clip.mov", folder: "renders") == [])
+    }
+
+    @Test func aProtectionMatchesANameHoweverItsAccentsAreStored() {
+        #expect(RoomProtectionPath("/Movies/\u{03B1}\u{0345}\u{0301}") == RoomProtectionPath("/Movies/\u{1FB4}"))
+    }
+
     @Test func aFolderWithOneRecentFileIsOpenedInsteadOfOffered() throws {
         let home = try makeHome()
         defer { try? FileManager.default.removeItem(at: home) }

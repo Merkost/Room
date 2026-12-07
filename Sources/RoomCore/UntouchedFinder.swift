@@ -89,6 +89,8 @@ public enum UntouchedFinder {
                 guard path.hasPrefix(root.path + "/"),
                       !excluding.contains(where: { $0.contains(key) && ($0 != key || !reinstating.contains(path)) })
                 else { continue }
+                // The move refuses a name that is spelled differently on disk, so don't offer one.
+                guard url.resolvingSymlinksInPath().path == path else { continue }
                 if node.isDirectory {
                     guard localSortMetadata(url, under: root) != nil,
                           isOutsideProject(url, remaining: &remaining) else { continue }

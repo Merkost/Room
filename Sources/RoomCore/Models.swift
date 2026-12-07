@@ -421,7 +421,9 @@ package struct RoomProtectionPath: Hashable, Sendable {
     private let folded: String
 
     package init(_ path: String) {
-        folded = path.folding(options: .caseInsensitive, locale: Self.locale).precomposedStringWithCanonicalMapping
+        // Decomposed first, so folding sees the same marks in the same order however the name was stored.
+        folded = path.decomposedStringWithCanonicalMapping.folding(options: .caseInsensitive, locale: Self.locale)
+            .precomposedStringWithCanonicalMapping
     }
 
     package func contains(_ other: Self) -> Bool {
