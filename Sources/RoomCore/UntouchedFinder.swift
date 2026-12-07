@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// A large file or folder of the person's own that nothing has changed in for months.
@@ -36,7 +37,7 @@ public enum UntouchedFinder {
     private static let projectExtensions: Set<String> = ["xcodeproj", "xcworkspace", "sln"]
     private static let packageExtensions: Set<String> = ["app", "bundle", "framework", "plugin", "kext"]
     /// Written by Finder just from looking at a folder.
-    private static let ignoredNames: Set<String> = [".ds_store", ".localized", "icon\r"]
+    static let ignoredNames: Set<String> = [".ds_store", ".localized", "icon\r"]
 
     /// `excluding` holds paths already listed elsewhere, so nothing is offered twice. Largest first.
     public static func find(in tree: RoomTreeNode, root: URL, excluding: Set<String> = [], now: Date,
@@ -71,10 +72,62 @@ public enum UntouchedFinder {
         return false
     }
 
+    /// Sort gets its facts from live metadata. The saved map only decides where to look and supplies the kind.
+    package static func findForSort(in tree: RoomTreeNode, root: URL, excluding: Set<String>,
+                                    reinstating: Set<String>, now: Date, smallest: Int64,
+                                    remaining: inout Int) -> [(UntouchedItem, FolderTrashStamp)] {
+        var found: [(UntouchedItem, FolderTrashStamp)] = []
+        let cutoff = now.addingTimeInterval(-minimumAge)
+        func visit(_ nodes: [RoomTreeNode]) {
+            for node in nodes {
+                guard remaining > 0, !Task.isCancelled else { return }
+                remaining -= 1
+                guard node.allocatedBytes >= smallest, !node.name.hasPrefix("."), !isKept(node.name) else { continue }
+                let url = root.appendingPathComponent(node.relativePath, isDirectory: node.isDirectory).standardizedFileURL
+                let path = url.path
+                guard path.hasPrefix(root.path + "/"),
+                      !excluding.contains(where: { path.hasPrefix($0 + "/") || path == $0 && !reinstating.contains(path) })
+                else { continue }
+                if node.isDirectory {
+                    guard url.resolvingSymlinksInPath().path == path, isOutsideProject(url, remaining: &remaining) else { continue }
+                }
+                let holdsExcluded = excluding.contains { $0.hasPrefix(path + "/") }
+                if !node.isPartial, !holdsExcluded,
+                   let live = FolderTrashEngine.observe(url, offering: .untouched, olderThan: cutoff, remaining: &remaining),
+                   live.stamp.isDirectory == node.isDirectory, live.bytes >= smallest {
+                    let kind = node.kindBytes.max { $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value }?.key
+                    found.append((UntouchedItem(url: url, bytes: live.bytes, changedAt: live.newest,
+                                                isDirectory: node.isDirectory, fileCount: live.files, kind: kind), live.stamp))
+                } else {
+                    visit(node.children)
+                }
+            }
+        }
+        for name in places { visit(tree.children.first { $0.name == name }?.children ?? []) }
+        let ranked = found.sorted { $0.0.bytes == $1.0.bytes ? $0.0.id < $1.0.id : $0.0.bytes > $1.0.bytes }
+        return Array(ranked.prefix(200))
+    }
+
+    /// A project must not be offered piecemeal when its containing folder is recent, partial, or too large to observe.
+    private static func isOutsideProject(_ url: URL, remaining: inout Int) -> Bool {
+        var info = stat()
+        var parent = stat()
+        guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_flags & UInt32(SF_DATALESS) == 0,
+              lstat(url.deletingLastPathComponent().path, &parent) == 0, info.st_dev == parent.st_dev else { return false }
+        var unread = false
+        guard let walk = FileManager.default.enumerator(at: url, includingPropertiesForKeys: nil,
+            options: [.skipsSubdirectoryDescendants], errorHandler: { _, _ in unread = true; return false }) else { return false }
+        for case let entry as URL in walk {
+            guard remaining > 0, !Task.isCancelled, !isProjectSign(entry.lastPathComponent) else { return false }
+            remaining -= 1
+        }
+        return !unread
+    }
+
     private enum Look { case untouched(Date), recent, project }
 
     /// Media libraries and apps are one thing to the person, however many files they hold.
-    private static func isKept(_ name: String) -> Bool {
+    static func isKept(_ name: String) -> Bool {
         let ext = (name as NSString).pathExtension.lowercased()
         return FolderTrashEngine.libraryExtensions.contains(ext) || packageExtensions.contains(ext)
     }
@@ -85,8 +138,9 @@ public enum UntouchedFinder {
                             values.isDirectory == true ? nil : values.contentModificationDate].compactMap({ $0 }).max()
         else { return .recent }
         guard values.isDirectory == true else { return isOld(newest, now) ? .untouched(newest) : .recent }
-        let own = (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []
-        if own.contains(where: isProjectSign) { return .project }
+        if Task.isCancelled { return .recent }
+        var budget = mostRead
+        guard isOutsideProject(url, remaining: &budget) else { return .project }
         guard isOld(newest, now) else { return .recent }
         var unread = false
         guard let walker = FileManager.default.enumerator(at: url, includingPropertiesForKeys: Array(keys),
@@ -111,7 +165,7 @@ public enum UntouchedFinder {
 
     private static func isOld(_ date: Date, _ now: Date) -> Bool { now.timeIntervalSince(date) >= minimumAge }
 
-    private static func isProjectSign(_ name: String) -> Bool {
+    static func isProjectSign(_ name: String) -> Bool {
         projectNames.contains(name.lowercased()) || projectExtensions.contains((name as NSString).pathExtension.lowercased())
     }
 }

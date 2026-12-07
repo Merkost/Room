@@ -5,6 +5,7 @@ import QuickLookThumbnailing
 actor RoomThumbnailService {
     typealias Generator = @Sendable (URL, Int) async -> CGImage?
     static let shared = RoomThumbnailService()
+    nonisolated static let maximumPixelSize = 1024
 
     nonisolated struct Result: Sendable {
         var image: CGImage? = nil
@@ -40,7 +41,7 @@ actor RoomThumbnailService {
         case .unavailable: return Result()
         case .folder: return Result(isFolder: true)
         case .file(let version):
-            let pixels = min(max(1, pixelSize), 512)
+            let pixels = min(max(1, pixelSize), Self.maximumPixelSize)
             let key = CacheKey(path: url.path, version: version, pixels: pixels)
             if let cached = cache[key] { return Result(image: cached) }
 

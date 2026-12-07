@@ -17,7 +17,9 @@ struct RoomSortPreview: View {
                 if item.isDirectory {
                     folderContents
                 } else if let url = item.previewURL(hide: hide) {
-                    RoomThumbnail(url: url, size: max(1, size.height - 2 * RoomTokens.Space.row))
+                    let inset = RoomTokens.Sort.previewInset
+                    RoomThumbnail(url: url, bounds: CGSize(width: max(1, size.width - 2 * inset),
+                                                          height: max(1, size.height - 2 * inset)))
                 }
             }
         }

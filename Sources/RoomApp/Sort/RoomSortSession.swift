@@ -48,7 +48,8 @@ nonisolated struct RoomSortSession: Equatable, Sendable {
     }
 
     private(set) var queue: [RoomSortItem]
-    let startedWithItems: Bool
+    private(set) var startedWithItems: Bool
+    private(set) var totalBytes: Int64
     private var pending: [RoomSortItem]
     private var history: [Step] = []
     private(set) var failures: [String: String] = [:]
@@ -60,6 +61,7 @@ nonisolated struct RoomSortSession: Equatable, Sendable {
         queue = unique.values.sorted { $0.bytes == $1.bytes ? $0.id < $1.id : $0.bytes > $1.bytes }
         pending = queue
         startedWithItems = !queue.isEmpty
+        totalBytes = queue.reduce(0) { $0 + $1.bytes }
     }
 
     var current: RoomSortItem? { pending.first }
@@ -87,6 +89,22 @@ nonisolated struct RoomSortSession: Equatable, Sendable {
     mutating func retryLater() {
         guard pending.isEmpty else { return }
         pending = later
+    }
+
+    mutating func reload(_ items: [RoomSortItem]) {
+        var next = Self(items)
+        let byID = Dictionary(uniqueKeysWithValues: next.queue.map { ($0.id, $0) })
+        let unchanged = Set(queue.compactMap { item in byID[item.id]?.stamp == item.stamp ? item.id : nil })
+        next.history = history.compactMap { step in
+            guard unchanged.contains(step.item.id), let item = byID[step.item.id] else { return nil }
+            return Step(item: item, choice: step.choice)
+        }
+        let waiting = Set(pending.map(\.id))
+        let decided = Set(next.history.map(\.item.id)).subtracting(waiting)
+        next.pending.removeAll { decided.contains($0.id) }
+        next.failures = failures.filter { unchanged.contains($0.key) }
+        next.startedWithItems = startedWithItems || next.startedWithItems
+        self = next
     }
 
     mutating func apply(_ receipt: FolderTrashReceipt) {

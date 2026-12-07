@@ -20,7 +20,7 @@ struct RoomSortScrollGesture: NSViewRepresentable {
         var finish: ((CGFloat) -> Void)?
         private var monitor: Any?
         private var distance: CGFloat?
-        private var waitingForDirection = false
+        private var gesture: (update: (CGFloat) -> Void, finish: (CGFloat) -> Void)?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -36,24 +36,37 @@ struct RoomSortScrollGesture: NSViewRepresentable {
         private func handle(_ event: NSEvent) -> NSEvent? {
             if event.phase == .began {
                 distance = nil
-                waitingForDirection = visibleRect.contains(convert(event.locationInWindow, from: nil))
+                gesture = nil
+                if visibleRect.contains(convert(event.locationInWindow, from: nil)), let update, let finish {
+                    gesture = (update, finish)
+                }
             }
-            if waitingForDirection, event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 {
-                waitingForDirection = false
-                if abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) { distance = 0 }
+            guard let gesture else { return event }
+            if distance == nil {
+                if event.phase == .cancelled || event.phase == .ended {
+                    self.gesture = nil
+                    return event
+                }
+                guard event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 else { return event }
+                guard abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) else {
+                    self.gesture = nil
+                    return event
+                }
+                distance = 0
             }
-            guard let distance else { return event }
-            let next = distance + event.scrollingDeltaX
+            let next = (distance ?? 0) + event.scrollingDeltaX
             switch event.phase {
             case .cancelled:
                 self.distance = nil
-                finish?(0)
+                self.gesture = nil
+                gesture.finish(0)
             case .ended:
                 self.distance = nil
-                finish?(next)
+                self.gesture = nil
+                gesture.finish(next)
             default:
                 self.distance = next
-                update?(next)
+                gesture.update(next)
             }
             return nil
         }
@@ -62,7 +75,7 @@ struct RoomSortScrollGesture: NSViewRepresentable {
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
             distance = nil
-            waitingForDirection = false
+            gesture = nil
         }
     }
 }

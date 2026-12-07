@@ -2,7 +2,8 @@ import SwiftUI
 
 struct RoomThumbnail: View {
     let url: URL?
-    let size: CGFloat
+    private let bounds: CGSize
+    private let pixelLimit: CGFloat
     private let fallback: RoomGlyph
     @Environment(\.roomHide) private var hide
     @Environment(\.displayScale) private var displayScale
@@ -16,8 +17,20 @@ struct RoomThumbnail: View {
 
     init(url: URL?, size: CGFloat = RoomTokens.Screen2.icon, fallback: RoomGlyph = .doc) {
         self.url = url
-        self.size = size
+        bounds = CGSize(width: size, height: size)
+        pixelLimit = 512
         self.fallback = fallback
+    }
+
+    init(url: URL, bounds: CGSize) {
+        self.url = url
+        self.bounds = bounds
+        pixelLimit = CGFloat(RoomThumbnailService.maximumPixelSize)
+        fallback = .doc
+    }
+
+    nonisolated static func pixelSize(for bounds: CGSize, scale: CGFloat, limit: CGFloat) -> Int {
+        Int(min(limit, max(1, (max(bounds.width, bounds.height) * scale).rounded(.up))))
     }
 
     private struct Request: Equatable {
@@ -33,9 +46,9 @@ struct RoomThumbnail: View {
     }
 
     var body: some View {
-        let pixels = min(512, max(1, (size * displayScale).rounded(.up)))
+        let pixels = Self.pixelSize(for: bounds, scale: displayScale, limit: pixelLimit)
         let request = RoomPreviewTarget(url: url, hide: hide).map {
-            Request(target: $0, pixels: Int(pixels), scan: scan, fileState: fileState)
+            Request(target: $0, pixels: pixels, scan: scan, fileState: fileState)
         }
         let result = request == loaded?.request ? loaded?.result : nil
         Group {
@@ -43,10 +56,10 @@ struct RoomThumbnail: View {
                 Image(decorative: image, scale: displayScale)
                     .resizable().scaledToFit()
             } else {
-                RoomQuietTile(glyph: result?.isFolder == true ? .folder : fallback, size: size)
+                RoomQuietTile(glyph: result?.isFolder == true ? .folder : fallback, size: min(bounds.width, bounds.height))
             }
         }
-        .frame(width: size, height: size)
+        .frame(width: bounds.width, height: bounds.height)
         .accessibilityHidden(true)
         .task(id: request) {
             loaded = nil

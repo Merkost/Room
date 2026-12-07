@@ -275,6 +275,7 @@ public actor FolderTrashEngine {
 
     /// Everything to say about an item before it moves: what its path shows, and what is inside it now.
     public func cautions(for url: URL) -> Set<FolderCaution> {
+        guard !Task.isCancelled else { return [.unread] }
         var found = Self.pathCautions(for: url, home: home)
         var info = stat()
         let exists = lstat(url.path, &info) == 0
@@ -286,16 +287,26 @@ public actor FolderTrashEngine {
         if (try? url.resourceValues(forKeys: [.isUbiquitousItemKey]))?.isUbiquitousItem == true { found.insert(.synced) }
         if Self.libraryExtensions.contains(url.pathExtension.lowercased()) { found.insert(.holdsLibrary) }
         guard exists, (info.st_mode & S_IFMT) == S_IFDIR else { return found }
+        guard info.st_flags & UInt32(SF_DATALESS) == 0 else { return found.union([.unread]) }
         var unread = false
         guard let walker = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.isDirectoryKey],
                                                           options: [.skipsPackageDescendants],
-                                                          errorHandler: { _, _ in unread = true; return true }) else {
+                                                          errorHandler: { _, _ in unread = true; return !Task.isCancelled }) else {
             return found.union([.unread])
         }
         var seen = 0
         for case let item as URL in walker {
             seen += 1
-            if seen > Self.walkLimit { unread = true; break }
+            if seen > Self.walkLimit || Task.isCancelled { unread = true; break }
+            var child = stat()
+            if lstat(item.path, &child) != 0 {
+                unread = true
+                walker.skipDescendants()
+            } else if child.st_mode & S_IFMT == S_IFDIR,
+                      child.st_dev != info.st_dev || child.st_flags & UInt32(SF_DATALESS) != 0 {
+                unread = true
+                walker.skipDescendants()
+            }
             if Self.libraryExtensions.contains(item.pathExtension.lowercased()) { found.insert(.holdsLibrary) }
             if Self.isSecret(item.lastPathComponent) { found.insert(.secrets) }
         }
@@ -314,15 +325,53 @@ public actor FolderTrashEngine {
 
     /// Metadata only. A bounded walk can spot edits inside a folder even when the folder's own date did not change.
     public nonisolated static func stamp(of url: URL) -> FolderTrashStamp? {
+        var remaining = 50_001
+        return observe(url, offering: nil, remaining: &remaining)?.stamp
+    }
+
+    package nonisolated enum SortOffer { case untouched, installer }
+
+    package nonisolated struct Observation {
+        package let stamp: FolderTrashStamp
+        package let bytes: Int64
+        package let files: Int
+        package let newest: Date
+    }
+
+    /// The stamp and the card's facts come from the same stat calls. Pick a smaller shared budget for discovery.
+    package nonisolated static func observe(_ url: URL, offering: SortOffer?, olderThan: Date? = nil,
+                                           remaining: inout Int) -> Observation? {
+        guard remaining > 0, !Task.isCancelled else { return nil }
+        remaining -= 1
         let path = url.standardizedFileURL
         var info = stat()
         var parent = stat()
-        guard !Task.isCancelled, path.resolvingSymlinksInPath().path == path.path,
+        guard path.resolvingSymlinksInPath().path == path.path,
               lstat(path.path, &info) == 0, [S_IFDIR, S_IFREG].contains(info.st_mode & S_IFMT),
               lstat(path.deletingLastPathComponent().path, &parent) == 0, info.st_dev == parent.st_dev else { return nil }
         let directory = info.st_mode & S_IFMT == S_IFDIR
         let modified = stampTime(info.st_mtimespec)
         var changed = stampTime(info.st_ctimespec)
+        var newest = fileDate(info.st_birthtimespec)
+        var bytes: Int64 = 0
+        var files = 0
+        if let offering {
+            guard info.st_flags & UInt32(SF_DATALESS) == 0 else { return nil }
+            switch offering {
+            case .untouched where UntouchedFinder.isKept(path.lastPathComponent): return nil
+            case .installer where !OldInstallerFinder.extensions.contains(path.pathExtension.lowercased()): return nil
+            default: break
+            }
+            if !directory || offering == .installer { newest = max(newest, fileDate(info.st_mtimespec)) }
+            if let added = (try? URL(fileURLWithPath: path.path).resourceValues(forKeys: [.addedToDirectoryDateKey]))?.addedToDirectoryDate {
+                newest = max(newest, added)
+            }
+            if let olderThan, newest > olderThan { return nil }
+            if !directory {
+                files = 1
+                bytes = allocatedBytes(info)
+            }
+        }
         if directory {
             guard info.st_flags & UInt32(SF_DATALESS) == 0 else { return nil }
             var unread = false
@@ -331,18 +380,49 @@ public actor FolderTrashEngine {
             else { return nil }
             for (index, entry) in walk.enumerated() {
                 var child = stat()
-                guard index < 50_000, !Task.isCancelled, let url = entry as? URL, lstat(url.path, &child) == 0,
+                guard index < 50_000, remaining > 0, !Task.isCancelled,
+                      let url = entry as? URL, lstat(url.path, &child) == 0,
                       child.st_dev == info.st_dev else { return nil }
-                if child.st_mode & S_IFMT == S_IFDIR, child.st_flags & UInt32(SF_DATALESS) != 0 { return nil }
+                remaining -= 1
+                let type = child.st_mode & S_IFMT
+                if type == S_IFDIR, child.st_flags & UInt32(SF_DATALESS) != 0 { return nil }
                 changed = max(changed, stampTime(child.st_ctimespec))
+                if let offering {
+                    if offering == .untouched {
+                        let name = url.lastPathComponent
+                        guard !UntouchedFinder.isProjectSign(name), !UntouchedFinder.isKept(name) else { return nil }
+                        if UntouchedFinder.ignoredNames.contains(name.lowercased()) { continue }
+                    }
+                    if type == S_IFREG {
+                        files += 1
+                        bytes += allocatedBytes(child)
+                    }
+                    if type != S_IFDIR || offering == .installer {
+                        newest = max(newest, fileDate(child.st_mtimespec), fileDate(child.st_birthtimespec))
+                        if let olderThan, newest > olderThan { return nil }
+                    }
+                }
             }
             guard !unread else { return nil }
+        }
+        if directory || offering != nil {
             var after = stat()
             guard lstat(path.path, &after) == 0, after.st_ino == info.st_ino, after.st_dev == info.st_dev,
                   stampTime(after.st_ctimespec) == stampTime(info.st_ctimespec) else { return nil }
         }
-        return FolderTrashStamp(device: UInt64(info.st_dev), inode: UInt64(info.st_ino), modifiedAt: modified,
-                                changedAt: changed, isDirectory: directory)
+        let stamp = FolderTrashStamp(device: UInt64(info.st_dev), inode: UInt64(info.st_ino), modifiedAt: modified,
+                                    changedAt: changed, isDirectory: directory)
+        return Observation(stamp: stamp, bytes: bytes, files: files, newest: newest)
+    }
+
+    private nonisolated static func allocatedBytes(_ info: stat) -> Int64 {
+        // Another hard link can keep all these blocks on disk. Dataless files have no local payload to count.
+        guard info.st_nlink == 1, info.st_flags & UInt32(SF_DATALESS) == 0 else { return 0 }
+        return max(0, Int64(info.st_blocks) * 512)
+    }
+
+    private nonisolated static func fileDate(_ time: timespec) -> Date {
+        Date(timeIntervalSince1970: Double(time.tv_sec) + Double(time.tv_nsec) / 1_000_000_000)
     }
 
     private nonisolated static func stampTime(_ time: timespec) -> FolderTrashStamp.Time {
@@ -352,12 +432,12 @@ public actor FolderTrashEngine {
     /// Whether a folder holds a library package anywhere inside (packages are not descended into). Nil when the walk
     /// is too large to finish, which counts as unverified.
     public nonisolated static func containsLibrary(_ url: URL, limit: Int = walkLimit) -> Bool? {
-        guard let walker = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.isDirectoryKey],
-                                                          options: [.skipsPackageDescendants]) else { return nil }
+        guard !Task.isCancelled, let walker = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.isDirectoryKey],
+                                                                            options: [.skipsPackageDescendants]) else { return nil }
         var seen = 0
         for case let item as URL in walker {
             seen += 1
-            if seen > limit { return nil }
+            if seen > limit || Task.isCancelled { return nil }
             if libraryExtensions.contains(item.pathExtension.lowercased()) { return true }
         }
         return false
@@ -447,10 +527,11 @@ public actor FolderTrashEngine {
 
     public func history() -> [FolderTrashReceipt] {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-        return files.filter { $0.pathExtension == "json" }
+        let saved = files.filter { $0.pathExtension == "json" }
             .compactMap { try? JSONDecoder().decode(FolderTrashReceipt.self, from: Data(contentsOf: $0)) }
             .map(Self.interrupted)
-            .sorted { $0.date > $1.date }
+        let records = Dictionary(saved.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return records.merging(recent) { _, live in live }.values.sorted { $0.date > $1.date }
     }
 
     /// Where each receipt's things are now. A receipt Room cannot be sure about is left out.
@@ -510,9 +591,9 @@ public actor FolderTrashEngine {
         switch request.offer {
         case .folder(let place) where !stillOfferable(resolved, place: place):
             return "Something changed inside it since the check, so it stays."
-        case .installer where !OldInstallerFinder.isStillOld(resolved, now: now()):
+        case .installer where request.expectedStamp == nil && !OldInstallerFinder.isStillOld(resolved, now: now()):
             return "It changed since the check, so it stays."
-        case .untouched where !UntouchedFinder.isStillUntouched(resolved, now: now()):
+        case .untouched where request.expectedStamp == nil && !UntouchedFinder.isStillUntouched(resolved, now: now()):
             return "Something in it changed since the check, so it stays."
         default: break
         }
@@ -521,10 +602,23 @@ public actor FolderTrashEngine {
         if let new = FolderCaution.allCases.first(where: unaccepted.contains) {
             return "\(new.sentence). Review it again to move it."
         }
-        guard let now = Self.identity(of: resolved) else { return "Room could not check this, so it stays." }
-        guard now.device == request.device, now.inode == request.inode else { return "It changed since the review. It stays." }
-        if let expected = request.expectedStamp, Self.stamp(of: resolved) != expected {
-            return "It changed since you sorted it. It stays."
+        guard !Task.isCancelled, let identity = Self.identity(of: resolved) else {
+            return "Room could not check this, so it stays."
+        }
+        guard identity.device == request.device, identity.inode == request.inode else { return "It changed since the review. It stays." }
+        if let expected = request.expectedStamp {
+            let offer: SortOffer?
+            let minimumAge: TimeInterval
+            switch request.offer {
+            case .installer: (offer, minimumAge) = (.installer, OldInstallerFinder.minimumAge)
+            case .untouched: (offer, minimumAge) = (.untouched, UntouchedFinder.minimumAge)
+            default: (offer, minimumAge) = (nil, 0)
+            }
+            var remaining = 50_001
+            let cutoff = offer == nil ? nil : now().addingTimeInterval(-minimumAge)
+            guard let observation = Self.observe(resolved, offering: offer, olderThan: cutoff, remaining: &remaining),
+                  observation.stamp == expected
+            else { return "It changed since you sorted it. It stays." }
         }
         return nil
     }
