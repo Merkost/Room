@@ -141,6 +141,14 @@ struct RoomSortTests {
         #expect(review.repeatedNameParents.map { $0?.lastPathComponent } == ["June", "July", nil])
     }
 
+    @Test func aPileDotStandsForARoundAmountThatFits() {
+        let scale = RoomSortPileScale(totalBytes: 94_700_000_000, pile: [])
+        #expect(scale.bytesPerDot == 1_000_000_000)
+        #expect(scale.dotCount == 95)
+        #expect(RoomSortPileScale(totalBytes: 119_900_000_000, pile: []).dotCount <= RoomSortPileScale.capacity)
+        #expect(RoomSortPileScale(totalBytes: 0, pile: []).dotCount == 0)
+    }
+
     @Test func pileUsesTheSameBytesPerDotAsItFills() {
         let first = item("A", bytes: 900_000_000)
         let second = RoomSortItem(url: item("B").url, bytes: 300_000_000, changedAt: now, fileCount: 1,

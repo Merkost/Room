@@ -14,8 +14,8 @@ nonisolated struct RoomSortPileScale {
     let bands: [Band]
 
     init(totalBytes: Int64, pile: [RoomSortItem]) {
-        let capacity = Int64(Self.capacity)
-        let unit = max(1, totalBytes / capacity + (totalBytes % capacity == 0 ? 0 : 1))
+        // One dot fewer, so a part dot at the end still fits.
+        let unit = RoomCleanUpStage.unit(for: totalBytes, mostDots: Self.capacity - 1)
         bytesPerDot = unit
         dotCount = Int(totalBytes / unit + (totalBytes % unit == 0 ? 0 : 1))
         var bytes: Int64 = 0
@@ -108,8 +108,7 @@ struct RoomSortPile: View {
 
     @ViewBuilder private func legend(_ scale: RoomSortPileScale) -> some View {
         if !hide.masksNow, scale.dotCount > 0 {
-            let unit = RoomFormat.gb(scale.bytesPerDot)
-            Text(String(localized: "plan.unit", defaultValue: "1 dot = about \(unit)"))
+            Text("Each dot is \(RoomFormat.gb(scale.bytesPerDot))")
                 .font(RoomTokens.Typography.caption)
                 .foregroundStyle(RoomTokens.Ink.secondary)
         }
