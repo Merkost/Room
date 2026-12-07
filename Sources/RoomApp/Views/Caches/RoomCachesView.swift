@@ -156,6 +156,9 @@ struct RoomCachesView: View {
                     RoomCleanUpStageView(items: shown, mode: model.isScanning ? .rooms : mode, pointer: pointer, enabled: model.canEditSelection,
                                          left: model.isScanning ? max(0, model.scanLocationCount - model.scannedLocationCount) : nil,
                                          toggle: { toggle($0) }, showList: { if !model.isScanning { mode = .list } })
+                    #if !ROOM_APP_STORE
+                    if model.hasReport { RoomUnusedAppsLink().padding(.top, RoomTokens.Space.tight) }
+                    #endif
                 }
             } else if starts {
                 RoomPreviewRooms(parts: Self.preview, reading: model.isScanning)
@@ -280,6 +283,9 @@ struct RoomCachesView: View {
                 worktreeHint(bytes, review: reviewWorktrees)
             }
             if model.hasReport || model.isPartialScan, allClear, items.isEmpty { places(checked: true) }
+            #if !ROOM_APP_STORE
+            if model.hasReport { RoomUnusedAppsLink() }
+            #endif
             if let store = model.ignoreStore, !store.rules.isEmpty {
                 Button(store.rules.count == 1 ? "1 place you hid" : "\(store.rules.count) places you hid",
                        action: showHidden)
