@@ -8,6 +8,7 @@ struct RoomReviewedCaches {
         let name: String
         let url: URL?
         let bytes: Int64
+        var reclaimURLs: [URL] = []
     }
 
     let rows: [Row]
@@ -32,6 +33,7 @@ struct RoomFolderReviewSheet: View {
     @State private var phase = Phase.reviewing
     /// Nil while Room is still looking inside what was ticked.
     @State private var cautions: [Set<FolderCaution>]?
+    @State private var reclaim: [String: ReclaimEstimate] = [:]
     @State private var accepted = false
     @State private var changed = false
     @State private var movedCaches: Int64 = 0
@@ -43,7 +45,9 @@ struct RoomFolderReviewSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             RoomSheetHeading(title: title, subtitle: subtitle)
-            if let gain { RoomReviewGain(disk: gain, bytes: bytes).padding(.top, RoomTokens.Space.group) }
+            if let gain {
+                RoomReviewGain(disk: gain, bytes: bytes, reclaim: reclaimProjection).padding(.top, RoomTokens.Space.group)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     let (own, rebuilt) = parts
@@ -112,6 +116,18 @@ struct RoomFolderReviewSheet: View {
         .interactiveDismissDisabled(phase == .moving)
         .onExitCommand { if phase == .reviewing { dismiss() } }
         .task(id: review.id) { cautions = await model.cautions(for: review) }
+        .task(id: reclaimTargets, priority: .utility) { [reclaimTargets] in
+            guard let reclaimTargets else { return }
+            reclaim = [:]
+            for target in reclaimTargets {
+                let path = target.url.standardizedFileURL.path
+                if reclaim[path] != nil { continue }
+                // Recheck for the review: cloning and snapshots can change without editing the file.
+                let estimate = await RoomReclaimCache.shared.estimate(target, refresh: true)
+                guard !Task.isCancelled else { return }
+                reclaim[path] = estimate
+            }
+        }
     }
 
     /// The person's own things, then what comes back by itself.
@@ -129,10 +145,26 @@ struct RoomFolderReviewSheet: View {
 
     private var bytes: Int64 { review.bytes + (caches?.bytes ?? 0) }
 
+    private var cacheURLs: [URL] { (caches?.rows ?? []).flatMap(\.reclaimURLs) }
+
+    private var reclaimTargets: [RoomReclaimTarget]? {
+        guard phase == .reviewing, !hide.masksNow else { return nil }
+        return review.requests.compactMap {
+            RoomReclaimTarget(url: $0.url, expected: .init(device: $0.device, inode: $0.inode))
+        } + cacheURLs.compactMap { RoomReclaimTarget(url: $0) }
+    }
+
+    private var reclaimProjection: RoomReviewReclaim {
+        guard caches?.rows.contains(where: { $0.reclaimURLs.isEmpty }) != true else { return RoomReviewReclaim([]) }
+        let paths = (review.requests.map(\.url) + cacheURLs).map { $0.standardizedFileURL.path }
+        return RoomReviewReclaim(RoomReviewReclaim.distinctRoots(paths).map { reclaim[$0] })
+    }
+
     /// Gone once the move is over: what could not move would make it wrong.
     private var gain: RoomVolumeCapacity? {
         if case .outcome = phase { return nil }
-        return RoomReviewGain.disk(disk, bytes: bytes, hidden: hide.masksNow, paths: review.requests.map(\.url.path))
+        return RoomReviewGain.disk(disk, bytes: bytes, hidden: hide.masksNow,
+                                   paths: review.requests.map(\.url.path) + cacheURLs.map(\.path))
     }
 
     private var isEmpty: Bool { review.requests.isEmpty && caches == nil }
@@ -162,9 +194,9 @@ struct RoomFolderReviewSheet: View {
     private var subtitle: String {
         if case .outcome = phase { return "What could not move is where it was." }
         if review.isCleanUp || caches != nil {
-            return RoomReviewWords.body(.cleanUp, comesBack: parts.own.isEmpty, named: hasParts, pictured: gain != nil)
+            return RoomReviewWords.body(.cleanUp, comesBack: parts.own.isEmpty, named: hasParts, pictured: true)
         }
-        return RoomReviewWords.body(review.isBuildFolders ? .buildFolders : review.isFound ? .foundFolders : .ownFolders, pictured: gain != nil)
+        return RoomReviewWords.body(review.isBuildFolders ? .buildFolders : review.isFound ? .foundFolders : .ownFolders, pictured: true)
     }
 
     private var moveTitle: String {
@@ -205,6 +237,13 @@ struct RoomFolderReviewSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, RoomTokens.Screen2.iconSmall + RoomTokens.Space.row)
                 }
+            }
+            if phase == .reviewing,
+               let note = RoomReclaimWords.note(reclaim[request.url.standardizedFileURL.path], hidden: hide.masksNow) {
+                Text(note)
+                    .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, RoomTokens.Screen2.iconSmall + RoomTokens.Space.row)
             }
             if let message = item?.message, !hide.masksNow {
                 Text(message).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)

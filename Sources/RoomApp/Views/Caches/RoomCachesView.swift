@@ -297,10 +297,10 @@ struct RoomCachesView: View {
     private func reviewSheet(_ review: RoomFolderTrashModel.Review, folderTrash: RoomFolderTrashModel) -> some View {
         let found = Set(model.found.chosen(in: model.foundGroups(folderTrash)).map(\.item.url))
         let rows = model.cleanupRows.filter { model.selectedBytes(for: $0.id) > 0 }.map { row in
-            let chosen = model.cleanupCandidates(for: row.id).lazy
-                .filter { model.isEntrySelected($0.id, sourceID: row.id) }.prefix(2)
+            let chosen = model.cleanupCandidates(for: row.id)
+                .filter { model.isEntrySelected($0.id, sourceID: row.id) }
             return RoomReviewedCaches.Row(id: row.id, name: row.name, url: chosen.count == 1 ? chosen.first?.url : nil,
-                                          bytes: model.selectedBytes(for: row.id))
+                                          bytes: model.selectedBytes(for: row.id), reclaimURLs: chosen.map(\.url))
         }
         let before = model.movedReceiptID
         return RoomFolderReviewSheet(review: review, model: folderTrash,

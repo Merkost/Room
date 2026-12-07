@@ -35,24 +35,32 @@ struct RoomDiskDots: View {
 struct RoomReviewGain: View {
     let disk: RoomVolumeCapacity
     let bytes: Int64
+    var reclaim: RoomReviewReclaim? = nil
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomMotion) private var motion
 
     var body: some View {
         let used = disk.capacityBytes - disk.freeBytes
+        let going = reclaim.map { $0.bytes ?? 0 } ?? bytes
         VStack(spacing: RoomTokens.Space.tight) {
             RoomDiskDots(usedFraction: Double(used) / Double(disk.capacityBytes),
-                         goingFraction: Double(min(bytes, used)) / Double(disk.capacityBytes))
+                         goingFraction: Double(min(going, used)) / Double(disk.capacityBytes))
             HStack {
                 Text("\(RoomFormat.gb(disk.freeBytes)) free now").foregroundStyle(RoomTokens.Ink.secondary)
                 Spacer(minLength: RoomTokens.Space.row)
-                Text("\(RoomFormat.gb(disk.freeBytes + bytes)) once you empty Trash").foregroundStyle(accent.text)
-                    .contentTransition(.numericText())
+                if let reclaim {
+                    if let future = reclaim.afterTrash(freeBytes: disk.freeBytes, capacityBytes: disk.capacityBytes) {
+                        Text(future).foregroundStyle(accent.text).contentTransition(.numericText())
+                    }
+                } else {
+                    Text("\(RoomFormat.gb(disk.freeBytes + bytes)) once you empty Trash").foregroundStyle(accent.text)
+                        .contentTransition(.numericText())
+                }
             }
             .font(RoomTokens.Typography.captionNumeric)
             .lineLimit(1)
         }
-        .animation(motion.animation(RoomTokens.Motion.ui, fallback: nil), value: bytes)
+        .animation(motion.animation(RoomTokens.Motion.ui, fallback: nil), value: going)
         .accessibilityElement(children: .combine)
     }
 
