@@ -2,6 +2,10 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+extension EnvironmentValues {
+    @Entry var roomAcceptsFolderDrop = false
+}
+
 struct RoomFolderDropTarget: ViewModifier {
     let insights: RoomInsightsModel
     let delivery: RoomDockFolderDelivery?
@@ -18,6 +22,7 @@ struct RoomFolderDropTarget: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .environment(\.roomAcceptsFolderDrop, canAcceptDrop)
             .onDrop(of: [.fileURL], delegate: Target(canAcceptDrop: { canAcceptDrop },
                 hover: $hover, hoverURL: $hoverURL, receive: receive, reject: reject))
             .overlay {

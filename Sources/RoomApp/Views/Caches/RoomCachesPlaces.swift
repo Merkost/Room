@@ -22,7 +22,6 @@ struct RoomCachesPlaces: View {
     /// Old builds and big untouched files, after the caches.
     var others: [RoomCleanUpItem] = []
     var toggle: (RoomCleanUpItem) -> Void = { _ in }
-    var sortThrough: (() -> Void)? = nil
 
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomMotion) private var motion
@@ -88,22 +87,10 @@ struct RoomCachesPlaces: View {
             let noCaches = safe.isEmpty && model.recentRows.isEmpty && model.offeredRows.isEmpty && model.inUseRows.isEmpty
             ForEach([RoomCleanUpItem.Part.builds, .untouched], id: \.self) { part in
                 let items = others.filter { $0.part == part }
-                let sort = part == .untouched ? sortThrough : nil
-                if !items.isEmpty || sort != nil {
-                    HStack(alignment: .lastTextBaseline) {
-                        if items.isEmpty {
-                            RoomGroupLabel(text: part.title)
-                        } else {
-                            head(part.title, bytes: RoomCleanUpList.bytes(items),
-                                 hint: items.allSatisfy(\.tickable) ? part == .builds ? "your tools make these again" : "yours to tick" : "",
-                                 first: noCaches && items.first == others.first)
-                        }
-                        if let sort {
-                            Spacer()
-                            Button("Sort one by one", action: sort).roomLink(accent)
-                                .accessibilityIdentifier("RoomCleanUpSort")
-                        }
-                    }
+                if !items.isEmpty {
+                    head(part.title, bytes: RoomCleanUpList.bytes(items),
+                         hint: items.allSatisfy(\.tickable) ? part == .builds ? "your tools make these again" : "yours to tick" : "",
+                         first: noCaches && items.first == others.first)
                     ForEach(items) { otherRow($0) }
                 }
             }

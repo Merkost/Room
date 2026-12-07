@@ -144,8 +144,10 @@ struct RoomCachesView: View {
         let cleared = allClear && shown.isEmpty && !model.isAfterRestore && !waiting.isEmpty
         let draws = !shown.isEmpty && (mode != .list || model.isScanning) && !model.isAfterRestore
         RoomScreenFrame(headline: words.headline, supporting: words.supporting, supportingMasked: true,
-                        note: draws ? nil : footerNote(words), noteAccessory: draws ? AnyView(readout(shown)) : starts && !model.isScanning ? AnyView(placesLink) : AnyView(accessLink),
+                        note: draws ? nil : footerNote(words),
+                        noteAccessory: AnyView(footerActions(shown, draws: draws, starts: starts)),
                         headlineAccessory: AnyView(headlineActions(hasItems: !items.isEmpty && !model.isAfterRestore)),
+                        headlineLineLimit: 1,
                         scrollsEvidence: !draws && !starts && !cleared,
                         entersEvidence: !(model.hasReport || model.isScanning || model.isPartialScan)) {
             if draws {
@@ -156,9 +158,6 @@ struct RoomCachesView: View {
                     RoomCleanUpStageView(items: shown, mode: model.isScanning ? .rooms : mode, pointer: pointer, enabled: model.canEditSelection,
                                          left: model.isScanning ? max(0, model.scanLocationCount - model.scannedLocationCount) : nil,
                                          toggle: { toggle($0) }, showList: { if !model.isScanning { mode = .list } })
-                    #if !ROOM_APP_STORE
-                    if model.hasReport { RoomUnusedAppsLink().padding(.top, RoomTokens.Space.tight) }
-                    #endif
                 }
             } else if starts {
                 RoomPreviewRooms(parts: Self.preview, reading: model.isScanning)
@@ -191,11 +190,16 @@ struct RoomCachesView: View {
     }
 
     private func headlineActions(hasItems: Bool) -> some View {
-        HStack(spacing: RoomTokens.Space.group) {
-            if let makeRoom, !model.isScanning {
-                Button("Make room", action: makeRoom)
-                    .roomLink(accent)
+        HStack(spacing: RoomTokens.Space.row) {
+            if let makeRoom {
+                Button(RoomCommandBar.Action.makeRoom.title, action: makeRoom)
+                    .roomDropdown(chevron: false)
                     .accessibilityIdentifier("RoomCleanUpMakeRoom")
+            }
+            if let sortThrough {
+                Button(RoomCommandBar.Action.sortThrough.title, action: sortThrough)
+                    .roomDropdown(chevron: false)
+                    .accessibilityIdentifier("RoomCleanUpSort")
             }
             if hasItems { viewSwitch }
         }
@@ -208,8 +212,24 @@ struct RoomCachesView: View {
             Text("List").tag(RoomCleanUpStage.Mode.list)
         }
         .pickerStyle(.segmented).labelsHidden()
-        .frame(width: RoomTokens.CleanUp.switchWidth, alignment: .trailing)
+        .controlSize(.large)
+        .frame(width: RoomTokens.CleanUp.switchWidth, height: RoomTokens.Control.height)
         .accessibilityIdentifier("RoomCleanUpView")
+    }
+
+    private func footerActions(_ shown: [RoomCleanUpItem], draws: Bool, starts: Bool) -> some View {
+        HStack(spacing: RoomTokens.Space.group) {
+            if draws {
+                readout(shown)
+            } else if starts && !model.isScanning {
+                placesLink
+            } else {
+                accessLink
+            }
+            #if !ROOM_APP_STORE
+            RoomUnusedAppsLink()
+            #endif
+        }
     }
 
     private func readout(_ items: [RoomCleanUpItem]) -> some View {
@@ -223,7 +243,6 @@ struct RoomCachesView: View {
                     .help("Select your home folder and Room finds big files you haven’t changed for months.")
                     .accessibilityIdentifier("RoomCleanUpMapHome")
             }
-            if !model.isScanning { sortLink }
             accessLink
         }
     }
@@ -255,15 +274,6 @@ struct RoomCachesView: View {
                         places(checked: false).padding(RoomTokens.Space.group).frame(minWidth: RoomTokens.CleanUp.places, alignment: .leading)
                     }
             }
-            sortLink
-        }
-    }
-
-    @ViewBuilder private var sortLink: some View {
-        if let sortThrough {
-            Button("Sort one by one", action: sortThrough)
-                .roomLink(accent)
-                .accessibilityIdentifier("RoomCleanUpSort")
         }
     }
 
@@ -276,16 +286,13 @@ struct RoomCachesView: View {
                 RoomCachesPlaces(model: model, inspect: inspect,
                                  neverSuggest: model.ignoreStore != nil ? { neverSuggest($0) } : nil,
                                  folderTrash: folderTrash, others: items.filter { $0.part != .caches && !$0.isFound },
-                                 toggle: { toggle($0) }, sortThrough: sortThrough)
+                                 toggle: { toggle($0) })
                     .opacity(model.isAfterRestore ? 0.6 : 1)
             }
             if let bytes = agentWorktreeBytes, let reviewWorktrees, !model.isScanning {
                 worktreeHint(bytes, review: reviewWorktrees)
             }
             if model.hasReport || model.isPartialScan, allClear, items.isEmpty { places(checked: true) }
-            #if !ROOM_APP_STORE
-            if model.hasReport { RoomUnusedAppsLink() }
-            #endif
             if let store = model.ignoreStore, !store.rules.isEmpty {
                 Button(store.rules.count == 1 ? "1 place you hid" : "\(store.rules.count) places you hid",
                        action: showHidden)

@@ -31,8 +31,10 @@ struct RoomScreenFrame<Evidence: View, Action: View>: View {
     var noteMasked = false
     /// A quiet line with a control, after the note (Developer's "Folders…").
     var noteAccessory: AnyView? = nil
+    var separatesNoteAccessory = false
     /// What sits across from the headline: a view switch, or a second figure.
     var headlineAccessory: AnyView? = nil
+    var headlineLineLimit = 2
     var scrollsEvidence = false
     /// False when the evidence staggers its own rows in (`roomEnter(2 + index)`).
     var entersEvidence = true
@@ -47,7 +49,8 @@ struct RoomScreenFrame<Evidence: View, Action: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .lastTextBaseline, spacing: RoomTokens.Space.group) {
-                RoomHeadlineView(headline: headline, compact: screenSize.width < RoomTokens.Screen.compactBreakpoint)
+                RoomHeadlineView(headline: headline, compact: screenSize.width < RoomTokens.Screen.compactBreakpoint,
+                                 lineLimit: headlineLineLimit)
                     .animation(motion.animation(RoomTokens.Motion.ui, fallback: nil), value: headline)
                 if let headlineAccessory {
                     Spacer(minLength: 0)
@@ -85,12 +88,13 @@ struct RoomScreenFrame<Evidence: View, Action: View>: View {
                     }
                         .font(RoomTokens.Typography.body)
                         .foregroundStyle(RoomTokens.Ink.secondary)
-                        .lineLimit(2)
+                        .lineLimit(separatesNoteAccessory ? 1 : 2)
                         .contentTransition(.opacity)
                         .animation(motion.animation(RoomTokens.Motion.quick, fallback: RoomTokens.Motion.fade), value: note)
                 }
+                if separatesNoteAccessory { Spacer(minLength: 0) }
                 noteAccessory
-                Spacer(minLength: 0)
+                if !separatesNoteAccessory { Spacer(minLength: 0) }
                 action()
             }
             .frame(minHeight: RoomTokens.Overview.actionHeight)
@@ -104,6 +108,7 @@ struct RoomScreenFrame<Evidence: View, Action: View>: View {
 struct RoomHeadlineView: View {
     let headline: RoomHeadline
     var compact = false
+    var lineLimit = 2
     @Environment(\.roomHide) private var hide
 
     var body: some View {
@@ -118,7 +123,7 @@ struct RoomHeadlineView: View {
             .font(compact ? RoomTokens.Screen2.headlineCompact : RoomTokens.Screen2.headline)
             .tracking(RoomTokens.Screen2.headlineTracking)
             .monospacedDigit()
-            .lineLimit(2)
+            .lineLimit(lineLimit)
             .minimumScaleFactor(0.6)
             .contentTransition(.numericText())
             .accessibilityElement(children: .ignore)

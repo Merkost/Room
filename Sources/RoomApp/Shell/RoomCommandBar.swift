@@ -5,10 +5,54 @@ import RoomCore
 nonisolated struct RoomCommandBar: Equatable, Sendable {
     // Settings first, so it is among what shows before anything is typed.
     enum Action: String, CaseIterable, Sendable {
-        case settings, checkCaches, makeRoom, untouched, sortThrough, space, openTrash, scanProjects, hideSizes
+        case settings, checkCaches, makeRoom, untouched, sortThrough, space, sharePicture, chooseFolder
+        case openTrash, scanProjects, hideSizes
         #if !ROOM_APP_STORE
         case unusedApps
         #endif
+
+        var title: String {
+            switch self {
+            case .settings: RoomPlacePlan.settingsTitle
+            case .checkCaches: "Find caches"
+            case .makeRoom: "Make room"
+            case .untouched: "Big untouched files"
+            case .sortThrough: "Sort through"
+            case .space: "Where is my space"
+            case .sharePicture: "Share a picture"
+            case .chooseFolder: "Choose a folder to scan…"
+            case .openTrash: "Open Trash"
+            case .scanProjects: "Scan Developer"
+            case .hideSizes: "Hide sizes"
+            #if !ROOM_APP_STORE
+            case .unusedApps: RoomUnusedAppsModel.title
+            #endif
+            }
+        }
+    }
+
+    /// The screen buttons and Go to use the same conditions for opening a flow.
+    struct Availability: Sendable {
+        var canOpenFlows = true
+        var overviewScanVisible = false
+        var cleanUpScanning = false
+        var canChooseFolder = true
+        var hasCapacity = false
+        var hide = RoomHideState.off
+        var foundUnusedApps = false
+
+        func includes(_ action: Action) -> Bool {
+            switch action {
+            case .makeRoom: canOpenFlows && !overviewScanVisible && !cleanUpScanning
+            case .sortThrough: canOpenFlows && !overviewScanVisible && !cleanUpScanning && RoomFolderTrashModel.isAvailable
+            case .sharePicture: canOpenFlows && !overviewScanVisible && hasCapacity && !hide.isOn
+            case .chooseFolder: canOpenFlows && canChooseFolder
+            #if !ROOM_APP_STORE
+            case .unusedApps: canOpenFlows && !cleanUpScanning && foundUnusedApps
+            #endif
+            default: true
+            }
+        }
     }
 
     enum Target: Equatable, Hashable, Sendable {
@@ -35,26 +79,29 @@ nonisolated struct RoomCommandBar: Equatable, Sendable {
     var query = ""
     private(set) var highlight = 0
 
-    static func items(values: RoomPlaceValue.Input) -> [Item] {
+    static func items(values: RoomPlaceValue.Input, availability: Availability = .init()) -> [Item] {
         var items = RoomPlacePlan.places.map { place in
             Item(target: .place(place), title: RoomPlacePlan.title(place), glyph: RoomPlacePlan.glyph(place),
                  value: RoomPlaceValue.make(place, values))
         }
-        items += Action.allCases.filter { $0 != .sortThrough || RoomFolderTrashModel.isAvailable }.map { action in
-            switch action {
-            case .settings: Item(target: .action(action), title: RoomPlacePlan.settingsTitle, glyph: .settings, value: .words("Window"))
-            case .checkCaches: Item(target: .action(action), title: "Find caches", glyph: .caches, value: .words("Action"))
-            case .makeRoom: Item(target: .action(action), title: "Make room", glyph: .overview, value: .words("Action"))
-            case .untouched: Item(target: .action(action), title: "Big untouched files", glyph: .film, value: .words("Disk Map"))
-            case .sortThrough: Item(target: .action(action), title: "Sort through big files", glyph: .film, value: .words("Clean Up"))
-            case .space: Item(target: .action(action), title: "Where is my space", glyph: .grid, value: .words("Overview"))
-            case .openTrash: Item(target: .action(action), title: "Open Trash", glyph: .box, value: .words("Finder"))
-            case .scanProjects: Item(target: .action(action), title: "Scan Developer", glyph: .developer, value: .words("Action"))
-            case .hideSizes: Item(target: .action(action), title: "Hide sizes", glyph: .eye, value: .words("Action"))
+        items += Action.allCases.filter(availability.includes).map { action in
+            let (glyph, context): (RoomGlyph, String) = switch action {
+            case .settings: (.settings, "Window")
+            case .checkCaches: (.caches, "Action")
+            case .makeRoom: (.overview, "Action")
+            case .untouched: (.film, "Disk Map")
+            case .sortThrough: (.film, "Clean Up")
+            case .space: (.grid, "Overview")
+            case .sharePicture: (.photo, "Overview")
+            case .chooseFolder: (.folder, "Disk Map")
+            case .openTrash: (.box, "Finder")
+            case .scanProjects: (.developer, "Action")
+            case .hideSizes: (.eye, "Action")
             #if !ROOM_APP_STORE
-            case .unusedApps: Item(target: .action(action), title: RoomUnusedAppsModel.title, glyph: .grid, value: .words("Clean Up"))
+            case .unusedApps: (.grid, "Clean Up")
             #endif
             }
+            return Item(target: .action(action), title: action.title, glyph: glyph, value: .words(context))
         }
         return items
     }

@@ -49,12 +49,12 @@ struct RoomHideSurfacesTests {
 
     @Test func notesAndSupportingLinesAreMaskedOnlyWhenTheyHoldASize() {
         func words(_ change: RoomVolumeChange) -> RoomOverviewWords {
-            RoomOverviewWords.make(freeBytes: 64 * gb, capacityBytes: 494 * gb, goalBytes: nil, cachesChecked: true,
+            RoomOverviewWords.make(freeBytes: 64 * gb, capacityBytes: 494 * gb, goalBytes: nil,
                                    change: change)
         }
-        #expect(words(.since(label: "Monday", usedBytes: -8 * gb)).noteHasSize)
-        #expect(!words(.since(label: "Monday", usedBytes: 0)).noteHasSize)
-        #expect(!words(.tracking).noteHasSize)
+        #expect(words(.since(label: "Monday", usedBytes: -8 * gb)).changeHasSize)
+        #expect(!words(.since(label: "Monday", usedBytes: 0)).changeHasSize)
+        #expect(!words(.tracking).changeHasSize)
         #expect(RoomDeveloperPage.make(headline: .init(unreferenced: gb), worktreesBytes: 0, projects: 2).supportingHasSize)
         #expect(!RoomDeveloperPage.make(headline: .init(), worktreesBytes: 0, projects: 2).supportingHasSize)
     }
