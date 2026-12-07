@@ -14,6 +14,7 @@ struct RoomRootView: View {
     var isOnboardingBusy: () -> Bool = { false }
     var enableOnboardingMonitor: () -> Void = {}
     var showOnboardingMonitor: () -> Void = {}
+    var folderDelivery: RoomDockFolderDelivery? = nil
     @State private var onboardingFollowUp: [RoomOnboardingEffect] = []
     @AppStorage("RoomAppearance") private var appearance = "dark"
     @Environment(\.roomHide) private var hide
@@ -56,6 +57,11 @@ struct RoomRootView: View {
     }
 
     private var destination: RoomDestination { navigation.destination }
+    private var canDropFolder: Bool { review == nil && !showsSpacePlan && !showsGoTo && !model.isWorking }
+    private var canDropFolderOnDock: Bool {
+        if case .welcome? = sheet { return canDropFolder }
+        return canDropFolder && sheet == nil
+    }
     /// Screens drawn with `RoomScreenFrame` (headline, evidence, footer) manage their own scrolling.
     static let framedDestinations: Set<RoomDestination> = [.overview, .clean, .memory, .developer, .disk, .history]
     @State private var rowActivity = RoomPlaceActivity()
@@ -230,6 +236,9 @@ struct RoomRootView: View {
         }
         .disabled(showsSpacePlan)
         .accessibilityHidden(showsSpacePlan)
+        .modifier(RoomFolderDropTarget(insights: insights, delivery: folderDelivery,
+            acceptsWindowDrop: canDropFolder && sheet == nil, acceptsDockDrop: canDropFolderOnDock,
+            didMap: { if case .welcome? = sheet { sheet = nil } }))
         .environment(\.roomBehindSheet, showsGoTo || review != nil || showsSpacePlan)
         .overlay {
             if showsGoTo {

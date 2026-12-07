@@ -98,12 +98,12 @@ struct RoomApp: App {
         #if ROOM_APP_STORE
         RoomRootView(model: model, insights: insights, memoryActions: memoryActions, rooms: rooms, navigation: navigation,
                      isOnboardingBusy: isOnboardingBusy, enableOnboardingMonitor: enableOnboardingMonitor,
-                     showOnboardingMonitor: { delegate.statusMonitor?.showMonitor() })
+                     showOnboardingMonitor: { delegate.statusMonitor?.showMonitor() }, folderDelivery: delegate.folderDelivery)
         #else
         RoomRootView(model: model, insights: insights, memoryActions: memoryActions, rooms: rooms,
                      navigation: navigation, agentWork: agentWork, isOnboardingBusy: isOnboardingBusy,
                      enableOnboardingMonitor: enableOnboardingMonitor,
-                     showOnboardingMonitor: { delegate.statusMonitor?.showMonitor() })
+                     showOnboardingMonitor: { delegate.statusMonitor?.showMonitor() }, folderDelivery: delegate.folderDelivery)
         #endif
     }
 
@@ -121,6 +121,7 @@ struct RoomApp: App {
                 .onAppear {
                     delegate.model = model
                     delegate.insights = insights
+                    delegate.openFolderWindow = openMainWindow
                     insights.recordCapacityOnLaunch()
                     #if !ROOM_APP_STORE
                     delegate.agentWork = agentWork
@@ -228,6 +229,8 @@ final class RoomApplicationDelegate: NSObject, NSApplicationDelegate {
     }
     private(set) var statusMonitor: RoomStatusMonitor?
     let commandWindow = RoomCommandWindowContext()
+    let folderDelivery = RoomDockFolderDelivery()
+    var openFolderWindow: (() -> Void)?
     private let quickLookKeys = RoomQuickLookKeys()
 
     func configureMonitor(insights: RoomInsightsModel, cacheModel: RoomViewModel,
@@ -323,6 +326,11 @@ final class RoomApplicationDelegate: NSObject, NSApplicationDelegate {
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        folderDelivery.receive(urls)
+        openFolderWindow?()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

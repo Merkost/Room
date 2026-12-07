@@ -42,7 +42,7 @@ struct StoreScreenshotEntry {
         window.setContentSize(fixture.windowSize)
         window.center()
         // A popover and a sheet have no window buttons of their own.
-        if let scene = CommandLine.arguments.dropFirst().first, scene == "monitor" || scene == "space" {
+        if let scene = CommandLine.arguments.dropFirst().first, ["monitor", "space", "share"].contains(scene) {
             for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
                 window.standardWindowButton(button)?.isHidden = true
             }
@@ -62,6 +62,18 @@ struct StoreScreenshotEntry {
         }
         try String(ProcessInfo.processInfo.processIdentifier).write(
             to: directory.appendingPathComponent("pid"), atomically: true, encoding: .utf8)
+        // The share scene can also write the exact, unadorned PNG sent by the app.
+        if let picture = StoreScreenshotFixture.option("--picture") {
+            Task { @MainActor in
+                do {
+                    try await fixture.exportSharePicture(to: URL(fileURLWithPath: picture))
+                    if capture == nil && StoreScreenshotFixture.option("--shot") == nil { exit(0) }
+                } catch {
+                    FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
+                    exit(1)
+                }
+            }
+        }
         if let capture {
             let wait = StoreScreenshotFixture.option("--wait").flatMap(Double.init) ?? 6
             Task { @MainActor in
@@ -166,7 +178,7 @@ struct StoreScreenshotEntry {
 struct StoreScreenshotFixture: View {
     private enum Screen: String {
         case overview, diskMap = "disk-map", cachesReview = "caches-review", developer, aiTools = "ai-tools", memory, monitor
-        case caches, history, onboarding, space, tools, part, sort, makeRoom = "makeroom"
+        case caches, history, onboarding, space, share, tools, part, sort, makeRoom = "makeroom"
     }
     /// `--light` captures the light appearance (the nav-v3 mockup frames are light).
     private static var light: Bool { CommandLine.arguments.contains("--light") }
@@ -269,7 +281,7 @@ struct StoreScreenshotFixture: View {
         case .memory: navigation.select(.memory)
         case .caches, .sort: navigation.select(.clean)
         case .history: navigation.select(.history)
-        case .onboarding, .space, .tools, .part: navigation.select(.overview)
+        case .onboarding, .space, .share, .tools, .part: navigation.select(.overview)
         }
         let approvedCaches: [URL]
         if screen == .cachesReview || screen == .caches {
@@ -340,6 +352,7 @@ struct StoreScreenshotFixture: View {
     var windowSize: CGSize {
         if screen == .monitor { return CGSize(width: 340, height: 440) }
         if screen == .space { return CGSize(width: RoomTokens.SpaceSheet.width, height: 620) }
+        if screen == .share { return CGSize(width: RoomTokens.SharePicture.sheetWidth, height: 620) }
         if screen == .tools { return CGSize(width: 560, height: 620) }
         if screen == .part { return CGSize(width: 760, height: 640) }
         if screen == .onboarding { return CGSize(width: RoomTokens.Onboarding.width, height: RoomTokens.Onboarding.height) }
@@ -409,6 +422,12 @@ struct StoreScreenshotFixture: View {
             RoomSpaceSheet(insights: insights, space: Self.sampleSpace(), navigate: { _ in }, openTrash: {})
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(RoomTokens.Surface.canvas)
+        } else if screen == .share {
+            if let picture = Self.sampleSharePicture {
+                RoomSharePictureSheet(picture: picture, date: Self.shareDate)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(RoomTokens.Surface.canvas)
+            }
         } else if screen == .part {
             part.frame(maxWidth: .infinity, maxHeight: .infinity).background(RoomTokens.Surface.canvas)
         } else if screen == .tools {
@@ -482,6 +501,10 @@ struct StoreScreenshotFixture: View {
             return
         }
         insights.refreshDiskCapacity()
+        if screen == .share {
+            if CommandLine.arguments.contains("--hide") != RoomHideControl.shared.state.isOn { RoomHideControl.shared.toggle() }
+            return
+        }
         if screen == .makeRoom {
             await prepareSpacePlan()
             return
@@ -532,7 +555,7 @@ struct StoreScreenshotFixture: View {
             caches.scan()
             while caches.isScanning, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(30)) }
             caches.selectRecommended()
-        case .history, .onboarding, .space, .tools, .part, .sort, .makeRoom:
+        case .history, .onboarding, .space, .share, .tools, .part, .sort, .makeRoom:
             break
         case .memory, .monitor:
             if screen == .monitor {
@@ -673,6 +696,26 @@ struct StoreScreenshotFixture: View {
     }
 
     private static func gb(_ value: Double) -> Int64 { Int64(value * 1e9) }
+
+    private static let shareDate = Date(timeIntervalSince1970: 1_797_249_600)
+
+    private static var sampleSharePicture: RoomSharePicture? {
+        let capacity = RoomVolumeCapacity(capacityBytes: gb(494), freeBytes: gb(128))
+        let kinds: [(String, Double)] = [("developer", 100), ("media", 72), ("documents", 58), ("apps", 46),
+                                         ("archives", 22), ("system", 11), ("hidden", 8)]
+        let home = RoomHomeKinds(kinds: kinds, mappedBytes: gb(317), notMappedBytes: gb(49), mappedAt: shareDate)
+        return RoomSharePicture.overview(capacity: capacity, homeKinds: home)
+    }
+
+    func exportSharePicture(to url: URL) async throws {
+        guard screen == .share, !CommandLine.arguments.contains("--hide"), let picture = Self.sampleSharePicture else {
+            throw CocoaError(.featureUnsupported)
+        }
+        let artwork = RoomSharePictureArtwork(picture: picture, date: Self.shareDate, scheme: Self.light ? .light : .dark)
+        guard let image = artwork.rasterize(),
+              let png = await RoomSharePicturePNG.encode(image) else { throw CocoaError(.fileWriteUnknown) }
+        try png.data.write(to: url, options: .atomic)
+    }
 
     #if !ROOM_APP_STORE
     private static func sampleSort(home: URL, state: RoomStateStore) throws -> RoomSortModel {
