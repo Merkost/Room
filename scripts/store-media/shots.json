@@ -2,67 +2,86 @@
   {
     "name": "01-overview",
     "capture": "overview.png",
-    "headline": "Make space.",
-    "sub": "See what’s filling your Mac.",
     "tone": "black",
-    "mark": true,
-    "width": 2360
+    "window": { "x": 320, "y": 660, "width": 2240, "lean": true },
+    "text": { "align": "center", "x": 1440, "y": 96, "lines": [
+      { "text": "Mac full?", "size": 236 },
+      { "text": "[Make space.]", "size": 236 }
+    ] }
   },
   {
     "name": "02-large-files",
     "capture": "disk-map.png",
-    "headline": "Find the big stuff.",
-    "sub": "Every folder, sized and sorted.",
-    "tone": "white"
+    "tone": "white",
+    "crop": [0.52, 0.25, 0.442, 0.54],
+    "window": { "x": 1250, "y": 330, "width": 1500 },
+    "text": { "align": "left", "x": 160, "y": 500, "lines": [
+      { "text": "Spot the", "size": 250 },
+      { "text": "[space]", "size": 250 },
+      { "text": "[hogs.]", "size": 250 }
+    ] }
   },
   {
     "name": "03-system-data",
     "capture": "space.png",
-    "headline": "System Data, explained.",
-    "sub": "What fills it, under names you know.",
     "tone": "black",
-    "width": 2000
+    "crop": [0, 0, 1, 0.885],
+    "window": { "x": 420, "y": -90, "width": 2040 },
+    "text": { "align": "center", "x": 1440, "y": 1420, "lines": [
+      { "text": "System Data, [decoded.]", "size": 212 }
+    ] }
   },
   {
     "name": "04-forgotten-files",
     "capture": "caches.png",
-    "headline": "Forgotten files.",
-    "sub": "Big, old and easy to miss.",
     "tone": "white",
     "crop": [0.0455, 0.263, 0.7125, 0.572],
-    "width": 2420
+    "window": { "x": 170, "y": 480, "width": 3120 },
+    "text": { "align": "left", "x": 170, "y": 140, "lines": [
+      { "text": "Forgot about [these?]", "size": 220 }
+    ] }
   },
   {
     "name": "05-developer",
     "capture": "developer.png",
-    "headline": "Developer files, sized.",
-    "sub": "Builds, simulators and AI tools.",
-    "tone": "black"
+    "tone": "black",
+    "window": { "x": 540, "y": 640, "width": 1800 },
+    "text": { "align": "center", "x": 1440, "y": 110, "lines": [
+      { "text": "Your code is small.", "size": 112 },
+      { "text": "[Your builds aren’t.]", "size": 264, "gap": 20 }
+    ] }
   },
   {
     "name": "06-put-back",
     "capture": "history.png",
-    "headline": "Changed your mind?",
-    "sub": "Put it back, until you empty Trash.",
-    "tone": "white"
+    "tone": "white",
+    "crop": [0.43, 0.25, 0.532, 0.35],
+    "window": { "x": 490, "y": 560, "width": 1900 },
+    "text": { "align": "center", "x": 1440, "y": 84, "lines": [
+      { "text": "Oops?", "size": 380 },
+      { "text": "[Put it back.]", "size": 230, "gap": 890 },
+      { "text": "Until you empty Trash.", "size": 62, "gap": 36 }
+    ] }
   },
   {
     "name": "07-share",
     "capture": "share.png",
-    "headline": "Share the picture.",
-    "sub": "Your storage, with no names in it.",
     "tone": "black",
-    "layout": "beside",
-    "width": 1240
+    "crop": [0.0395, 0.1986, 0.9211, 0.677],
+    "window": { "x": 530, "y": 304, "width": 1820 },
+    "text": { "align": "center", "x": 1440, "y": 88, "lines": [
+      { "text": "Flex your [free space.]", "size": 140 }
+    ] }
   },
   {
     "name": "08-menu-bar",
     "capture": "monitor.png",
-    "headline": "Always in view.",
-    "sub": "Free space and memory in your menu bar.",
     "tone": "white",
-    "layout": "beside",
-    "width": 1040,
-    "crop": [0, 0.07, 1, 0.93]
+    "crop": [0, 0.07, 1, 0.93],
+    "window": { "x": 1550, "y": 80, "width": 1140 },
+    "text": { "align": "left", "x": 170, "y": 1160, "lines": [
+      { "text": "Space,", "size": 250 },
+      { "text": "[at a glance.]", "size": 250 }
+    ] }
   }
 ]
