@@ -69,6 +69,7 @@ nonisolated struct RoomCachesWords: Equatable, Sendable {
         var foundBytes: Int64 = 0
         var selectedBytes: Int64 = 0
         var freeBytes: Int64?
+        var capacityBytes: Int64?
         var measured = 0
         var readable = 0
         var checked = 0
@@ -110,7 +111,7 @@ nonisolated struct RoomCachesWords: Equatable, Sendable {
                                            supporting: "Finish the scan to review", note: note)
                 }
                 let supporting = i.selectedBytes > 0
-                    ? i.freeBytes.map { "\(RoomFormat.gb($0)) free now" } ?? "Review what you’ve chosen"
+                    ? RoomCleanUpList.beforeMove(going: i.selectedBytes, freeBytes: i.freeBytes, capacityBytes: i.capacityBytes)
                     : "Pick what you no longer need"
                 return RoomCachesWords(headline: RoomCleanUpList.headline(going: i.selectedBytes, found: i.foundBytes),
                                        supporting: supporting, note: note)

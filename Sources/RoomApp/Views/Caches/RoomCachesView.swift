@@ -123,6 +123,7 @@ struct RoomCachesView: View {
             partial: model.isPartialScan, totalBytes: model.totalBytes,
             foundBytes: !items.isEmpty ? RoomCleanUpList.bytes(items) : model.foundBytes,
             selectedBytes: RoomCleanUpList.goingBytes(items), freeBytes: insights.volumeCapacity?.freeBytes,
+            capacityBytes: insights.volumeCapacity?.capacityBytes,
             // Unreadable caches are not the whole answer once something else was found.
             measured: items.isEmpty ? model.measuredSourceCount : 0, readable: model.readableSourceCount, checked: model.scannedLocationCount, toCheck: model.scanLocationCount,
             unreadable: model.scanIssues.count, rememberedBytes: model.cachesCheckStore.check?.bytes,
@@ -300,7 +301,7 @@ struct RoomCachesView: View {
             let chosen = model.cleanupCandidates(for: row.id)
                 .filter { model.isEntrySelected($0.id, sourceID: row.id) }
             return RoomReviewedCaches.Row(id: row.id, name: row.name, url: chosen.count == 1 ? chosen.first?.url : nil,
-                                          bytes: model.selectedBytes(for: row.id), reclaimURLs: chosen.map(\.url))
+                                          bytes: model.selectedBytes(for: row.id), candidates: chosen)
         }
         let before = model.movedReceiptID
         return RoomFolderReviewSheet(review: review, model: folderTrash,

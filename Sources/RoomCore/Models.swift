@@ -54,6 +54,8 @@ public struct CacheEntry: Identifiable, Codable, Equatable, Sendable {
     /// Whether a place Room lists on its own sits inside this item. Its size may leave that place out, so the item is
     /// never offered as a whole.
     public var holdsOtherPlaces: Bool? = nil
+    /// Identity recorded by the scan, when available.
+    package var scannedIdentity: FileIdentity? = nil
 }
 
 public struct CacheGroup: Identifiable, Codable, Equatable, Sendable {
@@ -161,6 +163,15 @@ public struct FileIdentity: Codable, Equatable, Sendable {
     public let changedNanoseconds: Int64
     public let byteCount: Int64
     public let mode: UInt16
+}
+
+extension FileIdentity {
+    package init(_ info: stat) {
+        self.init(device: UInt64(UInt32(bitPattern: info.st_dev)), inode: info.st_ino,
+                  modifiedSeconds: Int64(info.st_mtimespec.tv_sec), modifiedNanoseconds: Int64(info.st_mtimespec.tv_nsec),
+                  changedSeconds: Int64(info.st_ctimespec.tv_sec), changedNanoseconds: Int64(info.st_ctimespec.tv_nsec),
+                  byteCount: Int64(info.st_size), mode: info.st_mode)
+    }
 }
 
 public enum ActivityStatus: String, Codable, Sendable {

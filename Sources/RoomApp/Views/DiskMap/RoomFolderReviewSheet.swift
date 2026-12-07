@@ -3,12 +3,12 @@ import SwiftUI
 
 /// Caches that go in the same review as files and folders. Their own engine moves them.
 struct RoomReviewedCaches {
-    struct Row: Identifiable {
+    struct Row: Equatable, Identifiable {
         let id: String
         let name: String
         let url: URL?
         let bytes: Int64
-        var reclaimURLs: [URL] = []
+        let candidates: [RoomCleanupCandidate]
     }
 
     let rows: [Row]
@@ -29,11 +29,16 @@ struct RoomFolderReviewSheet: View {
     let finished: (FolderTrashReceipt?) -> Void
 
     private enum Phase: Equatable { case reviewing, moving, outcome(FolderTrashReceipt?) }
+    private struct GainSelection: Equatable {
+        let reviewID: UUID
+        let caches: [RoomReviewedCaches.Row]
+    }
 
     @State private var phase = Phase.reviewing
     /// Nil while Room is still looking inside what was ticked.
     @State private var cautions: [Set<FolderCaution>]?
-    @State private var reclaim: [String: ReclaimEstimate] = [:]
+    @State private var measurement: (GainSelection, RoomReviewReclaim)?
+    @State private var snapshots = RoomLocalSnapshots()
     @State private var accepted = false
     @State private var changed = false
     @State private var movedCaches: Int64 = 0
@@ -43,19 +48,26 @@ struct RoomFolderReviewSheet: View {
     @Environment(\.roomHide) private var hide
 
     var body: some View {
+        let selection = phase == .reviewing && !hide.masksNow
+            ? GainSelection(reviewID: review.id, caches: caches?.rows ?? []) : nil
+        let reclaim = measurement.flatMap { $0.0 == selection ? $0.1 : nil } ?? .empty
+        let gain = RoomReviewGain.disk(disk, bytes: bytes, hidden: hide.masksNow, onDisk: reclaim.onDisk)
         VStack(alignment: .leading, spacing: 0) {
             RoomSheetHeading(title: title, subtitle: subtitle)
             if let gain {
-                RoomReviewGain(disk: gain, bytes: bytes, reclaim: reclaimProjection).padding(.top, RoomTokens.Space.group)
+                RoomReviewGain(disk: gain, reclaim: reclaim).padding(.top, RoomTokens.Space.group)
+            }
+            if let summary = reclaim.summary {
+                RoomReclaimCaption(summary).padding(.top, RoomTokens.Space.tight)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     let (own, rebuilt) = parts
                     if hasParts { part("May be your only copy") }
-                    ForEach(own, id: \.self) { row(index: $0, request: review.requests[$0]) }
+                    ForEach(own, id: \.self) { row(index: $0, request: review.requests[$0], note: reclaim.rowNotes[.folder($0)]) }
                     if hasParts { part("Your apps and tools make these again").padding(.top, RoomTokens.Space.row) }
-                    ForEach(rebuilt, id: \.self) { row(index: $0, request: review.requests[$0]) }
-                    ForEach(caches?.rows ?? []) { cacheRow($0) }
+                    ForEach(rebuilt, id: \.self) { row(index: $0, request: review.requests[$0], note: reclaim.rowNotes[.folder($0)]) }
+                    ForEach(caches?.rows ?? []) { cacheRow($0, note: reclaim.rowNotes[.cache($0.id)]) }
                 }
             }
             .frame(maxHeight: 320)
@@ -116,17 +128,20 @@ struct RoomFolderReviewSheet: View {
         .interactiveDismissDisabled(phase == .moving)
         .onExitCommand { if phase == .reviewing { dismiss() } }
         .task(id: review.id) { cautions = await model.cautions(for: review) }
-        .task(id: reclaimTargets, priority: .utility) { [reclaimTargets] in
-            guard let reclaimTargets else { return }
-            reclaim = [:]
-            for target in reclaimTargets {
-                let path = target.url.standardizedFileURL.path
-                if reclaim[path] != nil { continue }
-                // Recheck for the review: cloning and snapshots can change without editing the file.
-                let estimate = await RoomReclaimCache.shared.estimate(target, refresh: true)
-                guard !Task.isCancelled else { return }
-                reclaim[path] = estimate
+        .task(id: selection, priority: .utility) {
+            guard !Task.isCancelled else { return }
+            measurement = nil
+            guard let selection else { return }
+            let count = await snapshots.value()
+            guard !Task.isCancelled else { return }
+            let folders = review.requests.enumerated().map { index, request in
+                let target = RoomReclaimTarget(url: request.url, expected: .init(device: request.device, inode: request.inode),
+                                               bytes: request.bytes)
+                return RoomReviewReclaim.Row(id: .folder(index), targets: [target])
             }
+            let caches = selection.caches.map { RoomReviewReclaim.Row(id: .cache($0.id), targets: $0.candidates.map(\.reclaimTarget)) }
+            let result = await RoomReclaimCache.shared.review(folders + caches, snapshots: count)
+            if !Task.isCancelled { measurement = (selection, result) }
         }
     }
 
@@ -144,28 +159,6 @@ struct RoomFolderReviewSheet: View {
     }
 
     private var bytes: Int64 { review.bytes + (caches?.bytes ?? 0) }
-
-    private var cacheURLs: [URL] { (caches?.rows ?? []).flatMap(\.reclaimURLs) }
-
-    private var reclaimTargets: [RoomReclaimTarget]? {
-        guard phase == .reviewing, !hide.masksNow else { return nil }
-        return review.requests.compactMap {
-            RoomReclaimTarget(url: $0.url, expected: .init(device: $0.device, inode: $0.inode))
-        } + cacheURLs.compactMap { RoomReclaimTarget(url: $0) }
-    }
-
-    private var reclaimProjection: RoomReviewReclaim {
-        guard caches?.rows.contains(where: { $0.reclaimURLs.isEmpty }) != true else { return RoomReviewReclaim([]) }
-        let paths = (review.requests.map(\.url) + cacheURLs).map { $0.standardizedFileURL.path }
-        return RoomReviewReclaim(RoomReviewReclaim.distinctRoots(paths).map { reclaim[$0] })
-    }
-
-    /// Gone once the move is over: what could not move would make it wrong.
-    private var gain: RoomVolumeCapacity? {
-        if case .outcome = phase { return nil }
-        return RoomReviewGain.disk(disk, bytes: bytes, hidden: hide.masksNow,
-                                   paths: review.requests.map(\.url.path) + cacheURLs.map(\.path))
-    }
 
     private var isEmpty: Bool { review.requests.isEmpty && caches == nil }
 
@@ -194,29 +187,34 @@ struct RoomFolderReviewSheet: View {
     private var subtitle: String {
         if case .outcome = phase { return "What could not move is where it was." }
         if review.isCleanUp || caches != nil {
-            return RoomReviewWords.body(.cleanUp, comesBack: parts.own.isEmpty, named: hasParts, pictured: true)
+            return RoomReviewWords.body(.cleanUp, comesBack: parts.own.isEmpty, named: hasParts)
         }
-        return RoomReviewWords.body(review.isBuildFolders ? .buildFolders : review.isFound ? .foundFolders : .ownFolders, pictured: true)
+        return RoomReviewWords.body(review.isBuildFolders ? .buildFolders : review.isFound ? .foundFolders : .ownFolders)
     }
 
     private var moveTitle: String {
         isEmpty || hide.masksNow ? "Move to Trash" : "Move \(RoomFormat.gb(bytes)) to Trash"
     }
 
-    private func cacheRow(_ row: RoomReviewedCaches.Row) -> some View {
+    private func cacheRow(_ row: RoomReviewedCaches.Row, note: String?) -> some View {
         let url = phase == .reviewing ? row.url : nil
-        return HStack(spacing: RoomTokens.Space.row) {
-            RoomThumbnail(url: url, size: RoomTokens.Screen2.iconSmall, fallback: row.url?.hasDirectoryPath == true ? .folder : .box)
-            RoomMaskable(row.name, kind: .name).lineLimit(1)
-            Spacer(minLength: RoomTokens.Space.row)
-            RoomMaskable(RoomFormat.gb(row.bytes)).foregroundStyle(RoomTokens.Ink.secondary)
+        return VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
+            HStack(spacing: RoomTokens.Space.row) {
+                RoomThumbnail(url: url, size: RoomTokens.Screen2.iconSmall, fallback: row.url?.hasDirectoryPath == true ? .folder : .box)
+                RoomMaskable(row.name, kind: .name).lineLimit(1)
+                Spacer(minLength: RoomTokens.Space.row)
+                RoomMaskable(RoomFormat.gb(row.bytes)).foregroundStyle(RoomTokens.Ink.secondary)
+            }
+            if let note {
+                RoomReclaimCaption(note).padding(.leading, RoomTokens.Screen2.iconSmall + RoomTokens.Space.row)
+            }
         }
         .frame(minHeight: 30)
         .accessibilityElement(children: .combine)
         .roomQuickLook(url, focusRow: true) { EmptyView() }
     }
 
-    private func row(index: Int, request: FolderTrashRequest) -> some View {
+    private func row(index: Int, request: FolderTrashRequest, note: String?) -> some View {
         let item: FolderTrashItem? = if case .outcome(let receipt) = phase { receipt?.items[safe: index] } else { nil }
         let isFolder = request.project != nil || request.url.hasDirectoryPath
         let url = phase == .reviewing && !isFolder ? request.url : nil
@@ -238,12 +236,8 @@ struct RoomFolderReviewSheet: View {
                         .padding(.leading, RoomTokens.Screen2.iconSmall + RoomTokens.Space.row)
                 }
             }
-            if phase == .reviewing,
-               let note = RoomReclaimWords.note(reclaim[request.url.standardizedFileURL.path], hidden: hide.masksNow) {
-                Text(note)
-                    .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, RoomTokens.Screen2.iconSmall + RoomTokens.Space.row)
+            if let note {
+                RoomReclaimCaption(note).padding(.leading, RoomTokens.Screen2.iconSmall + RoomTokens.Space.row)
             }
             if let message = item?.message, !hide.masksNow {
                 Text(message).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)

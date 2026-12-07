@@ -34,27 +34,21 @@ struct RoomDiskDots: View {
 /// What a move gives back: the disk with the chosen part lit, and free space now and once Trash is emptied.
 struct RoomReviewGain: View {
     let disk: RoomVolumeCapacity
-    let bytes: Int64
-    var reclaim: RoomReviewReclaim? = nil
+    let reclaim: RoomReviewReclaim
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomMotion) private var motion
 
     var body: some View {
         let used = disk.capacityBytes - disk.freeBytes
-        let going = reclaim.map { $0.bytes ?? 0 } ?? bytes
+        let going = reclaim.bytes ?? 0
         VStack(spacing: RoomTokens.Space.tight) {
             RoomDiskDots(usedFraction: Double(used) / Double(disk.capacityBytes),
                          goingFraction: Double(min(going, used)) / Double(disk.capacityBytes))
             HStack {
-                Text("\(RoomFormat.gb(disk.freeBytes)) free now").foregroundStyle(RoomTokens.Ink.secondary)
+                Text("\(RoomReviewReclaim.freeFigure(disk.freeBytes)) free now").foregroundStyle(RoomTokens.Ink.secondary)
                 Spacer(minLength: RoomTokens.Space.row)
-                if let reclaim {
-                    if let future = reclaim.afterTrash(freeBytes: disk.freeBytes, capacityBytes: disk.capacityBytes) {
-                        Text(future).foregroundStyle(accent.text).contentTransition(.numericText())
-                    }
-                } else {
-                    Text("\(RoomFormat.gb(disk.freeBytes + bytes)) once you empty Trash").foregroundStyle(accent.text)
-                        .contentTransition(.numericText())
+                if let future = reclaim.afterTrash(freeBytes: disk.freeBytes, capacityBytes: disk.capacityBytes) {
+                    Text(future).foregroundStyle(accent.text).contentTransition(.numericText())
                 }
             }
             .font(RoomTokens.Typography.captionNumeric)
@@ -65,7 +59,7 @@ struct RoomReviewGain: View {
     }
 
     /// Nothing to draw with Hide on, with nothing chosen, or for things kept on another disk.
-    nonisolated static func disk(_ disk: RoomVolumeCapacity?, bytes: Int64, hidden: Bool, paths: [String]) -> RoomVolumeCapacity? {
-        hidden || bytes <= 0 || paths.contains { $0.hasPrefix("/Volumes/") } ? nil : disk
+    nonisolated static func disk(_ disk: RoomVolumeCapacity?, bytes: Int64, hidden: Bool, onDisk: Bool) -> RoomVolumeCapacity? {
+        !hidden && bytes > 0 && onDisk ? disk : nil
     }
 }

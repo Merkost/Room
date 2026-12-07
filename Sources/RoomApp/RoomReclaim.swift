@@ -2,92 +2,219 @@ import Darwin
 import RoomCore
 import SwiftUI
 
-nonisolated struct RoomReclaimTarget: Equatable, Sendable {
+nonisolated struct RoomReclaimTarget: Sendable {
     struct Identity: Hashable, Sendable {
         let device: UInt64
         let inode: UInt64
+
+        init(device: UInt64, inode: UInt64) {
+            self.device = device
+            self.inode = inode
+        }
+
+        init(_ status: stat) {
+            self.init(device: UInt64(UInt32(bitPattern: status.st_dev)), inode: status.st_ino)
+        }
     }
 
     let url: URL
     let scope: URL?
     let expected: Identity?
+    let scanned: FileIdentity?
+    let bytes: Int64
 
-    @MainActor init?(url: URL?, expected: Identity? = nil) {
-        guard let url, url.isFileURL else { return nil }
-        let scope = RoomFileAccess.shared.scope(for: url)
-        #if ROOM_APP_STORE
-        guard scope != nil else { return nil }
-        #endif
+    @MainActor init(url: URL, expected: Identity? = nil, scanned: FileIdentity? = nil, bytes: Int64 = 0,
+                    access: RoomFileAccess? = .shared) {
         self.url = url
-        self.scope = scope
-        self.expected = expected
+        self.scope = access?.scope(for: url)
+        self.expected = scanned.map { .init(device: $0.device, inode: $0.inode) } ?? expected
+        self.scanned = scanned
+        self.bytes = bytes
+    }
+}
+
+/// Caches one read, including an unavailable count. Each review gets a fresh reader.
+actor RoomLocalSnapshots {
+    static let session = RoomLocalSnapshots()
+    private let read: @Sendable () -> Int?
+    private var count: Int??
+
+    init(read: @escaping @Sendable () -> Int? = { RoomSpaceReader.snapshots() }) {
+        self.read = read
+    }
+
+    func value() -> Int? {
+        if let count { return count }
+        let value = read()
+        count = .some(value)
+        return value
     }
 }
 
 /// A session's measurements, shared by the rooms and reviews. The actor serializes filesystem work.
 actor RoomReclaimCache {
     static let shared = RoomReclaimCache()
+    static let hoverDelay: Duration = .milliseconds(180)
 
     private struct Version: Equatable {
         let identity: RoomReclaimTarget.Identity
         let seconds: Int
         let nanoseconds: Int
 
-        init?(_ url: URL) {
-            var info = stat()
-            guard lstat(url.path, &info) == 0, [S_IFREG, S_IFDIR].contains(info.st_mode & S_IFMT) else { return nil }
-            identity = .init(device: UInt64(info.st_dev), inode: UInt64(info.st_ino))
+        init(_ info: stat) {
+            identity = .init(info)
             seconds = info.st_ctimespec.tv_sec
             nanoseconds = info.st_ctimespec.tv_nsec
         }
     }
 
-    private var estimates: [RoomReclaimTarget.Identity: (Version, ReclaimEstimate)] = [:]
+    private struct Reading {
+        let device: UInt64
+        let estimate: ReclaimEstimate?
+    }
 
-    func estimate(_ target: RoomReclaimTarget, refresh: Bool = false) -> ReclaimEstimate? {
+    private var estimates: [RoomReclaimTarget.Identity: (Version, ReclaimEstimate)] = [:]
+    private var failures: [URL: ContinuousClock.Instant] = [:]
+    private let failureLifetime: Duration
+    private let diskDevice: @Sendable () -> UInt64?
+    private let measure: @Sendable (URL, stat) -> ReclaimEstimate?
+
+    init(failureLifetime: Duration = .seconds(3),
+         diskDevice: @escaping @Sendable () -> UInt64? = RoomVolumeCapacity.homeDevice,
+         measure: @escaping @Sendable (URL, stat) -> ReclaimEstimate? = {
+             Reclaim.estimate($0, limit: 20_000, matching: $1)
+         }) {
+        self.failureLifetime = failureLifetime
+        self.diskDevice = diskDevice
+        self.measure = measure
+    }
+
+    func estimate(_ target: RoomReclaimTarget, debounce: Duration = .zero) async -> ReclaimEstimate? {
+        if debounce > .zero { try? await Task.sleep(for: debounce) }
+        return reading(target, refresh: false)?.estimate
+    }
+
+    private func reading(_ target: RoomReclaimTarget, refresh: Bool) -> Reading? {
         guard !Task.isCancelled else { return nil }
+        if !refresh, let retry = failures[target.url], retry > .now { return nil }
         let hasScope = target.scope?.startAccessingSecurityScopedResource() == true
         defer { if hasScope { target.scope?.stopAccessingSecurityScopedResource() } }
         #if ROOM_APP_STORE
         guard hasScope else { return nil }
         #endif
-        guard let version = Version(target.url),
-              target.expected == nil || target.expected == version.identity else { return nil }
-        if !refresh, let (cachedVersion, cached) = estimates[version.identity], cachedVersion == version {
-            return cached
+
+        func rememberFailure() {
+            guard !refresh, !Task.isCancelled else { return }
+            let now = ContinuousClock.now
+            failures = failures.filter { $0.value > now }
+            failures[target.url] = now + failureLifetime
         }
-        guard let estimate = Reclaim.estimate(target.url, limit: 20_000),
-              !Task.isCancelled, Version(target.url) == version else { return nil }
-        estimates[version.identity] = (version, estimate)
-        return estimate
+
+        guard let status = Reclaim.rootStatus(target.url) else {
+            rememberFailure()
+            return nil
+        }
+        let version = Version(status)
+        guard target.expected == nil || target.expected == version.identity,
+              target.scanned == nil || target.scanned == FileIdentity(status) else { return nil }
+        let device = version.identity.device
+        if !refresh, let (cachedVersion, cached) = estimates[version.identity], cachedVersion == version {
+            return Reading(device: device, estimate: cached)
+        }
+        let estimate = measure(target.url, status)
+        guard !Task.isCancelled, Reclaim.rootStatus(target.url).map(Version.init) == version else { return nil }
+        if let estimate, estimate.complete {
+            estimates[version.identity] = (version, estimate)
+            failures[target.url] = nil
+        } else {
+            estimates[version.identity] = nil
+            rememberFailure()
+        }
+        return Reading(device: device, estimate: estimate)
+    }
+
+    func review(_ rows: [RoomReviewReclaim.Row], snapshots: Int?) -> RoomReviewReclaim {
+        var targets: [String: RoomReclaimTarget] = [:]
+        var rowPaths: [RoomReviewReclaim.RowID: Set<String>] = [:]
+        for row in rows {
+            guard !row.targets.isEmpty else { return .empty }
+            for target in row.targets {
+                guard !Task.isCancelled, target.expected != nil else { return .empty }
+                let path = target.url.path
+                if let other = targets[path], other.expected != target.expected
+                    || (other.scanned != nil && target.scanned != nil && other.scanned != target.scanned) { return .empty }
+                if targets[path]?.scanned == nil { targets[path] = target }
+                rowPaths[row.id, default: []].insert(path)
+            }
+        }
+        guard !targets.isEmpty, !Task.isCancelled, let device = diskDevice(),
+              targets.values.allSatisfy({ $0.expected?.device == device }) else { return .empty }
+
+        var estimates: [String: ReclaimEstimate] = [:]
+        for (path, target) in targets {
+            // Cloning or a new snapshot can change private size independently of a file's timestamps.
+            guard let result = reading(target, refresh: true), result.device == device else { return .empty }
+            estimates[path] = result.estimate
+        }
+        let roots = RoomReviewReclaim.distinctRoots(Set(targets.keys))
+        let scanned = roots.reduce(0) { $0 + (targets[$1]?.bytes ?? 0) }
+        let totals = roots.map { estimates[$0] }
+        let notes = rowPaths.compactMapValues { paths in
+            RoomReclaimWords.note(RoomReclaimWords.total(paths.map { estimates[$0] }), snapshots: snapshots, hidden: false)
+        }
+        return RoomReviewReclaim(totals, snapshots: snapshots, scannedBytes: scanned,
+                                 onDisk: true, rowNotes: notes, measured: Array(estimates.values))
     }
 }
 
 nonisolated struct RoomReviewReclaim {
-    let bytes: Int64?
-    private let upTo: Bool
+    enum RowID: Hashable, Sendable {
+        case folder(Int)
+        case cache(String)
+    }
 
-    init(_ estimates: [ReclaimEstimate?]) {
-        let known = estimates.compactMap { $0 }
-        bytes = !known.isEmpty && known.count == estimates.count && known.allSatisfy(\.complete)
-            ? known.reduce(0) { $0 + $1.comesBackNow } : nil
-        upTo = known.contains { $0.comesBackNow < $0.allocated }
+    struct Row: Sendable {
+        let id: RowID
+        let targets: [RoomReclaimTarget]
+    }
+
+    static let empty = RoomReviewReclaim([], snapshots: nil, scannedBytes: 0)
+    let bytes: Int64?
+    let onDisk: Bool
+    let summary: String?
+    let rowNotes: [RowID: String]
+
+    init(_ estimates: [ReclaimEstimate?], snapshots: Int?, scannedBytes: Int64, onDisk: Bool = false,
+         rowNotes: [RowID: String] = [:], measured: [ReclaimEstimate]? = nil) {
+        self.onDisk = onDisk
+        self.rowNotes = rowNotes
+        let total = RoomReclaimWords.total(estimates)
+        self.bytes = total.map { snapshots == 0 ? $0.comesBackNow : scannedBytes }
+        self.summary = RoomReclaimWords.summary(measured ?? estimates.compactMap { $0 }, snapshots: snapshots, total: total)
     }
 
     func afterTrash(freeBytes: Int64, capacityBytes: Int64 = .max) -> String? {
-        guard let bytes else { return nil }
-        let free = freeBytes + min(bytes, capacityBytes - freeBytes)
-        let amount = RoomFormat.gb(free, hero: false, rounding: .down)
-        return upTo ? "Up to \(amount) once you empty Trash" : "\(amount) once you empty Trash"
+        bytes.map { Self.afterTrash(freeBytes: freeBytes, gaining: $0, capacityBytes: capacityBytes) }
+    }
+
+    static func freeFigure(_ bytes: Int64) -> String {
+        RoomFormat.gb(bytes, hero: false, rounding: .down)
+    }
+
+    static func afterTrash(freeBytes: Int64, gaining: Int64, capacityBytes: Int64) -> String {
+        let gain = min(gaining, max(0, capacityBytes - freeBytes))
+        guard gain > 0 else { return "No extra space right away" }
+        let amount = freeFigure(freeBytes + gain)
+        guard amount != freeFigure(freeBytes) else { return "Little extra space right away" }
+        return "Up to \(amount) once you empty Trash"
     }
 
     /// A review can name both a folder and something inside it.
-    static func distinctRoots(_ paths: [String]) -> Set<String> {
-        let all = Set(paths)
-        return all.filter { path in
+    static func distinctRoots(_ paths: Set<String>) -> Set<String> {
+        paths.filter { path in
             var parent = (path as NSString).deletingLastPathComponent
             while !parent.isEmpty, parent != path {
-                if all.contains(parent) { return false }
+                if paths.contains(parent) { return false }
                 if parent == "/" { break }
                 parent = (parent as NSString).deletingLastPathComponent
             }
@@ -97,36 +224,69 @@ nonisolated struct RoomReviewReclaim {
 }
 
 nonisolated enum RoomReclaimWords {
-    static func note(_ estimate: ReclaimEstimate?, hidden: Bool) -> String? {
-        guard !hidden, let estimate, estimate.complete, estimate.holdsBack else { return nil }
-        let lead = estimate.comesBackNow > 0
-            ? "Only about \(RoomFormat.gb(estimate.comesBackNow, hero: true)) may come back right away."
-            : "Little or no space may come back right away."
-        return lead + " The rest may be shared with another item or kept by a snapshot."
+    static func total(_ estimates: [ReclaimEstimate?]) -> ReclaimEstimate? {
+        let known = estimates.compactMap { $0 }
+        guard !known.isEmpty, known.count == estimates.count, known.allSatisfy(\.complete) else { return nil }
+        return .init(allocated: known.reduce(0) { $0 + $1.allocated },
+                     comesBackNow: known.reduce(0) { $0 + $1.comesBackNow }, complete: true)
+    }
+
+    static func note(_ estimate: ReclaimEstimate?, snapshots: Int?, hidden: Bool) -> String? {
+        guard !hidden, snapshots == 0, let estimate, estimate.complete, estimate.holdsBack else { return nil }
+        return estimate.comesBackNow > 0
+            ? "About \(RoomFormat.gb(estimate.comesBackNow, hero: true)) may come back right away"
+            : "Little or nothing may come back right away"
+    }
+
+    static func summary(_ estimates: [ReclaimEstimate], snapshots: Int?, total: ReclaimEstimate? = nil) -> String? {
+        let complete = estimates.filter(\.complete)
+        if snapshots == 0 {
+            guard complete.contains(where: { $0.comesBackNow < $0.allocated }) else { return nil }
+            return "Shared blocks can also come back when all copies or names move together."
+        }
+        guard complete.contains(where: \.holdsBack) || total?.holdsBack == true else { return nil }
+        return "Local snapshots may keep some of this until they expire, usually within a day."
     }
 }
 
 struct RoomReclaimNote: View {
     let url: URL?
     @Environment(\.roomHide) private var hide
-    @State private var measured: (RoomReclaimTarget, ReclaimEstimate)?
+    @State private var measured: (URL, String)?
 
     var body: some View {
-        let target = hide.masksNow ? nil : RoomReclaimTarget(url: url)
+        let requested = hide.masksNow ? nil : url
         Group {
-            if let (source, estimate) = measured, source == target,
-               let note = RoomReclaimWords.note(estimate, hidden: hide.masksNow) {
-                Text(note)
-                    .font(RoomTokens.Typography.caption)
-                    .foregroundStyle(RoomTokens.Ink.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            if let (source, note) = measured, source == requested {
+                RoomReclaimCaption(note)
             }
         }
-        .task(id: target, priority: .utility) {
-            guard let target else { measured = nil; return }
-            let estimate = await RoomReclaimCache.shared.estimate(target)
+        .task(id: requested, priority: .utility) {
+            measured = nil
+            guard let requested else { return }
+            let target = RoomReclaimTarget(url: requested)
+            let estimate = await RoomReclaimCache.shared.estimate(target, debounce: RoomReclaimCache.hoverDelay)
+            guard !Task.isCancelled, let estimate, estimate.complete, estimate.holdsBack else { return }
+            let snapshots = await RoomLocalSnapshots.session.value()
             guard !Task.isCancelled else { return }
-            measured = estimate.map { (target, $0) }
+            let notes = [
+                RoomReclaimWords.note(estimate, snapshots: snapshots, hidden: false),
+                RoomReclaimWords.summary([estimate], snapshots: snapshots)
+            ].compactMap { $0 }
+            measured = notes.isEmpty ? nil : (requested, notes.joined(separator: ". "))
         }
+    }
+}
+
+struct RoomReclaimCaption: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(RoomTokens.Typography.caption)
+            .foregroundStyle(RoomTokens.Ink.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
