@@ -29,6 +29,9 @@ public enum FolderProtection: Equatable, Sendable {
 public enum FolderCaution: String, Codable, Sendable, CaseIterable {
     // The order they are read in, the costliest mistake first.
     case secrets, synced, holdsLibrary, package, library, hidden, unread
+    #if !ROOM_APP_STORE
+    case onlyAppDataCopy
+    #endif
 
     public var sentence: String {
         switch self {
@@ -39,6 +42,9 @@ public enum FolderCaution: String, Codable, Sendable, CaseIterable {
         case .library: "In your Library, where apps keep settings, sign-ins and data"
         case .hidden: "Hidden. Tools keep their settings and downloads in places like this"
         case .unread: "Room could not read all of it, so it may hold more than shown"
+        #if !ROOM_APP_STORE
+        case .onlyAppDataCopy: "This may be your only copy of this app’s data"
+        #endif
         }
     }
 }
@@ -51,6 +57,10 @@ public enum FolderOffer: Equatable, Sendable {
     case installer
     /// One of the person's own files or folders that nothing had changed in for months.
     case untouched
+    #if !ROOM_APP_STORE
+    case app(InstalledAppOffer)
+    case appData(InstalledAppDataOffer)
+    #endif
 }
 
 /// The identity and metadata of a Sort through item when it was offered.
@@ -85,7 +95,7 @@ public nonisolated struct FolderTrashStamp: Codable, Equatable, Sendable {
     }
 }
 
-/// One item chosen on the Disk Map, with the identity Room saw when the review opened.
+/// One item chosen for review, with the identity Room saw when it was offered.
 public struct FolderTrashRequest: Equatable, Sendable {
     public let url: URL
     public let bytes: Int64
@@ -114,6 +124,9 @@ public struct FolderTrashItem: Codable, Equatable, Sendable {
     public let inode: UInt64
     public var status: ActivityStatus
     public var message: String?
+    #if !ROOM_APP_STORE
+    var appRestore: InstalledAppReceipt? = nil
+    #endif
 }
 
 /// A receipt for folders moved from the Disk Map. Saved before anything moves; Restore reads it back.
@@ -142,11 +155,9 @@ public struct FolderTrashReceipt: Codable, Identifiable, Equatable, Sendable {
     public var failedCount: Int { items.filter { $0.status == .failed }.count }
 }
 
-/// Moves a person's own files and folders to Trash from the Disk Map, with a receipt and Restore (Direct edition).
-/// Separate from `CacheEngine` on purpose: that engine only moves candidates minted by a completed cache scan, and
-/// this one must never widen it. Everything is re-checked just before it moves: still inside home, not locked, a
-/// real file or folder (no link, no mount point), the same one (device and inode) Room saw in the review, and with
-/// no caution the person has not accepted.
+/// Moves reviewed items to Trash with a receipt and Restore. Ordinary moves stay inside home.
+/// The direct edition also accepts unused app offers for their exact bundle and Applications location.
+/// Each move rechecks eligibility, identity and accepted cautions. Cache reviews use `CacheEngine`.
 public actor FolderTrashEngine {
     private let home: URL
     private let directory: URL
@@ -154,6 +165,11 @@ public actor FolderTrashEngine {
     private let records: URL
     private let trash: @Sendable (URL) throws -> URL
     private let now: @Sendable () -> Date
+    #if !ROOM_APP_STORE
+    private let appFinderOverride: InstalledAppFinder?
+    private let appTrashDirectory: URL?
+    private var appFinder: InstalledAppFinder { appFinderOverride ?? InstalledAppFinder(home: home) }
+    #endif
     /// Receipts from this launch, so Restore works even when a write failed.
     private var recent: [UUID: FolderTrashReceipt] = [:]
 
@@ -163,6 +179,10 @@ public actor FolderTrashEngine {
         self.home = home.standardizedFileURL.resolvingSymlinksInPath()
         self.directory = directory
         self.records = (records ?? directory).standardizedFileURL.resolvingSymlinksInPath()
+        #if !ROOM_APP_STORE
+        self.appFinderOverride = nil
+        self.appTrashDirectory = nil
+        #endif
         self.trash = trash ?? { url in
             var result: NSURL?
             try FileManager.default.trashItem(at: url, resultingItemURL: &result)
@@ -170,6 +190,31 @@ public actor FolderTrashEngine {
             return result as URL
         }
     }
+
+    #if !ROOM_APP_STORE
+    init(home: URL, directory: URL, appFinder: InstalledAppFinder, trash: @escaping @Sendable (URL) throws -> URL,
+         trashDirectory: URL, now: @escaping @Sendable () -> Date) {
+        self.home = home.standardizedFileURL.resolvingSymlinksInPath()
+        self.directory = directory
+        self.records = directory.standardizedFileURL.resolvingSymlinksInPath()
+        self.appFinderOverride = appFinder
+        self.appTrashDirectory = trashDirectory
+        self.trash = trash
+        self.now = now
+    }
+
+    /// Use the request to include the cautions specific to apps and their data.
+    public func cautions(for request: FolderTrashRequest) -> Set<FolderCaution> {
+        let extra: FolderCaution
+        switch request.offer {
+        case .app: extra = .package
+        case .appData: extra = .onlyAppDataCopy
+        default: return cautions(for: request.url)
+        }
+        let ordinary = (try? withoutDatalessMaterialization { cautions(for: request.url) }) ?? [.unread]
+        return ordinary.union([extra])
+    }
+    #endif
 
     // MARK: Protection (pure)
 
@@ -264,6 +309,21 @@ public actor FolderTrashEngine {
         return !(ext == "app" && labels.count > 2 && !name.contains(" ")
             && identifierRoots.contains(labels[0].lowercased()))
     }
+
+    #if ROOM_APP_STORE
+    private nonisolated static func isAppBundle(_ url: URL, originalName: String) -> Bool {
+        guard (originalName as NSString).pathExtension.lowercased() == "app" else { return false }
+        var item = stat()
+        guard lstat(url.path, &item) == 0, item.st_mode & S_IFMT == S_IFDIR else { return false }
+        if isPackage(originalName.lowercased()) { return true }
+        // A Library folder named by a bundle identifier can also end in ".app".
+        return (try? withoutDatalessMaterialization {
+            var info = stat()
+            if lstat(url.appendingPathComponent("Contents/Info.plist").path, &info) == 0 { return true }
+            return errno != ENOENT && errno != ENOTDIR
+        }) ?? true
+    }
+    #endif
 
     /// The lowercased path components below home, or nil when the path is not inside it. APFS ignores case.
     private nonisolated static func parts(of url: URL, inside home: URL) -> [String]? {
@@ -447,7 +507,7 @@ public actor FolderTrashEngine {
 
     public func move(_ requests: [FolderTrashRequest], origin: String? = nil) throws -> FolderTrashReceipt {
         var receipt = FolderTrashReceipt(id: UUID(), date: Date(), items: requests.map {
-            FolderTrashItem(originalPath: $0.url.standardizedFileURL.path, trashPath: nil, bytes: $0.bytes,
+            FolderTrashItem(originalPath: Self.originalPath(for: $0), trashPath: nil, bytes: $0.bytes,
                             device: $0.device, inode: $0.inode, status: .pending, message: nil)
         }, origin: origin)
         // The receipt exists before anything moves, so an interrupted move can still be traced. No receipt, no move.
@@ -460,7 +520,7 @@ public actor FolderTrashEngine {
             }
             let item = receipt.items[index]
             let url = URL(fileURLWithPath: item.originalPath)
-            if let problem = check(url, requests[index]) {
+            if let problem = check(url, requests[index], items: receipt.items) {
                 receipt.items[index].status = .failed
                 receipt.items[index].message = problem
                 continue
@@ -469,9 +529,17 @@ public actor FolderTrashEngine {
                 let destination = try trash(url)
                 receipt.items[index].trashPath = destination.path
                 receipt.items[index].status = .trashed
+                #if !ROOM_APP_STORE
+                if case .app(let offer) = requests[index].offer { receipt.items[index].appRestore = InstalledAppReceipt(offer) }
+                #endif
             } catch where Self.isStillThere(item) {
                 receipt.items[index].status = .failed
                 receipt.items[index].message = "macOS did not let this move. It is where it was."
+                #if !ROOM_APP_STORE
+                if case .app = requests[index].offer {
+                    receipt.items[index].message = "macOS did not let this move. Drag it to Trash in Finder."
+                }
+                #endif
             } catch {
                 receipt.items[index].status = .trashed
                 receipt.items[index].message = "Moved, but macOS did not say where to. Put it back from Trash in Finder."
@@ -496,6 +564,12 @@ public actor FolderTrashEngine {
                 receipt.items[index].message = "It is no longer in Trash."
                 continue
             }
+            #if ROOM_APP_STORE
+            if Self.isAppBundle(source, originalName: destination.lastPathComponent) {
+                receipt.items[index].message = "Room could not put it back. It is still in Trash."
+                continue
+            }
+            #endif
             guard !FileManager.default.fileExists(atPath: destination.path) else {
                 receipt.items[index].message = "Something else is at the original place now. It stays in Trash."
                 continue
@@ -504,6 +578,17 @@ public actor FolderTrashEngine {
                 receipt.items[index].message = "Its original folder is gone. It stays in Trash."
                 continue
             }
+            #if !ROOM_APP_STORE
+            if let app = item.appRestore {
+                if appFinder.restoreApp(app.offer, item: item, from: source, to: destination, trashDirectory: appTrashDirectory) {
+                    receipt.items[index].status = .restored
+                    receipt.items[index].message = nil
+                } else {
+                    receipt.items[index].message = "Room could not put it back. It is still in Trash."
+                }
+                continue
+            }
+            #endif
             // The place it goes back to must still be a real folder inside home, not a link to somewhere else.
             let parent = destination.deletingLastPathComponent().standardizedFileURL
             let realParent = parent.resolvingSymlinksInPath()
@@ -575,8 +660,37 @@ public actor FolderTrashEngine {
         return lstat(item.originalPath, &info) == 0 && UInt64(info.st_ino) == item.inode && UInt64(info.st_dev) == item.device
     }
 
-    private func check(_ url: URL, _ request: FolderTrashRequest) -> String? {
+    private nonisolated static func originalPath(for request: FolderTrashRequest) -> String {
+        #if !ROOM_APP_STORE
+        if case .app = request.offer { return request.url.path }
+        #endif
+        return request.url.standardizedFileURL.path
+    }
+
+    private func check(_ url: URL, _ request: FolderTrashRequest, items: [FolderTrashItem]) -> String? {
+        #if !ROOM_APP_STORE
+        if case .app(let offer) = request.offer {
+            guard url.path == offer.url.path, appFinder.isAtOfferedLocation(offer) else {
+                return "Room could not verify this unused app. It stays."
+            }
+            let path = url.pathComponents.map { $0.lowercased() }
+            let kept = records.pathComponents.map { $0.lowercased() }
+            guard !path.starts(with: kept), !kept.starts(with: path) else { return "Room keeps its own records here." }
+            let unaccepted = cautions(for: request).subtracting(request.accepted)
+            if let new = FolderCaution.allCases.first(where: unaccepted.contains) {
+                return "\(new.sentence). Review it again to move it."
+            }
+            return appFinder.canMoveApp(request, offer: offer, now: now())
+                ? nil : "Room could not verify this unused app. It stays."
+        }
+        if case .appData = request.offer, request.project != nil { return "Room could not verify this app’s data. It stays." }
+        #endif
         let resolved = url.standardizedFileURL
+        #if ROOM_APP_STORE
+        if Self.isAppBundle(resolved, originalName: resolved.lastPathComponent) {
+            return FolderProtection.package.sentence(name: resolved.lastPathComponent)
+        }
+        #endif
         if let project = request.project {
             return checkBuildFolder(resolved, project: project.standardizedFileURL, device: request.device, inode: request.inode)
         }
@@ -598,7 +712,17 @@ public actor FolderTrashEngine {
         default: break
         }
         // Looking inside can take a while, so it happens once and the identity is checked after it, nearest the move.
-        let unaccepted = cautions(for: resolved).subtracting(request.accepted)
+        let currentCautions: Set<FolderCaution>
+        #if !ROOM_APP_STORE
+        if case .appData = request.offer {
+            currentCautions = cautions(for: request)
+        } else {
+            currentCautions = cautions(for: resolved)
+        }
+        #else
+        currentCautions = cautions(for: resolved)
+        #endif
+        let unaccepted = currentCautions.subtracting(request.accepted)
         if let new = FolderCaution.allCases.first(where: unaccepted.contains) {
             return "\(new.sentence). Review it again to move it."
         }
@@ -620,6 +744,11 @@ public actor FolderTrashEngine {
                   observation.stamp == expected
             else { return "It changed since you sorted it. It stays." }
         }
+        #if !ROOM_APP_STORE
+        if case .appData(let offer) = request.offer, !appFinder.canMoveData(request, offer: offer, items: items, now: now()) {
+            return "Room could not verify this app’s data. It stays."
+        }
+        #endif
         return nil
     }
 
