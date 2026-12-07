@@ -10,6 +10,7 @@ struct RoomFolderDetails: View {
     let described: Date?
     /// What would be lost with the folder, or nil where Room has no folder to judge it by.
     var loss: RoomLossLabel? = nil
+    var showsReclaim = false
 
     @Environment(\.roomHide) private var hide
 
@@ -30,6 +31,7 @@ struct RoomFolderDetails: View {
                     Text("If it goes").fontWeight(.semibold).accessibilityAddTraits(.isHeader)
                     Text(loss.line)
                 }
+                if showsReclaim { RoomReclaimNote(url: item.url) }
                 Text(Self.facts(item, now: Date())).foregroundStyle(RoomTokens.Ink.secondary)
                 Text(Self.path(item.url)).font(RoomTokens.Typography.caption.monospaced())
                     .foregroundStyle(RoomTokens.Ink.secondary)

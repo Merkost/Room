@@ -60,9 +60,9 @@ nonisolated enum RoomCleanUpList {
 }
 
 nonisolated extension RoomCleanUpList {
-    /// "17 GB to clear", and what that does to the free space.
+    /// The size of what is chosen, before the review measures what may come back.
     static func headline(going: Int64, found: Int64) -> RoomHeadline {
-        going > 0 ? RoomHeadline(figure: RoomFormat.gb(going), words: "to clear")
+        going > 0 ? RoomHeadline(figure: RoomFormat.gb(going), words: "chosen")
             : RoomHeadline(figure: RoomFormat.gb(found), words: "could go")
     }
 

@@ -109,9 +109,11 @@ nonisolated struct RoomCachesWords: Equatable, Sendable {
                     return RoomCachesWords(headline: RoomHeadline(figure: RoomFormat.lowerBound(i.foundBytes), words: "found"),
                                            supporting: "Finish the scan to review", note: note)
                 }
+                let supporting = i.selectedBytes > 0
+                    ? i.freeBytes.map { "\(RoomFormat.gb($0)) free now" } ?? "Review what you’ve chosen"
+                    : "Pick what you no longer need"
                 return RoomCachesWords(headline: RoomCleanUpList.headline(going: i.selectedBytes, found: i.foundBytes),
-                                       supporting: RoomCleanUpList.supporting(going: i.selectedBytes, freeBytes: i.freeBytes),
-                                       note: note)
+                                       supporting: supporting, note: note)
             }
             if i.partial && i.totalBytes == 0 {
                 return RoomCachesWords(headline: .words("Scan incomplete"),

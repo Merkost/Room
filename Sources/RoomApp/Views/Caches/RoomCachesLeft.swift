@@ -150,7 +150,7 @@ struct RoomCachesLeft: View {
     private func details(_ item: RoomLeftItem) -> some View {
         let said = descriptions.description(of: item)
         return RoomFolderDetails(item: item, description: said, described: descriptions.describedDate(of: item),
-                                 loss: RoomLossLabel.of(said, descriptions.subject(of: item)))
+                                 loss: RoomLossLabel.of(said, descriptions.subject(of: item)), showsReclaim: true)
     }
 
     @ViewBuilder private var footer: some View {

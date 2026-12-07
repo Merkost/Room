@@ -5,10 +5,12 @@ import SwiftUI
 /// What the pointer or the keyboard is on. Read only by the line under the picture, so moving across it redraws one line.
 @Observable @MainActor
 final class RoomCleanUpPointer {
-    var item: RoomCleanUpItem?
+    var hovered: RoomCleanUpItem?
+    var focused: RoomCleanUpItem?
+    var item: RoomCleanUpItem? { hovered ?? focused }
 }
 
-/// Everything that could go, as rooms of dots. A ticked room is lit, and its dots are counted in the space you get back.
+/// Everything that could go, as rooms of dots. A ticked room is lit, and its dots are counted in the selection.
 struct RoomCleanUpStageView: View {
     let items: [RoomCleanUpItem]
     let mode: RoomCleanUpStage.Mode
@@ -22,6 +24,7 @@ struct RoomCleanUpStageView: View {
     @Environment(\.roomHide) private var hide
     @Environment(\.roomMotion) private var motion
     @Environment(\.roomAccent) private var accent
+    @FocusState private var focused: String?
     @State private var size = CGSize.zero
     @State private var stage = RoomCleanUpStage()
     @State private var flight: Flight?
@@ -63,6 +66,11 @@ struct RoomCleanUpStageView: View {
         .onGeometryChange(for: CGSize.self, of: { $0.size }, action: { size = $0 })
         .onChange(of: Key(items: items, mode: mode, size: size, hidden: hide.masksNow), initial: true) { old, new in
             lay(new, flies: motion.isFull && !stage.tiles.isEmpty && old.size == new.size)
+        }
+        .onChange(of: focused) { _, id in pointer.focused = id.flatMap { byID[$0] } }
+        .onDisappear {
+            pointer.hovered = nil
+            pointer.focused = nil
         }
         .task(id: flight) {
             guard let flight else { return }
@@ -109,7 +117,7 @@ struct RoomCleanUpStageView: View {
             let lit = left == nil ? tile.going : tile.home.count
             for (index, dot) in tile.home.enumerated() { fill(dot, index < lit ? color : color.opacity(staying)) }
         }
-        // And counted again in the space you get back. A dot on its way home fades into its place.
+        // And counted again in the selection. A dot on its way home fades into its place.
         for tile in stage.tiles {
             let color = color(byID[tile.id])
             for (index, home) in tile.home.enumerated() {
@@ -142,10 +150,11 @@ struct RoomCleanUpStageView: View {
         }
         .buttonStyle(RoomStillStyle())
         .disabled(!enabled && item?.tickable == true)
+        .focused($focused, equals: tile.id)
         .animation(motion.animation(RoomTokens.Motion.quick, fallback: nil), value: wash)
         .onHover { inside in
             hovered = inside ? tile.id : (hovered == tile.id ? nil : hovered)
-            if inside { pointer.item = item } else if pointer.item == item { pointer.item = nil }
+            if inside { pointer.hovered = item } else if pointer.hovered == item { pointer.hovered = nil }
         }
         .contextMenu {
             if let url = item?.url { Button("Show in Finder") { reveal(url) } }
@@ -223,7 +232,7 @@ struct RoomCleanUpStageView: View {
         let shape = RoundedRectangle(cornerRadius: RoomTokens.Screen2.planRadius)
         return VStack(alignment: .leading, spacing: 1) {
             if going > 0 { RoomMaskable(RoomFormat.gb(going)).font(RoomTokens.Screen2.figure).foregroundStyle(accent.text) }
-            Text(going > 0 ? "you get back" : "Nothing chosen yet").font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+            Text(going > 0 ? "chosen" : "Nothing chosen yet").font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
         }
         .lineLimit(1)
         .padding(RoomTokens.Screen2.planPad)
@@ -242,7 +251,7 @@ private struct RoomStillStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View { configuration.label }
 }
 
-/// The one line under the picture: what the thing pointed at is, and what happens if it goes.
+/// Details for the room the pointer or keyboard is on.
 struct RoomCleanUpReadout: View {
     let pointer: RoomCleanUpPointer
     let unit: Int64
@@ -253,6 +262,17 @@ struct RoomCleanUpReadout: View {
         : "Rooms without a tick are yours to move. Press one to see it in Finder."
 
     var body: some View {
+        VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
+            readout
+                .accessibilityHidden(pointer.item != nil)
+            if !hide.masksNow, let item = pointer.item, item.isFound || item.part == .untouched {
+                RoomReclaimNote(url: item.url)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: RoomTokens.CleanUp.readout, alignment: .leading)
+    }
+
+    private var readout: some View {
         Group {
             if let item = pointer.item, !hide.masksNow {
                 Text("\(Text(verbatim: item.name).foregroundStyle(RoomTokens.Ink.graphite).fontWeight(.medium))  \(Text(verbatim: item.note))")
@@ -266,7 +286,5 @@ struct RoomCleanUpReadout: View {
         .foregroundStyle(RoomTokens.Ink.secondary)
         .lineLimit(1)
         .truncationMode(.tail)
-        .frame(maxWidth: .infinity, minHeight: RoomTokens.CleanUp.readout, alignment: .leading)
-        .accessibilityHidden(pointer.item != nil)
     }
 }
