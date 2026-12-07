@@ -13,12 +13,14 @@ nonisolated enum RoomIgnoreFilter {
     /// A group is ignored when its root equals or lies inside an ignored path. Ignoring never changes engine eligibility;
     /// it removes the group's bytes from Clearable and from the selectable set and lists it in What stays.
     static func isIgnored(rootPath: String, rules: [RoomIgnoreRule]) -> Bool {
-        rules.contains { rootPath == $0.path || rootPath.hasPrefix($0.path.hasSuffix("/") ? $0.path : $0.path + "/") }
+        let root = RoomProtectionPath(rootPath)
+        return rules.contains { RoomProtectionPath($0.path).contains(root) }
     }
 
     /// An item moves whole, so it is kept when a rule covers it or names anything inside it.
     static func keeps(path: String, rules: [RoomIgnoreRule]) -> Bool {
-        isIgnored(rootPath: path, rules: rules) || rules.contains { $0.path.hasPrefix(path + "/") }
+        let item = RoomProtectionPath(path)
+        return rules.contains { RoomProtectionPath($0.path).overlaps(item) }
     }
 }
 

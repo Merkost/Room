@@ -299,6 +299,11 @@ struct RoomFolderReviewSheet: View {
                 phase = .outcome(nil)
                 return
             }
+            if review.requests.contains(where: { $0.expectedStamp != nil }), !stillAllowed() {
+                changed = true
+                phase = .reviewing
+                return
+            }
             let receipt = await model.move(review.accepting(cautions), checks: plan?.checks)
             if let receipt, receipt.failedCount == 0, !receipt.receiptWriteFailed, RoomFolderTrashModel.stranded(receipt) == nil {
                 close(receipt)

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Testing
 @testable import RoomCore
@@ -32,6 +33,83 @@ struct FolderTrashEngineTests {
     private func request(_ url: URL, bytes: Int64 = 1_000) throws -> FolderTrashRequest {
         let id = try #require(FolderTrashEngine.identity(of: url))
         return FolderTrashRequest(url: url, bytes: bytes, device: id.device, inode: id.inode)
+    }
+
+    @Test(arguments: [false, true])
+    func sortDoesNotObserveThroughADatalessParent(failedRead: Bool) throws {
+        let box = try sandbox()
+        defer { try? FileManager.default.removeItem(at: box.root) }
+        let parent = try folder("Cloud", in: box.home)
+        let child = parent.appendingPathComponent("file")
+        let originalPolicy = getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD)
+        var readPaths: [String] = []
+        var remaining = 20
+        let observed = FolderTrashEngine.observe(child, offering: nil, under: box.home, remaining: &remaining,
+            readStat: { path in
+                readPaths.append(path)
+                #expect(getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD)
+                        == IOPOL_MATERIALIZE_DATALESS_FILES_OFF)
+                var info = stat()
+                guard lstat(path, &info) == 0 else { return nil }
+                if path == parent.path {
+                    if failedRead { return nil }
+                    info.st_flags |= UInt32(SF_DATALESS)
+                }
+                return info
+            })
+        #expect(observed == nil)
+        #expect(readPaths.contains(parent.path))
+        #expect(!readPaths.contains(child.path))
+        #expect(getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD) == originalPolicy)
+    }
+
+    @Test func aDatalessRegularFileMakesAnOtherwiseLocalFolderIneligibleForSort() throws {
+        let box = try sandbox()
+        defer { try? FileManager.default.removeItem(at: box.root) }
+        let local = try folder("Local", in: box.home)
+        let cloud = local.appendingPathComponent("Cloud.mov")
+        try Data([1]).write(to: cloud)
+        let cloudInode = try #require(FolderTrashEngine.identity(of: cloud)).inode
+        var remaining = 20
+        let observation = FolderTrashEngine.observe(local, offering: .untouched, under: box.home, remaining: &remaining,
+            readStat: { path in
+                var info = stat()
+                guard lstat(path, &info) == 0 else { return nil }
+                if info.st_ino == cloudInode { info.st_flags |= UInt32(SF_DATALESS) }
+                return info
+            })
+        #expect(observation == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func sortRejectsAFailedReadOfTheDateAdded(installer: Bool) throws {
+        let box = try sandbox()
+        defer { try? FileManager.default.removeItem(at: box.root) }
+        let file = box.home.appendingPathComponent(installer ? "Setup.dmg" : "Clip.mov")
+        try Data([1]).write(to: file)
+        var remaining = 20
+        let observation = FolderTrashEngine.observe(file, offering: installer ? .installer : .untouched,
+            under: box.home, remaining: &remaining, readDateAdded: { _ in throw CocoaError(.fileReadNoPermission) })
+        #expect(observation == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func anUntouchedRequestRefusesAnEmptyFolder(stamped: Bool) async throws {
+        let box = try sandbox()
+        defer { try? FileManager.default.removeItem(at: box.root) }
+        let folder = box.home.appendingPathComponent("Movies/Empty", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let id = try #require(FolderTrashEngine.identity(of: folder))
+        let stamp = try #require(FolderTrashEngine.stamp(of: folder))
+        let engine = FolderTrashEngine(home: box.home, directory: box.receipts, trash: { source in
+            let destination = box.trash.appendingPathComponent(source.lastPathComponent)
+            try FileManager.default.moveItem(at: source, to: destination)
+            return destination
+        }, now: { Date().addingTimeInterval(400 * 86_400) })
+        let receipt = try await engine.move([.init(url: folder, bytes: 1, device: id.device, inode: id.inode,
+                                                  offer: .untouched, expectedStamp: stamped ? stamp : nil)])
+        #expect(receipt.items.first?.status == .failed)
+        #expect(FileManager.default.fileExists(atPath: folder.path))
     }
 
     @Test func protectedRoomsHaveNoTick() {

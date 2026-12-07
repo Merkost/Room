@@ -73,7 +73,7 @@ public enum UntouchedFinder {
     }
 
     /// Sort gets its facts from live metadata. The saved map only decides where to look and supplies the kind.
-    package static func findForSort(in tree: RoomTreeNode, root: URL, excluding: Set<String>,
+    package static func findForSort(in tree: RoomTreeNode, root: URL, excluding: Set<RoomProtectionPath>,
                                     reinstating: Set<String>, now: Date, smallest: Int64,
                                     remaining: inout Int) -> [(UntouchedItem, FolderTrashStamp)] {
         var found: [(UntouchedItem, FolderTrashStamp)] = []
@@ -85,15 +85,18 @@ public enum UntouchedFinder {
                 guard node.allocatedBytes >= smallest, !node.name.hasPrefix("."), !isKept(node.name) else { continue }
                 let url = root.appendingPathComponent(node.relativePath, isDirectory: node.isDirectory).standardizedFileURL
                 let path = url.path
+                let key = RoomProtectionPath(path)
                 guard path.hasPrefix(root.path + "/"),
-                      !excluding.contains(where: { path.hasPrefix($0 + "/") || path == $0 && !reinstating.contains(path) })
+                      !excluding.contains(where: { $0.contains(key) && ($0 != key || !reinstating.contains(path)) })
                 else { continue }
                 if node.isDirectory {
-                    guard url.resolvingSymlinksInPath().path == path, isOutsideProject(url, remaining: &remaining) else { continue }
+                    guard localSortMetadata(url, under: root) != nil,
+                          isOutsideProject(url, remaining: &remaining) else { continue }
                 }
-                let holdsExcluded = excluding.contains { $0.hasPrefix(path + "/") }
+                let holdsExcluded = excluding.contains { $0 != key && key.contains($0) }
                 if !node.isPartial, !holdsExcluded,
-                   let live = FolderTrashEngine.observe(url, offering: .untouched, olderThan: cutoff, remaining: &remaining),
+                   let live = FolderTrashEngine.observe(url, offering: .untouched, olderThan: cutoff, under: root,
+                                                       remaining: &remaining),
                    live.stamp.isDirectory == node.isDirectory, live.bytes >= smallest {
                     let kind = node.kindBytes.max { $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value }?.key
                     found.append((UntouchedItem(url: url, bytes: live.bytes, changedAt: live.newest,

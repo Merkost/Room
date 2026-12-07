@@ -17,7 +17,13 @@ nonisolated struct RoomSortKeep: Codable, Equatable, Sendable {
     func isCurrent(at now: Date) -> Bool { now.timeIntervalSince(keptAt) < Self.lifetime }
 
     func matches(_ item: RoomSortItem, now: Date) -> Bool {
-        isCurrent(at: now) && path == item.id && stamp == item.stamp
+        isCurrent(at: now) && RoomProtectionPath(path) == RoomProtectionPath(item.id)
+            && (stamp == item.stamp || (!path.utf8.elementsEqual(item.id.utf8) && sameFileAndModification(as: item.stamp)))
+    }
+
+    func sameFileAndModification(as live: FolderTrashStamp) -> Bool {
+        stamp.device == live.device && stamp.inode == live.inode && stamp.isDirectory == live.isDirectory
+            && stamp.modifiedAt == live.modifiedAt
     }
 }
 

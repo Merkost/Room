@@ -663,10 +663,35 @@ private struct DiskMetadata {
     }
 }
 
+/// Inspect a path from home downwards with materialisation already disabled.
+package func localSortMetadata(_ url: URL, under home: URL, readStat: (String) -> stat? = readSortStat) -> stat? {
+    var cursor = home.standardizedFileURL
+    let root = cursor.pathComponents
+    let path = url.standardizedFileURL.pathComponents
+    guard path.count > root.count, path.starts(with: root), !Task.isCancelled,
+          var info = readStat(cursor.path) else { return nil }
+    for component in path.dropFirst(root.count) {
+        guard !Task.isCancelled, info.st_mode & S_IFMT == S_IFDIR,
+              info.st_flags & UInt32(SF_DATALESS) == 0 else { return nil }
+        cursor.appendPathComponent(component, isDirectory: false)
+        guard let child = readStat(cursor.path), child.st_dev == info.st_dev else { return nil }
+        info = child
+    }
+    guard [S_IFDIR, S_IFREG].contains(info.st_mode & S_IFMT),
+          info.st_flags & UInt32(SF_DATALESS) == 0 else { return nil }
+    return info
+}
+
+package func readSortStat(_ path: String) -> stat? {
+    var info = stat()
+    return lstat(path, &info) == 0 ? info : nil
+}
+
 package func withoutDatalessMaterialization<T>(_ body: () throws -> T) throws -> T {
     let type = IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES
     let scope = IOPOL_SCOPE_THREAD
     let previous = getiopolicy_np(type, scope)
+    if previous == IOPOL_MATERIALIZE_DATALESS_FILES_OFF { return try body() }
     guard previous >= 0, setiopolicy_np(type, scope, IOPOL_MATERIALIZE_DATALESS_FILES_OFF) == 0 else {
         throw DiskMapFailure("The folder could not be read without downloading its contents.")
     }

@@ -4,6 +4,15 @@ import Testing
 @testable import RoomCore
 
 @MainActor struct RoomIgnoreStoreTests {
+    @Test func protectionIgnoresCaseAndCanonicalSpellingWithinPathBoundaries() {
+        let rule = RoomIgnoreRule(id: UUID(), path: "/sample/Résumés/Keep", accessFolderID: nil, addedAt: .now)
+        let parent = "/sample/RE\u{301}SUME\u{301}S"
+        #expect(RoomIgnoreFilter.isIgnored(rootPath: parent + "/KEEP/Files", rules: [rule]))
+        #expect(RoomIgnoreFilter.isIgnored(rootPath: parent + "/KEEP/\u{301}Files", rules: [rule]))
+        #expect(RoomIgnoreFilter.keeps(path: parent, rules: [rule]))
+        #expect(!RoomIgnoreFilter.keeps(path: parent + "/Keeper", rules: [rule]))
+    }
+
     @Test func ruleMatchesDirectoryBoundaries() {
         let rule = RoomIgnoreRule(id: UUID(), path: "/tmp/cache", accessFolderID: nil, addedAt: Date())
         #expect(RoomIgnoreFilter.isIgnored(rootPath: "/tmp/cache", rules: [rule]))

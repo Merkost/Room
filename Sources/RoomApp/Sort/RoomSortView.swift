@@ -41,6 +41,7 @@ struct RoomSortView: View {
     private struct ReviewPresentation: Identifiable {
         let review: RoomFolderTrashModel.Review
         let pile: [RoomSortItem]
+        let revision: UUID?
         var id: UUID { review.id }
     }
 
@@ -91,20 +92,20 @@ struct RoomSortView: View {
             lookable = nil
             guard isReady, let url = session.current?.previewURL(hide: hide) else { return }
             let scope = RoomFileAccess.shared.scope(for: url)
-            let eligible = await Task.detached(priority: .utility) {
+            let eligible = await Task.detached(priority: .utility) { [home] in
                 let held = scope?.startAccessingSecurityScopedResource() == true
                 defer { if held { scope?.stopAccessingSecurityScopedResource() } }
-                return RoomPreviewEligibility.canRead(url)
+                return (try? withoutDatalessMaterialization {
+                    localSortMetadata(url, under: home) != nil && RoomPreviewEligibility.canRead(url)
+                }) ?? false
             }.value
             if !Task.isCancelled, eligible { lookable = url }
         }
         .sheet(item: $review, onDismiss: focusCard) { presentation in
             RoomFolderReviewSheet(review: presentation.review, model: folderTrash, stillAllowed: {
-                guard isReady, model.canReview(presentation.pile), !RoomHideControl.shared.state.masksNow else { return false }
-                let excluded = folderTrash.trashedPaths.union((ignored?.rules ?? []).map(\.path))
-                return presentation.review.requests.allSatisfy { request in
-                    !excluded.contains { RoomSortSearch.overlaps($0, request.url.standardizedFileURL.path) }
-                }
+                guard isReady, !RoomHideControl.shared.state.masksNow else { return false }
+                return model.canReview(presentation.pile, revision: presentation.revision, rules: ignored?.rules ?? [],
+                                       trashed: folderTrash.trashedPaths)
             }) { receipt in
                 if let receipt {
                     model.apply(receipt)
@@ -166,7 +167,7 @@ struct RoomSortView: View {
         .frame(maxWidth: .infinity)
         .overlay(alignment: .topLeading) {
             if let flight {
-                RoomSortPreview(item: flight.item, size: flight.from.size)
+                RoomSortPreview(item: flight.item, size: flight.from.size, home: home)
                     .scaleEffect(flight.arrived ? tokens.flightScale : 1)
                     .opacity(flight.arrived ? 0 : 1)
                     .position(flight.arrived ? flight.toward : CGPoint(x: flight.from.midX, y: flight.from.midY))
@@ -214,7 +215,7 @@ struct RoomSortView: View {
     private func card(_ item: RoomSortItem, size: CGSize, cardID: UUID) -> some View {
         let shape = RoundedRectangle(cornerRadius: RoomTokens.Screen2.planRadius)
         return VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
-            RoomSortPreview(item: item, size: size)
+            RoomSortPreview(item: item, size: size, home: home)
                 .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(RoomTokens.Sort.stageSpace)) },
                                   action: { previewFrame = $0 })
                 .overlay {
@@ -394,7 +395,7 @@ struct RoomSortView: View {
         guard isReady, review == nil, !behindSheet, !hide.masksNow, folderTrash.canMove else { return }
         let pile = session.pile
         if let named = folderTrash.review(sortPile: pile) {
-            review = ReviewPresentation(review: named, pile: pile)
+            review = ReviewPresentation(review: named, pile: pile, revision: model.loadedMapRevision)
         }
     }
 

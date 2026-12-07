@@ -94,7 +94,12 @@ actor RoomReclaimCache {
         return reading(target, refresh: false)?.estimate
     }
 
+    /// Measuring is only ever a look, so it never makes macOS fetch a cloud file or folder.
     private func reading(_ target: RoomReclaimTarget, refresh: Bool) -> Reading? {
+        (try? withoutDatalessMaterialization { localReading(target, refresh: refresh) }) ?? nil
+    }
+
+    private func localReading(_ target: RoomReclaimTarget, refresh: Bool) -> Reading? {
         guard !Task.isCancelled else { return nil }
         if !refresh, let retry = failures[target.url], retry > .now { return nil }
         let hasScope = target.scope?.startAccessingSecurityScopedResource() == true
