@@ -368,6 +368,7 @@ public actor CacheEngine {
 
     /// Report candidates whose owning app or tool is now active, using the same guard as the move.
     package func heldSpacePlanEntries(_ ids: Set<UUID>) -> Set<UUID> {
+        guard !Task.isCancelled else { return ids }
         let guarded = ids.compactMap { id -> (UUID, CacheRoot)? in
             guard let root = candidates[id]?.root, !root.guardedProcesses.isEmpty else { return nil }
             return (id, root)
@@ -379,32 +380,12 @@ public actor CacheEngine {
         return Set(guarded.filter { held.contains($0.1.id) }.map(\.0))
     }
 
-    package func spacePlanEntriesAreCurrent(_ ids: Set<UUID>) -> Bool {
-        guard activeScan == nil, ids.isSubset(of: candidates.keys), heldSpacePlanEntries(ids).isEmpty else { return false }
-        return ids.allSatisfy { id in
-            guard !Task.isCancelled, let candidate = candidates[id] else { return false }
-            do {
-                try validate(candidate, verifyContent: false)
-                return true
-            } catch { return false }
-        }
-    }
-
     /// `includingRecent` names the recently used items the person ticked by hand. Any other item
     /// still inside its age rule stays, and every other check applies to both.
     public func clean(entryIDs: Set<UUID>, includingRecent: Set<UUID> = [], progress: (@Sendable (UUID, ActivityStatus) async -> Void)? = nil) async -> ActivityReceipt {
-        await clean(entryIDs: entryIDs, includingRecent: includingRecent, requireAllEntries: false, progress: progress)
-    }
-
-    package func clean(entryIDs: Set<UUID>, includingRecent: Set<UUID>, requireAllEntries: Bool,
-                       progress: (@Sendable (UUID, ActivityStatus) async -> Void)?) async -> ActivityReceipt {
         var receipt = ActivityReceipt(id: UUID(), date: Date(), items: [], issues: [])
         guard activeCleanup == nil else {
             receipt.issues.append(ScanIssue(url: activityDirectory, message: "Wait for the current cleanup to finish."))
-            return receipt
-        }
-        if requireAllEntries, activeScan != nil || !entryIDs.isSubset(of: candidates.keys) {
-            receipt.issues.append(ScanIssue(url: configuration.homeDirectory, message: "The scan changed. Close this review and make a new plan."))
             return receipt
         }
         activeCleanup = receipt.id

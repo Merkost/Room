@@ -89,8 +89,8 @@ nonisolated struct RoomCleanupReview: Equatable, Sendable {
 
         var selectedBytes: Int64 { pickedBytes ?? bytes }
         var reviewParent: URL? {
-            if let location { return URL(fileURLWithPath: location).deletingLastPathComponent() }
-            return parentFolders.count == 1 ? parentFolders.first.map { URL(fileURLWithPath: $0) } : nil
+            if let location { return URL(fileURLWithPath: location, isDirectory: false).deletingLastPathComponent() }
+            return parentFolders.count == 1 ? parentFolders.first.map { URL(fileURLWithPath: $0, isDirectory: true) } : nil
         }
     }
     enum Phase: Equatable, Sendable { case reviewing, preparingAccess, moving, finished }

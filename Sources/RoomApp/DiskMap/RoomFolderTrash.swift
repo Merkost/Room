@@ -72,7 +72,7 @@ nonisolated struct RoomMapSelection: Equatable, Sendable {
 /// the Store edition never offers the tick (see BUILD-DECISIONS, Store feasibility).
 @Observable @MainActor
 final class RoomFolderTrashModel {
-    struct Review: Identifiable, Equatable {
+    nonisolated struct Review: Identifiable, Equatable, Sendable {
         let id = UUID()
         var requests: [FolderTrashRequest]
         let names: [String]
@@ -131,8 +131,8 @@ final class RoomFolderTrashModel {
     /// Cache cleanups and restores in progress elsewhere: one cleanup at a time across Room.
     @ObservationIgnored var otherCleanupBusy: () -> Bool = { false }
     @ObservationIgnored private let engine: FolderTrashEngine
-    @ObservationIgnored let home: URL
-    @ObservationIgnored private let records: URL
+    nonisolated let home: URL
+    private nonisolated let records: URL
 
     init(home: URL = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.resolvingSymlinksInPath(),
          directory: URL? = nil, trash: (@Sendable (URL) throws -> URL)? = nil) {
@@ -166,7 +166,7 @@ final class RoomFolderTrashModel {
 
     var canMove: Bool { Self.isAvailable && !isMoving && !otherCleanupBusy() }
 
-    func protection(for url: URL?) -> FolderProtection? {
+    nonisolated func protection(for url: URL?) -> FolderProtection? {
         guard Self.isAvailable else { return .unverified }
         guard let url else { return .unverified }
         return FolderTrashEngine.mapProtection(for: url, home: home, records: records)
@@ -183,11 +183,12 @@ final class RoomFolderTrashModel {
     }
 
     /// Builds the review from ticked rooms, capturing each folder's identity now; rooms Room cannot verify drop out.
-    func review(_ rooms: [(url: URL, name: String, bytes: Int64)], stamps: [String: FolderTrashStamp] = [:]) -> Review? {
+    nonisolated func review(_ rooms: [(url: URL, name: String, bytes: Int64)], stamps: [String: FolderTrashStamp] = [:]) -> Review? {
         var requests: [FolderTrashRequest] = []
         var names: [String] = []
         var dropped: [String] = []
         for room in rooms {
+            guard !Task.isCancelled else { return nil }
             let stamp = stamps[room.url.standardizedFileURL.path]
             let identity = stamp.map { (device: $0.device, inode: $0.inode) } ?? FolderTrashEngine.identity(of: room.url)
             guard protection(for: room.url) == nil, let identity else {
@@ -203,7 +204,7 @@ final class RoomFolderTrashModel {
 
     /// Builds the review for what was ticked in the sorted groups: checked like anything chosen on the Disk Map, and
     /// each is looked at again at the move for what made Room offer it.
-    func review(found rows: [RoomFoundRow], stamps: [String: FolderTrashStamp] = [:]) -> Review? {
+    nonisolated func review(found rows: [RoomFoundRow], stamps: [String: FolderTrashStamp] = [:]) -> Review? {
         guard var found = review(rows.map { (url: $0.item.url, name: $0.item.name, bytes: $0.item.bytes) }, stamps: stamps) else { return nil }
         let offers = Dictionary(rows.map { row -> (String, FolderOffer) in
             (row.item.url.path, row.category == .installers ? .installer : .folder(row.item.place))
@@ -217,7 +218,7 @@ final class RoomFolderTrashModel {
     }
 
     /// Builds the review for the person's own big files and folders. Each must still be untouched when it moves.
-    func review(untouched items: [UntouchedItem], stamps: [String: FolderTrashStamp] = [:]) -> Review? {
+    nonisolated func review(untouched items: [UntouchedItem], stamps: [String: FolderTrashStamp] = [:]) -> Review? {
         guard var own = review(items.map { (url: $0.url, name: $0.url.lastPathComponent, bytes: $0.bytes) }, stamps: stamps) else { return nil }
         own.origin = Review.cleanUp
         own.requests = own.requests.map {
@@ -233,12 +234,13 @@ final class RoomFolderTrashModel {
     }
 
     /// Builds the review for project build folders chosen on Developer. Each is checked again on disk when it moves.
-    func review(buildFolders: [(url: URL, project: URL, name: String, bytes: Int64)]) -> Review? {
+    nonisolated func review(buildFolders: [(url: URL, project: URL, name: String, bytes: Int64)]) -> Review? {
         guard Self.isAvailable else { return nil }
         var requests: [FolderTrashRequest] = []
         var names: [String] = []
         var dropped: [String] = []
         for folder in buildFolders {
+            guard !Task.isCancelled else { return nil }
             guard DeveloperProjectScanner.isBuildFolder(folder.url, project: folder.project),
                   let identity = FolderTrashEngine.identity(of: folder.url) else {
                 dropped.append(folder.name)
@@ -251,22 +253,16 @@ final class RoomFolderTrashModel {
         return requests.isEmpty ? nil : Review(requests: requests, names: names, dropped: dropped, origin: Review.developer)
     }
 
-    func move(_ review: Review, checks: RoomPlannedFolderChecks? = nil) async -> FolderTrashReceipt? {
+    func move(_ review: Review) async -> FolderTrashReceipt? {
         guard canMove else {
             message = "Room is already moving or restoring something. Try again when it finishes."
             return nil
         }
         isMoving = true
         defer { isMoving = false }
-        let checking: FolderTrashEngine.MoveCheck?
-        if let checks {
-            checking = { request, movedParents in checks.problem(request, movedParents: movedParents) }
-        } else {
-            checking = nil
-        }
         let receipt: FolderTrashReceipt
         do {
-            receipt = try await engine.move(review.requests, origin: review.origin, checking: checking)
+            receipt = try await engine.move(review.requests, origin: review.origin)
         } catch {
             message = "Room could not save a receipt, so nothing moved."
             return nil
@@ -278,14 +274,6 @@ final class RoomFolderTrashModel {
         if receipt.canRestore { lastMovedID = receipt.id }
         await look()
         return receipt
-    }
-
-    /// Check the whole selection before a mixed review can move either caches or folders.
-    func canStart(_ review: Review, checks: RoomPlannedFolderChecks) async -> Bool {
-        guard canMove, !review.requests.isEmpty, review.dropped.isEmpty else { return false }
-        return await engine.canStart(review.requests) { request, movedParents in
-            checks.problem(request, movedParents: movedParents)
-        }
     }
 
     /// One plain line about what did not go to plan, or nil when every folder moved and the receipt is safe.

@@ -113,8 +113,8 @@ struct RoomRootView: View {
     @State private var spacePlanTarget = 0
     @State private var spacePlanKeepsLoaded = false
     @State private var spacePlanActivity = 0
-    @State private var liveSpacePlanCaches: (RoomSpacePlanScan, [RoomMakeRoomPlan.Candidate])?
-    @State private var pickingSpacePlan = false
+    @State private var spacePlanOptions: (RoomSpacePlanScan, [RoomMakeRoomPlan.Candidate])?
+    @State private var offeredSpacePlan: RoomMakeRoomPlan?
     @State private var plannedFolders: RoomPlannedFolderReview?
     @AppStorage(RoomMakeRoomPlan.preferenceKey) private var lastSpacePlanAmount = -1
     /// The cleanup review, drawn in the window over a scrim (mockup `.sheet`).
@@ -383,12 +383,17 @@ struct RoomRootView: View {
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didTerminateApplicationNotification)) { _ in
             if showsSpacePlan { spacePlanActivity += 1 }
         }
+        .onChange(of: spacePlanScan) { _, scan in
+            if showsSpacePlan, let options = spacePlanOptions, options.0 != scan { closeSpacePlan() }
+        }
         .task(id: spacePlanAvailabilityRequest) {
             guard let request = spacePlanAvailabilityRequest else { return }
-            let candidates = await model.liveSpacePlanCandidates()
-            if !Task.isCancelled, request == spacePlanAvailabilityRequest {
-                liveSpacePlanCaches = (request.scan, candidates)
-            }
+            _ = await readSpacePlanOptions(request)
+        }
+        .task(id: offeredSpacePlan) {
+            guard let offeredSpacePlan else { return }
+            await reviewSpacePlan(offeredSpacePlan)
+            if !Task.isCancelled { self.offeredSpacePlan = nil }
         }
         .task(id: showsSpacePlan) {
             guard showsSpacePlan else { return }
@@ -770,7 +775,7 @@ struct RoomRootView: View {
         if model.isScanning || (RoomFolderTrashModel.isAvailable && developer.isScanning) { return .scanning }
         guard model.canScan, spacePlanKeepsLoaded else { return .preparing }
         if model.canEditSelection {
-            return liveSpacePlanCaches?.0 == spacePlanScan ? .ready : .preparing
+            return spacePlanOptions?.0 == spacePlanScan ? .ready : .preparing
         }
         #if ROOM_APP_STORE
         return .needsScan(chooseFolder: model.approvedStoreFolderCount == 0)
@@ -791,27 +796,38 @@ struct RoomRootView: View {
     private struct SpacePlanAvailabilityRequest: Equatable {
         let scan: RoomSpacePlanScan
         let activity: Int
+        let installers: Set<String>
     }
 
     private var spacePlanAvailabilityRequest: SpacePlanAvailabilityRequest? {
-        guard showsSpacePlan, model.canEditSelection, let scan = spacePlanScan else { return nil }
-        return SpacePlanAvailabilityRequest(scan: scan, activity: spacePlanActivity)
+        guard showsSpacePlan, spacePlanKeepsLoaded, model.canEditSelection, let scan = spacePlanScan else { return nil }
+        return SpacePlanAvailabilityRequest(scan: scan, activity: spacePlanActivity, installers: model.downloadedInstallerPaths)
     }
 
-    private func spacePlanCandidates(liveCaches: [RoomMakeRoomPlan.Candidate]? = nil) -> [RoomMakeRoomPlan.Candidate] {
-        cleanUp.spacePlanCandidates(cache: model, developer: developer, folderTrash: planFolderTrash,
-                                    keeps: planFolderTrash == nil ? [] : RoomSortStore.shared.records, liveCaches: liveCaches)
+    private func readSpacePlanOptions(_ request: SpacePlanAvailabilityRequest) async
+        -> (candidates: [RoomMakeRoomPlan.Candidate], found: [RoomFoundRow])? {
+        let liveCaches = await model.liveSpacePlanCandidates()
+        let found = if let planFolderTrash {
+            await model.foundGroupsInput(planFolderTrash).readGroups().flatMap(\.rows)
+        } else {
+            [RoomFoundRow]()
+        }
+        guard !Task.isCancelled, request == spacePlanAvailabilityRequest else { return nil }
+        let candidates = cleanUp.spacePlanCandidates(cache: model, developer: developer, folderTrash: planFolderTrash,
+            keeps: planFolderTrash == nil ? [] : RoomSortStore.shared.records, found: found, liveCaches: liveCaches)
+        spacePlanOptions = (request.scan, candidates)
+        return (candidates, found)
     }
 
     private var spacePlanSheet: some View {
         RoomMakeRoomSheet(target: Binding(get: { spacePlanTarget }, set: {
             spacePlanTarget = $0
             lastSpacePlanAmount = $0
-        }), status: spacePlanStatus, candidates: spacePlanStatus == .ready ? spacePlanCandidates(liveCaches: liveSpacePlanCaches?.1) : [],
+        }), status: spacePlanStatus, candidates: spacePlanOptions?.1 ?? [],
                           scanOrigin: spacePlanScan,
                           disk: displayedDisk, scan: checkCleanUp,
-                          sortThrough: sortEntry.map { sort in { showsSpacePlan = false; sort() } },
-                          pick: reviewSpacePlan, close: { showsSpacePlan = false })
+                          sortThrough: sortEntry.map { sort in { closeSpacePlan(); sort() } },
+                          pick: { if offeredSpacePlan == nil { offeredSpacePlan = $0 } }, close: closeSpacePlan)
     }
 
     private var canPresentSpacePlan: Bool {
@@ -827,44 +843,39 @@ struct RoomRootView: View {
                                  goal: goal, freeNow: insights.volumeCapacity?.freeBytes))
         reviewByKeyboard = RoomSelectionOrigin.controlActivation == .keyboard
         spacePlanActivity += 1
-        liveSpacePlanCaches = nil
+        spacePlanOptions = nil
         showsSpacePlan = true
     }
 
-    private func reviewSpacePlan(_ offered: RoomMakeRoomPlan) {
-        guard spacePlanStatus == .ready, offered.total > 0, !pickingSpacePlan,
-              let request = spacePlanAvailabilityRequest, offered.scan == request.scan else { return }
-        pickingSpacePlan = true
-        Task {
-            defer { pickingSpacePlan = false }
-            let live = await model.liveSpacePlanCandidates()
-            guard request == spacePlanAvailabilityRequest else { return }
-            liveSpacePlanCaches = (request.scan, live)
-            prepareSpacePlanReview(offered, liveCaches: live, scan: request.scan)
-        }
+    private func closeSpacePlan() {
+        showsSpacePlan = false
+        offeredSpacePlan = nil
     }
 
-    private func prepareSpacePlanReview(_ offered: RoomMakeRoomPlan, liveCaches: [RoomMakeRoomPlan.Candidate], scan: RoomSpacePlanScan) {
-        let plan = RoomMakeRoomPlan.plan(from: spacePlanCandidates(liveCaches: liveCaches), target: offered.target, scan: scan)
+    private func reviewSpacePlan(_ offered: RoomMakeRoomPlan) async {
+        guard spacePlanStatus == .ready, offered.total > 0,
+              let request = spacePlanAvailabilityRequest, offered.scan == request.scan,
+              let options = await readSpacePlanOptions(request) else { return }
+
+        let plan = RoomMakeRoomPlan.plan(from: options.candidates, target: offered.target, scan: request.scan)
         guard plan.groups == offered.groups else { return }
         let caches = model.makeSpacePlanCacheReview(plan)
-        let folderCandidates = plan.groups.flatMap(\.items).filter { caches?.sourceIDs.contains($0.id) != true }
+        let folderPaths = Set(plan.groups.flatMap(\.items).filter { caches?.sourceIDs.contains($0.id) != true }.flatMap(\.paths))
         let mixed: RoomPlannedFolderReview?
-        if folderCandidates.isEmpty {
+        if folderPaths.isEmpty {
             guard caches != nil else { return }
             mixed = nil
         } else {
-            guard let folderTrash = planFolderTrash,
-                  let folders = cleanUp.review(cache: model, developer: developer, folderTrash: folderTrash, plan: plan),
-                  folders.dropped.isEmpty,
-                  Set(folders.requests.map { $0.url.standardizedFileURL.path }) == Set(folderCandidates.flatMap(\.paths)) else { return }
-            mixed = RoomPlannedFolderReview(folders: folders, caches: caches, scan: scan, folderCandidates: folderCandidates,
-                checks: cleanUp.plannedFolderChecks(for: folders, cache: model, developer: developer, folderTrash: folderTrash),
-                cache: model, currentScan: { spacePlanScan }, currentCandidates: { spacePlanCandidates() })
+            guard let folderTrash = planFolderTrash else { return }
+            let selection = cleanUp.folderSelection(cache: model, developer: developer, found: options.found, picked: plan.pickedIDs)
+            guard let folders = await selection.prepareReview(using: folderTrash),
+                  !Task.isCancelled, request == spacePlanAvailabilityRequest, folders.dropped.isEmpty,
+                  Set(folders.requests.map { $0.url.standardizedFileURL.path }) == folderPaths else { return }
+            mixed = RoomPlannedFolderReview(folders: folders, caches: caches, scan: request.scan, currentScan: { spacePlanScan })
         }
-        cleanUp.applySpacePlan(plan, cache: model, developer: developer, folderTrash: planFolderTrash)
+        cleanUp.applySpacePlan(plan, cache: model, developer: developer, found: options.found)
         lastSpacePlanAmount = Int(plan.target)
-        showsSpacePlan = false
+        closeSpacePlan()
         sort = nil
         navigation.select(.screen(.clean), origin: .controlActivation)
         if let mixed {

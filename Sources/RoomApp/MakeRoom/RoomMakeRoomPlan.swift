@@ -145,7 +145,7 @@ nonisolated struct RoomMakeRoomPlan: Equatable, Sendable {
     struct DotBar: Equatable, Sendable {
         let unit: Int64
         let count: Int
-        let lit: Int
+        let filledTiers: [Tier]
         /// The goal can fall between dots.
         let goal: Double
     }
@@ -158,11 +158,17 @@ nonisolated struct RoomMakeRoomPlan: Equatable, Sendable {
                        Int64(RoomKindStrip.dotUnit(totalGB: RoomGoalRulerBridge.gb(scale), targetDots: 40)
                              * Double(RoomGoalRulerBridge.bytesPerGB)))
         let count = Int(scale / unit) + (scale % unit == 0 ? 0 : 1)
-        return DotBar(unit: unit, count: count, lit: min(count, Int(total / unit)),
+        var bytes: Int64 = 0
+        var filledTiers: [Tier] = []
+        for group in groups {
+            bytes = RoomDeveloperBuildFolders.sum([bytes, group.bytes])
+            filledTiers += Array(repeating: group.tier, count: min(count, Int(bytes / unit)) - filledTiers.count)
+        }
+        return DotBar(unit: unit, count: count, filledTiers: filledTiers,
                       goal: min(Double(count), Double(target) / Double(unit)))
     }
 
-    var shortLine: String? { shortfall > 0 ? "\(RoomFormat.gb(shortfall)) short" : nil }
+    var resultLine: String { shortfall > 0 ? "\(RoomFormat.gb(shortfall)) short" : "Goal reached" }
     var spaceLine: String? {
         guard let freeNow, let freeAfter, total > 0 else { return nil }
         return RoomCleanUpList.beforeMove(freeBytes: freeNow, freeAfter: freeAfter)
@@ -171,6 +177,6 @@ nonisolated struct RoomMakeRoomPlan: Equatable, Sendable {
     func spokenBreakdown(hide: RoomHideState) -> String {
         guard !hide.masksNow else { return "Sizes hidden" }
         let picked = total > 0 ? "\(RoomFormat.gb(total)) in the plan" : nil
-        return [picked, shortLine, spaceLine].compactMap { $0 }.joined(separator: ". ")
+        return [resultLine, picked, spaceLine].compactMap { $0 }.joined(separator: ". ")
     }
 }

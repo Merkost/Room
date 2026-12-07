@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import Darwin
 import Foundation
 import ImageIO
 @testable import RoomApp
@@ -323,9 +324,23 @@ struct StoreScreenshotFixture: View {
             activityDirectory: directory.appendingPathComponent("Activity"),
             processProvider: { [] }, fixtureTrashDirectory: sampleHome.appendingPathComponent(".Trash"),
             trashProvider: { _ in throw CocoaError(.fileWriteNoPermission) })
-        let sampleInstallers: [OldInstaller] = screen == .makeRoom && !Self.shortPlan && RoomFolderTrashModel.isAvailable
-            ? [.init(url: workspace.appendingPathComponent("Downloads/Studio Tools.dmg"), bytes: Self.gb(3),
-                     changedAt: Date().addingTimeInterval(-60 * 86_400))] : []
+        let sampleInstallers: [OldInstaller]
+        if screen == .makeRoom && !Self.shortPlan && RoomFolderTrashModel.isAvailable {
+            let url = workspace.appendingPathComponent("Downloads/Studio Tools.dmg", isDirectory: false)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data([0]).write(to: url)
+            let source = try PropertyListSerialization.data(fromPropertyList: ["https://example.com/studio-tools.dmg"],
+                                                            format: .binary, options: 0)
+            let written = source.withUnsafeBytes {
+                setxattr(url.path, "com.apple.metadata:kMDItemWhereFroms", $0.baseAddress, $0.count, 0, 0)
+            }
+            guard written == 0 else { throw CocoaError(.fileWriteUnknown) }
+            var installer = OldInstaller(url: url, bytes: Self.gb(3), changedAt: Date().addingTimeInterval(-60 * 86_400))
+            installer.scannedDevice = Self.sampleDevice
+            sampleInstallers = [installer]
+        } else {
+            sampleInstallers = []
+        }
         caches = RoomViewModel(engine: engine, cachesCheckStore: RoomCachesCheckStore(defaults: sampleDefaults), activityCenter: activity,
                                ignoreStore: RoomIgnoreStore(state: state), findInstallers: { sampleInstallers })
         if Self.scanning, screen == .overview { RoomScanEverything.debugInjected = Self.heldBoard() }
@@ -519,7 +534,7 @@ struct StoreScreenshotFixture: View {
             }, names: Self.reviewedFolders.map(\.name), origin: RoomFolderTrashModel.Review.cleanUp), model: folderTrash,
                                   caches: .init(rows: Self.reviewedCaches.map { id, name, size in
                 .init(id: id, name: name, url: nil, bytes: Self.gb(size), candidates: [])
-            }, move: { 0 })) { _ in }
+            }, move: { nil })) { _, _ in }
         case "source":
             if let source = caches.sources.first { RoomSourceSheet(source: source, model: caches) }
         case "issues":

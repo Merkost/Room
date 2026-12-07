@@ -272,8 +272,10 @@ struct RoomCleanupReviewSheet: View {
     private func prepareStoreReview() async {
         if let spacePlan {
             guard selectionIssue(presentation) == nil else { return }
-            await model.prepareStoreSpacePlanReview(spacePlan, entryIDs: presentation.selectedEntryIDs) {
+            let ids = presentation.selectedEntryIDs
+            await model.prepareStoreCleanupReview(for: ids) {
                 !hidden && !RoomHideControl.shared.state.masksNow && spacePlanScanIsCurrent()
+                    && model.isCurrentSpacePlanReview(spacePlan, entryIDs: ids)
             }
         } else if let mapCleanup {
             guard selectionIssue(presentation) == nil else { return }
@@ -301,18 +303,17 @@ struct RoomCleanupReviewSheet: View {
                     return
                 }
                 await model.cleanMapSelection(mapCleanup, entryIDs: review.selectedEntryIDs)
-            } else if let spacePlan {
-                guard await model.cleanSpacePlanSelection(spacePlan, entryIDs: review.selectedEntryIDs, stillAllowed: {
-                    !hidden && !RoomHideControl.shared.state.masksNow && spacePlanScanIsCurrent()
-                }) else {
+            } else {
+                let ids = spacePlan == nil ? nil : review.selectedEntryIDs
+                let receipt = await model.cleanSelected(reviewedIDs: ids) {
+                    guard let spacePlan, let ids else { return true }
+                    return !hidden && !RoomHideControl.shared.state.masksNow && spacePlanScanIsCurrent()
+                        && model.isCurrentSpacePlanReview(spacePlan, entryIDs: ids)
+                }
+                if spacePlan != nil, receipt == nil {
                     committed = nil
-                    if selectionIssue(presentation) == nil, model.errorMessage == nil {
-                        model.errorMessage = "Something changed. Close this review and make a new plan."
-                    }
                     return
                 }
-            } else {
-                await model.cleanSelected()
             }
             committed = nil
             #if ROOM_APP_STORE

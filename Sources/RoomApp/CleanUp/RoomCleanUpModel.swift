@@ -151,8 +151,8 @@ extension RoomCleanUpModel {
 
     /// Only known move routes enter a plan. New kinds in Clean Up stay outside it until explicitly supported.
     func spacePlanCandidates(cache: RoomViewModel, developer: RoomDeveloperModel,
-                             folderTrash: RoomFolderTrashModel?, keeps: [RoomSortKeep], now: Date = Date(),
-                             liveCaches: [RoomMakeRoomPlan.Candidate]? = nil) -> [RoomMakeRoomPlan.Candidate] {
+                             folderTrash: RoomFolderTrashModel?, keeps: [RoomSortKeep], found: [RoomFoundRow],
+                             now: Date = Date(), liveCaches: [RoomMakeRoomPlan.Candidate]? = nil) -> [RoomMakeRoomPlan.Candidate] {
         guard cache.canEditSelection else { return [] }
         let keptPaths = keeps.filter { $0.isCurrent(at: now) }.map(\.path)
         let ignored = cache.ignoreStore?.rules ?? []
@@ -162,7 +162,7 @@ extension RoomCleanUpModel {
         var items = (liveCaches ?? cache.spacePlanCandidates).filter { !$0.paths.contains(where: held) }
         guard let folderTrash, RoomFolderTrashModel.isAvailable, !folderTrash.isMoving else { return items }
 
-        for row in cache.foundGroups(folderTrash).flatMap(\.rows) where row.tickable && !held(row.item.url.path) {
+        for row in found where row.tickable && !held(row.item.url.path) {
             let path = row.item.url.standardizedFileURL.path
             let kind: RoomMakeRoomPlan.Candidate.Kind
             switch row.category {
@@ -194,12 +194,12 @@ extension RoomCleanUpModel {
     }
 
     func applySpacePlan(_ plan: RoomMakeRoomPlan, cache: RoomViewModel, developer: RoomDeveloperModel,
-                        folderTrash: RoomFolderTrashModel?) {
+                        found: [RoomFoundRow]) {
         guard cache.canEditSelection else { return }
         cache.applySpacePlan(plan)
-        guard let folderTrash, RoomFolderTrashModel.isAvailable else { return }
+        guard RoomFolderTrashModel.isAvailable else { return }
         let picked = plan.pickedIDs
-        for row in cache.foundGroups(folderTrash).flatMap(\.rows) {
+        for row in found {
             let id = Self.found + row.id
             if plan.managedIDs.contains(id), picked.contains(id) != cache.found.isTicked(row) { cache.found.toggle(row) }
         }
@@ -211,49 +211,33 @@ extension RoomCleanUpModel {
         }
     }
 
-    /// The files and folders ticked here, as one review. Caches are moved by their own engine.
-    func review(cache: RoomViewModel, developer: RoomDeveloperModel, folderTrash: RoomFolderTrashModel?,
-                now: Date = Date(), plan: RoomMakeRoomPlan? = nil) -> RoomFolderTrashModel.Review? {
-        guard let folderTrash else { return nil }
-        let picked = plan?.pickedIDs
-        // Only what this screen lists: a fresh project ticked on Developer is reviewed there.
-        let projects = (developer.projectScan?.projects ?? []).filter {
-            RoomDeveloperBuildFolders.isStale($0, now: now) && (picked?.contains(Self.build + $0.id) ?? true)
+    nonisolated struct FolderSelection: Sendable {
+        let builds: [(url: URL, project: URL, name: String, bytes: Int64)]
+        let found: [RoomFoundRow]
+        let own: [UntouchedItem]
+
+        func review(using trash: RoomFolderTrashModel) -> RoomFolderTrashModel.Review? {
+            .joining([trash.review(buildFolders: builds), trash.review(found: found), trash.review(untouched: own)],
+                     chosen: builds.map { ($0.url, $0.name) } + found.map { ($0.item.url, $0.item.name) }
+                         + own.map { ($0.url, $0.url.lastPathComponent) })
         }
-        let listed = Set(projects.map(\.url))
-        let builds: [(url: URL, project: URL, name: String, bytes: Int64)] = if plan != nil {
-            projects.flatMap { project in
-                project.buildFolders.map { ($0.url, project.url, project.name + " · " + $0.name, $0.bytes) }
-            }
-        } else {
-            developer.selectedBuildFolders.filter { listed.contains($0.project) }
+
+        @concurrent func prepareReview(using trash: RoomFolderTrashModel) async -> RoomFolderTrashModel.Review? {
+            review(using: trash)
         }
-        let found = cache.foundGroups(folderTrash).flatMap(\.rows).filter { row in
-            row.tickable && (picked?.contains(Self.found + row.id) ?? cache.found.isTicked(row))
-        }
-        let own = plan == nil ? untouched.filter { ticked.contains($0.id) } : []
-        return .joining([folderTrash.review(buildFolders: builds), folderTrash.review(found: found),
-                         folderTrash.review(untouched: own)],
-                        chosen: builds.map { ($0.url, $0.name) } + found.map { ($0.item.url, $0.item.name) }
-                            + own.map { ($0.url, $0.url.lastPathComponent) })
     }
 
-    /// The per-entry rules used both before the mixed review starts and immediately before each folder moves.
-    func plannedFolderChecks(for review: RoomFolderTrashModel.Review, cache: RoomViewModel,
-                             developer: RoomDeveloperModel, folderTrash: RoomFolderTrashModel) -> RoomPlannedFolderChecks {
-        var rules: [String: RoomPlannedFolderChecks.Rule] = [:]
-        for row in cache.foundGroups(folderTrash).flatMap(\.rows) where row.tickable {
-            let names = RoomFoundList.ownerNames(for: row.item, said: cache.descriptions.description(of: row.item))
-            rules[row.item.url.standardizedFileURL.path] = row.category == .installers ? .installer : .found(ownerNames: names)
+    /// Snapshot the selected rows. Both a plan's picks and hand ticks make the same requests from here.
+    func folderSelection(cache: RoomViewModel, developer: RoomDeveloperModel, found: [RoomFoundRow],
+                         picked: Set<String>? = nil, now: Date = Date()) -> FolderSelection {
+        let builds = (developer.projectScan?.projects ?? []).filter { project in
+            RoomDeveloperBuildFolders.isStale(project, now: now)
+                && (picked?.contains(Self.build + project.id) ?? developer.buildSelection.contains(project.id))
+        }.flatMap { project in
+            project.buildFolders.map { ($0.url, project.url, project.name + " · " + $0.name, $0.bytes) }
         }
-        if let scan = developer.projectScan {
-            for project in scan.projects {
-                let paths = Set(project.buildFolders.map { $0.url.standardizedFileURL.path })
-                let rule = RoomPlannedFolderChecks.Rule.build(project: project.url, scannedAt: scan.scannedAt, buildPaths: paths)
-                for path in paths { rules[path] = rule }
-            }
-        }
-        let named = Set(review.requests.map { $0.url.standardizedFileURL.path })
-        return RoomPlannedFolderChecks(rules: rules.filter { named.contains($0.key) })
+        let chosen = found.filter { $0.tickable && (picked?.contains(Self.found + $0.id) ?? cache.found.isTicked($0)) }
+        let own = picked == nil ? untouched.filter { ticked.contains($0.id) } : []
+        return FolderSelection(builds: builds, found: chosen, own: own)
     }
 }

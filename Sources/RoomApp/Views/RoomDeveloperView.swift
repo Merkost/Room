@@ -118,7 +118,7 @@ struct RoomDeveloperView: View {
         .roomDock(dockMain, side: dockSide)
         .sheet(item: $buildReview) { review in
             if let folderTrash {
-                RoomFolderReviewSheet(review: review, model: folderTrash) { receipt in
+                RoomFolderReviewSheet(review: review, model: folderTrash) { receipt, _ in
                     guard let receipt else { return }
                     model.removeMoved(receipt)
                     if receipt.movedCount > 0 { folderMoved(receipt) }

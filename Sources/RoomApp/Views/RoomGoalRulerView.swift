@@ -61,7 +61,7 @@ struct RoomGoalRulerView: View {
 
             RoomGoalRulerTickScale(position: position, lower: lower, upper: upper)
                 .opacity(hidesAmount ? 0 : 1)
-                .frame(width: width, height: height)
+                .frame(width: forAmount ? nil : width, height: height)
                 .mask(LinearGradient(stops: [
                     .init(color: .clear, location: 0), .init(color: .black, location: 0.22),
                     .init(color: .black, location: 0.78), .init(color: .clear, location: 1),

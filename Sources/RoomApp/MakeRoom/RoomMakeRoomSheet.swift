@@ -29,6 +29,7 @@ struct RoomMakeRoomSheet: View {
                 RoomGoalRulerView(value: $target, capacityBytes: disk?.capacityBytes ?? 0, forAmount: true,
                                   preview: { previewTarget = $0 })
                     .accessibilityIdentifier("RoomMakeRoomAmount")
+                result(plan)
                 VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
                     ForEach(plan.groups) { group in tierRow(group) }
                 }
@@ -59,7 +60,9 @@ struct RoomMakeRoomSheet: View {
     private func tierRow(_ group: RoomMakeRoomPlan.Group) -> some View {
         let amount = group.bytes > 0 ? RoomFormat.gb(group.bytes) : "—"
         let spoken = hide.masksNow ? "Size hidden" : group.bytes > 0 ? amount : "None picked"
-        return HStack(alignment: .firstTextBaseline, spacing: RoomTokens.Space.row) {
+        return HStack(spacing: RoomTokens.Space.row) {
+            Circle().fill(group.tier.mark)
+                .frame(width: RoomTokens.SpacePlan.dotDiameter, height: RoomTokens.SpacePlan.dotDiameter)
             VStack(alignment: .leading, spacing: RoomTokens.Space.tight / 2) {
                 Text(group.tier.title).font(RoomTokens.Typography.bodyStrong)
                 Text(group.tier.meaning).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
@@ -72,26 +75,22 @@ struct RoomMakeRoomSheet: View {
         .accessibilityLabel("\(group.tier.title), \(spoken). \(group.tier.meaning)")
     }
 
-    private func breakdown(_ plan: RoomMakeRoomPlan) -> some View {
-        VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
-            if let bar = plan.dotBar(hidden: hide.masksNow) {
+    private func result(_ plan: RoomMakeRoomPlan) -> some View {
+        Text(hide.masksNow ? "Sizes hidden" : plan.resultLine)
+            .font(RoomTokens.Typography.madeRoom)
+            .foregroundStyle(!hide.masksNow && plan.shortfall > 0 ? RoomTokens.Status.elevated : RoomTokens.Ink.graphite)
+            .accessibilityLabel(plan.spokenBreakdown(hide: hide))
+    }
+
+    @ViewBuilder private func breakdown(_ plan: RoomMakeRoomPlan) -> some View {
+        if let bar = plan.dotBar(hidden: hide.masksNow) {
+            VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
                 RoomSpacePlanDots(bar: bar)
-                HStack(spacing: RoomTokens.Space.tight) {
-                    if let short = plan.shortLine {
-                        RoomMaskable(short).foregroundStyle(RoomTokens.Status.elevated)
-                    }
-                    Spacer(minLength: 0)
-                    if let space = plan.spaceLine { RoomMaskable(space) }
-                }
-            } else {
-                Text("Sizes hidden")
-                    .frame(maxWidth: .infinity, minHeight: RoomTokens.SpacePlan.barHeight, alignment: .leading)
+                if let space = plan.spaceLine { RoomMaskable(space).accessibilityHidden(true) }
             }
+            .font(RoomTokens.Typography.caption)
+            .foregroundStyle(RoomTokens.Ink.secondary)
         }
-        .font(RoomTokens.Typography.caption)
-        .foregroundStyle(RoomTokens.Ink.secondary)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(plan.spokenBreakdown(hide: hide))
     }
 
     private func footer(_ plan: RoomMakeRoomPlan) -> some View {
@@ -145,8 +144,8 @@ private struct RoomSpacePlanDots: View {
                 for index in 0..<bar.count {
                     let x = (CGFloat(index) + 0.5) * pitch
                     let dot = Path(ellipseIn: CGRect(x: x - diameter / 2, y: center - diameter / 2, width: diameter, height: diameter))
-                    if index < bar.lit {
-                        context.fill(dot, with: .color(accent.text))
+                    if index < bar.filledTiers.count {
+                        context.fill(dot, with: .color(bar.filledTiers[index].mark))
                     } else {
                         context.stroke(dot, with: .color(RoomTokens.Ink.tertiary), lineWidth: RoomTokens.Dots.freeRingStroke)
                     }
@@ -165,5 +164,16 @@ private struct RoomSpacePlanDots: View {
             .frame(height: RoomTokens.SpacePlan.barHeight + RoomTokens.SpacePlan.goalLabelHeight)
         }
         .accessibilityHidden(true)
+    }
+}
+
+private extension RoomMakeRoomPlan.Tier {
+    @MainActor var mark: Color {
+        switch self {
+        case .rebuilds: RoomTokens.Kind.apps.mark
+        case .downloadsAgain: RoomTokens.Kind.documents.mark
+        case .oldInstallers: RoomTokens.Kind.archives.mark
+        case .oldBuilds: RoomTokens.Kind.developer.mark
+        }
     }
 }

@@ -183,17 +183,17 @@ struct RoomCachesLeft: View {
 extension RoomViewModel {
     /// The folders Clean Up sorted into groups, as they stand now.
     func foundGroups(_ folderTrash: RoomFolderTrashModel?) -> [RoomFoundGroup] {
-        // What was moved from here is gone until it is put back.
-        let trashed = folderTrash?.trashedPaths ?? []
-        func present(_ item: RoomLeftItem) -> Bool {
-            !trashed.contains(item.url.standardizedFileURL.path) || FileManager.default.fileExists(atPath: item.url.path)
-        }
-        let items = descriptions.items.filter(present)
-        return RoomFoundList.make(items: items, words: { descriptions.description(of: $0) },
-                                  subject: { descriptions.subject(of: $0) },
-                                  installers: installers.filter(present),
-                                  protected: protectedSources.map(\.path), running: RoomRunningApp.current(),
-                                  canMove: folderTrash != nil && RoomFolderTrashModel.isAvailable,
-                                  movable: { folderTrash?.protection(for: $0) == nil })
+        foundGroupsInput(folderTrash).groups()
+    }
+
+    func foundGroupsInput(_ folderTrash: RoomFolderTrashModel?) -> RoomFoundList.Input {
+        let items = descriptions.items
+        return .init(items: items,
+                     words: Dictionary(items.compactMap { item in descriptions.description(of: item).map { (item.id, $0) } },
+                                       uniquingKeysWith: { first, _ in first }),
+                     subjects: Dictionary(items.compactMap { item in descriptions.subject(of: item).map { (item.id, $0) } },
+                                          uniquingKeysWith: { first, _ in first }),
+                     installers: installers, protected: protectedSources.map(\.path),
+                     trashed: folderTrash?.trashedPaths ?? [], running: RoomRunningApp.current(), folderTrash: folderTrash)
     }
 }

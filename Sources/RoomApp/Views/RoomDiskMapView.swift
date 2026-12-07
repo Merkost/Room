@@ -220,7 +220,7 @@ struct RoomDiskMapView: View {
         }
         .sheet(item: $folderReview) { review in
             if let folderTrash {
-                RoomFolderReviewSheet(review: review, model: folderTrash) { receipt in
+                RoomFolderReviewSheet(review: review, model: folderTrash) { receipt, _ in
                     selection.clear()
                     if let receipt { folderMoved(receipt) }
                 }

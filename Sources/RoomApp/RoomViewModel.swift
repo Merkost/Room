@@ -654,23 +654,6 @@ final class RoomViewModel {
         return entryIDs.isSubset(of: available)
     }
 
-    func canStartSpacePlanReview(_ review: RoomSpacePlanCacheReview, entryIDs: Set<UUID>) async -> Bool {
-        guard canEditSelection, !entryIDs.isEmpty, isCurrentSpacePlanReview(review, entryIDs: entryIDs) else { return false }
-        #if ROOM_APP_STORE
-        let scopes = beginStoreReadAccess()
-        defer { Self.endStoreReadAccess(scopes) }
-        #endif
-        return await engine.spacePlanEntriesAreCurrent(entryIDs)
-            && !Task.isCancelled && canEditSelection && isCurrentSpacePlanReview(review, entryIDs: entryIDs)
-    }
-
-    @discardableResult
-    func cleanSpacePlanSelection(_ review: RoomSpacePlanCacheReview, entryIDs: Set<UUID>,
-                                 stillAllowed: () -> Bool = { true }) async -> Bool {
-        guard await canStartSpacePlanReview(review, entryIDs: entryIDs), stillAllowed() else { return false }
-        return await performCleanup(entryIDs, keepsCacheSelection: true, requireAllEntries: true)
-    }
-
     func source(containing path: String) -> RoomSource? {
         guard path.hasPrefix("/") else { return nil }
         let url = URL(fileURLWithPath: path)
@@ -722,23 +705,30 @@ final class RoomViewModel {
         #endif
     }
 
-    func cleanSelected() async {
-        guard canReviewCleanup else { return }
-        await performCleanup(selectedEntryIDs, keepsCacheSelection: false)
+    @discardableResult
+    func cleanSelected(reviewedIDs: Set<UUID>? = nil, showsAlert: Bool = true,
+                       stillAllowed: () -> Bool = { true }) async -> ActivityReceipt? {
+        let selected = selectedEntryIDs
+        let ids = reviewedIDs ?? selected
+        guard canReviewCleanup, ids.isSubset(of: selected) else { return nil }
+        let recent = candidateIndex.filter { RoomCacheRow.isRecentKey($0.key) }
+            .reduce(into: Set<UUID>()) { $0.formUnion($1.value.ids) }
+        return await performCleanup(ids, includingRecent: ids.intersection(recent), keepsCacheSelection: ids != selected,
+                                    showsAlert: showsAlert, stillAllowed: stillAllowed)
     }
 
     func cleanMapSelection(_ request: RoomMapCleanup, entryIDs: Set<UUID>) async {
         guard canCleanMapSelection(request, entryIDs: entryIDs) else { return }
-        await performCleanup(entryIDs, keepsCacheSelection: true)
+        _ = await performCleanup(entryIDs, keepsCacheSelection: true)
     }
 
-    @discardableResult
-    private func performCleanup(_ ids: Set<UUID>, keepsCacheSelection: Bool, requireAllEntries: Bool = false) async -> Bool {
-        guard !ids.isEmpty, !isWorking else { return false }
+    private func performCleanup(_ ids: Set<UUID>, includingRecent: Set<UUID> = [], keepsCacheSelection: Bool,
+                                showsAlert: Bool = true, stillAllowed: () -> Bool = { true }) async -> ActivityReceipt? {
+        guard !ids.isEmpty, !isWorking, stillAllowed() else { return nil }
         operationAlert = nil
         #if ROOM_APP_STORE
         lastStoreMoveCompleted = false
-        guard hasStoreCleanupApproval(for: ids) else { errorMessage = RoomStoreAccessError.approvalRequired.localizedDescription; return false }
+        guard hasStoreCleanupApproval(for: ids) else { errorMessage = RoomStoreAccessError.approvalRequired.localizedDescription; return nil }
         let scopes = beginStoreReadAccess()
         #endif
         working = true
@@ -754,15 +744,12 @@ final class RoomViewModel {
             let required = try await engine.authorizationLocations(entryIDs: Array(ids))
             guard storeScanGrants.isSubset(of: Set(storeAccessRevision)) else { throw RoomStoreAccessError.reviewChanged }
             try storeReview.validate(exactly: required)
-        } catch { errorMessage = error.localizedDescription; return false }
+        } catch { errorMessage = error.localizedDescription; return nil }
         #endif
         await cachesCheckStore.invalidateBeforeFileChange(at: Date())
+        guard !Task.isCancelled, stillAllowed() else { return nil }
         cleanupProgress = [:]
-        // Only what was ticked by hand on Clean Up may skip the age rule.
-        let recent = keepsCacheSelection ? [] : candidateIndex.filter { RoomCacheRow.isRecentKey($0.key) }
-            .reduce(into: Set<UUID>()) { $0.formUnion($1.value.ids) }
-        let receipt = await engine.clean(entryIDs: ids, includingRecent: ids.intersection(recent),
-                                         requireAllEntries: requireAllEntries) { [weak self] id, status in
+        let receipt = await engine.clean(entryIDs: ids, includingRecent: includingRecent) { [weak self] id, status in
             await self?.reportCleanupProgress(id: id, status: status)
         }
         await makeRoomStore?.recordMove(receipt: receipt)
@@ -787,10 +774,12 @@ final class RoomViewModel {
             withoutRecoveryInfo: receipt.items.filter { $0.status == .trashed && $0.trashIdentity == nil }.count)
         activityCenter?.clear(.caches)
         activityCenter?.post(outcome.pill(receiptID: receipt.id, format: RoomFormat.gb), from: .makeRoom)
-        operationAlert = outcome.alert(format: RoomFormat.gb)
-        if !receipt.issues.isEmpty { errorMessage = receipt.issues.prefix(4).map(\.message).joined(separator: "\n\n") }
+        if showsAlert {
+            operationAlert = outcome.alert(format: RoomFormat.gb)
+            if !receipt.issues.isEmpty { errorMessage = receipt.issues.prefix(4).map(\.message).joined(separator: "\n\n") }
+        }
         await refreshHistory()
-        return receipt.items.count == ids.count
+        return receipt
     }
 
     private func reportCleanupProgress(id: UUID, status: ActivityStatus) {
@@ -1293,17 +1282,8 @@ final class RoomViewModel {
         await prepareStoreCleanupReview(for: entryIDs) { mapIsCurrent() && self.isCurrentMapSelection(request, entryIDs: entryIDs) }
     }
 
-    func prepareStoreSpacePlanReview(_ review: RoomSpacePlanCacheReview, entryIDs: Set<UUID>,
-                                     isVisible: () -> Bool) async {
-        guard canEditSelection, !entryIDs.isEmpty, isVisible(),
-              isCurrentSpacePlanReview(review, entryIDs: entryIDs) else { return }
-        await prepareStoreCleanupReview(for: entryIDs) {
-            isVisible() && self.isCurrentSpacePlanReview(review, entryIDs: entryIDs)
-        }
-    }
-
-    private func prepareStoreCleanupReview(for ids: Set<UUID>, isCurrent: () -> Bool) async {
-        guard !isPreparingStoreReview, let report else { return }
+    func prepareStoreCleanupReview(for ids: Set<UUID>, isCurrent: () -> Bool) async {
+        guard canEditSelection, !ids.isEmpty, isCurrent(), let report else { return }
         discardStoreReview()
         errorMessage = nil
         lastStoreMoveCompleted = false
@@ -1334,26 +1314,20 @@ final class RoomViewModel {
     }
 
     func updateStoreMapCleanupReview(_ request: RoomMapCleanup, entryIDs: Set<UUID>) {
-        guard case .cleanup(let reportID, let previousIDs) = storeReviewKey, reportID == request.reportID,
-              entryIDs.isEmpty || canCleanMapSelection(request, entryIDs: entryIDs) else { return }
-        let rows = request.rows.filter { !$0.entryIDs.isDisjoint(with: entryIDs) }
-        let locations = Set(rows.flatMap(\.parentFolders))
-        let expandedParents = Set(rows.filter { !$0.entryIDs.isSubset(of: previousIDs) }.flatMap(\.parentFolders))
-        do {
-            try reconcileCleanupReview(reportID: reportID, entryIDs: entryIDs,
-                                       locations: locations, expandedParents: expandedParents)
-        } catch {
-            discardStoreReview()
-            errorMessage = error.localizedDescription
-        }
+        guard entryIDs.isEmpty || canCleanMapSelection(request, entryIDs: entryIDs) else { return }
+        updateStoreCleanupReview(reportID: request.reportID, entryIDs: entryIDs, rows: request.rows)
     }
 
     func updateStoreSpacePlanReview(_ review: RoomSpacePlanCacheReview, entryIDs: Set<UUID>) {
-        guard case .cleanup(let reportID, let previousIDs) = storeReviewKey, reportID == review.scan.caches,
-              isCurrentSpacePlanReview(review, entryIDs: entryIDs) else { return }
-        let rows = review.rows.filter { !$0.entryIDs.isDisjoint(with: entryIDs) }
-        let locations = Set(rows.flatMap(\.parentFolders))
-        let expandedParents = Set(rows.filter { !$0.entryIDs.isSubset(of: previousIDs) }.flatMap(\.parentFolders))
+        guard isCurrentSpacePlanReview(review, entryIDs: entryIDs) else { return }
+        updateStoreCleanupReview(reportID: review.scan.caches, entryIDs: entryIDs, rows: review.rows)
+    }
+
+    private func updateStoreCleanupReview(reportID: UUID, entryIDs: Set<UUID>, rows: [RoomCleanupReview.Row]) {
+        guard case .cleanup(reportID, let previousIDs) = storeReviewKey else { return }
+        let selected = rows.filter { !$0.entryIDs.isDisjoint(with: entryIDs) }
+        let locations = Set(selected.flatMap(\.parentFolders))
+        let expandedParents = Set(selected.filter { !$0.entryIDs.isSubset(of: previousIDs) }.flatMap(\.parentFolders))
         do {
             try reconcileCleanupReview(reportID: reportID, entryIDs: entryIDs,
                                        locations: locations, expandedParents: expandedParents)

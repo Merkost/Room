@@ -311,16 +311,24 @@ struct RoomCachesView: View {
 
     /// Caches alone keep their own review, where single items can be unticked. Anything else joins one review.
     private func reviewChosen() {
-        if let chosen = cleanUp.review(cache: model, developer: developer, folderTrash: folderTrash) {
-            folderReview = chosen
-        } else {
-            review()
+        if let folderTrash {
+            let found = model.foundGroups(folderTrash).flatMap(\.rows)
+            if let chosen = cleanUp.folderSelection(cache: model, developer: developer, found: found).review(using: folderTrash) {
+                folderReview = chosen
+                return
+            }
         }
+        review()
     }
 
     private func reviewSheet(_ review: RoomFolderTrashModel.Review, folderTrash: RoomFolderTrashModel,
                              plan: RoomPlannedFolderReview? = nil) -> some View {
-        let found = Set(model.found.chosen(in: model.foundGroups(folderTrash)).map(\.item.url))
+        let found = review.requests.compactMap { request in
+            switch request.offer {
+            case .installer, .folder: request.url
+            case .untouched, nil: nil
+            }
+        }
         let rows: [RoomReviewedCaches.Row]
         if let plan {
             rows = plan.caches?.reclaimRows(in: model) ?? []
@@ -332,28 +340,28 @@ struct RoomCachesView: View {
                                               bytes: model.selectedBytes(for: row.id), candidates: chosen)
             }
         }
-        let before = model.movedReceiptID
+        let ids = plan?.caches?.entryIDs ?? Set(rows.flatMap(\.entryIDs))
+        let scanIsCurrent = { plan?.scanIsCurrent ?? true }
+        let cachesAreCurrent = {
+            guard let caches = plan?.caches else { return true }
+            return model.isCurrentSpacePlanReview(caches, entryIDs: ids)
+        }
         return RoomFolderReviewSheet(review: review, model: folderTrash,
                                      caches: rows.isEmpty ? nil : RoomReviewedCaches(rows: rows) {
-            if let plan, let caches = plan.caches {
-                guard await model.cleanSpacePlanSelection(caches, entryIDs: caches.entryIDs, stillAllowed: {
-                    plan.isCurrent && !RoomHideControl.shared.state.masksNow
-                }) else { return nil }
-            } else {
-                await model.cleanSelected()
+            await model.cleanSelected(reviewedIDs: ids, showsAlert: false) {
+                scanIsCurrent() && cachesAreCurrent() && !RoomHideControl.shared.state.masksNow
             }
-            return model.movedReceiptID == before ? 0 : model.movedReceipt?.bytes ?? 0
-        }, plan: plan,
-                                     stillAllowed: {
-            if let plan { return plan.isCurrent }
-            // Asked again at the move: an app may have been opened, or a folder re-sorted, since the tick.
-            return RoomFoundList.stillTickable(Array(found), in: model.foundGroups(folderTrash))
-        }) { receipt in
+        }, scanIsCurrent: scanIsCurrent, stillAllowed: {
+            guard cachesAreCurrent() else { return false }
+            guard !found.isEmpty else { return true }
+            let groups = await model.foundGroupsInput(folderTrash).readGroups()
+            return !Task.isCancelled && RoomFoundList.stillTickable(found, in: groups)
+        }) { receipt, caches in
             guard let receipt, receipt.movedCount > 0 else { return }
             if plan == nil { model.found.clear() } else { model.found.removeMoved(receipt) }
             developer.removeMoved(receipt)
             cleanUp.removeMoved(receipt)
-            moved(receipt, model.movedReceiptID == before ? nil : model.movedReceiptID)
+            moved(receipt, caches.flatMap { $0.trashedCount > 0 ? $0.id : nil })
         }
     }
 

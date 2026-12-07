@@ -33,6 +33,32 @@ nonisolated struct RoomFoundGroup: Identifiable, Equatable, Sendable {
 }
 
 nonisolated enum RoomFoundList {
+    struct Input: Sendable {
+        let items: [RoomLeftItem]
+        let words: [String: FolderDescription]
+        let subjects: [String: FolderSubject]
+        let installers: [RoomLeftItem]
+        let protected: [String]
+        let trashed: Set<String>
+        let running: [RoomRunningApp]
+        let folderTrash: RoomFolderTrashModel?
+
+        func groups() -> [RoomFoundGroup] {
+            // What was moved from here is gone until it is put back.
+            func present(_ item: RoomLeftItem) -> Bool {
+                !Task.isCancelled && (!trashed.contains(item.url.standardizedFileURL.path)
+                    || FileManager.default.fileExists(atPath: item.url.path))
+            }
+            return RoomFoundList.make(items: items.filter(present), words: { words[$0.id] },
+                                      subject: { subjects[$0.id] }, installers: installers.filter(present),
+                                      protected: protected, running: running,
+                                      canMove: folderTrash != nil && RoomFolderTrashModel.isAvailable,
+                                      movable: { !Task.isCancelled && folderTrash?.protection(for: $0) == nil })
+        }
+
+        @concurrent func readGroups() async -> [RoomFoundGroup] { groups() }
+    }
+
     /// Sorts the leftovers into the junk groups, in a fixed order, and what Room leaves last. `canMove` is false in the
     /// App Store edition, which names the groups and offers no tick. `movable` says whether the Trash would take it.
     static func make(items: [RoomLeftItem], words: (RoomLeftItem) -> FolderDescription?,

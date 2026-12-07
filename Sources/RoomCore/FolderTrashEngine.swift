@@ -475,25 +475,12 @@ public actor FolderTrashEngine {
     // MARK: Move and restore
 
     public func move(_ requests: [FolderTrashRequest], origin: String? = nil) throws -> FolderTrashReceipt {
-        try move(requests, origin: origin, checking: nil)
-    }
-
-    package typealias MoveCheck = @Sendable (FolderTrashRequest, [String: FolderTrashStamp.Time]) -> String?
-
-    package func canStart(_ requests: [FolderTrashRequest], checking: MoveCheck) -> Bool {
-        requests.allSatisfy { request in
-            !Task.isCancelled && check(request.url, request) == nil && checking(request, [:]) == nil
-        }
-    }
-
-    package func move(_ requests: [FolderTrashRequest], origin: String?, checking: MoveCheck?) throws -> FolderTrashReceipt {
         var receipt = FolderTrashReceipt(id: UUID(), date: Date(), items: requests.map {
             FolderTrashItem(originalPath: $0.url.standardizedFileURL.path, trashPath: nil, bytes: $0.bytes,
                             device: $0.device, inode: $0.inode, status: .pending, message: nil)
         }, origin: origin)
         // The receipt exists before anything moves, so an interrupted move can still be traced. No receipt, no move.
         do { try save(receipt) } catch { throw FolderTrashError.receiptNotSaved }
-        var movedParents: [String: FolderTrashStamp.Time] = [:]
         for index in receipt.items.indices {
             if receipt.receiptWriteFailed {
                 receipt.items[index].status = .failed
@@ -507,18 +494,10 @@ public actor FolderTrashEngine {
             } else {
                 URL(fileURLWithPath: item.originalPath)
             }
-            if let problem = check(url, request) ?? checking?(request, movedParents) {
+            if let problem = check(url, request) {
                 receipt.items[index].status = .failed
                 receipt.items[index].message = problem
                 continue
-            }
-            if checking != nil {
-                guard !Task.isCancelled, url.resolvingSymlinksInPath().path == url.path,
-                      let identity = Self.identity(of: url), identity.device == item.device, identity.inode == item.inode else {
-                    receipt.items[index].status = .failed
-                    receipt.items[index].message = "It changed since the review. It stays."
-                    continue
-                }
             }
             do {
                 let destination = try trash(url)
@@ -530,11 +509,6 @@ public actor FolderTrashEngine {
             } catch {
                 receipt.items[index].status = .trashed
                 receipt.items[index].message = "Moved, but macOS did not say where to. Put it back from Trash in Finder."
-            }
-            if checking != nil, request.project != nil {
-                let parent = url.deletingLastPathComponent().path
-                var info = stat()
-                if lstat(parent, &info) == 0 { movedParents[parent] = Self.stampTime(info.st_ctimespec) }
             }
             do { try save(receipt) } catch { receipt.receiptWriteFailed = true }
         }

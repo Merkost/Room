@@ -106,7 +106,7 @@ struct RoomSortView: View {
                 guard isReady, !RoomHideControl.shared.state.masksNow else { return false }
                 return model.canReview(presentation.pile, revision: presentation.revision, rules: ignored?.rules ?? [],
                                        trashed: folderTrash.trashedPaths)
-            }) { receipt in
+            }) { receipt, _ in
                 if let receipt {
                     model.apply(receipt)
                     moved(receipt)

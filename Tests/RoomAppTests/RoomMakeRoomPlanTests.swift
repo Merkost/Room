@@ -104,7 +104,10 @@ struct RoomMakeRoomPlanTests {
         let first = try #require(RoomMakeRoomPlan.plan(from: input, target: 20 * gb).dotBar(hidden: false))
         let next = try #require(RoomMakeRoomPlan.plan(from: input, target: 25 * gb).dotBar(hidden: false))
         #expect(first.unit == next.unit)
-        #expect(first.lit < next.lit)
+        #expect(first.filledTiers.count < next.filledTiers.count)
+        #expect(Set(first.filledTiers) == [.rebuilds])
+        #expect(next.filledTiers.first == .rebuilds)
+        #expect(next.filledTiers.last == .oldInstallers)
         #expect(first.goal < next.goal)
         #expect(next.goal > Double(next.count) / 2, "the bar uses the scan's range around the requested amount")
     }
@@ -166,13 +169,8 @@ struct RoomMakeRoomPlanTests {
         #expect(offered.map(\.id) == ["go"])
         let scannedDevice = try #require(Reclaim.rootStatus(root)).st_dev
         #expect(offered.first?.scannedDevice == UInt64(UInt32(bitPattern: scannedDevice)))
-        let scan = RoomSpacePlanScan(caches: try #require(cache.spacePlanReportID), projects: nil)
-        let plan = RoomMakeRoomPlan.plan(from: offered, target: gb, scan: scan)
-        let review = try #require(cache.makeSpacePlanCacheReview(plan))
-        #expect(await cache.canStartSpacePlanReview(review, entryIDs: review.entryIDs))
         running.withLock { $0 = ["sampletool"] }
         #expect(await cache.liveSpacePlanCandidates().isEmpty)
-        #expect(!(await cache.canStartSpacePlanReview(review, entryIDs: review.entryIDs)))
         try #require(FileManager.default.fileExists(atPath: root.path))
     }
 
@@ -216,6 +214,91 @@ struct RoomMakeRoomPlanTests {
     }
 
     #if !ROOM_APP_STORE
+    @Test @MainActor func planAndHandTicksMakeTheSameMoveRequests() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            .resolvingSymlinksInPath()
+        let project = home.appendingPathComponent("Project", isDirectory: true)
+        let build = project.appendingPathComponent("node_modules", isDirectory: true)
+        try FileManager.default.createDirectory(at: build, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        try Data("{}".utf8).write(to: project.appendingPathComponent("package.json"))
+        let old = Date().addingTimeInterval(-60 * 86_400)
+        let entry = CacheEntry(id: UUID(), url: home.appendingPathComponent("Go"), name: "Go", byteCount: gb,
+                               modifiedAt: old, eligibility: .eligible, fileCount: 1)
+        let group = CacheGroup(id: "go-build", title: "Go", subtitle: "", symbol: "folder", category: "developer",
+                               rootURL: home, consequence: "", entries: [entry], issues: [])
+        let cache = RoomViewModel(engine: CacheEngine(configuration: .init(roots: [], homeDirectory: home),
+                                                      activityDirectory: home.appendingPathComponent("Cache receipts")))
+        cache.debugInstall(.init(id: UUID(), scannedAt: Date(), groups: [group], protectedData: [], issues: [],
+                                 volume: .init(totalBytes: 10 * gb, availableBytes: gb), cancelled: false))
+        let developer = RoomDeveloperModel(home: home)
+        let projects = DeveloperProjectScan(projects: [.init(url: project, kinds: [.node], buildFolders: [
+            .init(url: build, name: "node_modules", kind: .node, bytes: gb, partial: false, sharesFiles: false)
+        ], lastChanged: old)], partial: false)
+        developer.debugInstall(projects: projects)
+        let trash = RoomFolderTrashModel(home: home, directory: home.appendingPathComponent("Folder receipts"),
+                                        trash: { _ in throw CocoaError(.featureUnsupported) })
+        let cleanUp = RoomCleanUpModel()
+        let candidates = cleanUp.spacePlanCandidates(cache: cache, developer: developer, folderTrash: trash,
+                                                     keeps: [], found: [])
+        let scan = RoomSpacePlanScan(caches: try #require(cache.spacePlanReportID), projects: projects.scannedAt)
+        let plan = RoomMakeRoomPlan.plan(from: candidates, target: 2 * gb, scan: scan)
+        cache.clearSelection()
+        developer.toggleBuildFolders(project.path)
+        let selection = cleanUp.folderSelection(cache: cache, developer: developer, found: [], picked: plan.pickedIDs)
+        let plannedFolders = try #require(await selection.prepareReview(using: trash))
+        let plannedCaches = try #require(cache.makeSpacePlanCacheReview(plan))
+
+        cache.toggleSelection(id: "go")
+        developer.toggleBuildFolders(project.path)
+        let manual = try #require(cleanUp.folderSelection(cache: cache, developer: developer, found: []).review(using: trash))
+        #expect(plannedFolders.requests == manual.requests)
+        #expect(manual.requests.map(\.url) == [build])
+        #expect(plannedCaches.entryIDs == cache.selectedEntryIDs)
+        #expect(cache.selectedEntryIDs == [entry.id])
+    }
+
+    @Test @MainActor func mixedOutcomeNamesTheFailedCacheAndStaysOpen() async throws {
+        let home = URL(fileURLWithPath: "/private/tmp", isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let url = home.appendingPathComponent("Cache", isDirectory: true)
+        let folder = home.appendingPathComponent("Folder", isDirectory: true)
+        for directory in [url, folder] { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+        defer { try? FileManager.default.removeItem(at: home) }
+        try Data(repeating: 1, count: 8192).write(to: url.appendingPathComponent("entry"))
+        let root = CacheRoot(id: "go-build", title: "Cache", subtitle: "", symbol: "folder", category: "developer",
+                             url: url, consequence: "", minimumAge: 0, scope: .folderItself)
+        let engine = CacheEngine(configuration: .init(roots: [root], homeDirectory: home),
+                                 activityDirectory: home.appendingPathComponent("Cache receipts"),
+                                 processProvider: { [] }, trashProvider: { _ in throw CocoaError(.fileWriteNoPermission) })
+        let suite = roomTestSuite(UUID().uuidString)
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let cache = RoomViewModel(engine: engine, cachesCheckStore: RoomCachesCheckStore(defaults: defaults))
+        let report = await engine.scan()
+        try #require(report.issues.isEmpty)
+        cache.debugInstall(report)
+        let ids = cache.selectedEntryIDs
+        try #require(ids.count == 1)
+        let cacheReceipt = try #require(await cache.cleanSelected(reviewedIDs: ids, showsAlert: false))
+        let trash = RoomFolderTrashModel(home: home, directory: home.appendingPathComponent("Folder receipts"), trash: {
+            let destination = home.appendingPathComponent("Sample Trash")
+            try FileManager.default.moveItem(at: $0, to: destination)
+            return destination
+        })
+        let review = try #require(trash.review([(folder, "Folder", gb)]))
+        let folderReceipt = try #require(await trash.move(review))
+        try #require(folderReceipt.movedCount == 1)
+
+        let outcome = RoomFolderReviewSheet.Outcome(caches: cacheReceipt, folders: folderReceipt)
+        #expect(!outcome.isComplete(cacheIDs: ids, folderCount: 1))
+        #expect(outcome.cacheStatus(ids) == "Stayed")
+        #expect(outcome.folderStayed(at: 0) == false)
+        #expect(outcome.movedBytes == gb)
+        #expect(FileManager.default.fileExists(atPath: url.path))
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+    }
+
     @Test @MainActor func mixedReviewRefusesANewScanBeforeEitherMove() async throws {
         let home = URL(fileURLWithPath: "/private/tmp", isDirectory: true).appendingPathComponent(UUID().uuidString, isDirectory: true)
         let folder = home.appendingPathComponent("Sample", isDirectory: true)
@@ -238,85 +321,15 @@ struct RoomMakeRoomPlanTests {
         let trash = RoomFolderTrashModel(home: home, directory: home.appendingPathComponent("Folder receipts"),
                                         trash: { _ in throw CocoaError(.featureUnsupported) })
         let folders = try #require(trash.review([(folder, "Sample", gb)]))
-        let path = folder.standardizedFileURL.path
-        let candidate = Candidate(id: "folder", bytes: gb, kind: .oldBuild, paths: [path])
-        let review = RoomPlannedFolderReview(folders: folders, caches: caches, scan: scan,
-            folderCandidates: [candidate], checks: .init(rules: [path: .found(ownerNames: [])]),
-            cache: cache, currentScan: { cache.spacePlanReportID.map { .init(caches: $0, projects: nil) } },
-            currentCandidates: { [candidate] })
+        let review = RoomPlannedFolderReview(folders: folders, caches: caches, scan: scan, currentScan: {
+            cache.spacePlanReportID.map { .init(caches: $0, projects: nil) }
+        })
 
-        #expect(await review.canStart(using: trash, accepting: [[]]))
+        #expect(review.scanIsCurrent)
         cache.debugInstall(await engine.scan())
-        #expect(!(await review.canStart(using: trash, accepting: [[]])))
+        #expect(!review.scanIsCurrent)
         #expect(FileManager.default.fileExists(atPath: folder.path))
         #expect(FileManager.default.fileExists(atPath: cacheRoot.path))
-    }
-
-    @Test(arguments: ["project", "build", "recent at scan", "neither"]) @MainActor
-    func eachPlannedBuildIsRecheckedAfterThePreviousMove(changed: String) async throws {
-        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-            .resolvingSymlinksInPath()
-        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: home) }
-        let project = home.appendingPathComponent("Project", isDirectory: true)
-        let first = project.appendingPathComponent("node_modules", isDirectory: true)
-        let second = project.appendingPathComponent(".next", isDirectory: true)
-        let manifest = project.appendingPathComponent("package.json")
-        let nextConfig = project.appendingPathComponent("next.config.js")
-        let source = project.appendingPathComponent("work.txt")
-        let firstFile = first.appendingPathComponent("output")
-        let secondFile = second.appendingPathComponent("BUILD_ID")
-        for folder in [first, second] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
-        let old = Date().addingTimeInterval(-60 * 86_400)
-        for file in [manifest, nextConfig, source, firstFile, secondFile] { try Data([1]).write(to: file) }
-        for url in [manifest, nextConfig, source, firstFile, secondFile, first, second, project] {
-            try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: url.path)
-        }
-        if changed == "recent at scan" {
-            try FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: secondFile.path)
-        }
-        let scannedAt = Date()
-        let changedURL = changed == "build" ? secondFile : source
-        let destination = home.appendingPathComponent("Sample Trash", isDirectory: true)
-        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
-        let model = RoomFolderTrashModel(home: home, directory: home.appendingPathComponent("Receipts"), trash: { url in
-            let target = destination.appendingPathComponent(url.lastPathComponent)
-            try FileManager.default.moveItem(at: url, to: target)
-            if url == first, changed == "build" || changed == "project" { try Data([2, 3]).write(to: changedURL) }
-            return target
-        })
-        let review = try #require(model.review(buildFolders: [(first, project, "Node", gb), (second, project, "Next", gb)]))
-        try #require(review.requests.map(\.url) == [first, second])
-        let rule = RoomPlannedFolderChecks.Rule.build(project: project, scannedAt: scannedAt,
-                                                       buildPaths: [first.path, second.path])
-        let checks = RoomPlannedFolderChecks(rules: [first.path: rule, second.path: rule])
-        let receipt = try #require(await model.move(review, checks: checks))
-        #expect(receipt.items.map(\.status) == [.trashed, changed == "neither" ? .trashed : .failed])
-        #expect(FileManager.default.fileExists(atPath: changedURL.path))
-    }
-
-    @Test @MainActor func aFoundFoldersOwnerIsCheckedAgainBetweenMoves() async throws {
-        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-            .resolvingSymlinksInPath()
-        let first = home.appendingPathComponent("First", isDirectory: true)
-        let second = home.appendingPathComponent("Second", isDirectory: true)
-        let destination = home.appendingPathComponent("Sample Trash", isDirectory: true)
-        for folder in [first, second, destination] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
-        defer { try? FileManager.default.removeItem(at: home) }
-        let running = Mutex<[RoomRunningApp]>([])
-        let model = RoomFolderTrashModel(home: home, directory: home.appendingPathComponent("Receipts"), trash: { url in
-            let target = destination.appendingPathComponent(url.lastPathComponent)
-            try FileManager.default.moveItem(at: url, to: target)
-            if url == first { running.withLock { $0 = [.init(bundleID: "com.example.tool", name: "Tool")] } }
-            return target
-        })
-        let review = try #require(model.review([(first, "First", gb), (second, "Second", gb)]))
-        let checks = RoomPlannedFolderChecks(rules: [first.path: .found(ownerNames: ["first"]),
-                                                     second.path: .found(ownerNames: ["com.example.tool"])],
-                                              running: { running.withLock { $0 } })
-        let receipt = try #require(await model.move(review, checks: checks))
-        #expect(receipt.items.map(\.status) == [.trashed, .failed])
-        #expect(FileManager.default.fileExists(atPath: second.path))
     }
 
     @Test @MainActor func onlyAnInstallerWithDownloadMetadataEntersAPlan() async throws {
@@ -346,7 +359,9 @@ struct RoomMakeRoomPlanTests {
                                         trash: { _ in throw CocoaError(.featureUnsupported) })
         let cleanUp = RoomCleanUpModel()
         let developer = RoomDeveloperModel(home: home)
-        let candidates = cleanUp.spacePlanCandidates(cache: cache, developer: developer, folderTrash: trash, keeps: [])
+        let groups = await cache.foundGroupsInput(trash).readGroups()
+        let candidates = cleanUp.spacePlanCandidates(cache: cache, developer: developer, folderTrash: trash, keeps: [],
+                                                     found: groups.flatMap(\.rows))
         #expect(candidates.flatMap(\.paths) == [installer.path])
         #expect(Set(cache.foundGroups(trash).flatMap(\.rows).filter(\.tickable).map(\.item.url)) == [image, installer])
     }
