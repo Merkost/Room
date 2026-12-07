@@ -4,7 +4,7 @@ Room is a native macOS utility used in short, deliberate sessions: inspect stora
 
 ## Identity and materials
 
-The approved identity is C4, the soft pocket. `Resources/RoomMark.svg` is the canonical geometry. Keep its compound path, even-odd fill, proportions, and upright orientation intact. The app icon is `Resources/Room.icon` (Icon Composer, flat: no glass, specular or shadow): the white mark on graphite `#222527` with its room filled in developer cyan `#61C9D5`, on the macOS grid. `scripts/make-icon.zsh` regenerates the fallback `Room.icns` and `Room-1024.png` from it.
+The mark is a room with one corner lifted out: space made. `Resources/RoomMark.svg` is the canonical geometry, and `RoomPocketMark` draws the same paths. Keep its proportions and upright orientation intact. The app icon is `Resources/Room.icon` (Icon Composer): the white mark on black, on the macOS grid, with the system's glass edges. The icon and mark use black and white only. `scripts/make-icon.zsh` regenerates the fallback `Room.icns` and `Room-1024.png` from it. In the menu bar the room hollows and fills with memory pressure while the lifted piece stays solid.
 
 Use native Liquid Glass for navigation, menus, and transient surfaces. The working canvas uses semantic macOS window and control surfaces. Avoid decorative glows, nested glass enclosures, and ornamental cards around individual metrics. System appearance, Reduce Motion, and Reduce Transparency remain authoritative.
 
@@ -73,5 +73,7 @@ Motion communicates a selection, measurement update, disclosure, or transition. 
 Preserve visible keyboard focus, accessible labels, shortcuts, and native folder pickers. Permission requests stay beside the action that requires them. A scan reads metadata without downloading cloud files. It attributes shared hard-link bytes once, to the first path it inspects, and still counts each file path. Cleanup remains a separate reviewed action with its exact access requirements and consequences visible. Store and direct-edition capabilities must remain distinct.
 
 Validate the actual native app at its minimum window size and a typical desktop size, in light and dark appearance. Inspect ready, scanning, results, permission, selection, and review states. A screenshot of a sample folder is labeled as a sample; build, upload, submission, and release are separate outcomes.
+
+The direct edition keeps itself current. The app menu has Check for Updates… under About, and Settings → About has an Updates section. Room asks before it checks on its own, and an update never relaunches Room while files are moving. The App Store edition shows none of this.
 
 The first-run welcome is three scenes in a fixed 680 x 540 sheet: a centred title with one line, one scene of the same size, and a footer that never moves. The first draws this Mac as Overview does before a scan, used space as dim dots and free space as rings, each under its own figure; the second a labelled example that walks review, Trash and Restore; the third three rows, each saying what it does, with mapping the home folder as the one filled row. In the direct edition one optional line under them asks for Full Disk Access, opens System Settings, and says when it is on; it never blocks a choice, and a Room that macOS reopens returns to that step.

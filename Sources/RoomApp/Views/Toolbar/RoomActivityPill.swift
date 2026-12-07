@@ -140,8 +140,11 @@ struct RoomActivityPill: View {
     }
 
     private func markPath(phase: Double?, ink: Color) -> some View {
-        let bounds = CGRect(x: 0, y: 0, width: Self.markSize, height: Self.markSize)
-        let outline = Path(RoomPocketMark.outerPath(in: bounds))
+        // The mark's 48-unit body, y down as this view draws.
+        let unit = Self.markSize / 48
+        let point: RoomPocketMark.Point = { x, y in CGPoint(x: (x - 8) * unit, y: (y - 8) * unit) }
+        let outline = Path(RoomPocketMark.roomPath(point))
+        let tile = Path(RoomPocketMark.tilePath(point))
         return ZStack {
             outline.stroke(ink.opacity(phase == nil ? 0.75 : 0.35), lineWidth: 1)
             if let phase {
@@ -150,9 +153,8 @@ struct RoomActivityPill: View {
                 if end > 1 {
                     outline.trim(from: 0, to: end - 1).stroke(accent.text, lineWidth: 1.4)
                 }
-            } else {
-                Circle().fill(ink).frame(width: 2, height: 2)
             }
+            tile.fill(ink.opacity(phase == nil ? 1 : 0.35))
         }
     }
 
