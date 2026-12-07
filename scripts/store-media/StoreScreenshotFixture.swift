@@ -166,7 +166,7 @@ struct StoreScreenshotEntry {
 struct StoreScreenshotFixture: View {
     private enum Screen: String {
         case overview, diskMap = "disk-map", cachesReview = "caches-review", developer, aiTools = "ai-tools", memory, monitor
-        case caches, history, onboarding, space, tools, part
+        case caches, history, onboarding, space, tools, part, sort
     }
     /// `--light` captures the light appearance (the nav-v3 mockup frames are light).
     private static var light: Bool { CommandLine.arguments.contains("--light") }
@@ -188,6 +188,10 @@ struct StoreScreenshotFixture: View {
     #endif
     #if !ROOM_APP_STORE
     private let agentWork = AgentWorkModel()
+    private let sortModel: RoomSortModel?
+    private let sortHome: URL
+    private let sortTrash: RoomFolderTrashModel
+    @State private var showSort = true
     #endif
     /// nav-v3 media: rich sample data on every screen (Disk Map home, six caches, Developer rooms, receipts).
     /// `--sparse` keeps the old Store media set.
@@ -217,6 +221,14 @@ struct StoreScreenshotFixture: View {
         defaults.set("teal", forKey: "RoomAccent")
 
         let sampleHome = directory.appendingPathComponent("Sample Home", isDirectory: true)
+        #if ROOM_APP_STORE
+        if screen == .sort { throw CocoaError(.featureUnsupported) }
+        #else
+        sortHome = sampleHome
+        sortTrash = RoomFolderTrashModel(home: sampleHome, directory: directory.appendingPathComponent("Sort receipts"),
+                                        trash: { _ in throw CocoaError(.fileWriteNoPermission) })
+        sortModel = screen == .sort ? try Self.sampleSort(home: sampleHome, state: RoomStateStore(directory: directory)) : nil
+        #endif
         workspace = sampleHome.appendingPathComponent("Studio Projects", isDirectory: true)
         try FileManager.default.createDirectory(at: workspace.appendingPathComponent("Mobile Studio", isDirectory: true),
             withIntermediateDirectories: true)
@@ -251,7 +263,7 @@ struct StoreScreenshotFixture: View {
         case .cachesReview: navigation.select(.clean)
         case .developer, .aiTools: navigation.select(.developer)
         case .memory: navigation.select(.memory)
-        case .caches: navigation.select(.clean)
+        case .caches, .sort: navigation.select(.clean)
         case .history: navigation.select(.history)
         case .onboarding, .space, .tools, .part: navigation.select(.overview)
         }
@@ -346,6 +358,24 @@ struct StoreScreenshotFixture: View {
     }
 
     @ViewBuilder private var fixtureContent: some View {
+        #if !ROOM_APP_STORE
+        if let sortModel, showSort {
+            RoomShellView(navigation: navigation, insights: insights) {
+                RoomScreenScaffold(title: "Sort through", subtitle: nil, scrolls: false, chip: AnyView(
+                    Text("Sample files").font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+                )) {
+                    RoomSortView(model: sortModel, home: sortHome, folderTrash: sortTrash, close: { showSort = false })
+                }
+            }
+        } else {
+            otherContent
+        }
+        #else
+        otherContent
+        #endif
+    }
+
+    @ViewBuilder private var otherContent: some View {
         if screen == .onboarding {
             RoomOnboardingView(capacity: insights.volumeCapacity, isWorking: false, needsPicker: true,
                                onFinish: { _ in false }, debugStep: Self.option("--step").flatMap(Int.init)
@@ -403,8 +433,8 @@ struct StoreScreenshotFixture: View {
             RoomFolderReviewSheet(review: .init(requests: chosen.map { name, size in
                 FolderTrashRequest(url: home.appendingPathComponent(name), bytes: Self.gb(size), device: 0, inode: 0)
             }, names: chosen.map(\.0), origin: RoomFolderTrashModel.Review.cleanUp), model: RoomFolderTrashModel(),
-                                  caches: .init(rows: [.init(id: "xcode", name: "Xcode", path: "/Applications/Xcode.app", bytes: Self.gb(9)),
-                                                       .init(id: "npm", name: "npm", path: nil, bytes: Self.gb(4))], move: { 0 })) { _ in }
+                                  caches: .init(rows: [.init(id: "xcode", name: "Xcode", url: nil, bytes: Self.gb(9)),
+                                                       .init(id: "npm", name: "npm", url: nil, bytes: Self.gb(4))], move: { 0 })) { _ in }
         case "source":
             if let source = caches.sources.first { RoomSourceSheet(source: source, model: caches) }
         case "issues":
@@ -439,6 +469,10 @@ struct StoreScreenshotFixture: View {
     private func prepare() async {
         guard !ready else { return }
         ready = true
+        if screen == .sort {
+            if CommandLine.arguments.contains("--hide") != RoomHideControl.shared.state.isOn { RoomHideControl.shared.toggle() }
+            return
+        }
         insights.refreshDiskCapacity()
         if Self.scanning || Self.stopped {
             await prepareScanning()
@@ -486,7 +520,7 @@ struct StoreScreenshotFixture: View {
             caches.scan()
             while caches.isScanning, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(30)) }
             caches.selectRecommended()
-        case .history, .onboarding, .space, .tools, .part:
+        case .history, .onboarding, .space, .tools, .part, .sort:
             break
         case .memory, .monitor:
             if screen == .monitor {
@@ -599,6 +633,98 @@ struct StoreScreenshotFixture: View {
     }
 
     private static func gb(_ value: Double) -> Int64 { Int64(value * 1e9) }
+
+    #if !ROOM_APP_STORE
+    private static func sampleSort(home: URL, state: RoomStateStore) throws -> RoomSortModel {
+        let pictures = home.appendingPathComponent("Pictures", isDirectory: true)
+        let folderCard = CommandLine.arguments.contains("--folder")
+        let current = pictures.appendingPathComponent(folderCard ? "Field studies" : "North coast panorama.png",
+                                                     isDirectory: folderCard)
+        try FileManager.default.createDirectory(at: folderCard ? current : pictures, withIntermediateDirectories: true)
+        if folderCard {
+            for index in 0..<6 {
+                try sampleCoast(at: current.appendingPathComponent("Study \(index + 1).png"), phase: Double(index))
+            }
+        } else {
+            try sampleCoast(at: current, phase: 0)
+        }
+        let changed = Date().addingTimeInterval(-420 * 86_400)
+        let kinds: [StorageKind] = [.media, .archives, .documents]
+        let items = (0..<48).map { index in
+            let stamp = FolderTrashStamp(device: 1, inode: UInt64(index + 1), modifiedAt: .init(seconds: 1),
+                                         changedAt: .init(seconds: 1), isDirectory: folderCard && index == 11)
+            return RoomSortItem(url: index == 11 ? current : pictures.appendingPathComponent("Archive \(index + 1).zip"),
+                                bytes: gb(3.5 - Double(index) * 0.065),
+                                changedAt: changed, fileCount: stamp.isDirectory ? 214 : 1,
+                                kind: kinds[index % kinds.count], installer: false, stamp: stamp)
+        }
+        var session = RoomSortSession(items)
+        for _ in 0..<9 { session.choose(.trash) }
+        session.choose(.keep)
+        session.choose(.later)
+        if CommandLine.arguments.contains("--done") {
+            while session.current != nil { session.choose(.keep) }
+        }
+        let model = RoomSortModel(store: RoomSortStore(state: state))
+        model.debugInstall(session)
+        return model
+    }
+
+    /// A made-up coastal survey image. Each study uses a different stretch of the same coast.
+    private static func sampleCoast(at url: URL, phase: Double) throws {
+        let width = 960, height = 640
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let image = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                              bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        let sea = [CGColor(red: 0.06, green: 0.24, blue: 0.30, alpha: 1),
+                   CGColor(red: 0.22, green: 0.54, blue: 0.57, alpha: 1)]
+        image.drawLinearGradient(CGGradient(colorsSpace: space, colors: sea as CFArray, locations: nil)!,
+                                 start: .zero, end: CGPoint(x: width, y: height), options: [])
+        func coast(_ x: Double) -> Double {
+            225 + 0.18 * x + 60 * sin(x / 175 + phase) + 24 * sin(x / 51 + phase)
+        }
+        let land = CGMutablePath()
+        land.move(to: CGPoint(x: 0, y: 0))
+        for x in 0...width { land.addLine(to: CGPoint(x: Double(x), y: coast(Double(x)))) }
+        land.addLine(to: CGPoint(x: width, y: 0))
+        land.closeSubpath()
+        image.saveGState()
+        image.addPath(land)
+        image.clip()
+        let dunes = [CGColor(red: 0.22, green: 0.34, blue: 0.28, alpha: 1),
+                     CGColor(red: 0.87, green: 0.73, blue: 0.50, alpha: 1)]
+        image.drawLinearGradient(CGGradient(colorsSpace: space, colors: dunes as CFArray, locations: nil)!,
+                                 start: .zero, end: CGPoint(x: width / 2, y: height / 2), options: [.drawsAfterEndLocation])
+        image.restoreGState()
+        for layer in 0..<16 {
+            let offset = Double(layer) * 5
+            let line = CGMutablePath()
+            line.move(to: CGPoint(x: 0, y: coast(0) + offset))
+            for x in stride(from: 2, through: width, by: 2) {
+                let x = Double(x)
+                let wave = sin(x / 95 + Double(layer) / 3) * offset / 5
+                line.addLine(to: CGPoint(x: x, y: coast(x) + offset + wave))
+            }
+            image.addPath(line)
+            image.setStrokeColor(CGColor(red: 0.83, green: 0.95, blue: 0.89, alpha: 0.66 / Double(layer + 1)))
+            image.setLineWidth(layer == 0 ? 4 : 2)
+            image.strokePath()
+        }
+        image.setBlendMode(.softLight)
+        for index in 0..<11_000 {
+            let x = (index * 2_591) % width
+            let y = (index * 6_481 + index / width * 11) % height
+            image.setFillColor(CGColor(gray: index % 2 == 0 ? 0 : 1, alpha: 0.2))
+            image.fill(CGRect(x: x, y: y, width: 2, height: 2).intersection(bounds))
+        }
+        guard let rendered = image.makeImage(),
+              let output = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
+        else { throw CocoaError(.fileWriteUnknown) }
+        CGImageDestinationAddImage(output, rendered, nil)
+        guard CGImageDestinationFinalize(output) else { throw CocoaError(.fileWriteUnknown) }
+    }
+    #endif
 
     /// Made-up volume and folder sizes that fit the sample disk of 494 GB with 64 GB free.
     private static func sampleSpace() -> RoomSpaceModel {

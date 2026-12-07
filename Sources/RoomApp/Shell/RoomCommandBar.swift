@@ -4,7 +4,9 @@ import RoomCore
 /// Go to (⌘K): places, actions and the big things the home scan found, in one list. Pure, so filtering and the highlight are tested.
 nonisolated struct RoomCommandBar: Equatable, Sendable {
     // Settings first, so it is among what shows before anything is typed.
-    enum Action: String, CaseIterable, Sendable { case settings, checkCaches, makeRoom, untouched, space, openTrash, scanProjects, hideSizes }
+    enum Action: String, CaseIterable, Sendable {
+        case settings, checkCaches, makeRoom, untouched, sortThrough, space, openTrash, scanProjects, hideSizes
+    }
 
     enum Target: Equatable, Hashable, Sendable {
         case place(RoomDestination)
@@ -35,12 +37,13 @@ nonisolated struct RoomCommandBar: Equatable, Sendable {
             Item(target: .place(place), title: RoomPlacePlan.title(place), glyph: RoomPlacePlan.glyph(place),
                  value: RoomPlaceValue.make(place, values))
         }
-        items += Action.allCases.map { action in
+        items += Action.allCases.filter { $0 != .sortThrough || RoomFolderTrashModel.isAvailable }.map { action in
             switch action {
             case .settings: Item(target: .action(action), title: RoomPlacePlan.settingsTitle, glyph: .settings, value: .words("Window"))
             case .checkCaches: Item(target: .action(action), title: "Find caches", glyph: .caches, value: .words("Action"))
             case .makeRoom: Item(target: .action(action), title: "Make room", glyph: .overview, value: .words("Action"))
             case .untouched: Item(target: .action(action), title: "Big untouched files", glyph: .film, value: .words("Disk Map"))
+            case .sortThrough: Item(target: .action(action), title: "Sort through big files", glyph: .film, value: .words("Clean Up"))
             case .space: Item(target: .action(action), title: "Where is my space", glyph: .grid, value: .words("Overview"))
             case .openTrash: Item(target: .action(action), title: "Open Trash", glyph: .box, value: .words("Finder"))
             case .scanProjects: Item(target: .action(action), title: "Scan Developer", glyph: .developer, value: .words("Action"))

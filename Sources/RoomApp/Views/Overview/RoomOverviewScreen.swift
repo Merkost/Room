@@ -69,6 +69,7 @@ struct RoomOverviewScreen: View {
     var openTrash: () -> Void = {}
     /// What Room moved that is still in Trash.
     var waitingBytes: Int64 = 0
+    var sortThrough: (() -> Void)? = nil
 
     @State private var space = RoomSpaceModel()
     @State private var showsSpace = false
@@ -163,7 +164,9 @@ struct RoomOverviewScreen: View {
                     VStack(spacing: RoomTokens.Screen2.planGap) {
                         RoomOverviewFloorPlanView(plan: plan, prompt: mapPrompt)
                         if couldGoBytes > 0 {
-                            RoomOverviewWays(ways: RoomOverviewWays.ways(couldGo, dots: plan.dots)) { navigate(.clean) }
+                            RoomOverviewWays(ways: RoomOverviewWays.ways(couldGo, dots: plan.dots), open: { part in
+                                if part == .untouched, let sortThrough { sortThrough() } else { navigate(.clean) }
+                            }, sortsUntouched: sortThrough != nil)
                         }
                     }
                     grew

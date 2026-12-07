@@ -38,8 +38,11 @@ final class RoomCleanUpModel {
 
     /// Takes what moved to Trash off the list, so it never counts twice.
     func removeMoved(_ receipt: FolderTrashReceipt) {
-        let moved = Set(receipt.items.filter { $0.status == .trashed }.map(\.originalPath))
-        install(untouched.filter { !moved.contains($0.url.standardizedFileURL.path) })
+        let moved = receipt.items.filter { $0.status == .trashed }.map(\.originalPath)
+        install(untouched.filter { item in
+            let path = item.url.standardizedFileURL.path
+            return !moved.contains { path == $0 || path.hasPrefix($0 + "/") }
+        })
     }
 
     private func install(_ items: [UntouchedItem]) {
