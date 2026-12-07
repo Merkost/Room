@@ -75,6 +75,29 @@ public enum OldInstallerFinder {
         return now.timeIntervalSince(changed) >= minimumAge
     }
 
+    /// Only a recorded web source qualifies an old installer for Make room. Read the extended attribute alone.
+    package static func hasDownloadSource(_ url: URL) -> Bool {
+        let attribute = "com.apple.metadata:kMDItemWhereFroms"
+        var info = stat()
+        guard !Task.isCancelled, lstat(url.path, &info) == 0,
+              [S_IFREG, S_IFDIR].contains(info.st_mode & S_IFMT), info.st_flags & UInt32(SF_DATALESS) == 0 else { return false }
+        let size = getxattr(url.path, attribute, nil, 0, 0, XATTR_NOFOLLOW)
+        guard size > 0, size <= 64 * 1024 else { return false }
+        var data = Data(count: size)
+        let read = data.withUnsafeMutableBytes {
+            getxattr(url.path, attribute, $0.baseAddress, $0.count, 0, XATTR_NOFOLLOW)
+        }
+        guard read == size,
+              let sources = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String] else {
+            return false
+        }
+        return sources.contains { source in
+            guard let url = URL(string: source), let scheme = url.scheme?.lowercased(),
+                  ["http", "https"].contains(scheme), let host = url.host else { return false }
+            return !host.isEmpty
+        }
+    }
+
     private static func changed(_ values: URLResourceValues) -> Date? {
         [values.contentModificationDate, values.creationDate, values.addedToDirectoryDate].compactMap { $0 }.max()
     }

@@ -97,11 +97,12 @@ struct RoomApp: App {
     @ViewBuilder private var rootView: some View {
         #if ROOM_APP_STORE
         RoomRootView(model: model, insights: insights, memoryActions: memoryActions, rooms: rooms, navigation: navigation,
+                     windowContext: delegate.commandWindow,
                      isOnboardingBusy: isOnboardingBusy, enableOnboardingMonitor: enableOnboardingMonitor,
                      showOnboardingMonitor: { delegate.statusMonitor?.showMonitor() }, folderDelivery: delegate.folderDelivery)
         #else
         RoomRootView(model: model, insights: insights, memoryActions: memoryActions, rooms: rooms,
-                     navigation: navigation, agentWork: agentWork, isOnboardingBusy: isOnboardingBusy,
+                     navigation: navigation, agentWork: agentWork, windowContext: delegate.commandWindow, isOnboardingBusy: isOnboardingBusy,
                      enableOnboardingMonitor: enableOnboardingMonitor,
                      showOnboardingMonitor: { delegate.statusMonitor?.showMonitor() }, folderDelivery: delegate.folderDelivery)
         #endif

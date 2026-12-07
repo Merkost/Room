@@ -1,6 +1,18 @@
 import Foundation
 import RoomCore
 
+nonisolated enum RoomReviewNames {
+    static func parents(for rows: [(name: String, parent: URL?)]) -> [URL?] {
+        let counts = Dictionary(rows.map { ($0.name, 1) }, uniquingKeysWith: +)
+        return rows.map { counts[$0.name, default: 0] > 1 ? $0.parent : nil }
+    }
+
+    static func spoken(_ name: String, parent: URL?, hidden: Bool) -> String {
+        guard !hidden else { return "Place, name hidden" }
+        return [name, parent?.path].compactMap { $0 }.joined(separator: ", ")
+    }
+}
+
 /// Availability is queried on map selection changes. Index eligible items and their enclosing folders once per report.
 nonisolated struct RoomMapCleanupPathIndex {
     private let items: Set<String>
@@ -59,6 +71,10 @@ nonisolated struct RoomCleanupReview: Equatable, Sendable {
         var location: String? = nil
 
         var selectedBytes: Int64 { pickedBytes ?? bytes }
+        var reviewParent: URL? {
+            if let location { return URL(fileURLWithPath: location).deletingLastPathComponent() }
+            return parentFolders.count == 1 ? parentFolders.first.map { URL(fileURLWithPath: $0) } : nil
+        }
     }
     enum Phase: Equatable, Sendable { case reviewing, preparingAccess, moving, finished }
     enum Commit: Equatable, Sendable {

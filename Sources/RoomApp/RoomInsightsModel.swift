@@ -81,6 +81,12 @@ final class RoomInsightsModel {
     var requestedSpace = false
     var requestedSpacePlan = false
 
+    func takeSpacePlanRequest(whenAvailable available: Bool) -> Bool {
+        guard requestedSpacePlan, available else { return false }
+        requestedSpacePlan = false
+        return true
+    }
+
     @ObservationIgnored private let readMemory: @MainActor () async -> MemoryReport
     @ObservationIgnored private let waitForMemoryTick: @MainActor () async throws -> Void
     @ObservationIgnored private let pressureStore: RoomPressureHistoryStore
