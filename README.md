@@ -11,7 +11,7 @@
   <img src="https://img.shields.io/badge/Swift-6.2-000000?style=flat-square" alt="Swift 6.2">
 </p>
 
-<p align="center"><strong>Open source. Steal our code, respectfully.</strong></p>
+<p align="center"><a href="#nothing-to-hide-walk-right-in"><img src="docs/media/open-source.svg" width="292" alt="Open source on GitHub. Walk right in."></a></p>
 
 <p align="center"><a href="https://apps.apple.com/app/id6825292305"><img src="docs/media/mac-app-store-badge.svg" height="40" alt="Download on the Mac App Store"></a></p>
 
@@ -21,11 +21,11 @@
 
 Room reads sizes, draws them so you can follow the space to the folder, and moves nothing without a review. It runs on your Mac, needs no account, and has no ads or analytics.
 
-## Steal our code. Respectfully.
+## Nothing to hide. Walk right in.
 
-Room is MIT licensed. Fork it, read it, lift the treemap, borrow the careful move-to-Trash engine, ship something better.
+Room looks through your Mac, so you should be able to look through Room. It is MIT licensed: read how it works, fork it, lift the treemap, borrow the careful move-to-Trash engine, ship something better.
 
-The house rules are short:
+Make yourself at home. The house rules are short:
 
 - **Keep the copyright line.** That is the whole of the license's ask.
 - **Bring your own name and icon.** Those stay ours, so nobody mistakes your build for Room.
