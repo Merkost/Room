@@ -4,6 +4,15 @@
 
 <p align="center"><strong>See what fills your Mac, and decide what stays.</strong><br>Make space on your Mac. Storage and memory, native for macOS.</p>
 
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-000000?style=flat-square" alt="MIT license"></a>
+  <a href="https://github.com/Merkost/Room/releases/latest"><img src="https://img.shields.io/github/v/release/Merkost/Room?style=flat-square&color=000000" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/macOS-26%2B-000000?style=flat-square" alt="macOS 26 or later">
+  <img src="https://img.shields.io/badge/Swift-6.2-000000?style=flat-square" alt="Swift 6.2">
+</p>
+
+<p align="center"><strong>Open source. Steal our code, respectfully.</strong></p>
+
 <p align="center"><a href="https://apps.apple.com/app/id6825292305"><img src="docs/media/mac-app-store-badge.svg" height="40" alt="Download on the Mac App Store"></a></p>
 
 <p align="center"><a href="https://room.merkost.com/">Website</a> · <a href="https://room.merkost.com/guides/">Guides</a> · <a href="https://room.merkost.com/support/">Support</a> · <a href="https://room.merkost.com/privacy/">Privacy</a></p>
@@ -11,6 +20,18 @@
 ![Room's Overview on a sample Mac: free space, a goal, and what each kind of file takes](docs/media/overview.jpg)
 
 Room reads sizes, draws them so you can follow the space to the folder, and moves nothing without a review. It runs on your Mac, needs no account, and has no ads or analytics.
+
+## Steal our code. Respectfully.
+
+Room is MIT licensed. Fork it, read it, lift the treemap, borrow the careful move-to-Trash engine, ship something better.
+
+The house rules are short:
+
+- **Keep the copyright line.** That is the whole of the license's ask.
+- **Bring your own name and icon.** Those stay ours, so nobody mistakes your build for Room.
+- **Take the safety rules too.** If your fork moves files, review first, use Trash, and never empty it.
+
+Found something that could be better? [Open an issue](https://github.com/Merkost/Room/issues) or send a pull request.
 
 ## What it does
 
@@ -34,9 +55,9 @@ Screenshots show made-up sample data.
 
 ## Editions
 
-The App Store edition is sandboxed. The direct edition, built from this repository, can do more because it is not.
+The App Store edition is sandboxed. The direct edition, [downloaded from GitHub](https://github.com/Merkost/Room/releases/latest) or built from this repository, can do more because it is not.
 
-| | Mac App Store | Direct (build from source) |
+| | Mac App Store | Direct (GitHub or source) |
 | --- | --- | --- |
 | What can move to Trash | npm downloads older than 30 days that pass a local SHA-512 check, after you approve each folder. | A wider cache catalog, project build folders, and files or folders you tick on the Disk Map, each after a review. |
 | Developer | Reports sizes and leaves everything in place. | Also moves ticked build folders, reviews finished Git worktrees, and shows commands for tools that clean themselves (Room never runs them). |
@@ -110,4 +131,6 @@ Report bugs and ideas in [GitHub issues](https://github.com/Merkost/Room/issues)
 
 ## License
 
-A project license is pending. Built by Merkost.
+The code is under the [MIT License](LICENSE). Built by Merkost.
+
+The license does not cover the Room name, the app icon and mark (`Room.icon`, `Room.icns`, `Room-1024.png`, `RoomIcon.svg`, `RoomMark.svg` and `RoomPreview.png` in `Resources`), or the screenshots. Please don't use them for your own app. The Mac App Store badge belongs to Apple, and [Sparkle](https://github.com/sparkle-project/Sparkle) keeps its own license.
