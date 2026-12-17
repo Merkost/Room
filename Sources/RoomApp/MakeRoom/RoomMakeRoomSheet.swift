@@ -1,4 +1,5 @@
 import SwiftUI
+import RoomCore
 
 struct RoomMakeRoomSheet: View {
     enum Status: Equatable {
@@ -11,6 +12,11 @@ struct RoomMakeRoomSheet: View {
     let scanOrigin: RoomSpacePlanScan?
     let disk: RoomVolumeCapacity?
     let scan: () -> Void
+    var changed = false
+    var refresh: () -> Void = {}
+    var largeFiles: (() -> [DiskMapItem])?
+    var downloads: URL?
+    var startsKeepingDependencies = false
     var sortThrough: (() -> Void)?
     let pick: (RoomMakeRoomPlan) -> Void
     let close: () -> Void
@@ -18,10 +24,13 @@ struct RoomMakeRoomSheet: View {
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomHide) private var hide
     @State private var previewTarget: Int?
+    @State private var showsLargeFiles = false
+    @State private var dependencyOverride: Bool?
+    private var keepDependencies: Bool { dependencyOverride ?? startsKeepingDependencies }
 
     var body: some View {
-        let plan = RoomMakeRoomPlan.plan(from: candidates, target: Int64(previewTarget ?? target), disk: disk,
-                                         scan: scanOrigin)
+        let plan = RoomMakeRoomPlan.plan(from: disk?.device != nil && disk?.volumeID != nil ? candidates : [], target: Int64(previewTarget ?? target), disk: disk,
+                                         scan: scanOrigin, keepDependencies: keepDependencies)
         VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
             RoomSheetHeading(title: "How much room do you need?", subtitle: lead)
                 .lineLimit(1)
@@ -29,7 +38,16 @@ struct RoomMakeRoomSheet: View {
                 RoomGoalRulerView(value: $target, capacityBytes: disk?.capacityBytes ?? 0, forAmount: true,
                                   preview: { previewTarget = $0 })
                     .accessibilityIdentifier("RoomMakeRoomAmount")
-                result(plan)
+                HStack {
+                    result(plan)
+                    Spacer()
+                    if candidates.contains(where: { $0.tier == .downloadsAgain || $0.buildFolders?.contains { !$0.content.canRebuildOffline } == true }) {
+                        Toggle("Keep dependencies", isOn: Binding(get: { keepDependencies }, set: { dependencyOverride = $0 }))
+                            .toggleStyle(.checkbox)
+                            .font(RoomTokens.Typography.caption)
+                            .help("Skip downloads and folders that may contain packages.")
+                    }
+                }
                 VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
                     ForEach(plan.groups) { group in tierRow(group) }
                 }
@@ -48,12 +66,14 @@ struct RoomMakeRoomSheet: View {
     }
 
     private var lead: String {
-        switch status {
+        if changed { return "Plan changed. Refresh before you review." }
+        if status == .ready && (disk?.device == nil || disk?.volumeID == nil) { return "Checking this disk. Refresh to try again." }
+        return switch status {
         case .needsScan(let chooseFolder):
             chooseFolder ? "Choose a folder to scan first." : "Scan first to see what could come back."
         case .scanning: "Scanning for things your apps and tools make again."
         case .preparing: "Getting the plan ready."
-        case .ready: "Room starts with things you can get back."
+        case .ready: "Free up space once. Your free-space goal stays the same."
         }
     }
 
@@ -95,8 +115,17 @@ struct RoomMakeRoomSheet: View {
 
     private func footer(_ plan: RoomMakeRoomPlan) -> some View {
         HStack(spacing: RoomTokens.Space.row) {
-            if status == .ready, plan.shortfall > 0, !hide.masksNow, let sortThrough {
-                Button("Sort through your own files for the rest", action: sortThrough)
+            if status == .ready, plan.shortfall > 0, !hide.masksNow, let largeFiles,
+               plan.total == 0 || sortThrough == nil {
+                Button("Show large files") { showsLargeFiles = true }
+                    .roomLink(accent)
+                    .font(RoomTokens.Typography.caption)
+                    .accessibilityIdentifier("RoomMakeRoomLargeFiles")
+                    .popover(isPresented: $showsLargeFiles) {
+                        largeFileReview(largeFiles(), gap: plan.shortfall)
+                    }
+            } else if status == .ready, plan.shortfall > 0, !hide.masksNow, let sortThrough {
+                Button("Sort through my files", action: sortThrough)
                     .roomLink(accent)
                     .font(RoomTokens.Typography.caption)
                     .accessibilityIdentifier("RoomMakeRoomSort")
@@ -116,10 +145,46 @@ struct RoomMakeRoomSheet: View {
         }
     }
 
+    private func largeFileReview(_ files: [DiskMapItem], gap: Int64) -> some View {
+        VStack(alignment: .leading, spacing: RoomTokens.Space.inner) {
+            RoomMaskable("\(RoomFormat.gb(gap)) short").font(RoomTokens.Screen2.sheetTitle)
+            if files.isEmpty {
+                Text("No large files in the folders mapped so far.").font(RoomTokens.Typography.body)
+                Button("Open Downloads in Finder") {
+                    if let downloads = downloads ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first {
+                        NSWorkspace.shared.open(downloads)
+                    }
+                }.roomLink(accent)
+            } else {
+                Text("Show in Finder").font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+                ScrollView {
+                    LazyVStack(spacing: RoomTokens.Space.row) {
+                        ForEach(files) { file in
+                            Button { NSWorkspace.shared.activateFileViewerSelecting([file.url]) } label: {
+                                HStack {
+                                    RoomMaskable(file.name, kind: .name).lineLimit(1).truncationMode(.middle)
+                                    Spacer()
+                                    RoomMaskable(RoomFormat.gb(file.allocatedBytes)).font(RoomTokens.Typography.captionNumeric)
+                                    Image(systemName: "arrow.up.forward")
+                                }.contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain).help(hide.masksNow ? "" : file.url.path)
+                        }
+                    }
+                }
+                .frame(maxHeight: 300)
+            }
+        }
+        .padding(RoomTokens.Space.group).frame(width: RoomTokens.SpacePlan.sheetWidth)
+    }
+
     private func primaryAction(_ plan: RoomMakeRoomPlan) -> (
         title: String, perform: () -> Void, disabled: Bool, hint: String, identifier: String
     )? {
-        switch status {
+        if status == .ready && (changed || disk?.device == nil || disk?.volumeID == nil) {
+            return ("Refresh", refresh, false, "Checks this disk and updates the plan", "RoomMakeRoomRefresh")
+        }
+        return switch status {
         case .ready:
             ("Pick these", { pick(plan) }, plan.total <= 0, "Opens a review of the plan", "RoomMakeRoomPick")
         case .needsScan(let chooseFolder):

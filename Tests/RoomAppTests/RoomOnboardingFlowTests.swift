@@ -204,7 +204,17 @@ struct RoomOnboardingFlowTests {
     }
 
     @Test func onc26_MapContextSaysWhyInOneThought() {
-        #expect(RoomOnboardingCopy.mapContext == "See what takes up space. Room only reads sizes.")
+        #expect(RoomOnboardingCopy.mapContext == "Maps your storage. Nothing moves.")
+        #expect(RoomOnboardingCopy.cachesDetail(edition: .store) == "Only verified npm downloads can move after review.")
+    }
+
+    @Test func downloadsChoiceIsScopedAndReturnStillMapsHome() {
+        for context in [direct, store] {
+            #expect(run([.downloadsPressed], context, from: onStep3).1 == [.markSeen, .close, .navigate("disk"), .scanDownloads])
+            #expect(run([.key(.returnKey)], context, from: onStep3).1.last == .scanHome)
+            #expect(run([.downloadsPressed], context, from: onStep2).1.isEmpty)
+        }
+        #expect(run([.downloadsPressed], busy, from: onStep3).1.isEmpty)
     }
 
     @Test func onc27_StoreCachesCarriesEllipsis() {

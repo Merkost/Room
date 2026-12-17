@@ -8,15 +8,31 @@ nonisolated enum RoomDeveloperBuildFolders {
 
     static func isStale(_ project: DeveloperFoundProject, now: Date) -> Bool {
         guard let changed = project.lastChanged else { return false }
-        return now.timeIntervalSince(changed) >= TimeInterval(staleDays) * 86_400
+        let latest = max(changed, project.buildFolders.compactMap(\.newestContent).max() ?? changed)
+        return now.timeIntervalSince(latest) >= TimeInterval(staleDays) * 86_400
     }
 
-    /// Projects ticked for you: untouched for a month, with something to clear, and read in full, since a search cut
-    /// short can make a project look older than it is.
-    static func suggested(_ scan: DeveloperProjectScan?, now: Date, keeps: [RoomSortKeep] = []) -> Set<String> {
-        let keptPaths = RoomSortKeep.currentPaths(keeps, at: now)
+    static func canSuggest(_ folder: DeveloperBuildFolder) -> Bool {
+        !folder.partial && !folder.sharesFiles && folder.content != .unknown && folder.content != .archives
+    }
+
+    /// Used for all automatic picks. A search can finish reading the project and still hit a limit
+    /// measuring an individual folder. Neither that lower bound nor shared output is an automatic pick.
+    static func eligible(_ project: DeveloperFoundProject, now: Date, protected: [RoomProtectionPath]) -> Bool {
+        project.buildBytes > 0 && project.fullyRead && isStale(project, now: now)
+            && project.buildFolders.allSatisfy { folder in
+                canSuggest(folder) && project.kinds.contains(folder.kind)
+                    && folder.url.standardizedFileURL.path == project.url.appendingPathComponent(folder.name).standardizedFileURL.path
+                    && RoomHomeMap.nests(project.id, folder.url.standardizedFileURL.path)
+            }
+            && !overlaps(project, keptPaths: protected)
+    }
+
+    static func suggested(_ scan: DeveloperProjectScan?, now: Date, keeps: [RoomSortKeep] = [],
+                          ignored: [RoomIgnoreRule] = [], keepDependencies: Bool = false) -> Set<String> {
+        let protected = RoomSortKeep.currentPaths(keeps, at: now) + ignored.map { RoomProtectionPath($0.path) }
         return Set((scan?.projects ?? []).filter {
-            $0.buildBytes > 0 && $0.fullyRead && isStale($0, now: now) && !overlaps($0, keptPaths: keptPaths)
+            eligible($0, now: now, protected: protected) && !movable($0, keepingDependencies: keepDependencies).isEmpty
         }.map(\.id))
     }
 
@@ -28,13 +44,22 @@ nonisolated enum RoomDeveloperBuildFolders {
         }
     }
 
-    static func bytes(_ scan: DeveloperProjectScan?, selection: Set<String>) -> Int64 {
-        sum((scan?.projects ?? []).filter { selection.contains($0.id) }.map(\.buildBytes))
+    static func movable(_ project: DeveloperFoundProject, keepingDependencies: Bool) -> [DeveloperBuildFolder] {
+        project.buildFolders.filter {
+            $0.bytes > 0 && $0.content != .unknown && $0.content != .archives
+                && (!keepingDependencies || $0.content.canRebuildOffline)
+        }
+    }
+
+    static func bytes(_ scan: DeveloperProjectScan?, selection: Set<String>, keepingDependencies: Bool = false) -> Int64 {
+        sum((scan?.projects ?? []).filter { selection.contains($0.id) }.flatMap {
+            movable($0, keepingDependencies: keepingDependencies).map(\.bytes)
+        })
     }
 
     /// The build folders that could be cleared in projects untouched for a month.
     static func staleBytes(_ scan: DeveloperProjectScan?, now: Date) -> Int64 {
-        sum((scan?.projects ?? []).filter { isStale($0, now: now) }.map(\.buildBytes))
+        bytes(scan, selection: suggested(scan, now: now))
     }
 
     /// Adds sizes without overflowing; a negative size counts as nothing.

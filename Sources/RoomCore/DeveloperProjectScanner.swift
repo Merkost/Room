@@ -27,6 +27,35 @@ public enum DeveloperProjectKind: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// A folder can contain both build products and offline dependencies. Only a known rebuild or
+/// index may be selected when keeping dependencies. Archives remain read-only.
+public enum DeveloperBuildContent: String, Codable, CaseIterable, Sendable {
+    case output, indexes, dependencies, mixed, archives, unknown
+
+    public var title: String {
+        switch self {
+        case .output: "Builds"
+        case .indexes: "Indexes"
+        case .dependencies: "Dependencies"
+        case .mixed: "Builds and dependencies"
+        case .archives: "Archives"
+        case .unknown: "Other"
+        }
+    }
+
+    public var canRebuildOffline: Bool { self == .output || self == .indexes }
+
+    static func derivedData(_ name: String) -> Self {
+        switch name {
+        case "Build", "Logs", "Intermediates.noindex", "ModuleCache.noindex": .output
+        case "Index.noindex", "Index": .indexes
+        case "SourcePackages": .dependencies
+        case "Archives": .archives
+        default: name.hasSuffix(".xcarchive") ? .archives : .unknown
+        }
+    }
+}
+
 /// One folder a project's tools build again by themselves: node_modules, target, .build, .venv and so on.
 public struct DeveloperBuildFolder: Codable, Equatable, Sendable, Identifiable {
     public let url: URL
@@ -40,6 +69,12 @@ public struct DeveloperBuildFolder: Codable, Equatable, Sendable, Identifiable {
     /// Some files are hard links shared with another place, so less space comes back than the folder holds.
     public let sharesFiles: Bool
     package var scannedDevice: UInt64? = nil
+    package var newestContent: Date?
+    package var containsArchive: Bool?
+    public var content: DeveloperBuildContent {
+        if containsArchive == true || name.hasSuffix(".xcarchive") || name == "Archives" { return .archives }
+        return DeveloperProjectScanner.content(for: name, kind: kind)
+    }
     public var id: String { url.path }
 
     public init(url: URL, name: String, kind: DeveloperProjectKind, bytes: Int64, partial: Bool, sharesFiles: Bool) {
@@ -194,6 +229,21 @@ public enum DeveloperProjectScanner {
         Rule("build", .xcode, proof: ["XCBuildData"]),
         Rule("Pods", .xcode, proof: ["Manifest.lock"], mustBeIgnored: true),
     ]
+
+    static func content(for name: String, kind: DeveloperProjectKind) -> DeveloperBuildContent {
+        let leaf = (name as NSString).lastPathComponent
+        if kind == .cmake && cmakeBuild(leaf) { return .mixed }
+        guard let rule = rules.first(where: { $0.kind == kind && (name == $0.name || name.hasSuffix("/" + $0.name)) })
+        else { return .unknown }
+        switch rule.name {
+        case "node_modules", ".venv", "venv", ".tox", ".nox", "vendor", "vendor/bundle", "deps", "Pods":
+            return .dependencies
+        case ".build", "Library", ".dart_tool", ".gradle", "obj": return .mixed
+        case "build" where kind == .cmake || kind == .flutter: return .mixed
+        case ".mypy_cache", ".ruff_cache": return .indexes
+        default: return .output
+        }
+    }
 
     /// CMake's out-of-tree builds from CLion: cmake-build-debug, cmake-build-release and so on.
     private static func cmakeBuild(_ name: String) -> Bool { name.hasPrefix("cmake-build-") }
@@ -382,6 +432,8 @@ public enum DeveloperProjectScanner {
                 var folder = DeveloperBuildFolder(url: job.url, name: job.name, kind: job.kind,
                                                   bytes: size.bytes, partial: size.partial, sharesFiles: size.shared)
                 folder.scannedDevice = size.partial ? nil : size.scannedDevice
+                folder.newestContent = size.newest > 0 ? Date(timeIntervalSince1970: TimeInterval(size.newest)) : nil
+                folder.containsArchive = size.containsArchive
                 measured[job.project, default: []].append(folder)
             }
         }
@@ -486,6 +538,8 @@ public enum DeveloperProjectScanner {
         /// Regular files among the entries.
         var files = 0
         var scannedDevice: UInt64?
+        var newest: time_t = 0
+        var containsArchive = false
     }
 
     /// Space moving `url` frees: allocated bytes of every regular file below it, without following links or leaving
@@ -503,14 +557,14 @@ public enum DeveloperProjectScanner {
         request.bitmapcount = u_short(ATTR_BIT_MAP_COUNT)
         func bits(_ values: [Int64]) -> attrgroup_t { values.reduce(0) { $0 | attrgroup_t(truncatingIfNeeded: $1) } }
         request.commonattr = bits([Int64(ATTR_CMN_RETURNED_ATTRS), Int64(ATTR_CMN_NAME), Int64(ATTR_CMN_DEVID),
-                                   Int64(ATTR_CMN_OBJTYPE), Int64(ATTR_CMN_FILEID)])
+                                   Int64(ATTR_CMN_OBJTYPE), Int64(ATTR_CMN_MODTIME), Int64(ATTR_CMN_FILEID)])
         request.fileattr = bits([Int64(ATTR_FILE_LINKCOUNT), Int64(ATTR_FILE_ALLOCSIZE)])
         request.forkattr = attrgroup_t(truncatingIfNeeded: ATTR_CMNEXT_PRIVATESIZE)
         let options = UInt64(truncatingIfNeeded: Int64(FSOPT_PACK_INVAL_ATTRS) | Int64(FSOPT_ATTR_CMN_EXTENDED))
         let privateBit = UInt32(truncatingIfNeeded: ATTR_CMNEXT_PRIVATESIZE)
         var root = stat()
         guard lstat(url.path, &root) == 0, root.st_mode & S_IFMT == S_IFDIR else { return nil }
-        var size = Size(scannedDevice: UInt64(UInt32(bitPattern: root.st_dev)))
+        var size = Size(scannedDevice: UInt64(UInt32(bitPattern: root.st_dev)), newest: root.st_mtimespec.tv_sec)
         var links: [UInt64: (count: Int, total: Int, bytes: Int64)] = [:]
         var pending = [url.path]
         let capacity = 256 * 1024
@@ -543,14 +597,21 @@ public enum DeveloperProjectScanner {
                     let nameOffset = Int(entry.loadUnaligned(fromByteOffset: 24, as: Int32.self))
                     let device = entry.loadUnaligned(fromByteOffset: 32, as: Int32.self)
                     let kind = entry.loadUnaligned(fromByteOffset: 36, as: UInt32.self)
-                    let fileID = entry.loadUnaligned(fromByteOffset: 40, as: UInt64.self)
-                    let linkCount = entry.loadUnaligned(fromByteOffset: 48, as: UInt32.self)
-                    let allocated = max(0, entry.loadUnaligned(fromByteOffset: 52, as: Int64.self))
-                    let unshared = entry.loadUnaligned(fromByteOffset: 60, as: Int64.self)
-                    guard device == root.st_dev else { continue }   // another volume mounted inside
+                    // FSOPT_PACK_INVAL_ATTRS reserves the 16-byte timespec even on unsupported volumes.
+                    guard length >= 84 else { return nil }
+                    let returnedCommon = entry.loadUnaligned(fromByteOffset: 4, as: UInt32.self)
+                    guard returnedCommon & UInt32(ATTR_CMN_MODTIME) != 0 else { return nil }
+                    let modified = entry.loadUnaligned(fromByteOffset: 40, as: timespec.self)
+                    size.newest = max(size.newest, modified.tv_sec)
+                    let fileID = entry.loadUnaligned(fromByteOffset: 56, as: UInt64.self)
+                    let linkCount = entry.loadUnaligned(fromByteOffset: 64, as: UInt32.self)
+                    let allocated = max(0, entry.loadUnaligned(fromByteOffset: 68, as: Int64.self))
+                    let unshared = entry.loadUnaligned(fromByteOffset: 76, as: Int64.self)
+                    guard device == root.st_dev else { size.partial = true; continue }   // another volume mounted inside
                     switch kind {
                     case 2: // a folder
                         let name = String(cString: entry.advanced(by: 24 + nameOffset).assumingMemoryBound(to: CChar.self))
+                        if name.lowercased().hasSuffix(".xcarchive") { size.containsArchive = true }
                         pending.append(folder + "/" + name)
                     case 1: // a regular file
                         size.files += 1
@@ -587,7 +648,13 @@ public enum DeveloperProjectScanner {
             size.entries += 1
             if size.entries > maximumEntries { size.partial = true; break }
             if size.entries & 2047 == 0, Date() >= deadline || stop.isStopped { size.partial = true; break }
-            switch Int32(entry.pointee.fts_info) {
+            let kind = Int32(entry.pointee.fts_info)
+            if kind == FTS_D || kind == FTS_F, let info = entry.pointee.fts_statp?.pointee {
+                size.newest = max(size.newest, info.st_mtimespec.tv_sec)
+                if kind == FTS_D, let path = entry.pointee.fts_path,
+                   String(cString: path).lowercased().hasSuffix(".xcarchive") { size.containsArchive = true }
+            }
+            switch kind {
             case FTS_D where entry.pointee.fts_level == 0:
                 size.scannedDevice = entry.pointee.fts_statp.map { UInt64(UInt32(bitPattern: $0.pointee.st_dev)) }
             case FTS_F:

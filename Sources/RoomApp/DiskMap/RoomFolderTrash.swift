@@ -125,10 +125,12 @@ final class RoomFolderTrashModel {
 
     private(set) var receipts: [FolderTrashReceipt] = []
     private(set) var standings: [UUID: RoomTrashObservation] = [:]
+    private var recovery: [UUID: [String: RoomRestoreState]] = [:]
     private(set) var isMoving = false
     private(set) var lastMovedID: UUID?
     private(set) var message: String?
     /// Cache cleanups and restores in progress elsewhere: one cleanup at a time across Room.
+    @ObservationIgnored weak var ignoreStore: RoomIgnoreStore?
     @ObservationIgnored var otherCleanupBusy: () -> Bool = { false }
     @ObservationIgnored private let engine: FolderTrashEngine
     nonisolated let home: URL
@@ -161,6 +163,11 @@ final class RoomFolderTrashModel {
     func look() async {
         guard Self.isAvailable, !receipts.isEmpty else { return }
         let seen = await engine.standings()
+        var options: [UUID: [String: RoomRestoreState]] = [:]
+        for receipt in receipts where receipt.canRestore {
+            options[receipt.id] = await engine.recoveryOptions(receipt)
+        }
+        if options != recovery { recovery = options }
         if seen != standings { standings = seen }
     }
 
@@ -258,6 +265,13 @@ final class RoomFolderTrashModel {
             message = "Room is already moving or restoring something. Try again when it finishes."
             return nil
         }
+        if let rules = ignoreStore?.rules,
+           review.requests.contains(where: {
+               ($0.project != nil || review.origin == "copies") && RoomIgnoreFilter.keeps(path: $0.url.path, rules: rules)
+           }) {
+            message = "Your exclusions changed. Review the selection again."
+            return nil
+        }
         isMoving = true
         defer { isMoving = false }
         let receipt: FolderTrashReceipt
@@ -329,7 +343,8 @@ final class RoomFolderTrashModel {
                              RoomActivityItem(id: UUID(), name: (item.originalPath as NSString).lastPathComponent,
                                               path: item.originalPath, message: item.message ?? "", isRestored: item.status == .restored,
                                               canRestore: item.status == .trashed && item.trashPath != nil, bytes: item.bytes,
-                                              source: receipt.origin ?? "diskMap")
+                                              source: receipt.origin ?? "diskMap", device: item.device,
+                                              restoreState: recovery[receipt.id]?[item.originalPath])
                          })
         }
     }

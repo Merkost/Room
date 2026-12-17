@@ -37,8 +37,9 @@ nonisolated enum RoomDeveloperWords {
 enum RoomDeveloperLargest {
     /// Every project found, of any kind: its build folders, plus what Gradle and Xcode keep for it elsewhere.
     /// Projects Room suggests clearing lead, so nothing ticked hides behind "N more"; ticking never reorders the list.
-    static func projects(_ summary: RoomDevSummary?, scan: DeveloperProjectScan? = nil, now: Date = Date()) -> [RoomDeveloperLargestRow] {
-        let suggested = RoomDeveloperBuildFolders.suggested(scan, now: now)
+    static func projects(_ summary: RoomDevSummary?, scan: DeveloperProjectScan? = nil, now: Date = Date(),
+                         suggestions: Set<String>? = nil, keepDependencies: Bool = false) -> [RoomDeveloperLargestRow] {
+        let suggested = suggestions ?? RoomDeveloperBuildFolders.suggested(scan, now: now)
         var rows: [String: RoomDeveloperLargestRow] = [:]
         for row in summary?.rows ?? [] where row.totalBytes > 0 {
             let builds = row.segments.filter { $0.kind == .derivedData }.reduce(Int64(0)) { $0 + $1.bytes }
@@ -50,11 +51,20 @@ enum RoomDeveloperLargest {
         for project in scan?.projects ?? [] where project.buildBytes > 0 {
             let path = project.url.standardizedFileURL.path
             let elsewhere = rows[path]?.bytes ?? 0
+            let movable = RoomDeveloperBuildFolders.movable(project, keepingDependencies: keepDependencies)
+            let choice = RoomDeveloperBuildFolders.sum(movable.map(\.bytes))
+            let meta = if choice == 0 {
+                keepDependencies && project.buildFolders.allSatisfy({ !$0.content.canRebuildOffline }) ? "Kept" : "Review in Finder"
+            } else if choice < project.buildBytes {
+                "\(RoomFormat.gb(choice)) builds · dependencies kept"
+            } else {
+                RoomDeveloperBuildFolders.meta(project, now: now, alsoElsewhere: elsewhere > 0)
+            }
             rows[path] = RoomDeveloperLargestRow(id: project.id, name: project.name,
-                                                 meta: RoomDeveloperBuildFolders.meta(project, now: now, alsoElsewhere: elsewhere > 0),
+                                                 meta: meta,
                                                  bytes: RoomDeveloperPresentation.sum([project.buildBytes, elsewhere]),
                                                  path: project.url.path, project: true, glyph: .term,
-                                                 buildBytes: project.buildBytes, partial: project.partial)
+                                                 buildBytes: choice, partial: project.partial)
         }
         return rows.values.sorted { left, right in
             let (a, b) = (suggested.contains(left.id), suggested.contains(right.id))

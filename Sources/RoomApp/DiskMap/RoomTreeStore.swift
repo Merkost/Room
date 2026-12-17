@@ -36,11 +36,14 @@ actor RoomTreeStore {
         var homeRootID: String?
         var lastOpened: String?
         var roots: [String: Root] = [:]
+        /// Inactive volumes share the same eight-map budget and approval lifecycle as visible roots.
+        var otherVolumes: [String: Root]?
     }
 
     private nonisolated struct Payload: Codable, Sendable {
         let current: RoomStoredTree
         let previous: RoomStoredTree?
+        let recent: RoomStoredTree?
     }
 
     private let state: RoomStateStore
@@ -81,37 +84,80 @@ actor RoomTreeStore {
         return index.roots[id]
     }
 
-    func lastOpened() async -> (current: RoomStoredTree, previous: RoomStoredTree?, root: Root)? {
-        await prepare()
-        guard let id = index.lastOpened, let root = index.roots[id], let value = await payload(id) else { return nil }
-        return (value.current, value.previous, root)
+    typealias SavedMap = (current: RoomStoredTree, previous: RoomStoredTree?, recent: RoomStoredTree?, root: Root)
+
+    func entry(for id: String) async -> SavedMap? {
+        guard let value = await payload(id), let root = index.roots[id] else { return nil }
+        return (value.current, value.previous, value.recent, root)
     }
 
-    /// What Disk Map shows on launch: the home map, unless the person opened another folder less than a day ago
-    /// (a deep folder restored days later reads as an error; REVIEW §3 Disk Map).
-    func launchMap(now: Date = .now) async -> (current: RoomStoredTree, previous: RoomStoredTree?, root: Root)? {
+    func lastOpened() async -> SavedMap? {
         await prepare()
-        let homeID = index.homeRootID
+        guard let id = index.lastOpened else { return nil }
+        return await entry(for: id)
+    }
+
+    func launchMap(now: Date = .now) async -> SavedMap? {
+        await prepare()
         if let id = index.lastOpened, let root = index.roots[id],
-           RoomDiskMapLaunch.keepsLastOpened(isHome: id == homeID, lastUsed: root.lastUsed, now: now) {
-            return await lastOpened()
+           RoomDiskMapLaunch.keepsLastOpened(isHome: id == index.homeRootID, lastUsed: root.lastUsed, now: now) {
+            return await entry(for: id)
         }
-        guard let homeID, let root = index.roots[homeID], let value = await payload(homeID) else { return await lastOpened() }
-        return (value.current, value.previous, root)
+        if let home = await homeEntry() { return home }
+        return await lastOpened()
     }
 
-    func homeEntry() async -> (current: RoomStoredTree, previous: RoomStoredTree?, root: Root)? {
+    func homeEntry() async -> SavedMap? {
         await prepare()
-        guard let homeID = index.homeRootID, let root = index.roots[homeID], let value = await payload(homeID) else { return nil }
-        return (value.current, value.previous, root)
+        guard let homeID = index.homeRootID else { return nil }
+        return await entry(for: homeID)
+    }
+
+    private static func volumeKey(_ root: String, _ volume: String) -> String {
+        "volume-" + RoomTreeRootID.direct(standardizedPath: root + "\0" + volume)
     }
 
     func record(_ map: RoomStoredTree, location: RoomTreeLocation, isHome: Bool) async {
         await prepare()
         let id = map.rootID
-        if catalog.entries[id] == nil, let existing = await payload(id) {
-            if let previous = existing.previous { catalog.record(previous, now: previous.scannedAt) }
-            catalog.record(existing.current, now: index.roots[id]?.lastUsed ?? existing.current.scannedAt)
+        let originalLocation = index.roots[id]?.location
+        var existing: Payload?
+        var outgoing: (id: String, value: Payload)?
+        var incomingID: String?
+        while true {
+            existing = await payload(id)
+            guard index.roots[id]?.location == originalLocation else { return }
+            // A removable disk can take the path of a different one. Restore its displaced
+            // history only on a new, complete scan of that volume.
+            guard let prior = existing, let root = index.roots[id], let oldVolume = prior.current.volumeUUID,
+                  !oldVolume.isEmpty, let volume = map.volumeUUID, !volume.isEmpty, volume != oldVolume else { break }
+            guard !map.isPartial, map.scannedAt > prior.current.scannedAt else { return }
+            let key = Self.volumeKey(id, volume)
+            existing = nil
+            if let alternate = index.otherVolumes?[key] {
+                let revision = generation
+                await flush()
+                let archived = await state.load(Payload.self, from: .tree(rootID: key)).value
+                guard index.roots[id]?.location == originalLocation else { return }
+                // An intervening write can evict the archive. Recheck the index before using it.
+                if revision != generation { continue }
+                incomingID = key
+                if alternate.location == location, let archived,
+                   RoomCompare.isAvailable(current: map, previous: archived.current) {
+                    existing = archived
+                }
+            }
+            if !prior.current.isPartial { outgoing = (Self.volumeKey(id, oldVolume), prior) }
+            catalog.forget(id)
+            if let outgoing {
+                if index.otherVolumes == nil { index.otherVolumes = [:] }
+                index.otherVolumes?[outgoing.id] = root
+            }
+            break
+        }
+        if catalog.entries[id] == nil, let existing {
+            catalog.restore(current: existing.current, previous: existing.previous, recent: existing.recent,
+                            lastUsed: index.roots[id]?.lastUsed ?? existing.current.scannedAt)
         }
         if isHome { catalog.homeRootID = id }
         guard catalog.record(map, now: map.scannedAt), let entry = catalog.entries[id] else { return }
@@ -120,34 +166,41 @@ actor RoomTreeStore {
         index.roots[id] = Root(location: location, lastUsed: map.scannedAt, changedAt: changedAt)
         index.lastOpened = id
         var removed: [String] = []
-        while index.roots.count > RoomTreeCatalog.maxRoots,
-              let victim = index.roots.filter({ $0.key != index.homeRootID }).min(by: {
+        if let incomingID {
+            index.otherVolumes?[incomingID] = nil
+            removed.append(incomingID)
+        }
+        var all = index.roots.merging(index.otherVolumes ?? [:]) { current, _ in current }
+        while all.count > RoomTreeCatalog.maxRoots,
+              let victim = all.filter({ $0.key != index.homeRootID && $0.key != id }).min(by: {
                   $0.value.lastUsed == $1.value.lastUsed ? $0.key < $1.key : $0.value.lastUsed < $1.value.lastUsed
               })?.key {
+            all[victim] = nil
             index.roots[victim] = nil
+            index.otherVolumes?[victim] = nil
             catalog.forget(victim)
             removed.append(victim)
         }
         enqueue(
-            id: id,
-            value: Payload(current: entry.current, previous: entry.previous),
-            removing: removed
+            id: id, value: Payload(current: entry.current, previous: entry.previous, recent: entry.recent),
+            otherVolume: outgoing, removing: removed
         )
         publish(id)
     }
 
     /// "Scan this folder again": the fresh sizes go into the saved map in place. It stays the same scan of the whole
     /// root, so its date and the earlier map it is compared with stay as they were.
-    func splice(rootID: String, at path: String, with fresh: RoomTreeNode) async -> RoomStoredTree? {
+    func splice(replacing original: RoomStoredTree, at path: String, with result: DiskTreeReport) async -> RoomStoredTree? {
+        let rootID = original.rootID
         guard let loadedMap = await payload(rootID), index.roots[rootID] != nil else { return nil }
         // The map may have been replaced while it was read from disk.
         let entry = catalog.entries[rootID]
-        var current = entry?.current ?? loadedMap.current
+        guard (entry?.current ?? loadedMap.current) == original,
+              let current = original.replacingFolder(at: path, with: result) else { return nil }
         let previous = entry == nil ? loadedMap.previous : entry?.previous
-        guard let tree = RoomTreeSplice.replace(in: current.tree, at: path, with: fresh) else { return nil }
-        current.tree = RoomTreeBudget.trim(tree)
-        catalog.restore(current: current, previous: previous, lastUsed: index.roots[rootID]?.lastUsed ?? current.scannedAt)
-        enqueue(id: rootID, value: Payload(current: current, previous: previous))
+        let recent = entry == nil ? loadedMap.recent : entry?.recent
+        catalog.restore(current: current, previous: previous, recent: recent, lastUsed: index.roots[rootID]?.lastUsed ?? current.scannedAt)
+        enqueue(id: rootID, value: Payload(current: current, previous: previous, recent: recent))
         publish(rootID)
         return current
     }
@@ -181,7 +234,9 @@ actor RoomTreeStore {
     func forget(approvalID: String) async {
         await prepare()
         let removed = index.roots.compactMap { $0.value.location.approvalID == approvalID ? $0.key : nil }
-        guard !removed.isEmpty else { return }
+        let other = index.otherVolumes?.compactMap { $0.value.location.approvalID == approvalID ? $0.key : nil } ?? []
+        guard !removed.isEmpty || !other.isEmpty else { return }
+        for id in other { index.otherVolumes?[id] = nil }
         for id in removed {
             index.roots[id] = nil
             catalog.forget(id)
@@ -191,7 +246,7 @@ actor RoomTreeStore {
         if let last = index.lastOpened, removed.contains(last) {
             index.lastOpened = index.roots.max(by: { $0.value.lastUsed < $1.value.lastUsed })?.key
         }
-        enqueue(removing: removed)
+        enqueue(removing: removed + other)
     }
 
     func flush() async { await pending?.value }
@@ -224,20 +279,31 @@ actor RoomTreeStore {
 
     private func payload(_ id: String) async -> Payload? {
         await prepare()
-        guard index.roots[id] != nil else { return nil }
-        if let entry = catalog.entries[id] {
-            return Payload(current: entry.current, previous: entry.previous)
+        guard let location = index.roots[id]?.location else { return nil }
+        var saved: Payload?
+        if catalog.entries[id] == nil {
+            saved = await state.load(Payload.self, from: .tree(rootID: id)).value
+            guard index.roots[id]?.location == location else { return nil }
         }
-        return await state.load(Payload.self, from: .tree(rootID: id)).value
+        // Another scan of this folder can finish during the read. Prefer its in-memory map.
+        // Updates to other roots must never discard this folder's scan.
+        if let entry = catalog.entries[id] {
+            return Payload(current: entry.current, previous: entry.previous, recent: entry.recent)
+        }
+        return saved
     }
 
-    private func enqueue(id: String? = nil, value: Payload? = nil, removing: [String] = []) {
+    private func enqueue(id: String? = nil, value: Payload? = nil,
+                         otherVolume: (id: String, value: Payload)? = nil, removing: [String] = []) {
         generation += 1
         let index = index
         let generation = generation
         pending = Task { [state, previous = pending] in
             await previous?.value
             do {
+                if let otherVolume {
+                    try await state.write(otherVolume.value, to: .tree(rootID: otherVolume.id), generation: generation)
+                }
                 if let id, let value {
                     try await state.write(value, to: .tree(rootID: id), generation: generation)
                 }

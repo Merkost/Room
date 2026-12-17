@@ -148,6 +148,25 @@ import Testing
         #expect(!store.hadWriteFailure && store.writeFailureMessage == nil)
     }
 
+    @Test func summaryDoesNotCountAnUnverifiedReceiptOnAdoptionOrAReadFailure() async throws {
+        let directory = Self.temp()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let state = RoomStateStore(directory: directory)
+        let receipt = Self.receipt()
+        let store = RoomMakeRoomStore(state: state, home: directory, sample: { nil })
+        await store.updateReceipts([receipt])
+        #expect(store.summary.stillInTrashBytes == 0)
+        #expect(store.summary.badge == 0)
+        await store.checkNow()
+        #expect(store.summary.stillInTrashBytes == 0 && store.summary.badge == 0)
+        #expect(store.latest?.stage == .unobservable)
+        #expect(store.entry(for: receipt.id)?.stage == .unobservable)
+        #expect(store.entries.first?.stage == .inTrash, "Do not rewrite the ledger on a failed reading")
+        let reloaded = RoomMakeRoomStore(state: RoomStateStore(directory: directory), home: directory, sample: { nil })
+        await reloaded.updateReceipts([receipt])
+        #expect(reloaded.summary.badge == 0)
+    }
+
     @Test func overlappingChecksTakeOnlyOneSample() async throws {
         let directory = Self.temp()
         defer { try? FileManager.default.removeItem(at: directory) }

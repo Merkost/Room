@@ -39,6 +39,10 @@ final class RoomInsightsModel {
     private(set) var isScanningDisk = false
     private(set) var diskProgress: DiskScanProgress?
     private(set) var diskURL: URL?
+    private var refreshSeed: DiskRefreshSeed?
+    private(set) var quickRefreshNote: String?
+    var quickRefreshReady: Bool { refreshSeed != nil }
+
     private(set) var diskInspectorRequest = 0
     private(set) var diskInspectorVisible = false
     private(set) var diskComparisonRequest = 0
@@ -314,7 +318,7 @@ final class RoomInsightsModel {
 
     func suspendSavedHistory(_ value: Bool) {
         savedHistorySuspended = value
-        if value { diskOpenGeneration = UUID() }
+        if value { diskOpenGeneration = UUID(); discardQuickRefresh() }
         if value, isScanningDisk {
             diskTask?.cancel()
             diskGeneration = UUID()
@@ -327,6 +331,7 @@ final class RoomInsightsModel {
     }
 
     func clearDiskHistory() async {
+        discardQuickRefresh()
         await treeStore.clearMemory()
         replaceHomeTree(nil)
         applicationsTree = nil
@@ -371,6 +376,21 @@ final class RoomInsightsModel {
         presentFolderPicker(initialURL: suggestedHome, mapAfterApproval: false)
     }
 
+    /// Retry only after the chosen folder was actually remembered. Cancelling leaves the summary intact.
+    func chooseScanAccess(then retry: @escaping () -> Void) {
+        guard canChooseDiskLocation else { return }
+        isChoosingDiskFolder = true
+        Task {
+            let url = await folderPicker("Choose a folder", "Room reads names and sizes. Nothing moves.", "Select", suggestedHome)
+            isChoosingDiskFolder = false
+            guard let url, !savedHistorySuspended else { return }
+            do {
+                _ = try fileAccess.remember(url)
+                retry()
+            } catch { fileAccess.setNote("Room couldn’t remember this folder. Choose it again.") }
+        }
+    }
+
     func renewAccess(to folder: RoomUnavailableAccessFolder) {
         guard canChooseDiskLocation, let expected = folder.url else { return }
         isChoosingDiskFolder = true
@@ -384,10 +404,9 @@ final class RoomInsightsModel {
                 await self.updateTreeApprovals()
                 await self.refreshHomeMap()
                 if self.diskMap.hasLostAccess, let map = self.diskMap.current,
-                   let root = await self.treeStore.root(for: map.rootID), root.location.approvalID == folder.id {
-                    let previous = await self.treeStore.previous(rootID: map.rootID)
+                   let saved = await self.treeStore.entry(for: map.rootID), saved.root.location.approvalID == folder.id {
                     if self.diskMap.current?.rootID == map.rootID, self.diskMap.hasLostAccess {
-                        self.showStored(map, previous: previous, root: root)
+                        self.showStored(saved)
                     }
                 }
                 self.fileAccess.setNote("Folder access renewed.")
@@ -397,14 +416,7 @@ final class RoomInsightsModel {
         }
     }
 
-    var hasRememberedHomeAccess: Bool {
-        #if ROOM_APP_STORE
-        guard let home = RoomStoreEnvironment.userHome else { return false }
-        #else
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        #endif
-        return fileAccess.scope(for: home) != nil
-    }
+    var hasRememberedHomeAccess: Bool { fileAccess.scope(for: suggestedHome) != nil }
 
     func chooseHomeAccess() {
         #if ROOM_APP_STORE
@@ -544,12 +556,20 @@ final class RoomInsightsModel {
         return scope
     }
 
-    private func scanAuthorizedDisk(url: URL, scope: URL, spliceAt: String? = nil, scopePreopened: Bool = false) {
+    private struct RefreshRequest: Sendable {
+        let volume: String
+        let device: UInt64
+        let seed: DiskRefreshSeed?
+    }
+
+    private func scanAuthorizedDisk(url: URL, scope: URL, spliceAt: String? = nil, scopePreopened: Bool = false,
+                                    refresh: RefreshRequest? = nil) {
         guard !savedHistorySuspended else {
             if scopePreopened { scope.stopAccessingSecurityScopedResource() }
             return
         }
         diskTask?.cancel()
+        discardQuickRefresh()
         isReviewingCompletedDiskScan = false
         clearAnalysis()
         let generation = UUID()
@@ -568,7 +588,7 @@ final class RoomInsightsModel {
         }
         if diskURL?.standardizedFileURL != visibleRoot.standardizedFileURL { diskReport = nil }
         diskURL = visibleRoot
-        let splicedRootID = spliceAt == nil ? nil : diskMap.current?.rootID
+        let spliceSource = spliceAt == nil ? nil : diskMap.current
         if spliceAt == nil { diskMap.begin(url: visibleRoot) }
         else { diskMap.beginSplice() }
         diskProgress = nil
@@ -586,7 +606,7 @@ final class RoomInsightsModel {
             let scopedAccess = scope.startAccessingSecurityScopedResource()
             defer { if scopedAccess { scope.stopAccessingSecurityScopedResource() } }
             #endif
-            let mapped = await diskEngine.scanTree(url: url, policy: policy) { [weak self] progress in
+            let update: @Sendable (DiskScanProgress) -> Void = { [weak self] progress in
                 Task { @MainActor [weak self] in
                     guard let self, self.diskGeneration == generation, self.isScanningDisk else { return }
                     self.activityCenter?.reportScanLabel(.diskMap, label: scanLabel,
@@ -604,14 +624,42 @@ final class RoomInsightsModel {
                     }
                 }
             }
+            let mapped: DiskTreeReport
+            if let refresh {
+                let result = await diskEngine.refreshTree(url: url, policy: policy, volumeID: refresh.volume,
+                                                          device: refresh.device, using: refresh.seed, progress: update)
+                guard let self, self.diskGeneration == generation else { return }
+                guard let result, !Task.isCancelled, self.mappingScope(for: url) == scope,
+                      self.diskLocation(url: url, scope: scope) == location else {
+                    self.isMappingHome = false
+                    self.diskProgress = nil
+                    self.diskMap.beginSplice()
+                    self.finishDiskScan()
+                    self.activityCenter?.clear(.diskMap)
+                    self.quickRefreshNote = Task.isCancelled ? "Refresh stopped" : "Check access and run Scan again"
+                    return
+                }
+                mapped = result.map
+                self.refreshSeed = result.seed
+                if result.seed == nil { self.quickRefreshNote = "Use Scan again for this folder" }
+                else if refresh.seed == nil { self.quickRefreshNote = "Quick Refresh is ready" }
+            } else {
+                mapped = await diskEngine.scanTree(url: url, policy: policy, progress: update)
+            }
             guard let self, self.diskGeneration == generation else { return }
             let result = mapped.report
             self.activityCenter?.clear(.diskMap)
             if let spliceAt {
-                self.diskMap.replaceSubtree(at: spliceAt, with: mapped)
-                // The saved map takes the new sizes too, so Overview and a relaunch show them.
-                if !result.cancelled, let splicedRootID,
-                   let saved = await self.treeStore.splice(rootID: splicedRootID, at: spliceAt, with: mapped.tree) {
+                guard !Task.isCancelled, let spliceSource, self.diskMap.current == spliceSource,
+                      self.mappingScope(for: url) == scope,
+                      self.diskMap.replaceSubtree(at: spliceAt, with: mapped) else {
+                    self.quickRefreshNote = result.cancelled ? "Refresh stopped" : "Check access and run Scan again"
+                    self.finishDiskScan()
+                    return
+                }
+                // Even when the total is unchanged, a rename can invalidate the old list of largest files.
+                self.diskReport = nil
+                if let saved = await self.treeStore.splice(replacing: spliceSource, at: spliceAt, with: mapped) {
                     guard self.diskGeneration == generation else { return }
                     if self.homeTree?.rootID == saved.rootID { self.replaceHomeTree(saved) }
                     if self.applicationsTree?.rootID == saved.rootID { self.applicationsTree = saved }
@@ -625,8 +673,10 @@ final class RoomInsightsModel {
             self.diskReport = result
             self.isReviewingCompletedDiskScan = !result.cancelled
             if mapsHome {
-                // A stopped walk never takes the place of a complete home map; only Disk Map shows what it measured.
-                if !result.cancelled || self.homeTree?.cancelled != false { self.replaceHomeTree(self.diskMap.current) }
+                // Disk Map can display a partial walk while Overview retains the last complete reading.
+                if self.diskMap.current?.isPartial == false || self.homeTree?.isPartial != false {
+                    self.replaceHomeTree(self.diskMap.current)
+                }
                 self.isMappingHome = false
                 self.stoppedMappingHome = result.cancelled
                 self.volumeHistory.recordKinds(mapped.tree.kindBytes, at: mapped.report.scannedAt,
@@ -644,11 +694,10 @@ final class RoomInsightsModel {
                 await self.updateTreeApprovals()
                 guard self.diskGeneration == generation else { return }
                 await self.treeStore.record(map, location: location, isHome: isHome)
-            }
-            // After a relaunch the complete map may only be on disk when a rescan is stopped.
-            if mapsHome, result.cancelled, let saved = await self.treeStore.home(), !saved.cancelled,
-               self.diskGeneration == generation {
-                self.replaceHomeTree(saved)
+                if let saved = await self.treeStore.entry(for: map.rootID), self.diskGeneration == generation {
+                    self.diskMap.syncReferences(saved)
+                    if mapsHome, self.homeTree != saved.current { self.replaceHomeTree(saved.current) }
+                }
             }
             guard self.diskGeneration == generation else { return }
             // A stopped walk still publishes measured items. Once a completed
@@ -862,6 +911,7 @@ final class RoomInsightsModel {
         if let folder = accessFolders.first(where: { $0.id == id }),
            let diskURL, RoomFileAccess.contains(parent: folder.url, child: diskURL) {
             cancelDiskScan()
+            discardQuickRefresh()
             clearAnalysis()
             diskGeneration = UUID()
             diskReport = nil
@@ -879,6 +929,45 @@ final class RoomInsightsModel {
         NSWorkspace.shared.open(url)
     }
 
+    /// Restore the measured Home map even if the last open map was for another folder.
+    /// When a grant has expired, ask for only the requested folder.
+    func openHomeLocation(_ path: String) {
+        let home = suggestedHome
+        guard canChooseDiskLocation,
+              let target = RoomTreeLocation(approvalID: "", relativePath: path).resolve(under: home) else { return }
+        guard mappingScope(for: target) != nil else {
+            presentFolderPicker(initialURL: target, mapAfterApproval: true, navigation: .diskMap)
+            return
+        }
+        guard mappingScope(for: home) != nil, let measured = homeTree,
+              measured.tree.descendant(at: path) != nil else {
+            requestedDestination = .disk
+            scanDisk(url: target)
+            return
+        }
+        if diskMap.current == measured, diskMap.rootURL?.standardizedFileURL == home.standardizedFileURL {
+            diskMap.show(path)
+            requestedDestination = .disk
+            return
+        }
+        let generation = UUID()
+        diskOpenGeneration = generation
+        Task {
+            let saved = await treeStore.homeEntry()
+            guard diskOpenGeneration == generation, canChooseDiskLocation, mappingScope(for: target) != nil else { return }
+            if let saved, saved.current.rootID == measured.rootID, saved.current.volumeUUID == measured.volumeUUID,
+               saved.current.tree.descendant(at: path) != nil {
+                showStored(saved)
+                diskMap.show(path)
+                requestedDestination = .disk
+                await treeStore.open(saved.current.rootID)
+            } else {
+                requestedDestination = .disk
+                scanDisk(url: target)
+            }
+        }
+    }
+
     func openDiskMap(rootURL: URL, relativePath: String? = nil, requestNavigation: Bool = true) {
         guard canChooseDiskLocation, let approval = fileAccess.scope(for: rootURL) else { return }
         let generation = UUID()
@@ -893,13 +982,11 @@ final class RoomInsightsModel {
         }
         let id = diskRootID(url: rootURL, scope: approval)
         Task {
-            let map = await treeStore.current(rootID: id)
-            let root = await treeStore.root(for: id)
-            let previous = await treeStore.previous(rootID: id)
+            let saved = await treeStore.entry(for: id)
             guard diskOpenGeneration == generation, canChooseDiskLocation,
                   fileAccess.scope(for: rootURL) == approval else { return }
-            if let map, let root {
-                showStored(map, previous: previous, root: root)
+            if let saved {
+                showStored(saved)
                 if let relativePath { diskMap.show(relativePath) }
                 await treeStore.open(id)
             } else {
@@ -938,14 +1025,12 @@ final class RoomInsightsModel {
             return navigateToSavedNode()
         }
 
-        let map = await treeStore.current(rootID: rootID)
-        let root = await treeStore.root(for: rootID)
-        let previous = await treeStore.previous(rootID: rootID)
+        let saved = await treeStore.entry(for: rootID)
         guard !Task.isCancelled, diskOpenGeneration == generation, canChooseDiskLocation else { return .unavailable }
         guard accessFolders.contains(where: { $0.id == folder.id && $0.url == folder.url }),
               mappingScope(for: rootURL) == scope else { return .needsAccess }
-        if let map, let root, root.location == diskLocation(url: rootURL, scope: scope), !map.cancelled {
-            showStored(map, previous: previous, root: root)
+        if let saved, saved.root.location == diskLocation(url: rootURL, scope: scope), !saved.current.cancelled {
+            showStored(saved)
             let result = navigateToSavedNode()
             await treeStore.open(rootID)
             return result
@@ -997,6 +1082,24 @@ final class RoomInsightsModel {
         homeMapRevision = UUID()
     }
 
+    /// A shortfall can be explored without opening a permission panel. Only use existing, still-authorised
+    /// maps of the displayed volume. Reveal in Finder is the only action on a personal file here.
+    func largeFilesForReview() -> [DiskMapItem] {
+        guard let volume = volumeCapacity?.volumeID else { return [] }
+        var files: [DiskMapItem] = []
+        if let map = homeTree, map.volumeUUID == volume, !map.isPartial,
+           mappingScope(for: suggestedHome) != nil {
+            files = map.metadataReport(for: suggestedHome).largestFiles
+        }
+        if let map = diskMap.current, let root = diskMap.rootURL, map.volumeUUID == volume, !map.isPartial,
+           !isHomeFolder(root), mappingScope(for: root) != nil {
+            files += map.metadataReport(for: root).largestFiles
+        }
+        var seen = Set<String>()
+        return Array(files.filter { !$0.isDirectory && $0.allocatedBytes > 0 && seen.insert($0.id).inserted }
+            .sorted { $0.allocatedBytes > $1.allocatedBytes }.prefix(20))
+    }
+
     func previousHomeTreeForHistory() async -> RoomStoredTree? {
         guard !savedHistorySuspended, let homeTree, !homeTree.isPartial,
               let volume = homeTree.volumeUUID, volume == volumeCapacity?.volumeID,
@@ -1013,7 +1116,7 @@ final class RoomInsightsModel {
         await updateTreeApprovals()
         guard let saved = await treeStore.launchMap(), diskOpenGeneration == generation,
               diskURL == nil, canChooseDiskLocation else { return }
-        showStored(saved.current, previous: saved.previous, root: saved.root)
+        showStored(saved)
     }
 
     /// True when Disk Map shows another folder than home, and a home map exists to go back to.
@@ -1030,7 +1133,7 @@ final class RoomInsightsModel {
         }
         let generation = diskOpenGeneration
         guard let saved = await treeStore.homeEntry(), diskOpenGeneration == generation, !isScanningDisk else { return }
-        showStored(saved.current, previous: saved.previous, root: saved.root)
+        showStored(saved)
         await treeStore.open(saved.current.rootID)
     }
 
@@ -1053,7 +1156,9 @@ final class RoomInsightsModel {
         }
     }
 
-    private func showStored(_ map: RoomStoredTree, previous: RoomStoredTree?, root: RoomTreeStore.Root) {
+    private func showStored(_ saved: RoomTreeStore.SavedMap) {
+        discardQuickRefresh()
+        let root = saved.root
         let url = accessFolders.first(where: { $0.id == root.location.approvalID })
             .flatMap { root.location.resolve(under: $0.url) }
         diskURL = url
@@ -1061,7 +1166,7 @@ final class RoomInsightsModel {
         diskProgress = nil
         statusMessage = nil
         clearAnalysis()
-        diskMap.restore(map, previous: previous, root: root, url: url)
+        diskMap.restore(saved.current, previous: saved.previous, recent: saved.recent, root: root, url: url)
     }
 
     func updateTreeApprovals() async {
@@ -1075,6 +1180,25 @@ final class RoomInsightsModel {
             return
         }
         scanAuthorizedDisk(url: url, scope: scope, spliceAt: relativePath)
+    }
+
+    private func discardQuickRefresh() {
+        refreshSeed = nil
+        quickRefreshNote = nil
+    }
+
+    var canQuickRefresh: Bool {
+        guard canRescanDisk, let diskURL, let current = diskMap.current, !current.isPartial,
+              current.volumeUUID?.isEmpty == false, current.tree.scannedDevice != nil,
+              let scope = mappingScope(for: diskURL), diskLocation(url: diskURL, scope: scope) != nil,
+              diskMap.rootURL?.standardizedFileURL.path == diskURL.standardizedFileURL.path else { return false }
+        return current.rootID == diskRootID(url: diskURL, scope: scope)
+    }
+
+    func quickRefreshDisk() {
+        guard canQuickRefresh, let url = diskURL, let scope = mappingScope(for: url),
+              let volume = diskMap.current?.volumeUUID, let device = diskMap.current?.tree.scannedDevice else { return }
+        scanAuthorizedDisk(url: url, scope: scope, refresh: .init(volume: volume, device: device, seed: refreshSeed))
     }
 
     var canRescanDisk: Bool {

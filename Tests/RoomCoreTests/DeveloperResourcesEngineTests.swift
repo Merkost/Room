@@ -462,6 +462,29 @@ struct DeveloperResourcesEngineTests {
         #expect(report.issues.allSatisfy { $0.url.path == outside.path })
     }
 
+    @Test func separatesXcodeOutputIndexesAndPackagesInOneRead() async throws {
+        let f = try DeveloperFixture()
+        defer { f.remove() }
+        let data = try f.directory("DerivedData")
+        let workspace = try f.directory("Demo/Demo.xcodeproj")
+        let plist = try PropertyListSerialization.data(fromPropertyList: ["WorkspacePath": workspace.path],
+                                                       format: .binary, options: 0)
+        let owned = try f.directory("DerivedData/Demo-key")
+        try plist.write(to: owned.appendingPathComponent("info.plist"))
+        for name in ["Build/Products", "Index.noindex/Store", "SourcePackages/checkouts", "Archives/Demo.xcarchive"] {
+            _ = try f.write("DerivedData/Demo-key/" + name + "/data", String(repeating: "a", count: 4096))
+        }
+        _ = try f.write("DerivedData/Unknown/Build/data", "unassigned")
+        let report = await DeveloperResourcesEngine().scan(request: .init(approvedFolders: [f.home], derivedDataRoots: [data]))
+        let demo = try #require(report.toolchains.first { $0.workspacePath == workspace.path })
+        #expect(demo.breakdown?[.output, default: 0] ?? 0 > 0)
+        #expect(demo.breakdown?[.indexes, default: 0] ?? 0 > 0)
+        #expect(demo.breakdown?[.dependencies, default: 0] ?? 0 > 0)
+        #expect(demo.breakdown?[.archives, default: 0] ?? 0 > 0)
+        #expect(report.toolchains.first { $0.version == "Unknown" }?.breakdown == nil)
+        #expect(demo.breakdown?.values.reduce(0, +) == demo.bytes)
+    }
+
     @Test func derivedDataOutsideApprovalNotStatted() async throws {
         let f = try DeveloperFixture()
         defer { f.remove() }

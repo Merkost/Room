@@ -142,4 +142,6 @@ nonisolated struct RoomActivityItem: Identifiable, Sendable {
     let canRestore: Bool
     var bytes: Int64 = 0
     var source: String?
+    var device: UInt64?
+    var restoreState: RoomRestoreState?
 }

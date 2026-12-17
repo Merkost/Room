@@ -251,6 +251,7 @@ struct RoomFolderReviewSheet: View {
             if stayed > 1 { return "\(stayed) items stayed where they were." }
             return "See the receipt details below."
         }
+        if review.origin == "copies" { return "Only selected copies move. Room checks the kept file again." }
         if review.isCleanUp || !cacheRows.isEmpty {
             return RoomReviewWords.body(.cleanUp, comesBack: parts.own.isEmpty, named: hasParts)
         }
@@ -293,8 +294,17 @@ struct RoomFolderReviewSheet: View {
             HStack(spacing: RoomTokens.Space.row) {
                 RoomThumbnail(url: url, size: RoomTokens.Screen2.iconSmall, fallback: isFolder ? .folder : .doc)
                 VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
-                    RoomMaskable(review.names[index], kind: .name).lineLimit(1)
+                    RoomMaskable(review.origin == "copies" ? request.url.path : review.names[index], kind: .name)
+                        .lineLimit(1).truncationMode(.middle)
+                    #if !ROOM_APP_STORE
+                    if let keeper = request.copyKeeper {
+                        RoomMaskable("Keep · " + keeper.url.path, kind: .name)
+                            .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+                            .lineLimit(1).truncationMode(.middle)
+                    } else if let parent { RoomReviewParent(parent: parent) }
+                    #else
                     if let parent { RoomReviewParent(parent: parent) }
+                    #endif
                 }
                 Spacer(minLength: RoomTokens.Space.row)
                 if outcome?.folderStayed(at: index) == true {

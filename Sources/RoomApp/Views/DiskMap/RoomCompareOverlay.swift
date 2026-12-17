@@ -2,22 +2,40 @@ import RoomCore
 import SwiftUI
 
 struct RoomCompareOverlay: View {
-    let earlier: RoomTreeNode
+    let references: [(earlier: RoomTreeNode, date: Date)]
     let current: RoomTreeNode
-    let earlierDate: Date
+    let currentDate: Date
     let hidden: Bool
+    let open: (String) -> Void
     let close: () -> Void
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomMotion) private var motion
+    @State private var selected: Date?
     @State private var divider = RoomCompareDivider()
     @FocusState private var focused: Bool
 
     var body: some View {
+        if let reference = references.first(where: { $0.date == selected }) ?? references.first {
+            comparison(reference.earlier, on: reference.date)
+        }
+    }
+
+    private func comparison(_ earlier: RoomTreeNode, on earlierDate: Date) -> some View {
         VStack(spacing: RoomTokens.Space.row) {
             HStack {
-                Text(tag(earlierDate.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)), bytes: earlier.allocatedBytes))
+                if references.count > 1 && !hidden {
+                    Menu(tag(dateLabel(earlierDate), bytes: earlier.allocatedBytes)) {
+                        ForEach(references, id: \.date) { source in
+                            Button(dateLabel(source.date)) { selected = source.date }
+                        }
+                    }
+                    .menuStyle(.borderlessButton).fixedSize()
+                    .accessibilityHint("Choose an earlier scan")
+                } else {
+                    Text(tag(dateLabel(earlierDate), bytes: earlier.allocatedBytes))
+                }
                 Spacer()
-                Text(tag("Now", bytes: current.allocatedBytes))
+                Text(tag(dateLabel(currentDate), bytes: current.allocatedBytes))
                 Button("Done", action: close).buttonStyle(.borderless)
             }
             .font(RoomTokens.Typography.caption)
@@ -68,18 +86,51 @@ struct RoomCompareOverlay: View {
                 @unknown default: break
                 }
             }
-        }
-        .overlay(alignment: .bottom) {
             if !hidden {
-                Color.clear.frame(height: 0)
-                    .accessibilityChildren {
-                        ForEach(RoomCompare.rows(then: earlier, now: current), id: \.name) { row in
-                            Text(RoomCompare.readout(row, thenLabel: earlierDate.formatted(.dateTime.day().month()),
-                                format: RoomFormat.gb))
+                let paths = Dictionary(uniqueKeysWithValues: current.children.map { ($0.name, $0.relativePath) })
+                let rows = RoomCompare.rows(then: earlier, now: current)
+                if !rows.isEmpty {
+                    ScrollView {
+                        LazyVStack(spacing: RoomTokens.Space.tight) {
+                            ForEach(rows, id: \.name) { row in
+                                change(row, path: paths[row.name], on: earlierDate)
+                            }
                         }
                     }
+                    .frame(maxHeight: 98)
+                }
             }
         }
+    }
+
+    private func change(_ row: RoomCompare.Row, path: String?, on date: Date) -> some View {
+        Button {
+            if let path { open(path) }
+        } label: {
+            HStack(spacing: RoomTokens.Space.inner) {
+                Text(row.name).lineLimit(1).truncationMode(.middle)
+                Spacer()
+                Text(row.then.map(RoomFormat.gb) ?? "not listed")
+                Image(systemName: "arrow.right")
+                Text(row.now.map(RoomFormat.gb) ?? "not listed")
+                if row.then != nil && row.now != nil && row.change != 0 {
+                    Text((row.change > 0 ? "+" : "−") + RoomFormat.gb(abs(row.change))).foregroundStyle(accent.text)
+                }
+                Image(systemName: "chevron.right").opacity(path == nil ? 0 : 1)
+            }
+            .font(RoomTokens.Typography.caption)
+            .monospacedDigit()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(path == nil)
+        .accessibilityLabel(RoomCompare.readout(row, thenLabel: dateLabel(date),
+            currentLabel: dateLabel(currentDate), format: RoomFormat.gb))
+    }
+
+    private func dateLabel(_ date: Date) -> String {
+        let sameDay = references.contains { Calendar.current.isDate($0.date, inSameDayAs: currentDate) }
+        return date.formatted(date: .abbreviated, time: sameDay ? .shortened : .omitted)
     }
 
     private func dividerGesture(width: CGFloat) -> some Gesture {
@@ -121,6 +172,6 @@ struct RoomCompareOverlay: View {
     }
 
     private func tag(_ name: String, bytes: Int64) -> String {
-        hidden ? name : "\(name) · \(RoomFormat.gb(bytes))"
+        hidden ? "•••" : "\(name) · \(RoomFormat.gb(bytes))"
     }
 }

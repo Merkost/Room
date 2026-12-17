@@ -103,10 +103,18 @@ struct RoomOnboardingView: View {
                     .tracking(Onboarding.titleTracking)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityHeading(.h1)
-                Text(lineText)
-                    .font(Onboarding.line)
-                    .foregroundStyle(RoomTokens.Ink.secondary)
-                    .lineLimit(1)
+                if state.step == .firstStep && choicesEnabled {
+                    Button("Start with Downloads…") { send(.downloadsPressed) }
+                        .font(Onboarding.line)
+                        .roomLink(accent)
+                        .accessibilityHint("Maps just Downloads. Nothing moves.")
+                        .accessibilityIdentifier("RoomOnboardingDownloads")
+                } else {
+                    Text(lineText)
+                        .font(Onboarding.line)
+                        .foregroundStyle(RoomTokens.Ink.secondary)
+                        .lineLimit(1)
+                }
             }
             .frame(maxWidth: .infinity)
             .id(state.step)

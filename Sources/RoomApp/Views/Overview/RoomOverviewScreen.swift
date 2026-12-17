@@ -73,6 +73,9 @@ struct RoomOverviewScreen: View {
     var sharePicture: (() -> Void)? = nil
 
     @State private var space = RoomSpaceModel()
+    @State private var showsCoverage = false
+    @State private var showsHistory = false
+    @State private var earlierMap: RoomStoredTree?
     @State private var showsSpace = false
 
     @AppStorage(RoomMenuBarSettings.goalBytesKey) private var storedGoal = Int(RoomMenuBarSettings.defaultGoalBytes)
@@ -104,12 +107,11 @@ struct RoomOverviewScreen: View {
     /// What there is to have on top of what is free.
     private var more: some View {
         Button { navigate(.clean) } label: {
-            HStack(alignment: .lastTextBaseline, spacing: RoomTokens.Space.tight) {
-                RoomMaskable("+\(RoomFormat.gb(couldGoBytes))").font(RoomTokens.Screen2.sheetTitle).foregroundStyle(accent.text)
-                Text("if you want it").font(RoomTokens.Typography.body).foregroundStyle(RoomTokens.Ink.secondary)
-            }
-            .accessibilityElement(children: .combine)
-            .contentShape(Rectangle())
+            RoomMaskable(RoomCleanUpList.destinations(couldGo).title)
+                .font(RoomTokens.Typography.bodyStrong).foregroundStyle(accent.text)
+                .lineLimit(1).minimumScaleFactor(0.85)
+                .accessibilityElement(children: .combine)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityHint("Opens Clean Up")
@@ -168,15 +170,53 @@ struct RoomOverviewScreen: View {
         .fixedSize(horizontal: true, vertical: false)
     }
 
-    private func volumeChange(_ words: RoomOverviewWords) -> some View {
-        Group {
-            if let note = words.changeNote {
-                if words.changeHasSize { RoomMaskable(note) } else { Text(note) }
+    @ViewBuilder private var coverage: some View {
+        if let scan, !scan.incomplete.isEmpty {
+            Button { showsCoverage = true } label: {
+                Label(RoomScanTile.progress(scan.tiles), systemImage: "exclamationmark.circle")
+                    .font(RoomTokens.Typography.caption)
+            }
+            .roomLink(accent)
+            .accessibilityHint("Review scan coverage")
+            .accessibilityIdentifier("RoomScanCoverage")
+            .popover(isPresented: $showsCoverage) {
+                RoomScanCoveragePopover(scan: scan, insights: insights)
             }
         }
-        .font(RoomTokens.Typography.body)
-        .foregroundStyle(RoomTokens.Ink.secondary)
-        .lineLimit(1)
+    }
+
+    @ViewBuilder private func volumeChange(_ words: RoomOverviewWords) -> some View {
+        if words.changeNote != nil || earlierMap != nil {
+            Button { showsHistory = true } label: {
+                HStack(spacing: RoomTokens.Space.tight) {
+                    if let note = words.changeNote {
+                        if words.changeHasSize { RoomMaskable(note) } else { Text(note) }
+                    } else {
+                        Text("Your week")
+                    }
+                    Image(systemName: "chevron.right").font(RoomTokens.Typography.micro)
+                }
+                .font(RoomTokens.Typography.body)
+                .foregroundStyle(RoomTokens.Ink.secondary)
+                .lineLimit(1)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("RoomOverviewYourWeek")
+            .accessibilityHint("Show storage history")
+            .disabled(hide.masksNow)
+            .popover(isPresented: $showsHistory, arrowEdge: .bottom) {
+                let now = Date.now
+                let growth = RoomOverviewHistoryGrowth.largest(earlierMap, insights.homeTree,
+                    volume: capacity?.volumeID, now: now)
+                RoomOverviewHistoryPopover(log: insights.volumeHistory.log,
+                    goal: goalEnabled ? RoomMenuBarSettings.clampGoalBytes(Int64(storedGoal)) : nil,
+                    latestReceipt: cacheModel?.makeRoomStore?.latest, growth: growth, now: now) { path in
+                    showsHistory = false
+                    insights.openHomeLocation(path)
+                }
+            }
+        }
     }
 
     var body: some View {
@@ -206,10 +246,15 @@ struct RoomOverviewScreen: View {
                             }, sortsUntouched: sortThrough != nil)
                         }
                     }
-                    volumeChange(words)
+                    HStack(spacing: RoomTokens.Space.inner) {
+                        volumeChange(words)
+                        Spacer(minLength: 0)
+                        coverage
+                    }
                     grew
                 } else {
                     Button("Read free space again", action: retryCapacity).roomLink(accent)
+                    coverage
                 }
             }
         } action: {
@@ -237,6 +282,17 @@ struct RoomOverviewScreen: View {
                   window.identifier == RoomApplicationDelegate.primaryWindowID else { return }
             updateCapacityMonitoring(in: window)
         }
+        .task(id: insights.sortMapRevision) {
+            earlierMap = nil
+            let previous = await insights.previousHomeTreeForHistory()
+            if !Task.isCancelled { earlierMap = previous }
+        }
+        .onChange(of: capacity?.volumeID) { _, _ in
+            showsHistory = false
+            Task { earlierMap = await insights.previousHomeTreeForHistory() }
+        }
+        .onChange(of: hide.masksNow) { _, masked in if masked { showsHistory = false } }
+        .onChange(of: insights.homeTree == nil) { _, lost in if lost { showsHistory = false } }
         .onDisappear { insights.setOverviewActive(false) }
     }
 
@@ -306,6 +362,40 @@ struct RoomOverviewScreen: View {
         let primary = window ?? NSApp?.windows.first { $0.identifier == RoomApplicationDelegate.primaryWindowID }
         let windowVisible = primary?.occlusionState.contains(.visible) ?? true
         insights.setOverviewActive(scenePhase == .active && windowVisible)
+    }
+}
+
+private struct RoomScanCoveragePopover: View {
+    let scan: RoomScanEverything
+    let insights: RoomInsightsModel
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.roomAccent) private var accent
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: RoomTokens.Space.inner) {
+            RoomListPart(title: "Scan coverage")
+            ForEach(scan.incomplete) { tile in
+                HStack(spacing: RoomTokens.Space.inner) {
+                    Text(tile.title).font(RoomTokens.Typography.bodyStrong)
+                    Spacer()
+                    Text(tile.detail).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+                }
+            }
+            HStack {
+                if scan.needsAccess {
+                    Button("Choose folders…") {
+                        dismiss()
+                        insights.chooseScanAccess { scan.retryIncomplete(afterChoosingFolders: true) }
+                    }.roomSecondary().disabled(!insights.canChooseDiskLocation)
+                }
+                Spacer()
+                Button("Retry skipped") {
+                    dismiss()
+                    scan.retryIncomplete()
+                }.roomPrimary(accent)
+            }
+        }
+        .padding(RoomTokens.Space.group).frame(width: 360)
     }
 }
 

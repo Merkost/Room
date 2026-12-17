@@ -12,30 +12,43 @@ nonisolated struct RoomHistoryPresentation: Equatable, Sendable {
     let receipts: Int
     let waitingBytes: Int64
     let months: [Month]
+    let projected: Int64?
+    let hasUnverified: Bool
 
-    static func make(_ activity: [RoomActivity], calendar: Calendar = .current) -> RoomHistoryPresentation {
+    static func make(_ activity: [RoomActivity], calendar: Calendar = .current,
+                     disk: RoomVolumeCapacity? = nil) -> RoomHistoryPresentation {
         let grouped = Dictionary(grouping: activity) { calendar.dateInterval(of: .month, for: $0.date)?.start ?? $0.date }
         let months = grouped.keys.sorted(by: >).map { start in
             Month(start: start, receiptIDs: grouped[start]!.sorted { $0.date > $1.date }.map(\.id))
         }
-        return RoomHistoryPresentation(receipts: activity.count, waitingBytes: activity.reduce(0) { $0 + $1.waitingBytes },
-                                       months: months)
+        let local = RoomDeveloperBuildFolders.sum(activity.compactMap {
+            disk?.includes(device: $0.receiptDevice) == true ? $0.waitingBytes : nil
+        })
+        return RoomHistoryPresentation(receipts: activity.count, waitingBytes: RoomDeveloperBuildFolders.sum(activity.map(\.waitingBytes)),
+            months: months, projected: local > 0 ? disk?.projectedFree(gaining: local, from: disk?.device) : nil,
+            hasUnverified: activity.contains { $0.standing == .adrift })
     }
 
     var headline: RoomHeadline {
         if receipts == 0 {
             return .words(String(localized: "history.empty.headline", defaultValue: "Nothing moved yet", bundle: RoomCopy.bundle))
         }
+        if waitingBytes == 0 && hasUnverified { return .words("Check Trash in Finder") }
         return waitingBytes > 0 ? RoomHeadline(figure: RoomFormat.gb(waitingBytes), words: "in Trash") : .words("Nothing left in Trash")
     }
 
     func supporting(freeBytes: Int64?) -> String {
         if receipts == 0 { return "Anything Room moves goes to Trash first, with a receipt here." }
-        if waitingBytes > 0 { return RoomCleanUpList.supporting(going: waitingBytes, freeBytes: freeBytes) }
+        if let freeBytes {
+            if let projected { return RoomCleanUpList.beforeMove(freeBytes: freeBytes, freeAfter: projected) }
+            return RoomReviewReclaim.freeFigure(freeBytes) + " free now"
+        }
+        if hasUnverified { return "Some items couldn’t be checked" }
+        if waitingBytes > 0 { return "Space may return after you empty Trash" }
         return receipts == 1 ? "What Room moved is gone or back in place" : "Everything Room moved is gone or back in place"
     }
 
-    var note: String? { waitingBytes > 0 ? "Until you empty Trash, you can restore any of it." : nil }
+    var note: String? { waitingBytes > 0 ? "Restore needs a matching item and a free destination." : nil }
 }
 
 /// History: what still waits in Trash as one dashed room of dots, beside the receipts it came with.
@@ -43,18 +56,28 @@ struct RoomHistoryScreen: View {
     let model: RoomViewModel
     /// Every receipt, with what Room last saw of it in Trash.
     let activity: [RoomActivity]
-    let freeBytes: Int64?
+    let insights: RoomInsightsModel
+    let folders: RoomFolderTrashModel
     let restore: (RoomActivity) -> Void
     let cleanUp: () -> Void
 
+    private struct GrowthKey: Equatable {
+        let revision: UUID?
+        let volume: String?
+    }
+
     @State private var pointed: UUID?
+    @State private var growth: [RoomOverviewHistoryGrowth] = []
+    @State private var activeGrowth: UUID?
+    @Environment(\.roomDisk) private var disk
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomHide) private var hide
 
     var body: some View {
-        let presentation = RoomHistoryPresentation.make(activity)
-        RoomScreenFrame(headline: presentation.headline, supporting: presentation.supporting(freeBytes: freeBytes),
-                        supportingMasked: presentation.waitingBytes > 0, note: presentation.note) {
+        let presentation = RoomHistoryPresentation.make(activity, disk: disk)
+        RoomScreenFrame(headline: presentation.headline, supporting: presentation.supporting(freeBytes: disk?.freeBytes),
+                        supportingMasked: presentation.receipts > 0, note: presentation.note) {
             RoomPictureAndList {
                 RoomTrashRoom(receipts: activity.filter { $0.waitingBytes > 0 }, pointed: pointed)
             } list: { _ in
@@ -64,7 +87,22 @@ struct RoomHistoryScreen: View {
             EmptyView()
         }
         .roomDock(dock(presentation.waitingBytes))
-        .task { await model.refreshHistory() }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            insights.refreshDiskCapacity()
+            await model.refreshHistory()
+            await folders.look()
+            await model.makeRoomStore?.checkNow()
+            await insights.refreshHomeMap()
+        }
+        .task(id: GrowthKey(revision: insights.sortMapRevision, volume: disk?.volumeID)) {
+            activeGrowth = nil
+            growth = []
+            let earlier = await insights.previousHomeTreeForHistory()
+            guard !Task.isCancelled else { return }
+            growth = RoomOverviewHistoryGrowth.largest(earlier, insights.homeTree, volume: disk?.volumeID, now: .now)
+        }
+        .onChange(of: hide.masksNow) { _, masked in if masked { activeGrowth = nil } }
     }
 
     private func dock(_ waiting: Int64) -> RoomDockAction {
@@ -93,21 +131,56 @@ struct RoomHistoryScreen: View {
     }
 
     private func explained(_ receipt: RoomActivity) -> some View {
-        let missing: Int64? = model.makeRoomStore?.entry(for: receipt.id).flatMap { RoomShortfall.missing($0) }
+        let entry = model.makeRoomStore?.entry(for: receipt.id)
         return VStack(alignment: .leading, spacing: 0) {
             row(receipt)
-            if let stranded = receipt.stranded {
-                Text(stranded).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
-                    .padding(.bottom, RoomTokens.Space.inner)
+            if let note = receipt.stranded ?? receipt.recoveryNote {
+                Text(note).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+                    .padding(.bottom, RoomTokens.Space.row)
             }
-            if let missing {
-                RoomShortfallView(missing: missing).padding(.bottom, RoomTokens.Space.inner)
+            if let first = growth.first, !hide.masksNow, disk?.volumeID == insights.homeTree?.volumeUUID,
+               first.covers(receiptDate: receipt.date, receiptDevice: receipt.receiptDevice, measuredDevice: disk?.device) {
+                Button("What grew back?") { activeGrowth = receipt.id }
+                    .font(RoomTokens.Typography.caption).roomLink(accent)
+                    .popover(isPresented: Binding(get: { activeGrowth == receipt.id }, set: { if !$0 { activeGrowth = nil } })) {
+                        growthDetails(first)
+                    }
+            }
+            if let entry, RoomShortfall.missing(entry) != nil {
+                RoomShortfallView(entry: entry, store: model.makeRoomStore, insights: insights)
+                    .padding(.bottom, RoomTokens.Space.inner)
             }
         }
         .padding(.horizontal, RoomTokens.Space.row)
         .roomRowHover()
         .padding(.horizontal, -RoomTokens.Space.row)
         .onHover { inside in pointed = inside ? receipt.id : (pointed == receipt.id ? nil : pointed) }
+    }
+
+    private func growthDetails(_ first: RoomOverviewHistoryGrowth) -> some View {
+        VStack(alignment: .leading, spacing: RoomTokens.Space.inner) {
+            RoomListPart(title: "Folder changes")
+            RoomMaskable(first.comparedFrom.formatted(date: .abbreviated, time: .shortened)
+                         + " – " + first.measuredAt.formatted(date: .abbreviated, time: .shortened))
+                .font(RoomTokens.Typography.caption)
+            ForEach(growth, id: \.path) { change in
+                Button {
+                    activeGrowth = nil
+                    insights.openHomeLocation(change.path)
+                } label: {
+                    HStack {
+                        RoomMaskable(change.path, kind: .name).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        RoomMaskable("+" + RoomFormat.gb(change.bytes))
+                        Image(systemName: "chevron.right")
+                    }
+                }
+                .roomLink(accent)
+            }
+            Text("These scans include changes from other apps.")
+                .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+        }
+        .padding(RoomTokens.Space.group).frame(width: 380)
     }
 
     /// Restore sits at the end of the row; a receipt that cannot come back says why in the quiet ink.
@@ -118,10 +191,10 @@ struct RoomHistoryScreen: View {
             RoomQuietTile(glyph: receipt.namesFiles ? .diskMap : .caches)
         } trailing: {
             Group {
-                if waits {
-                    Button("Restore") { restore(receipt) }
+                if let title = receipt.restoreTitle {
+                    Button(hide.masksNow ? "Review" : title) { restore(receipt) }
                         .roomLink(accent)
-                        .disabled(model.isScanning || model.isWorking)
+                        .disabled(hide.masksNow || model.isScanning || model.isWorking || folders.isMoving)
                         .accessibilityLabel(hide.masksNow ? "Restore receipt" : "Restore \(receipt.title)")
                 } else {
                     Text(Self.settledWord(receipt)).foregroundStyle(RoomTokens.Ink.tertiary)
@@ -136,7 +209,8 @@ struct RoomHistoryScreen: View {
         switch receipt.standing {
         case .restored: "Restored"
         case .emptied: "Emptied"
-        case .waiting, .adrift: "In Trash"
+        case .waiting: "In Trash"
+        case .adrift: "Check Trash"
         }
     }
 

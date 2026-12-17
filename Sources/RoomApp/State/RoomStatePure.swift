@@ -36,7 +36,8 @@ nonisolated struct RoomStateFile: Hashable, Sendable {
     static func tree(rootID: String) -> RoomStateFile {
         // rootID is a RoomFileAccess record id (Store) or a SHA-256 hex (Direct): never a path.
         let safe = String(rootID.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || $0 == "-" }.prefix(80))
-        return RoomStateFile(name: "trees/\(safe).json", schema: 1, maxBytes: 1_500_000, survivesForget: false)
+        // Up to three bounded maps, including the previous scan when it differs from the dated reference.
+        return RoomStateFile(name: "trees/\(safe).json", schema: 1, maxBytes: 2_500_000, survivesForget: false)
     }
 }
 

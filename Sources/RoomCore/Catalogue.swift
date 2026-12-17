@@ -52,7 +52,7 @@ extension CacheConfiguration {
         }
 
         add("xcode-derived", "Xcode", "Library/Developer/Xcode/DerivedData", "developer", "hammer", ["xcode", "xcodebuild", "swift", "sourcekit"],
-            "Build products and indexes rebuild when you open a project. The next build may take longer.")
+            "Build products and indexes rebuild. Downloaded packages may need a connection.")
         add("gradle", "Gradle", ".gradle/caches", "developer", "shippingbox", ["gradle", "java", "studio"],
             "Gradle downloads dependencies and rebuilds cached outputs during future builds.")
         add("npm", "npm", ".npm/_cacache", "developer", "shippingbox", ["node", "npm", "pnpm", "yarn"],

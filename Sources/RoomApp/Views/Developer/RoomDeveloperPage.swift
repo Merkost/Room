@@ -54,7 +54,7 @@ struct RoomDeveloperPage: Equatable {
             : .words("No developer files")
         let unused = bytes(.unreferenced)
         let supporting = clearable > 0 ? "\(RoomFormat.gb(clearable)) of it is old builds"
-            : unused > 0 ? "\(RoomFormat.gb(unused)) that nothing uses"
+            : unused > 0 ? "\(RoomFormat.gb(unused)) with no references found"
             : projects == 0 ? "No projects found" : projects == 1 ? "1 project" : "\(projects) projects"
         return RoomDeveloperPage(parts: parts, headline: words, supporting: supporting,
                                  supportingHasSize: clearable > 0 || unused > 0)
@@ -97,13 +97,13 @@ struct RoomDeveloperVersionChip: Equatable, Identifiable {
             let name = artifact.kind == .kotlinNative ? "Kotlin/Native" : artifact.kind.title
             let version = artifact.kind == .gradle ? String(artifact.version.prefix { $0 != "-" }) : artifact.version
             return RoomDeveloperVersionChip(id: "unused:\(artifact.path)", label: "\(name) \(version)",
-                detail: "unused, \(RoomFormat.gb(artifact.bytes))", unused: true, path: artifact.path, key: artifact.key)
+                detail: "No references found · \(RoomFormat.gb(artifact.bytes))", unused: true, path: artifact.path, key: artifact.key)
         }
         let builds = orphans.filter { $0.kind == .derivedData }
         if let largest = builds.max(by: { $0.bytes < $1.bytes }) {
             chips.append(RoomDeveloperVersionChip(id: "unused:builds",
                 label: builds.count == 1 ? "1 old build folder" : "\(builds.count) old build folders",
-                detail: "unused, \(RoomFormat.gb(builds.reduce(0) { $0 + $1.bytes }))", unused: true,
+                detail: "No references found · \(RoomFormat.gb(builds.reduce(0) { $0 + $1.bytes }))", unused: true,
                 path: (largest.path as NSString).deletingLastPathComponent))
         }
         return chips

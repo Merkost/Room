@@ -57,6 +57,8 @@ public nonisolated struct DeveloperToolchainResource: Codable, Equatable, Sendab
     public var workspacePath: String? = nil
     // A checked absence is distinct from an outside-scope or unreadable workspace.
     public var workspacePresent: Bool? = nil
+    /// Allocated bytes by content for an Xcode workspace verified inside the approved roots.
+    public var breakdown: [DeveloperBuildContent: Int64]? = nil
     public var bytes: Int64
     public var partial: Bool
     /// Stable, path-free key for the "first unreferenced" record (spec 04: no absolute paths in summaries).

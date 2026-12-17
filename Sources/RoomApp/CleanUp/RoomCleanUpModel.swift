@@ -94,13 +94,20 @@ extension RoomCleanUpModel {
                                    isFound: true, scannedDevice: row.item.scannedDevice)
         }
         let canMove = folderTrash != nil
-        items += (developer.projectScan?.projects ?? []).filter { $0.buildBytes > 0 && RoomDeveloperBuildFolders.isStale($0, now: now) }
-            .map { project in
-                RoomCleanUpItem(id: Self.build + project.id, part: .builds, name: "\(project.name) builds",
-                                note: RoomCleanUpList.buildNote(project, now: now), url: project.url, bytes: project.buildBytes,
-                                goingBytes: canMove && developer.buildSelection.contains(project.id) ? project.buildBytes : 0,
+        let selected = developer.buildSelection
+        let protected = developer.buildProtections + (cache.ignoreStore?.rules ?? []).map { RoomProtectionPath($0.path) }
+        items += (developer.projectScan?.projects ?? []).filter {
+            RoomDeveloperBuildFolders.eligible($0, now: now, protected: protected) && developer.buildFoldersState != .stopped
+        }
+            .compactMap { project -> RoomCleanUpItem? in
+                let folders = RoomDeveloperBuildFolders.movable(project, keepingDependencies: developer.keepDependencies)
+                let bytes = RoomDeveloperBuildFolders.sum(folders.map(\.bytes))
+                guard bytes > 0 else { return nil }
+                return RoomCleanUpItem(id: Self.build + project.id, part: .builds, name: "\(project.name) builds",
+                                note: RoomCleanUpList.buildNote(project, now: now, folders: folders), url: project.url, bytes: bytes,
+                                goingBytes: canMove && selected.contains(project.id) ? bytes : 0,
                                 kind: .developer, changedAt: project.lastChanged, tickable: canMove,
-                                scannedDevice: RoomCleanUpList.commonDevice(project.buildFolders.lazy.map(\.scannedDevice)))
+                                scannedDevice: RoomCleanUpList.commonDevice(folders.lazy.map(\.scannedDevice)))
             }
         let trashed = folderTrash?.trashedPaths ?? []
         items += untouched.filter { !trashed.contains($0.url.standardizedFileURL.path)
@@ -194,13 +201,11 @@ extension RoomCleanUpModel {
                                scannedDevice: row.item.scannedDevice))
         }
 
-        if !developer.isScanning {
+        if !developer.isScanning && developer.buildFoldersState != .stopped {
+            let protected = keptPaths + ignored.map { RoomProtectionPath($0.path) }
             for project in developer.projectScan?.projects ?? []
-            where project.fullyRead && !project.partial && RoomDeveloperBuildFolders.isStale(project, now: now) {
-                let paths = project.buildFolders.map { $0.url.standardizedFileURL.path }
-                guard !paths.contains(where: held) else { continue }
-                items.append(.init(id: Self.build + project.id, bytes: project.buildBytes, kind: .oldBuild, paths: paths,
-                                   scannedDevice: RoomCleanUpList.commonDevice(project.buildFolders.lazy.map(\.scannedDevice))))
+            where RoomDeveloperBuildFolders.eligible(project, now: now, protected: protected) {
+                items.append(.project(id: Self.build + project.id, folders: project.buildFolders))
             }
         }
         return items
@@ -216,9 +221,11 @@ extension RoomCleanUpModel {
             let id = Self.found + row.id
             if plan.managedIDs.contains(id), picked.contains(id) != cache.found.isTicked(row) { cache.found.toggle(row) }
         }
+        developer.keepDependencies = plan.keepDependencies
+        let current = developer.buildSelection
         for project in developer.projectScan?.projects ?? [] {
             let id = Self.build + project.id
-            if plan.managedIDs.contains(id), picked.contains(id) != developer.buildSelection.contains(project.id) {
+            if plan.managedIDs.contains(id), picked.contains(id) != current.contains(project.id) {
                 developer.toggleBuildFolders(project.id)
             }
         }
@@ -242,12 +249,15 @@ extension RoomCleanUpModel {
 
     /// Snapshot the selected rows. Both a plan's picks and hand ticks make the same requests from here.
     func folderSelection(cache: RoomViewModel, developer: RoomDeveloperModel, found: [RoomFoundRow],
-                         picked: Set<String>? = nil, now: Date = Date()) -> FolderSelection {
+                         picked: Set<String>? = nil, now: Date = Date(), keepDependencies: Bool? = nil) -> FolderSelection {
+        let selected = developer.buildSelection
+        let protected = developer.buildProtections + (cache.ignoreStore?.rules ?? []).map { RoomProtectionPath($0.path) }
         let builds = (developer.projectScan?.projects ?? []).filter { project in
-            RoomDeveloperBuildFolders.isStale(project, now: now)
-                && (picked?.contains(Self.build + project.id) ?? developer.buildSelection.contains(project.id))
+            developer.buildFoldersState != .stopped && RoomDeveloperBuildFolders.eligible(project, now: now, protected: protected)
+                && (picked?.contains(Self.build + project.id) ?? selected.contains(project.id))
         }.flatMap { project in
-            project.buildFolders.map { ($0.url, project.url, project.name + " · " + $0.name, $0.bytes) }
+            RoomDeveloperBuildFolders.movable(project, keepingDependencies: keepDependencies ?? developer.keepDependencies)
+                .map { ($0.url, project.url, project.name + " · " + $0.name, $0.bytes) }
         }
         let chosen = found.filter { $0.tickable && (picked?.contains(Self.found + $0.id) ?? cache.found.isTicked($0)) }
         let own = picked == nil ? untouched.filter { ticked.contains($0.id) } : []

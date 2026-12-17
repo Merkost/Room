@@ -72,6 +72,36 @@ struct RoomOverviewHistoryTests {
             .monthsUntilGoal(50 * gb) == nil)
     }
 
+    @Test func growthFindsThreeDistinctPathsAndAccountsForTheDatesActuallySeen() {
+        func folder(_ path: String, _ size: Int64, _ children: [RoomTreeNode] = []) -> RoomTreeNode {
+            RoomTreeNode(name: path.split(separator: "/").last.map(String.init) ?? "~", relativePath: path,
+                         allocatedBytes: size, fileCount: 1, kindBytes: [:], isPartial: false,
+                         isDirectory: true, children: children, other: nil)
+        }
+        func map(_ when: Date, multiplier m: Int64) -> RoomStoredTree {
+            let top = folder("", 20 * m, [
+                folder("Library", 8 * m, [folder("Library/Build", 8 * m)]), folder("Library2", 5 * m),
+                folder("Downloads", 4 * m), folder("Desktop", 3 * m)
+            ])
+            return RoomStoredTree(rootID: "home", displayPath: "~", scannedAt: when, cancelled: false,
+                                  volumeUUID: "disk", issueCount: 0, tree: top)
+        }
+        let old = map(date(17), multiplier: 1)
+        let new = map(date(18), multiplier: 2)
+        let rows = RoomOverviewHistoryGrowth.largest(old, new, volume: "disk", now: date(18))
+        #expect(rows.map(\.path) == ["Library/Build", "Library2", "Downloads"])
+        #expect(rows.map(\.bytes) == [8, 5, 4])
+        let moved = date(17).addingTimeInterval(1)
+        #expect(rows.first?.covers(receiptDate: moved, receiptDevice: 1, measuredDevice: 1) == true)
+        #expect(rows.first?.covers(receiptDate: moved, receiptDevice: 1, measuredDevice: 2) == false)
+        #expect(rows.first?.covers(receiptDate: moved, receiptDevice: nil, measuredDevice: nil) == false)
+        #expect(rows.first?.covers(receiptDate: date(18), receiptDevice: 1, measuredDevice: 1) == false)
+        #expect(rows.first?.covers(receiptDate: date(15), receiptDevice: 1, measuredDevice: 1) == false)
+        #expect(RoomOverviewHistoryGrowth.largest(nil, new, volume: "disk", now: date(18)).isEmpty)
+        #expect(RoomOverviewHistoryGrowth.largest(old, new, volume: "other", now: date(18)).isEmpty)
+        #expect(RoomOverviewHistoryGrowth.largest(old, new, volume: "disk", now: date(17)).isEmpty)
+    }
+
     @Test func attributionRequiresTwoCompleteComparableMapsAndAKnownFolder() {
         func map(_ when: Date, bytes: Int64, root: String = "home", partial: Bool = false) -> RoomStoredTree {
             let folder = RoomTreeNode(name: "Build artifacts", relativePath: "Build artifacts",

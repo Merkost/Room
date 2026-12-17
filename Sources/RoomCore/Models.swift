@@ -194,6 +194,11 @@ public enum RoomMoveFailure: String, Codable, Sendable, CaseIterable {
     }
 }
 
+/// A read-only check for History. The move still performs all recovery checks again.
+package enum RoomRestoreState: Equatable, Sendable {
+    case ready, needsAccess, occupied, unavailable
+}
+
 public enum RoomRestoreSkip: String, Codable, Sendable, CaseIterable {
     case occupied, missing, changed, access, other
 
@@ -402,6 +407,14 @@ public struct CacheConfiguration: Sendable {
 }
 
 extension URL {
+    /// Foundation can shorten these OS-owned paths. Spell them out only for no-follow operations,
+    /// so a subsequent user-created link still fails the descriptor walk.
+    var roomWithoutSystemAliases: URL {
+        let parts = pathComponents
+        guard isFileURL, parts.count >= 2, parts[0] == "/", ["var", "tmp", "etc"].contains(parts[1]) else { return self }
+        return URL(fileURLWithPath: "/private" + path, isDirectory: hasDirectoryPath)
+    }
+
     /// Foundation's standardizedFileURL may rewrite /private/tmp to the /tmp
     /// symlink alias on macOS. Normalize dot components without resolving links.
     package var roomLexicallyNormalized: URL {
@@ -425,9 +438,19 @@ package struct RoomProtectionPath: Hashable, Sendable {
 
     package init(_ path: String) {
         // Decomposed first, so folding sees the same marks in the same order however the name was stored.
-        folded = path.decomposedStringWithCanonicalMapping.folding(options: .caseInsensitive, locale: Self.locale)
+        var key = path.decomposedStringWithCanonicalMapping.folding(options: .caseInsensitive, locale: Self.locale)
             .precomposedStringWithCanonicalMapping
+        // Finder and Foundation interchange these macOS paths. Only fold the known system aliases, never
+        // resolve user symlinks or use this comparison key for opening files or granting access.
+        if key == "/tmp" || key.hasPrefix("/tmp/") || key == "/var" || key.hasPrefix("/var/")
+            || key == "/etc" || key.hasPrefix("/etc/") {
+            key = "/private" + key
+        }
+        folded = key
     }
+
+    /// Comparison only. Use the original URL for every filesystem operation.
+    package var comparisonKey: String { folded }
 
     package func contains(_ other: Self) -> Bool {
         let prefix = folded.hasSuffix("/") ? folded : folded + "/"

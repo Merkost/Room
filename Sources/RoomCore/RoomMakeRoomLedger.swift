@@ -55,6 +55,12 @@ package nonisolated struct RoomMakeRoomEntry: Codable, Equatable, Sendable, Iden
     package var stage: Stage = .inTrash
     package var closed = false              // kept separately so a closed entry keeps its last sentence
 
+    /// A later unobserved emptying must not turn a prior partial rise into a claim about the full receipt.
+    package var reportedGain: Int64 {
+        guard !attributionUncertain, stage == .emptied || stage == .partlyEmptied else { return 0 }
+        return observedGain
+    }
+
     package var stillInTrashBytes: Int64 { max(0, movedBytes - goneBytes - restoredBytes) }
     /// Entries Room still checks: items may still be in Trash.
     package var isObserved: Bool { !closed && (stage == .inTrash || stage == .partlyEmptied || stage == .unobservable) }
@@ -242,7 +248,7 @@ package nonisolated enum RoomMakeRoomCopy {
     /// The one sentence for the pill, receipt total, Overview receipt line and History card.
     /// "Made" appears only for an observed gain above the noise band.
     package static func headline(_ e: RoomMakeRoomEntry, format: (Int64) -> String) -> String {
-        let made = e.observedGain > 0   // only ever set from a rise above the noise band (advance)
+        let made = e.reportedGain > 0   // only ever set from a rise above the noise band (advance)
         switch e.stage {
         case .inTrash, .unobservable:
             return "Moved \(format(e.movedBytes)) to Trash"
@@ -283,7 +289,7 @@ package nonisolated struct RoomHistorySummary: Equatable, Sendable {
     package var badge: Int                // AP-5: receipts with items Room saw still in Trash
 
     package static func make(_ entries: [RoomMakeRoomEntry]) -> RoomHistorySummary {
-        let gains = entries.filter { $0.observedGain > 0 && ($0.stage == .emptied || $0.stage == .partlyEmptied) }
+        let gains = entries.filter { $0.reportedGain > 0 }
         let present = entries.filter { !$0.closed && ($0.stage == .inTrash || $0.stage == .partlyEmptied) }
         return RoomHistorySummary(madeBytes: gains.reduce(0) { $0 + $1.observedGain }, madeCount: gains.count,
             since: gains.map(\.movedAt).min(), stillInTrashBytes: present.reduce(0) { $0 + $1.stillInTrashBytes },

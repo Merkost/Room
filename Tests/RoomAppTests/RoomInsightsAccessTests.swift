@@ -235,6 +235,49 @@ struct RoomHomeRescanTests {
         await relaunched.treeStore.flush()
     }
 
+    @Test func aDownloadsLinkSwitchesAwayFromAnotherRootToTheApprovedHomeMap() async throws {
+        let fixture = try HomeMapFixture()
+        defer { fixture.remove() }
+        let downloads = fixture.home.appendingPathComponent("Downloads", isDirectory: true)
+        try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+        try Data(repeating: 42, count: 8192).write(to: downloads.appendingPathComponent("item"))
+        let insights = fixture.model()
+        try await fixture.mapHome(insights)
+        insights.scanDisk(url: fixture.projects)
+        #expect(await RoomTestWait.until { !insights.isScanningDisk })
+        #expect(insights.diskMap.rootURL == fixture.projects)
+        insights.openHomeLocation("Downloads")
+        #expect(await RoomTestWait.until { insights.diskMap.levelPath == "Downloads" })
+        #expect(insights.diskMap.rootURL == fixture.home)
+        #expect(insights.requestedDestination == .disk)
+        await insights.treeStore.flush()
+    }
+
+    @Test func quickRefreshDropsItsRememberedFoldersOnRevocationOrForgetHistory() async throws {
+        for removeAccess in [false, true] {
+            let f = try HomeMapFixture()
+            defer { f.remove() }
+            let model = f.model()
+            try await f.mapHome(model)
+            #expect(model.canQuickRefresh && !model.quickRefreshReady)
+            model.quickRefreshDisk()
+            #expect(await RoomTestWait.until(timeout: .seconds(10)) { !model.isScanningDisk })
+            #expect(model.quickRefreshReady)
+            try Data([1, 2]).write(to: f.home.appendingPathComponent("added.bin"))
+            model.quickRefreshDisk()
+            #expect(await RoomTestWait.until(timeout: .seconds(10)) { !model.isScanningDisk })
+            #expect(model.diskReport?.fileCount == 2)
+            #expect(model.quickRefreshReady)
+            let approval = try #require(model.accessFolders.first?.id)
+            if removeAccess { model.forgetAccessFolder(id: approval) }
+            else { await model.clearDiskHistory() }
+            #expect(!model.canQuickRefresh && !model.quickRefreshReady)
+            model.quickRefreshDisk()
+            #expect(!model.isScanningDisk && model.diskReport == nil)
+            await model.treeStore.flush()
+        }
+    }
+
     @Test func rescanningAFolderKeepsTheMapOnScreenAndSavesItsNewSizes() async throws {
         let fixture = try HomeMapFixture()
         defer { fixture.remove() }

@@ -208,7 +208,8 @@ struct RoomDiskMapRoomsTests {
         let activity = RoomActivity(id: stranded.id, date: stranded.date, bytes: 15, itemCount: 2, restoredCount: 1,
                                     errorCount: 0, canRestore: false, stranded: RoomFolderTrashModel.stranded(stranded),
                                     title: "", details: [])
-        #expect(RoomHistoryScreen.settledWord(activity) == "In Trash", "never Restored while one is left behind")
+        #expect(RoomHistoryScreen.settledWord(activity) == "Check Trash", "the missing path proves neither presence nor restore")
+        #expect(activity.waitingBytes == 0 && activity.restoreTitle == nil)
     }
 
     @Test func toastReportsWhatRestoreDid() {

@@ -94,6 +94,7 @@ nonisolated struct RoomCleanupReview: Equatable, Sendable {
         var parentFolders: Set<String> // Store: exact parents from authorizationLocations
         var pickedBytes: Int64? = nil
         var location: String? = nil
+        var sourceID: String? = nil
 
         var selectedBytes: Int64 { pickedBytes ?? bytes }
         var reviewParent: URL? {
@@ -117,6 +118,9 @@ nonisolated struct RoomCleanupReview: Equatable, Sendable {
     var phase: Phase = .reviewing
 
     var selectedRows: [Row] { rows.filter { selected.contains($0.id) } }
+    var onlyVerifiedNPM: Bool {
+        store && !selectedRows.isEmpty && selectedRows.allSatisfy { ($0.sourceID ?? $0.id) == "npm-downloads" }
+    }
     var selectedBytes: Int64 { selectedRows.reduce(0) { $0 + $1.selectedBytes } }
     var offeredBytes: Int64 { rows.reduce(0) { $0 + $1.bytes } }
     var selectedEntryIDs: Set<UUID> { selectedRows.reduce(into: Set<UUID>()) { $0.formUnion($1.entryIDs) } }
@@ -162,6 +166,13 @@ nonisolated struct RoomCleanupReview: Equatable, Sendable {
 
 /// Store: which existing grants survive a selection change and which folders still need Allow….
 nonisolated enum RoomStoreGrantPlan {
+    static func queue(locations: [URL], granted: Set<String>, hidden: Bool) -> (next: URL?, progress: String) {
+        let required = Set(locations.map(\.path))
+        let count = granted.intersection(required).count
+        let next = hidden ? nil : locations.first { !granted.contains($0.path) }
+        return (next, "\(count) of \(required.count) allowed")
+    }
+
     static func reconcile(required: Set<String>, granted: Set<String>) -> (keep: Set<String>, release: Set<String>, ask: Set<String>) {
         (granted.intersection(required), granted.subtracting(required), required.subtracting(granted))
     }
@@ -190,24 +201,18 @@ nonisolated enum RoomReviewWords {
 
     /// `named`: the list itself says which of them may be an only copy.
     /// `comesBack` matters to cache reviews only: logs and diagnostics are gone for good once Trash is emptied.
-    static func body(_ kind: Kind, comesBack: Bool = false, named: Bool = false) -> String {
-        let end = " until you empty Trash."
+    static func body(_ kind: Kind, comesBack: Bool = false, named: Bool = false, verifiedNPM: Bool = false) -> String {
+        if verifiedNPM { return "May download again. Offline installs may fail. Space can return after you empty Trash." }
+        let restore = "History can put matching items back in empty locations until you empty Trash."
         return switch kind {
-        case .caches:
-            (comesBack ? "Rebuildable caches. " : "")
-                + "History can put all of it back" + end
+        case .caches: (comesBack ? "Rebuildable caches. " : "") + restore
         case .cachesInFolder:
-            (comesBack ? "Rebuildable caches inside the folder you picked. " : "From inside the folder you picked. ")
-                + "History can put them back" + end
-        case .foundFolders:
-            "Room picked these out from their names, sizes and dates, and can be wrong. History can put them back" + end
-        case .ownFolders:
-            "These are your own files and folders, not caches. History can put them back" + end
+            (comesBack ? "Rebuildable caches in your folder. " : "From the folder you picked. ") + restore
+        case .foundFolders: "Room’s suggestions can be wrong. " + restore
+        case .ownFolders: "These are your own files and folders, not caches. " + restore
         case .cleanUp:
-            (named ? "" : comesBack ? "Caches and build folders. " : "Some of these may be your only copy. ")
-                + "History can put all of it back" + end
-        case .buildFolders:
-            "Folders your project tools make again when you install or build. History can put them back" + end
+            (named ? "" : comesBack ? "Caches and build folders. " : "Some of these may be your only copy. ") + restore
+        case .buildFolders: "You may need to rebuild or download dependencies. " + restore
         }
     }
 }

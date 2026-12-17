@@ -1031,7 +1031,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose a folder. Room finds its caches. You review first."
+            "value": "Only verified npm downloads can move after review."
           }
         }
       }
@@ -1462,7 +1462,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "See what takes up space. Room only reads sizes."
+            "value": "Maps your storage. Nothing moves."
           }
         }
       }

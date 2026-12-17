@@ -16,6 +16,18 @@ struct RoomSpaceTests {
 
     private func format(_ bytes: Int64) -> String { "\(bytes / gb) GB" }
 
+    @Test func mappedRowsIdentifySafeHomeRelativeLocationsAndNamedContributors() {
+        #expect(RoomSpaceWords.location(for: "downloads") == "Downloads")
+        #expect(RoomSpaceWords.location(for: "documents") == "Documents")
+        #expect(RoomSpaceWords.location(for: "folder:Studio") == "Studio")
+        #expect(RoomSpaceWords.location(for: "folder:../secret") == nil)
+        #expect(RoomSpaceWords.location(for: "folder:/etc") == nil)
+        #expect(RoomSpaceWords.location(for: "appData") == "Library/Application Support")
+        let words = RoomSpaceWords.make(report: report(), snapshots: nil, hasHomeMap: true, format: format)
+        #expect(words.contributors.map(\.title) == ["Swap and sleep files"])
+        #expect(words.contributors.map(\.bytes) == [3 * gb])
+    }
+
     @Test func itSaysHowMuchMacOSCallsSystemDataAndWhatItCanClearItself() {
         let words = RoomSpaceWords.make(report: report(), snapshots: 3, hasHomeMap: true, format: format)
         #expect(words.headline == RoomHeadline(figure: "440 GB", words: "used"))

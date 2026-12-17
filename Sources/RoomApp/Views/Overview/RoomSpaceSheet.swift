@@ -6,6 +6,7 @@ nonisolated struct RoomSpaceWords: Equatable, Sendable {
     let headline: RoomHeadline
     let systemData: String?
     let notes: [String]
+    let contributors: [SpacePart]
 
     /// Without a home map the unexplained part is mostly the person's own files, so nothing is called System Data.
     static func make(report: SpaceReport, snapshots: Int?, hasHomeMap: Bool, format: (Int64) -> String) -> RoomSpaceWords {
@@ -26,7 +27,7 @@ nonisolated struct RoomSpaceWords: Equatable, Sendable {
             systemData: hasHomeMap && report.systemDataBytes > 0
                 ? "About \(format(report.systemDataBytes)) of this is what macOS usually calls System Data."
                 : nil,
-            notes: notes)
+            notes: notes, contributors: hasHomeMap ? report.parts.filter(\.isSystemData) : [])
     }
 
     nonisolated enum Action: Equatable, Sendable {
@@ -58,6 +59,40 @@ nonisolated struct RoomSpaceWords: Equatable, Sendable {
         if let app = action.app { return "Open \(app.name)" }
         let personal = hidden && id.hasPrefix(SpaceReport.folderPrefix)
         return "\(action.title) for \(personal ? "a folder, name hidden" : title)"
+    }
+
+    /// Prefer the actual spelling retained by the scan. Grouped categories open their common ancestor.
+    static func location(for part: String, in home: RoomTreeNode? = nil) -> String? {
+        if part.hasPrefix(SpaceReport.folderPrefix) {
+            let folder = String(part.dropFirst(SpaceReport.folderPrefix.count))
+            guard !folder.isEmpty, !folder.contains("/"), folder != ".", folder != ".." else { return nil }
+            return folder
+        }
+        let options: [String]
+        switch part {
+        case "downloads": options = ["Downloads"]
+        case "documents": options = ["Documents", "Desktop"]
+        case "appData": options = ["Library/Application Support"]
+        case "sandboxed": options = ["Library/Containers", "Library/Group Containers"]
+        case "cloud": options = ["Library/Mobile Documents", "Library/CloudStorage"]
+        case "otherLibrary": options = ["Library"]
+        case "media": options = ["Pictures", "Movies", "Music"]
+        case "otherHome", RoomSpaceGroup.morePrefix + "yours": return ""
+        default: return nil
+        }
+        guard let home else { return options.first }
+        let matching = options.compactMap { path -> String? in
+            var node = home
+            for part in path.split(separator: "/") {
+                guard let next = node.children.first(where: { $0.isDirectory && $0.name.lowercased() == part.lowercased() })
+                else { return nil }
+                node = next
+            }
+            return node.relativePath
+        }
+        if matching.count == 1 { return matching.first }
+        if options.count == 1 { return options.first }
+        return options[0].hasPrefix("Library/") ? "Library" : ""
     }
 
     static func action(for part: String) -> Action? {
@@ -155,6 +190,7 @@ struct RoomSpaceSheet: View {
     @Environment(\.roomAccent) private var accent
     @State private var chosen: String?
     @State private var showsNotes = false
+    @State private var showsCoverage = false
 
     private var report: SpaceReport? {
         guard let capacity = insights.volumeCapacity else { return nil }
@@ -302,12 +338,12 @@ struct RoomSpaceSheet: View {
                 .roomSecondary()
                 .disabled(insights.isScanningDisk || insights.isChoosingDiskFolder)
             } else {
-                #if !ROOM_APP_STORE
-                if RoomFullDiskAccess.shared.step != .on { RoomFullDiskAccessButton().roomSecondary() }
-                #endif
+                Button("Review scan coverage") { showsCoverage = true }
+                    .roomSecondary()
+                    .popover(isPresented: $showsCoverage) { coverage }
             }
         } else if let action = RoomSpaceWords.action(for: part.id) {
-            Button(action.title) { perform(action) }
+            Button(action.title) { perform(action, part: part.id) }
                 .roomSecondary()
                 .accessibilityLabel(RoomSpaceWords.actionLabel(action, part: part.id, title: part.title, hidden: hide.masksNow))
         }
@@ -331,10 +367,20 @@ struct RoomSpaceSheet: View {
 
     private func notes(_ words: RoomSpaceWords) -> some View {
         VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
-            if let line = words.systemData { RoomMaskable(line) }
+            if let line = words.systemData {
+                RoomMaskable(line)
+                ForEach(words.contributors) { part in
+                    HStack {
+                        RoomMaskable(part.title, kind: .name)
+                        Spacer()
+                        RoomMaskable(size(of: part)).monospacedDigit()
+                    }
+                    .font(RoomTokens.Typography.caption)
+                }
+            }
             ForEach(words.notes, id: \.self) { RoomMaskable($0) }
             if let scanned = insights.homeTree?.scannedAt {
-                Text("Your folders as scanned \(scanned.formatted(.relative(presentation: .named))).")
+                RoomMaskable("Home · \(scanned.formatted(date: .abbreviated, time: .shortened))")
             }
             Text("Room only reads sizes here. Nothing moves.")
         }
@@ -344,7 +390,31 @@ struct RoomSpaceSheet: View {
         .frame(width: 320, alignment: .leading)
     }
 
-    private func perform(_ action: RoomSpaceWords.Action) {
+    private var coverage: some View {
+        VStack(alignment: .leading, spacing: RoomTokens.Space.inner) {
+            RoomListPart(title: "Scan coverage")
+            if let map = insights.homeTree {
+                RoomMaskable("Home · \(map.scannedAt.formatted(date: .abbreviated, time: .shortened))")
+                if map.isPartial { Text("Some folders couldn’t be read.") }
+            }
+            Text("Protected folders, other accounts and snapshots can leave space unexplained.")
+                .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+            HStack {
+                Button("Choose a folder…") {
+                    showsCoverage = false
+                    dismiss()
+                    insights.chooseDiskFolderAndOpenMap()
+                }.roomSecondary().disabled(!insights.canChooseDiskLocation)
+                #if !ROOM_APP_STORE
+                if RoomFullDiskAccess.shared.step != .on { RoomFullDiskAccessButton().roomSecondary() }
+                #endif
+            }
+        }
+        .padding(RoomTokens.Space.group)
+        .frame(width: 370, alignment: .leading)
+    }
+
+    private func perform(_ action: RoomSpaceWords.Action, part: String) {
         if action == .trash { return openTrash() }
         if let app = action.app {
             if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleID) {
@@ -356,7 +426,10 @@ struct RoomSpaceSheet: View {
         switch action {
         case .caches: navigate(.clean)
         case .developer: navigate(.developer)
-        case .diskMap: navigate(.disk)
+        case .diskMap:
+            if let path = RoomSpaceWords.location(for: part, in: insights.homeTree?.tree) {
+                insights.openHomeLocation(path)
+            }
         case .trash, .mail, .messages: break
         }
     }

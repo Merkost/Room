@@ -10,6 +10,19 @@ struct RoomShortfallTests {
                           goneBytes: gone, observedGain: gain, attributionUncertain: uncertain, stage: stage)
     }
 
+    @Test func laterReadingsCanNarrowAGapOnlyOnTheSameDisk() {
+        let old = entry(stage: .emptiedNoGain, gone: 20_000_000_000, gain: 0)
+        func check(_ amount: Int64, _ device: UInt64 = 1, _ delay: TimeInterval = 90) -> Int64? {
+            RoomShortfall.missing(old, latest: .init(freeBytes: amount, device: device,
+                                                    at: old.lastChecked.addingTimeInterval(delay)))
+        }
+        #expect(check(40_000_000_000) == old.goneBytes)
+        #expect(check(65_000_000_000) == 5_000_000_000)
+        #expect(check(70_000_000_000) == nil)
+        #expect(check(70_000_000_000, 2) == old.goneBytes)
+        #expect(check(70_000_000_000, 1, -1) == old.goneBytes)
+    }
+
     @Test func aLargeGapAfterEmptyingIsNamed() {
         #expect(RoomShortfall.missing(entry(stage: .emptiedNoGain, gone: 20_000_000_000, gain: 0)) == 20_000_000_000)
         #expect(RoomShortfall.missing(entry(stage: .emptied, gone: 20_000_000_000, gain: 12_000_000_000)) == 8_000_000_000)

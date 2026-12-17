@@ -110,6 +110,13 @@ nonisolated struct RoomOverviewHistoryGrowth: Equatable, Sendable {
     let name: String
     let bytes: Int64
     let measuredAt: Date
+    let path: String
+    let comparedFrom: Date
+
+    func covers(receiptDate: Date, receiptDevice: UInt64?, measuredDevice: UInt64?) -> Bool {
+        guard let receiptDevice, receiptDevice == measuredDevice else { return false }
+        return comparedFrom <= receiptDate && receiptDate < measuredAt
+    }
 
     static func between(_ earlier: RoomStoredTree?, _ current: RoomStoredTree?, volume: String?,
                         now: Date, calendar: Calendar) -> Self? {
@@ -121,6 +128,15 @@ nonisolated struct RoomOverviewHistoryGrowth: Equatable, Sendable {
               (floor...monday).contains(earlier.scannedAt),
               current.scannedAt >= monday, current.scannedAt > earlier.scannedAt,
               current.scannedAt <= now else { return nil }
+
+        return largest(earlier, current, volume: volume, now: now).first
+    }
+
+    /// Report only measured folder pairs. A missing retained row can also mean it was folded into Other.
+    static func largest(_ earlier: RoomStoredTree?, _ current: RoomStoredTree?, volume: String?,
+                        now: Date) -> [Self] {
+        guard let earlier, let current, RoomCompare.isAvailable(current: current, previous: earlier),
+              current.volumeUUID == volume, current.scannedAt <= now else { return [] }
 
         func indexedFolders(_ node: RoomTreeNode) -> [String: RoomTreeNode] {
             var index: [String: RoomTreeNode] = [:]
@@ -141,11 +157,19 @@ nonisolated struct RoomOverviewHistoryGrowth: Equatable, Sendable {
                   folder.allocatedBytes > before.allocatedBytes else { return nil }
             return (path, folder.name, folder.allocatedBytes - before.allocatedBytes)
         }
-        let winner = changes.sorted {
+        let ranked = changes.sorted {
             if $0.bytes != $1.bytes { return $0.bytes > $1.bytes }
             if $0.path.count != $1.path.count { return $0.path.count > $1.path.count }
             return $0.path < $1.path
-        }.first
-        return winner.map { Self(name: $0.name, bytes: $0.bytes, measuredAt: current.scannedAt) }
+        }
+        var result: [Self] = []
+        for row in ranked {
+            guard !result.contains(where: { RoomHomeMap.nests($0.path, row.path) || RoomHomeMap.nests(row.path, $0.path) })
+            else { continue }
+            result.append(Self(name: row.name, bytes: row.bytes, measuredAt: current.scannedAt,
+                               path: row.path, comparedFrom: earlier.scannedAt))
+            if result.count == 3 { break }
+        }
+        return result
     }
 }

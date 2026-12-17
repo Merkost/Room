@@ -35,14 +35,16 @@ Found something that could be better? [Open an issue](https://github.com/Merkost
 
 ## What it does
 
-- **Overview** shows free space and how much more you could have. *Where is my space* shows what is used in four groups, with names you know, and says what it can’t see.
-- **Disk Map** turns folders into rooms sized by what they hold. See the biggest files at once however deep they sit, step inside, compare scans, save views, and move around with the keyboard.
-- **Clean Up** draws everything that could go in one picture: caches, old build folders, and big files you haven't changed for months. Press one and its dots move into the space you get back. It also says what removing each one would cost.
+This page describes the source on `main`. Exact copies, Quick Refresh and weekly folder changes are in development for 1.4.0. The [latest Direct download](https://github.com/Merkost/Room/releases/latest) is still 1.3.0.
+
+- **Overview** shows free space, what you can review in Room or Finder, and any folders the scan missed. Open the change line to see which folders grew between complete scans of the same disk.
+- **Disk Map** sizes folders, lists the largest files, and compares dated scans. For repeated checks of one approved folder, choose **Folders → Prepare Quick Refresh**. [How refresh works](docs/MAP-REFRESH.md).
+- **Clean Up** brings caches, old builds and large untouched files together. Circles select items for review. Arrows reveal them in Finder. **Exact copies** compares local files in a folder you choose.
 - **Developer** sizes project build folders, simulators, Android images, Gradle storage and what AI tools keep, on one screen.
 - **Memory** shows pressure over time, compression, swap, and what uses the most.
-- **History** keeps a receipt for every move, so unchanged items can be put back until you empty Trash.
+- **History** keeps receipts for moves made in Room. It checks what’s still in Trash, what can be restored, and how free space changed.
 - **Menu bar** shows free space or memory.
-- **Make room** suggests what to review for a space goal. You can drop a folder into Room to scan it or share a picture of your storage without file names.
+- **Make room** suggests a one-time plan on the selected disk. Choose **Keep dependencies** to leave downloads and mixed build folders in place. Your ongoing free-space goal stays the same.
 - **In the direct edition**, Sort through lets you work through big files one at a time. Apps you haven't opened shows apps macOS last recorded opening at least six months ago, or has no record of opening.
 
 On a Mac with Apple Intelligence ready, an on-device model can describe large folders. It sees names, sizes, dates and file types, never file contents, and it can never make something removable on its own say.
@@ -61,6 +63,7 @@ The App Store edition is sandboxed. The direct edition, [downloaded from GitHub]
 | --- | --- | --- |
 | What can move to Trash | npm downloads older than 30 days that pass a local SHA-512 check, after you approve each folder. | A wider cache catalog, project build folders, and files or folders you tick on the Disk Map, each after a review. |
 | Developer | Reports sizes and leaves everything in place. | Also moves ticked build folders, reviews finished Git worktrees, and shows commands for tools that clean themselves (Room never runs them). |
+| Exact copies | Review matches in Finder. | Choose a copy to keep, select others and review the move. Protected items stay in Finder. |
 | Memory | Monitoring and suggestions. | Also a review for quitting selected apps normally. |
 | Alerts | None. | Optional notice when the disk is filling. |
 | Access | Folders you choose. | Your home folder; Full Disk Access is optional. |
@@ -68,9 +71,9 @@ The App Store edition is sandboxed. The direct edition, [downloaded from GitHub]
 
 ## How Room keeps your files safe
 
-- Scanning only reads.
+- Disk Map reads metadata. Exact copies reads file contents only when you start a comparison. Hashes and keeper choices stay in memory.
 - Nothing moves without a review that names what will move and what it costs.
-- Everything moves to Trash. Room never deletes permanently and never empties Trash, so space returns when you empty it.
+- Room moves items to Trash and never empties it. Shared blocks, open files and snapshots can delay or reduce the space you get back.
 - Items are checked again immediately before they move, and anything newly risky is refused.
 - Restore checks the item and its original location first, and never overwrites.
 

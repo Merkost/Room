@@ -1,13 +1,12 @@
 import RoomCore
-// Compiled reference (DISK-MAP-SPEC.md §7.3). Proposed path: Sources/RoomApp/DiskMap/RoomCompare.swift.
-// Compare is two real maps of the same root: the previous tree (≥ 3 days older, RoomTreeCatalog) and the current
-// one. The board's "Monday + this week's Room growth" estimate waits for many Rooms (Job D) and is not built here.
 import Foundation
 
 nonisolated enum RoomCompare {
     static func isAvailable(current: RoomStoredTree?, previous: RoomStoredTree?) -> Bool {
-        guard let current, let previous, current.rootID == previous.rootID, !previous.cancelled else { return false }
-        return current.scannedAt.timeIntervalSince(previous.scannedAt) >= RoomTreeCatalog.previousMinimumAge
+        guard let current, let previous, current.rootID == previous.rootID, !current.rootID.isEmpty,
+              !current.isPartial, !previous.isPartial, let disk = current.volumeUUID, !disk.isEmpty,
+              previous.volumeUUID == disk else { return false }
+        return previous.scannedAt < current.scannedAt
     }
 
     struct Row: Equatable, Sendable {
@@ -23,17 +22,22 @@ nonisolated enum RoomCompare {
         var byName: [String: Row] = [:]
         for c in then.children { byName[c.name] = Row(name: c.name, then: c.allocatedBytes, now: nil) }
         for c in now.children { byName[c.name, default: Row(name: c.name, then: nil, now: nil)].now = c.allocatedBytes }
-        return byName.values.sorted { $0.change != $1.change ? $0.change > $1.change : $0.name < $1.name }
+        return byName.values.sorted {
+            let a = $0.then != nil && $0.now != nil
+            let b = $1.then != nil && $1.now != nil
+            if a != b { return a }
+            return a && $0.change != $1.change ? $0.change > $1.change : $0.name < $1.name
+        }
     }
 
     /// 16 §8.3 diskmap.compare.readout: "studio-kmp: 18.4 GB on Mon 9 Nov → 21.6 GB now (+3.2 GB)".
     /// A side the map did not keep says "not listed", never 0 GB.
-    static func readout(_ row: Row, thenLabel: String, format: (Int64) -> String) -> String {
+    static func readout(_ row: Row, thenLabel: String, currentLabel: String = "now", format: (Int64) -> String) -> String {
         let a = row.then.map(format) ?? "not listed"
         let b = row.now.map(format) ?? "not listed"
-        guard row.then != nil, row.now != nil else { return "\(row.name): \(a) on \(thenLabel) → \(b) now" }
+        guard row.then != nil, row.now != nil else { return "\(row.name): \(a) on \(thenLabel) → \(b) \(currentLabel)" }
         let sign = row.change > 0 ? "+" : row.change < 0 ? "−" : "±"
-        return "\(row.name): \(a) on \(thenLabel) → \(b) now (\(sign)\(format(abs(row.change))))"
+        return "\(row.name): \(a) on \(thenLabel) → \(b) \(currentLabel) (\(sign)\(format(abs(row.change))))"
     }
 }
 

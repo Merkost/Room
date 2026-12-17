@@ -536,6 +536,59 @@ public actor CacheEngine {
         return receipts
     }
 
+    /// Cheap, read-only eligibility. Do not request write grants, scan whole cache trees or hash npm
+    /// content on opening History. Restore repeats the checks and authenticates the full fingerprint.
+    package func recoveryOptions(_ receipt: ActivityReceipt) -> [UUID: RoomRestoreState] {
+        var result: [UUID: RoomRestoreState] = [:]
+        for item in receipt.items where item.status == .trashed {
+            if Task.isCancelled { break }
+            result[item.id] = recoveryOption(item)
+        }
+        return result
+    }
+
+    private func recoveryOption(_ item: ActivityItem) -> RoomRestoreState {
+        guard let url = item.trashURL, let identity = item.trashIdentity, item.trashFingerprint != nil,
+              Self.sameObject(identity, item.originalIdentity) else { return .unavailable }
+        do {
+            _ = try restoreDestination(for: item)
+            #if ROOM_APP_STORE
+            guard let scope = try? restoreTrashAccess(item, approvedTrashItems: []) else {
+                return RoomTrashProbe.bookmark(item.trashAccessBookmark) == .noSuchFile ? .unavailable : .needsAccess
+            }
+            defer { if scope.scoped { scope.url.stopAccessingSecurityScopedResource() } }
+            #endif
+            try validateTrashLocation(url, originalURL: item.originalURL)
+            try Self.validateAncestors(url)
+            let found = try Self.metadata(url)
+            return found.owner == getuid() && Self.sameRecoveryRoot(found.identity, identity) ? .ready : .unavailable
+        } catch {
+            if Self.restoreSkip(error) == .occupied { return .occupied }
+            #if ROOM_APP_STORE
+            if Self.restoreSkip(error) == .access { return .needsAccess }
+            #endif
+            return .unavailable
+        }
+    }
+
+    private func restoreDestination(for item: ActivityItem) throws -> CacheRoot {
+        guard let root = recoveryRoot(item.rootID) else {
+            throw EngineError.message("This receipt refers to a location outside the cache catalogue.")
+        }
+        try Self.validateCandidatePath(item.originalURL, root: root)
+        let anchor = root.anchorURL
+        try Self.validateAncestors(anchor)
+        let anchorMetadata = try Self.metadata(anchor)
+        guard anchorMetadata.owner == getuid(), Self.sameObject(anchorMetadata.identity, item.rootIdentity) else {
+            throw EngineError.restore(.changed, "The original cache folder was replaced. Restore this item manually from Trash.")
+        }
+        try validateRestoreParent(item)
+        guard !Self.existsWithoutFollowingLinks(item.originalURL) else {
+            throw EngineError.restore(.occupied, "A newer item already exists at the original location. It was kept; the previous item remains in Trash.")
+        }
+        return root
+    }
+
     public func restore(receiptID: UUID, approvedTrashItems: [URL] = []) async -> RestoreReport {
         guard activeCleanup == nil else {
             let issue = ScanIssue(url: activityDirectory, message: "Wait for the current cleanup to finish.")
@@ -560,20 +613,7 @@ public actor CacheEngine {
                 let trashScope = try restoreTrashAccess(item, approvedTrashItems: approvedTrashItems)
                 defer { if trashScope.scoped { trashScope.url.stopAccessingSecurityScopedResource() } }
                 #endif
-                guard let root = recoveryRoot(item.rootID) else {
-                    throw EngineError.message("This receipt refers to a location outside the cache catalogue.")
-                }
-                try Self.validateCandidatePath(item.originalURL, root: root)
-                let anchor = root.anchorURL
-                try Self.validateAncestors(anchor)
-                let anchorMetadata = try Self.metadata(anchor)
-                guard anchorMetadata.owner == getuid(), Self.sameObject(anchorMetadata.identity, item.rootIdentity) else {
-                    throw EngineError.restore(.changed, "The original cache folder was replaced. Restore this item manually from Trash.")
-                }
-                try validateRestoreParent(item)
-                guard !Self.existsWithoutFollowingLinks(item.originalURL) else {
-                    throw EngineError.restore(.occupied, "A newer item already exists at the original location. It was kept; the previous item remains in Trash.")
-                }
+                let root = try restoreDestination(for: item)
                 guard let trashURL = item.trashURL, let identity = item.trashIdentity,
                       let fingerprint = item.trashFingerprint else {
                     throw EngineError.message("This item is in Trash, but automatic recovery information is incomplete. Restore it from Finder’s Trash.")

@@ -20,10 +20,16 @@ extension RoomScanEverything {
             let unreadable = model.measuredSourceCount > 0 && model.readableSourceCount == 0
             return Reading(
                 running: model.isScanning, finished: model.hasReport,
-                problem: !model.isScanning && model.hasReport && unreadable ? "Couldn’t read" : nil,
+                problem: model.isPartialScan ? "Scan incomplete" : !model.isScanning && model.hasReport && unreadable ? "Couldn’t read" : nil,
                 fraction: counted ? Double(model.scannedLocationCount) / Double(model.scanLocationCount) : nil,
                 detail: counted ? "\(model.scannedLocationCount) of \(model.scanLocationCount) places" : "Finding places",
                 figure: model.clearableBytes > 0 ? "\(RoomFormat.gb(model.clearableBytes)) could go" : "All clear")
+        }, needsAccess: {
+            #if ROOM_APP_STORE
+            model.approvedStoreFolderCount == 0
+            #else
+            false
+            #endif
         })
     }
 
@@ -41,10 +47,11 @@ extension RoomScanEverything {
             let fresh = report.map { $0.scannedAt >= since && !$0.cancelled } ?? false
             return Reading(
                 running: insights.isScanningDisk && insights.isMappingHome, pending: insights.isChoosingDiskFolder && !insights.isScanningDisk,
-                finished: fresh, fraction: total > 0 ? Double(measured) / Double(total) : nil,
+                finished: fresh, problem: fresh && report?.isPartial == true ? "Some folders couldn’t be read" : nil,
+                fraction: total > 0 ? Double(measured) / Double(total) : nil,
                 detail: total > 0 ? "\(measured) of \(total) folders" : "Scanning",
                 figure: report.map { RoomFormat.gb($0.allocatedBytes) })
-        })
+        }, needsAccess: { !insights.hasRememberedHomeAccess })
     }
 
     private static func developer(_ model: RoomDeveloperModel) -> Source {
@@ -56,12 +63,13 @@ extension RoomScanEverything {
             return Reading(
                 running: model.isScanning,
                 finished: !parts.isEmpty && done == parts.count,
+                problem: model.projectScan?.partial == true ? "Some projects weren’t fully measured" : nil,
                 fraction: parts.isEmpty ? nil : Double(done) / Double(parts.count),
                 detail: parts.first(where: \.isReading).map { "Scanning \(RoomScanTile.spoken($0.title))" } ?? "Scanning",
                 // With no folders set up only the worktrees are read, and the folder total would say zero.
                 figure: model.scanParts.isEmpty ? model.worktrees?.measuredBytes.map { RoomFormat.gb($0) } ?? "Scanned"
                     : RoomFormat.gb(model.headline.total))
-        })
+        }, needsAccess: { model.needsHomeAccess })
     }
 
     private static func memory(_ insights: RoomInsightsModel) -> Source {

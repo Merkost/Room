@@ -15,6 +15,53 @@ struct RoomCleanUpTests {
                         kind: .media, changedAt: now.addingTimeInterval(-months * 30.4 * 86_400))
     }
 
+    @Test func npmRulesGoUnderDetailsOnlyForAStoreSelectionOfVerifiedDownloads() {
+        let npm = RoomCleanupReview.Row(id: "one-item", name: "Download", bytes: 22, consequence: "Digest and age",
+            entryIDs: [UUID()], parentFolders: ["/cache/a"], sourceID: "npm-downloads")
+        let other = RoomCleanupReview.Row(id: "logs", name: "Logs", bytes: 30, consequence: "Logs go away",
+            entryIDs: [UUID()], parentFolders: ["/cache/b"])
+        var review = RoomCleanupReview(rows: [npm, other], selected: [npm.id], store: true)
+        #expect(review.onlyVerifiedNPM)
+        let summary = RoomReviewWords.body(.caches, comesBack: true, verifiedNPM: review.onlyVerifiedNPM)
+        #expect(summary.hasPrefix("May download again. Offline installs may fail."))
+        #expect(summary.contains("empty Trash"))
+        #expect(!summary.contains("SHA512"))
+        #expect(review.beforeYouMove(keptBytes: nil, keptExample: nil, format: String.init) == ["Digest and age"])
+        review.toggle(other.id)
+        #expect(!review.onlyVerifiedNPM)
+        review.toggle(other.id)
+        review.store = false
+        #expect(!review.onlyVerifiedNPM)
+    }
+
+    @Test func distinguishesRoomReviewFromFinderWithoutCountingTheSelectionTwice() {
+        var build = item("build", gb: 11, part: .builds)
+        var movie = item("movie", gb: 33, part: .untouched)
+        build.tickable = false
+        movie.tickable = false
+        let finder = RoomCleanUpList.destinations([build, movie])
+        #expect(finder.title == "44 GB in Finder")
+        #expect(finder.finderOnly)
+        #expect(finder.selectionHint == "Arrows open Finder.")
+        let mixed = RoomCleanUpList.destinations([build, movie, item("cache", gb: 0.503, going: 0.2)])
+        #expect(mixed.title == "503 MB in Room · 44 GB in Finder")
+        #expect(!mixed.finderOnly)
+        #expect(mixed.selectionHint == "Circles select. Arrows open Finder.")
+        #expect(RoomCleanUpList.destinations([item("cache", gb: 1)]).selectionHint == "Click to select or deselect.")
+        #expect(RoomCleanUpList.destinations([]).title.isEmpty)
+    }
+
+    @Test func approvalQueueOnlyNamesTheNextRequiredPath() {
+        let required = ["/a/cache", "/b/cache", "/c/cache"].map { URL(fileURLWithPath: $0) }
+        let queue = RoomStoreGrantPlan.queue(locations: required, granted: ["/b/cache", "/gone"], hidden: false)
+        #expect(queue.next?.path == "/a/cache")
+        #expect(queue.progress == "1 of 3 allowed")
+        let narrowed = RoomStoreGrantPlan.queue(locations: [required[1]], granted: ["/a/cache", "/b/cache"], hidden: false)
+        #expect(narrowed.next == nil)
+        #expect(narrowed.progress == "1 of 1 allowed")
+        #expect(RoomStoreGrantPlan.queue(locations: required, granted: [], hidden: true).next == nil)
+    }
+
     @Test func tickedDotsLandInTheSpaceYouGetBack() throws {
         let stage = RoomCleanUpStage.make(items: [item("a", gb: 12), item("b", gb: 6, going: 6), item("c", gb: 4, going: 1)],
                                           mode: .rooms, size: size, now: now)

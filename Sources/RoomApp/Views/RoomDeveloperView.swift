@@ -41,6 +41,7 @@ struct RoomDeveloperView: View {
     @State private var folderListHeight: CGFloat = 200
     @State private var chosen: RoomDeveloperPage.Kind?
     @State private var openChip: String?
+    @State private var showsContents = false
     private let confirmationPrefix = "developer/remove/"
 
     private var hasResults: Bool {
@@ -58,7 +59,8 @@ struct RoomDeveloperView: View {
 
     private var page: RoomDeveloperPage {
         .make(headline: model.headline, worktreesBytes: worktreesBytes, projects: projectCount,
-              clearable: canTick ? RoomDeveloperBuildFolders.staleBytes(model.projectScan, now: Date()) : 0)
+              clearable: canTick ? RoomDeveloperBuildFolders.bytes(model.projectScan, selection: model.suggestedProjects,
+                                                                       keepingDependencies: model.keepDependencies) : 0)
     }
 
     /// Projects of every kind: the build-folder search and the Gradle and Xcode review, counted once.
@@ -136,6 +138,10 @@ struct RoomDeveloperView: View {
 
     private var note: String? {
         if !model.isScanning, !unread.isEmpty { return "Not scanned yet: \(unread.formatted(.list(type: .and)))." }
+        if canTick, !model.isScanning, page.shown(chosen) != .projects, !model.buildSelection.isEmpty {
+            let count = model.buildSelection.count
+            return hide.masksNow ? "Review selected projects" : "Review \(count) \(count == 1 ? "project" : "projects")"
+        }
         return model.headline.partial || model.projectSearchPartial ? "Sizes marked ≥ are lower bounds." : nil
     }
 
@@ -233,7 +239,8 @@ struct RoomDeveloperView: View {
 
     private func rows(_ kind: RoomDeveloperPage.Kind) -> [RoomDeveloperLargestRow] {
         switch kind {
-        case .projects: RoomDeveloperLargest.projects(model.summary, scan: model.projectScan)
+        case .projects: RoomDeveloperLargest.projects(model.summary, scan: model.projectScan, suggestions: model.suggestedProjects,
+                                                          keepDependencies: model.keepDependencies)
         case .devices: RoomDeveloperLargest.devices(model.devicesReport)
         case .storage: RoomDeveloperLargest.storage(model.storageReport)
         case .aiTools: RoomDeveloperLargest.aiTools(model.aiToolsReport)
@@ -248,6 +255,8 @@ struct RoomDeveloperView: View {
 
     private func list(_ kind: RoomDeveloperPage.Kind, width: CGFloat) -> some View {
         let rows = rows(kind)
+        let selection = model.buildSelection
+        let protected = model.buildProtections
         // What can be ticked comes first; what the tools keep elsewhere is cleared with their caches.
         let ticking = kind == .projects && canTick && rows.contains { $0.buildBytes > 0 }
         return RoomListPane(title: kind.title) { beside(kind, ticking: ticking) } rows: {
@@ -256,10 +265,10 @@ struct RoomDeveloperView: View {
                     .padding(.top, RoomTokens.Space.row)
             }
             if ticking {
-                ForEach(rows.filter { $0.buildBytes > 0 }) { tickRow($0, kind: kind, width: width) }
+                ForEach(rows.filter { $0.buildBytes > 0 }) { tickRow($0, kind: kind, width: width, on: selection.contains($0.id), protected: protected) }
                 let elsewhere = rows.filter { $0.buildBytes <= 0 }
                 if !elsewhere.isEmpty {
-                    RoomListPart(title: "Kept by Gradle and Xcode").padding(.top, RoomTokens.Space.group)
+                    RoomListPart(title: model.keepDependencies ? "Kept" : "Kept by Gradle and Xcode").padding(.top, RoomTokens.Space.group)
                     ForEach(elsewhere) { plainRow($0, kind: kind, width: width, dim: true) }
                 }
             } else {
@@ -276,7 +285,23 @@ struct RoomDeveloperView: View {
     /// The one thing that can be done with the list.
     @ViewBuilder private func beside(_ kind: RoomDeveloperPage.Kind, ticking: Bool) -> some View {
         switch kind {
-        case .projects: if ticking { Text("Tick to clear old builds") }
+        case .projects:
+            HStack(spacing: RoomTokens.Space.inner) {
+                if canTick, model.projectScan?.projects.contains(where: {
+                    $0.buildFolders.contains { !$0.content.canRebuildOffline }
+                }) == true {
+                    Toggle("Keep dependencies", isOn: $model.keepDependencies)
+                        .toggleStyle(.checkbox)
+                        .help("Skip packages and mixed build folders.")
+                } else if ticking { Text("Tick to clear old builds") }
+                if model.projectScan?.buildBytes ?? 0 > 0 || model.report?.toolchains.contains(where: { $0.breakdown != nil }) == true {
+                    Button("Details") { showsContents = true }
+                        .roomLink(accent).accessibilityHint("Show builds, indexes and dependencies by project")
+                        .popover(isPresented: $showsContents) {
+                            RoomDeveloperContents(projects: model.projectScan?.projects ?? [], tools: model.report?.toolchains ?? [])
+                        }
+                }
+            }
         case .devices: EmptyView()
         #if ROOM_APP_STORE
         case .storage, .aiTools, .worktrees: EmptyView()
@@ -314,14 +339,16 @@ struct RoomDeveloperView: View {
     }
 
     /// A project with build folders: the tick says whether they go in the review.
-    private func tickRow(_ row: RoomDeveloperLargestRow, kind: RoomDeveloperPage.Kind, width: CGFloat) -> some View {
-        let on = model.buildSelection.contains(row.id)
+    private func tickRow(_ row: RoomDeveloperLargestRow, kind: RoomDeveloperPage.Kind, width: CGFloat,
+                         on: Bool, protected: [RoomProtectionPath]) -> some View {
         let project = model.projectScan?.projects.first { $0.id == row.id }
-        let folders = project?.buildFolders ?? []
+        let held = project.map { RoomDeveloperBuildFolders.overlaps($0, keptPaths: protected) } ?? true
+        let folders = project.map { RoomDeveloperBuildFolders.movable($0, keepingDependencies: model.keepDependencies) } ?? []
         return Button { model.toggleBuildFolders(row.id) } label: {
             evidence(row, kind: kind, width: width, going: on ? row.buildBytes : 0) {
                 HStack(spacing: RoomTokens.Space.row) {
-                    RoomTick(on: on)
+                    if held { Image(systemName: "lock").foregroundStyle(RoomTokens.Ink.secondary) }
+                    else { RoomTick(on: on) }
                     RoomThingIcon(path: row.path, name: row.name, fallback: row.glyph, project: row.project)
                 }
             }
@@ -330,14 +357,14 @@ struct RoomDeveloperView: View {
         }
         .buttonStyle(RoomHoverButtonStyle(cornerRadius: RoomTokens.Radius.row))
         .padding(.horizontal, -RoomTokens.Space.row)
-        .disabled(model.isScanning)
-        .help(hide.masksNow ? "" : ([project.map(RoomDeveloperBuildFolders.summary) ?? ""]
+        .disabled(model.isScanning || held)
+        .help(held ? "Kept by your selection or a Never Suggest rule." : hide.masksNow ? "" : ([project.map(RoomDeveloperBuildFolders.summary) ?? ""]
             + folders.map { "\($0.name)  \(RoomFormat.gb($0.bytes))" }).joined(separator: "\n"))
         .accessibilityLabel(RoomDeveloperWords.rowLabel(name: row.name,
             summary: project.map(RoomDeveloperBuildFolders.summary) ?? "", meta: row.meta, hidden: hide.masksNow))
         .accessibilityValue("\(hide.masksNow ? "size hidden" : RoomFormat.gb(row.buildBytes)) of build folders, \(on ? "chosen" : "not chosen")")
         .accessibilityAddTraits(on ? [.isSelected] : [])
-        .accessibilityHint("Toggles this project's build folders in the review")
+        .accessibilityHint(held ? "Protected by your rules" : "Toggles this project's build folders in the review")
         .contextMenu {
             finderItem(row.path)
             ForEach(Array(folders.enumerated()), id: \.element.id) { index, folder in

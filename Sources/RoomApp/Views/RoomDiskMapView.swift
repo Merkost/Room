@@ -97,7 +97,8 @@ struct RoomDiskMapView: View {
         GeometryReader { geometry in
             let contentWidth = geometry.size.width - screenInsets.leading - screenInsets.trailing
             let isWide = contentWidth >= RoomTokens.Map.inspectorBreakpoint
-            let top = geometry.frame(in: .named(RoomScreenScaffold<EmptyView>.space)).minY
+            let screenSpace = RoomScreenScaffold<EmptyView>.space
+            let top = geometry.frame(in: .named(screenSpace)).minY
             VStack(alignment: .leading, spacing: RoomTokens.Space.inner) {
                 // Before there is a map its start screen holds the folder choices, and while one is made there is nothing
                 // to switch between.
@@ -155,7 +156,7 @@ struct RoomDiskMapView: View {
             // The inspector keeps clear of a title bar this window draws itself, which put the headline lower than on
             // every other screen.
             .visualEffect { screen, area in
-                screen.offset(y: top - area.frame(in: .named(RoomScreenScaffold<EmptyView>.space)).minY)
+                screen.offset(y: top - area.frame(in: .named(screenSpace)).minY)
             }
             .inspector(isPresented: $showsInspector) {
                 inspector
@@ -356,8 +357,13 @@ struct RoomDiskMapView: View {
             Button(RoomCommandBar.Action.chooseFolder.title, action: insights.chooseDiskFolder)
                 .disabled(!insights.canChooseDiskLocation)
             if showsMap, model.current != nil {
-                Button(model.current?.cancelled == true ? "Scan This Folder Again" : "Scan This Folder Again", action: insights.rescanDisk)
+                Button("Scan This Folder Again", action: insights.rescanDisk)
                     .disabled(!insights.canRescanDisk)
+                if insights.canQuickRefresh {
+                    Button(insights.quickRefreshReady ? "Quick Refresh" : "Prepare Quick Refresh", action: insights.quickRefreshDisk)
+                        .help("Scan once, then verify each folder before reusing unchanged sizes. Applies to this map until you leave it.")
+                        .accessibilityIdentifier("RoomDiskQuickRefresh")
+                }
             }
             if !insights.accessFolders.isEmpty {
                 Divider()
@@ -564,10 +570,13 @@ struct RoomDiskMapView: View {
                             // The map takes the room the window has (no dead band under it at any height).
                             .frame(minHeight: RoomTokens.Screen2.mapMinHeight, maxHeight: .infinity)
                             .layoutPriority(1)
-                    } else if layout == .compare, let compared = model.comparison {
-                        RoomCompareOverlay(earlier: compared.earlier, current: level, earlierDate: compared.date, hidden: hidden) {
+                    } else if layout == .compare, let date = model.current?.scannedAt, model.canCompare {
+                        RoomCompareOverlay(references: model.comparisons, current: level, currentDate: date,
+                                           hidden: hidden, open: { path in
+                            filter = nil
                             layout = .map
-                        }
+                            model.show(path)
+                        }, close: { layout = .map })
                         .frame(minHeight: RoomTokens.Screen2.mapMinHeight, maxHeight: .infinity)
                     } else {
                         RoomLargestTable(level: visible, hidden: hidden, selection: model.selectedPath) {
@@ -751,6 +760,7 @@ struct RoomDiskMapView: View {
     }
 
     private var footerNote: String {
+        if let note = insights.quickRefreshNote, protectionNote == nil { return note }
         guard layout == .map, ticksAvailable else { return "Room reads sizes only. Nothing moves from here" }
         return protectionNote ?? "Nothing moves without a review"
     }

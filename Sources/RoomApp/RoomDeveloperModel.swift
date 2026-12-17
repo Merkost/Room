@@ -140,7 +140,35 @@ final class RoomDeveloperModel {
     /// Where the build-folder search is: nil when this scan does not include it.
     private(set) var buildFoldersState: RoomDeveloperScanPart.State?
     /// Projects whose build folders are ticked, by project path.
-    private(set) var buildSelection: Set<String> = []
+    private var tickedProjects: Set<String> = []
+    var keepDependencies = false
+    var ignoreStore: RoomIgnoreStore?
+
+    var buildProtections: [RoomProtectionPath] {
+        RoomSortKeep.currentPaths(sortKeeps?.records ?? [], at: Date())
+            + (ignoreStore?.rules ?? []).map { RoomProtectionPath($0.path) }
+    }
+
+    var suggestedProjects: Set<String> {
+        guard buildFoldersState != .stopped else { return [] }
+        return RoomDeveloperBuildFolders.suggested(projectScan, now: Date(), keeps: sortKeeps?.records ?? [],
+                                                    ignored: ignoreStore?.rules ?? [], keepDependencies: keepDependencies)
+    }
+
+    /// Read through the current rules, even in the turn before the window has reconciled its ticks.
+    var buildSelection: Set<String> {
+        guard !tickedProjects.isEmpty else { return [] }
+        let paths = buildProtections
+        return Set((projectScan?.projects ?? []).filter {
+            tickedProjects.contains($0.id) && !RoomDeveloperBuildFolders.overlaps($0, keptPaths: paths)
+                && !RoomDeveloperBuildFolders.movable($0, keepingDependencies: keepDependencies).isEmpty
+        }.map(\.id))
+    }
+
+    func reconcileBuildSelection() {
+        tickedProjects = buildSelection
+    }
+
     @ObservationIgnored private var buildTask: Task<Void, Never>?
     /// Large folders no rule covers; nil until the person asks to have them described.
     private(set) var otherFolders: DeveloperOtherFolders.Result?
@@ -330,7 +358,7 @@ final class RoomDeveloperModel {
 
     private func discardResults() {
         report = nil; devicesReport = nil; storageReport = nil; aiToolsReport = nil; summary = nil
-        projectScan = nil; buildSelection = []
+        projectScan = nil; tickedProjects = []
         discardOthers()
     }
 
@@ -458,7 +486,7 @@ final class RoomDeveloperModel {
         buildTask?.cancel(); buildTask = nil; buildFoldersState = nil
         activityCenter?.clear(.developer)
         report = nil; devicesReport = nil; storageReport = nil; aiToolsReport = nil; summary = nil; resourceProgress = ""
-        projectScan = nil; buildSelection = []
+        projectScan = nil; tickedProjects = []
         discardOthers()
     }
 
@@ -640,13 +668,13 @@ final class RoomDeveloperModel {
             defer { close() }
             let result = await read(home, skipped, progress)
             await self?.sortKeeps?.load()
+            await self?.ignoreStore?.load()
             guard let self, self.generation == token else { return }
             let cancelled = Task.isCancelled
             self.projectScan = result
             // A stopped search suggests nothing: what it saw of each project may be too little to judge.
-            self.buildSelection = cancelled ? [] : RoomDeveloperBuildFolders.suggested(
-                result, now: Date(), keeps: self.sortKeeps?.records ?? [])
             self.buildFoldersState = cancelled ? .stopped : .done
+            self.tickedProjects = self.suggestedProjects
         }
     }
 
@@ -658,25 +686,29 @@ final class RoomDeveloperModel {
     }
 
     func toggleBuildFolders(_ projectID: String) {
-        guard !isScanning, projectScan?.projects.contains(where: { $0.id == projectID && $0.buildBytes > 0 }) == true else { return }
-        if buildSelection.remove(projectID) == nil { buildSelection.insert(projectID) }
+        guard !isScanning, let project = projectScan?.projects.first(where: { $0.id == projectID }),
+              !RoomDeveloperBuildFolders.movable(project, keepingDependencies: keepDependencies).isEmpty,
+              !RoomDeveloperBuildFolders.overlaps(project, keptPaths: buildProtections) else { return }
+        if tickedProjects.remove(projectID) == nil { tickedProjects.insert(projectID) }
     }
 
     func untickBuilds(overlapping kept: RoomProtectionPath) {
         let projects = (projectScan?.projects ?? []).filter {
-            buildSelection.contains($0.id) && RoomDeveloperBuildFolders.overlaps($0, keptPaths: [kept])
+            tickedProjects.contains($0.id) && RoomDeveloperBuildFolders.overlaps($0, keptPaths: [kept])
         }
-        buildSelection.subtract(projects.map(\.id))
+        tickedProjects.subtract(projects.map(\.id))
     }
 
     var selectedBuildBytes: Int64 {
-        RoomDeveloperBuildFolders.bytes(projectScan, selection: buildSelection)
+        RoomDeveloperBuildFolders.bytes(projectScan, selection: buildSelection, keepingDependencies: keepDependencies)
     }
 
     /// The ticked folders, for the review sheet.
     var selectedBuildFolders: [(url: URL, project: URL, name: String, bytes: Int64)] {
-        (projectScan?.projects ?? []).filter { buildSelection.contains($0.id) }.flatMap { project in
-            project.buildFolders.map { ($0.url, project.url, project.name + " · " + $0.name, $0.bytes) }
+        let selection = buildSelection
+        return (projectScan?.projects ?? []).filter { selection.contains($0.id) }.flatMap { project in
+            RoomDeveloperBuildFolders.movable(project, keepingDependencies: keepDependencies)
+                .map { ($0.url, project.url, project.name + " · " + $0.name, $0.bytes) }
         }
     }
 
@@ -686,14 +718,14 @@ final class RoomDeveloperModel {
         let moved = Set(receipt.items.filter { $0.status == .trashed }.map(\.originalPath))
         guard !moved.isEmpty else { return }
         projectScan = RoomDeveloperBuildFolders.removing(moved, from: scan)
-        buildSelection = buildSelection.filter { id in projectScan?.projects.contains { $0.id == id && $0.buildBytes > 0 } == true }
+        tickedProjects = buildSelection.filter { id in projectScan?.projects.contains { $0.id == id && $0.buildBytes > 0 } == true }
     }
 
     #if DEBUG
     /// Screenshot fixture only.
     func debugInstall(projects: DeveloperProjectScan) {
         projectScan = projects
-        buildSelection = RoomDeveloperBuildFolders.suggested(projects, now: Date())
+        tickedProjects = suggestedProjects
     }
     #endif
 

@@ -1,6 +1,6 @@
 # Mac App Store listing
 
-For version 1.3.0. Name, subtitle, keywords, description and screenshots change only with a new version; **promotional text can change at any time**.
+Draft for version 1.4.0. Name, subtitle, keywords, description and screenshots change only with a new version; **promotional text can change at any time**.
 
 ## Name
 
@@ -43,8 +43,9 @@ FOR DEVELOPERS
 CLEAN WITH A WAY BACK
 • Clean Up shows caches, old builds and big untouched files together.
 • This edition moves one thing to Trash: npm downloads older than 30 days that pass a check on your Mac.
-• You approve the exact folders first.
-• History restores items until you empty Trash. Room never empties Trash.
+• You approve each folder, then confirm the move.
+• Exact copies compares local files in a folder you choose. Review matches in Finder.
+• History can put unchanged items back if their original locations are free. Room never empties Trash.
 
 KEEP MEMORY IN VIEW
 • Memory pressure, compression, swap and what uses the most.
@@ -55,19 +56,17 @@ No account, no ads, no in-app purchases, and no data collected. On a Mac with Ap
 
 Requires a Mac with Apple silicon running macOS 26 or later. In English.
 
-## What’s New in 1.3.0
+## What’s New in 1.4.0
 
-A clearer picture, faster.
+Find what grew and decide what stays.
 
-• A new icon: space, made.
-• Scans are faster and fill in as folders are read.
-• Press Space on a file to look before you decide.
-• Drop a folder on Room to map it.
-• Share a picture of your storage, with no names in it.
-• Clean Up shows caches, old builds and big untouched files together.
-• Disk Map lists the biggest things at any depth.
-• Go to finds files by name and shows them on the Disk Map.
-• History shows what is still waiting in Trash.
+• See which folders grew this week and open them in Disk Map.
+• Find exact copies in a folder you choose. Review them in Finder.
+• Try Quick Refresh for repeat scans of larger folders.
+• See what Room can move and what needs Finder.
+• Retry the parts of a scan that need folder access.
+• Make room picks a closer fit on the right disk.
+• History separates estimates from measured free space and checks what you can restore.
 
 ## Screenshots
 

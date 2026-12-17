@@ -94,6 +94,37 @@ struct RoomStoreAccessTests {
         #expect(state.starts == state.ends)
     }
 
+    @Test func cancelOnThirdApprovalLeavesFilesAndOnlyStillNeededGrants() async throws {
+        let fixture = try StoreAccessFixture()
+        defer { fixture.remove() }
+        let state = StorePickerState()
+        let review = RoomStoreFolderReview(picker: { _, _ in state.selected },
+            beginScope: { _ in state.starts += 1; return true }, endScope: { _ in state.ends += 1 })
+        let parents = [fixture.cache, fixture.trash, fixture.root.appendingPathComponent("last", isDirectory: true)]
+        try FileManager.default.createDirectory(at: parents[2], withIntermediateDirectories: false)
+        let data = Data([2, 3, 7])
+        for parent in parents { try data.write(to: parent.appendingPathComponent("payload")) }
+        try review.prepare(parents)
+        for parent in parents.prefix(2) {
+            state.selected = parent
+            try await review.allow(parent)
+        }
+        state.selected = nil
+        try await review.allow(parents[2])
+        #expect(!review.allGranted)
+        let progress = RoomStoreGrantPlan.queue(locations: review.locations, granted: review.grantedPaths, hidden: false)
+        #expect(progress.progress == "2 of 3 allowed" && progress.next == parents[2])
+        review.narrow(to: [parents[1].path, parents[2].path])
+        #expect(review.grantedPaths == [parents[1].path])
+        state.selected = parents[2]
+        try await review.allow(parents[2])
+        #expect(review.allGranted)
+        try review.validate(exactly: [parents[1], parents[2]])
+        for parent in parents { #expect(try Data(contentsOf: parent.appendingPathComponent("payload")) == data) }
+        review.discard()
+        #expect(state.starts == state.ends)
+    }
+
     @Test func exactPhysicalApprovalRejectsParentsLinksAndReplacements() async throws {
         let fixture = try StoreAccessFixture()
         defer { fixture.remove() }

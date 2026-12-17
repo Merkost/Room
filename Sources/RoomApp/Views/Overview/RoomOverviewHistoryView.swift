@@ -13,67 +13,13 @@ nonisolated enum RoomOverviewHistoryCopy {
     }
 }
 
-struct RoomOverviewHistoryLink: View {
+struct RoomOverviewHistoryPopover: View {
     let log: RoomVolumeSampleLog
     let goal: Int64?
     let latestReceipt: RoomMakeRoomEntry?
-    let earlierMap: RoomStoredTree?
-    let currentMap: RoomStoredTree?
-
-    @Environment(\.roomAccent) private var accent
-    @Environment(\.roomHide) private var hide
-    @FocusState private var linkFocused: Bool
-    @State private var showsHistory = false
-    @State private var clock = Date.now
-
-    var body: some View {
-        let calendar = Calendar.autoupdatingCurrent
-        let change = log.change(now: clock, calendar: calendar)
-        let growth = RoomOverviewHistoryGrowth.between(earlierMap, currentMap,
-            volume: log.latest?.volumeID, now: clock, calendar: calendar)
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: RoomTokens.Space.inner) { line(change, growth: growth); link(growth: growth) }
-            VStack(alignment: .leading, spacing: RoomTokens.Space.tight) { line(change, growth: growth); link(growth: growth) }
-        }
-        .font(RoomTokens.Typography.body)
-        .onChange(of: log.latest?.at, initial: true) { _, _ in clock = .now }
-        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in clock = .now }
-        .onReceive(NotificationCenter.default.publisher(for: .NSSystemClockDidChange)) { _ in clock = .now }
-    }
-
-    @ViewBuilder private func line(_ change: RoomVolumeChange, growth: RoomOverviewHistoryGrowth?) -> some View {
-        if case .since(let date, let bytes) = change {
-            let amount = RoomFormat.gb(abs(bytes))
-            let result = RoomOverviewHistoryCopy.volumeLine(bytes: bytes, since: date, amount: amount)
-            if date == "Monday", bytes > 0, let growth, growth.bytes > bytes / 2, !hide.masksNow {
-                Text("Since \(date): \(amount) used, mostly \(growth.name).")
-                    .foregroundStyle(RoomTokens.Ink.secondary)
-            } else {
-                RoomMaskable(result).foregroundStyle(RoomTokens.Ink.secondary)
-            }
-        }
-    }
-
-    private func link(growth: RoomOverviewHistoryGrowth?) -> some View {
-        Button { showsHistory = true } label: {
-            Label("Your week", systemImage: "chart.xyaxis.line")
-        }
-        .roomLink(accent)
-        .focused($linkFocused)
-        .accessibilityIdentifier("RoomOverviewYourWeek")
-        .popover(isPresented: $showsHistory, arrowEdge: .bottom) {
-            RoomOverviewHistoryPopover(log: log, goal: goal, latestReceipt: latestReceipt, growth: growth, now: clock)
-        }
-        .onChange(of: showsHistory) { _, showing in if !showing { linkFocused = true } }
-    }
-}
-
-private struct RoomOverviewHistoryPopover: View {
-    let log: RoomVolumeSampleLog
-    let goal: Int64?
-    let latestReceipt: RoomMakeRoomEntry?
-    let growth: RoomOverviewHistoryGrowth?
+    let growth: [RoomOverviewHistoryGrowth]
     let now: Date
+    let open: (String) -> Void
 
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomHide) private var hide
@@ -104,14 +50,14 @@ private struct RoomOverviewHistoryPopover: View {
             .labelsHidden()
             let chart = chart(history)
             if hide.masksNow {
-                chart
+                Text("Sizes hidden").frame(maxWidth: .infinity, minHeight: chartHeight)
             } else {
                 chart.accessibilityChartDescriptor(
                     RoomOverviewHistoryChartAccessibility(history: history, range: range,
                         metric: metric, domain: bounds(history), summary: readout(history))
                 )
             }
-            Text(readout(history))
+            Text(hide.masksNow ? "Sizes hidden" : readout(history))
                 .font(RoomTokens.Typography.body)
                 .foregroundStyle(RoomTokens.Ink.secondary)
                 .accessibilityHidden(true)
@@ -293,11 +239,30 @@ private struct RoomOverviewHistoryPopover: View {
             RoomMaskable("\(date): \(caption)")
                 .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
         }
-        if let growth, let goal, let latest = history.latest(for: .freeSpace)?.sample, latest.freeBytes < goal,
-           let start = history.points.first?.bucket, (start...now).contains(growth.measuredAt), !hide.masksNow {
-            let bytes = RoomFormat.gb(growth.bytes)
-            Text("\(growth.name) grew by \(bytes) between scans.")
-                .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+        if range == .week, let first = growth.first, !hide.masksNow,
+           let start = history.points.first?.bucket, (start...now).contains(first.measuredAt) {
+            let sameDay = Calendar.current.isDate(first.comparedFrom, inSameDayAs: first.measuredAt)
+            let dates = first.comparedFrom.formatted(date: .abbreviated, time: sameDay ? .shortened : .omitted)
+                + " – " + first.measuredAt.formatted(date: .abbreviated, time: sameDay ? .shortened : .omitted)
+            HStack {
+                Text("Folders that grew").font(RoomTokens.Typography.bodyStrong)
+                Spacer()
+                Text(dates).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+            }
+            ForEach(growth, id: \.path) { change in
+                Button { open(change.path) } label: {
+                    HStack {
+                        Text(change.path).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Text("+" + RoomFormat.gb(change.bytes)).monospacedDigit()
+                        Image(systemName: "chevron.right")
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(accent.text)
+                .accessibilityHint("Open in Disk Map")
+            }
         }
         if range == .twelveWeeks, metric == .freeSpace {
             if let months = history.monthsUntilGoal(goal) {

@@ -49,9 +49,23 @@ struct RoomMemoryPageTests {
 
     @Test func adviceOnlyWhenPressureAsksForIt() {
         let calm = MemoryEngine.recommendations(pressure: .normal, totalBytes: 16, swapUsedBytes: 5, processes: [])
-        #expect(RoomMemoryPage.advice(calm).isEmpty)
+        let high = [sample(60, .elevated), sample(40, .critical), sample(20, .elevated), sample(0, .critical)]
+        #expect(RoomMemoryPage.advice(calm, samples: high, now: end).isEmpty)
         let tight = MemoryEngine.recommendations(pressure: .critical, totalBytes: 16, swapUsedBytes: 5, processes: [])
-        #expect(RoomMemoryPage.advice(tight).map(\.id) == ["pressure"])
+        #expect(RoomMemoryPage.advice(tight, samples: high, now: end).map(\.id) == ["pressure"])
+        #expect(RoomMemoryPage.advice(tight, samples: [sample(0, .critical)], now: end).isEmpty)
+        #expect(RoomMemoryPage.advice(tight, samples: high, now: end.addingTimeInterval(90)).isEmpty)
+        #expect(RoomMemoryPage.advice(tight, samples: [sample(80, .critical), sample(0, .critical)], now: end).isEmpty)
+        #expect(RoomMemoryPage.advice(tight, samples: high + [sample(0)], now: end).isEmpty)
+    }
+
+    @Test func chartNamesObservedTimeGapsAndStaleReadings() {
+        let samples = [sample(900), sample(880), sample(40), sample(20), sample(0)]
+        #expect(RoomMemoryPage.chartCaption(samples, now: end) == "1 min observed · gap in readings")
+        #expect(RoomMemoryPage.chartCaption([sample(40), sample(0)], now: end) == "40 sec observed")
+        #expect(RoomMemoryPage.chartCaption([sample(40), sample(0)], now: end.addingTimeInterval(90)) == "40 sec observed · paused")
+        #expect(RoomMemoryPage.chartCaption([sample(0)], now: end) == nil)
+        #expect(RoomMemoryPage.chartCaption([], now: end) == nil)
     }
 
     @Test func aMissingReadingIsNeverZero() {

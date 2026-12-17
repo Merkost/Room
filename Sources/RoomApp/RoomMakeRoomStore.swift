@@ -19,6 +19,20 @@ final class RoomMakeRoomStore {
         storedEntries
         #endif
     }
+    /// Keep the ledger intact on a transient read failure, but never advertise stale bytes as present.
+    private var unavailable: Set<UUID> = []
+
+    private func forDisplay(_ entry: RoomMakeRoomEntry) -> RoomMakeRoomEntry {
+        guard entry.isObserved, unavailable.contains(entry.id) else { return entry }
+        var copy = entry
+        copy.stage = .unobservable
+        return copy
+    }
+
+    func displayed(_ receipt: RoomActivity) -> RoomActivity {
+        receipt.seen(entry(for: receipt.id))
+    }
+
     private(set) var hasReadReceipts = false
     private(set) var hadWriteFailure = false
     /// The last save error while `hadWriteFailure` is set; nil after the next successful save.
@@ -44,14 +58,16 @@ final class RoomMakeRoomStore {
         self.sample = sample
     }
 
-    var summary: RoomHistorySummary { RoomHistorySummary.make(entries) }
-    var latest: RoomMakeRoomEntry? { entries.max { $0.movedAt < $1.movedAt } }
+    var summary: RoomHistorySummary { RoomHistorySummary.make(entries.map { forDisplay($0) }) }
+    var latest: RoomMakeRoomEntry? { entries.max { $0.movedAt < $1.movedAt }.map { forDisplay($0) } }
 
-    func entry(for receiptID: UUID) -> RoomMakeRoomEntry? { entries.first { $0.id == receiptID } }
+    func entry(for receiptID: UUID) -> RoomMakeRoomEntry? {
+        entries.first { $0.id == receiptID }.map { forDisplay($0) }
+    }
 
     func returnedBytes(since mapDate: Date?) -> Int64 {
         entries.lazy.filter { $0.lastChangedAt > (mapDate ?? .distantPast) }
-            .reduce(0) { $0 + Self.reportedGain($1) }
+            .reduce(0) { $0 + $1.reportedGain }
     }
 
     func recordMove(receipt: ActivityReceipt) async {
@@ -66,6 +82,11 @@ final class RoomMakeRoomStore {
         receiptRevision &+= 1
         storedEntries.removeAll { $0.id == receipt.id }
         storedEntries.append(entry)
+        if receipt.finalWriteFailed || receipt.items.contains(where: { $0.status == .trashed && $0.trashURL == nil }) {
+            unavailable.insert(receipt.id)
+        } else {
+            unavailable.remove(receipt.id)
+        }
         await save()
         scheduleCheck()
     }
@@ -81,6 +102,7 @@ final class RoomMakeRoomStore {
         }
         if !adopted.isEmpty {
             storedEntries.append(contentsOf: adopted)
+            unavailable.formUnion(adopted.map(\.id))
             await save()
         }
         hasReadReceipts = true
@@ -93,16 +115,26 @@ final class RoomMakeRoomStore {
         checking = true
         defer { checking = false; scheduleCheck() }
         let revision = receiptRevision
-        let observed = storedEntries.filter { $0.isObserved && $0.stage != .unobservable }.compactMap { receipts[$0.id] }
-        guard !observed.isEmpty, let measurement = await sample() else { return }
+        let pending = storedEntries.filter { $0.isObserved && $0.stage != .unobservable }
+        let observed = pending.compactMap { receipts[$0.id] }
+        guard !observed.isEmpty else { return }
+        let measurement = await sample()
         let observations = await Self.probe(observed, home: home)
         guard revision == receiptRevision else { return }
+        let unknown = Set(pending.compactMap { entry -> UUID? in
+            guard let value = observations[entry.id], value.canObserve else { return entry.id }
+            // An unreadable capacity leaves the ledger untouched. Only show a still-current amount.
+            if measurement == nil, value.presentBytes != entry.stillInTrashBytes { return entry.id }
+            return nil
+        })
+        if unavailable != unknown { unavailable = unknown }
+        guard let measurement else { return }
         let next = RoomMakeRoomLedger.advance(storedEntries, observations: observations, sample: measurement, now: measurement.at)
         guard next != storedEntries else { return }
-        let previousGains = Dictionary(uniqueKeysWithValues: storedEntries.map { ($0.id, Self.reportedGain($0)) })
+        let previousGains = Dictionary(uniqueKeysWithValues: storedEntries.map { ($0.id, $0.reportedGain) })
         storedEntries = next
         await save()
-        for entry in next where Self.reportedGain(entry) > (previousGains[entry.id] ?? 0) {
+        for entry in next where entry.reportedGain > (previousGains[entry.id] ?? 0) {
             didObserveGain?(entry)
         }
     }
@@ -115,8 +147,8 @@ final class RoomMakeRoomStore {
             storedEntries, observations: simulation.observations, sample: simulation.sample, now: now
         )
         simulatedEntries = virtual
-        let realGains = Dictionary(uniqueKeysWithValues: storedEntries.map { ($0.id, Self.reportedGain($0)) })
-        if let gain = virtual.first(where: { Self.reportedGain($0) > (realGains[$0.id] ?? 0) }) {
+        let realGains = Dictionary(uniqueKeysWithValues: storedEntries.map { ($0.id, $0.reportedGain) })
+        if let gain = virtual.first(where: { $0.reportedGain > (realGains[$0.id] ?? 0) }) {
             didObserveGain?(gain)
         }
     }
@@ -131,18 +163,25 @@ final class RoomMakeRoomStore {
         }
         let result = await loading?.value
         guard !loaded else { return }
-        if case .loaded(let entries, _) = result { self.storedEntries = entries }
+        if case .loaded(let entries, _) = result {
+            self.storedEntries = entries
+            unavailable = Set(entries.filter(\.isObserved).map(\.id))
+        }
         if case .loaded(let ids, _) = await state.load([UUID].self, from: .ledgerPruned) { prunedIDs = ids }
         loaded = true
         loading = nil
     }
 
-    private static func reportedGain(_ entry: RoomMakeRoomEntry) -> Int64 {
-        switch entry.stage {
-        case .emptied, .partlyEmptied: entry.observedGain
-        default: 0
+    #if !ROOM_APP_STORE
+    func fileIdentities(for id: UUID) -> [FileIdentity] {
+        guard let receipt = receipts[id] else { return [] }
+        return receipt.items.compactMap { item in
+            guard item.status == .trashed else { return nil }
+            let file = item.trashIdentity ?? item.originalIdentity
+            return file.mode & S_IFMT == S_IFREG ? file : nil
         }
     }
+    #endif
 
     private func save() async {
         generation &+= 1

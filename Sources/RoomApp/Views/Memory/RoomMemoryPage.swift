@@ -12,7 +12,7 @@ nonisolated enum RoomMemoryPage {
 
     static func recent(_ samples: [RoomMemorySampleRing.Sample]) -> [RoomMemorySampleRing.Sample] {
         guard let end = samples.last?.at else { return [] }
-        return samples.filter { end.timeIntervalSince($0.at) <= span.upperBound }
+        return samples.filter { (0...span.upperBound).contains(end.timeIntervalSince($0.at)) }
     }
 
     /// True once there is a stretch long enough to draw.
@@ -28,7 +28,7 @@ nonisolated enum RoomMemoryPage {
         var covered: TimeInterval = 0
         var broken = false
         for (first, second) in zip(window, window.dropFirst()) {
-            if first.level != nil, second.level != nil, second.at.timeIntervalSince(first.at) <= gapSeconds {
+            if first.level != nil, second.level != nil, (0...gapSeconds).contains(second.at.timeIntervalSince(first.at)) {
                 covered += second.at.timeIntervalSince(first.at)
             } else {
                 broken = true
@@ -36,7 +36,7 @@ nonisolated enum RoomMemoryPage {
         }
         let word = worst.word.lowercased()
         let verb = worst == .normal ? "stayed" : "reached"
-        let minutes = Int((covered / 60).rounded())
+        let minutes = Int(covered / 60)
         guard minutes >= 1 else {
             return broken ? "Pressure \(verb) \(word) in the readings so far" : "Pressure is \(word) so far"
         }
@@ -58,7 +58,7 @@ nonisolated enum RoomMemoryPage {
         for sample in shown {
             let x = size.width * CGFloat(1 - end.timeIntervalSince(sample.at) / seconds)
             let y = size.height * CGFloat(1 - (Double(sample.bytes) - bottom) / (top - bottom))
-            if let previous, sample.at.timeIntervalSince(previous) <= gapSeconds {
+            if let previous, (0...gapSeconds).contains(sample.at.timeIntervalSince(previous)) {
                 runs[runs.count - 1].append(CGPoint(x: x, y: y))
             } else {
                 runs.append([CGPoint(x: x, y: y)])
@@ -82,8 +82,42 @@ nonisolated enum RoomMemoryPage {
         processes.filter { !apps.contains($0.id) }
     }
 
-    /// Normal pressure needs no advice, and swap already has its own figure.
-    static func advice(_ recommendations: [MemoryRecommendation]) -> [MemoryRecommendation] {
-        recommendations.filter { $0.id != "normal" && $0.id != "swap" }
+    static func isCurrent(_ samples: [RoomMemorySampleRing.Sample], now: Date) -> Bool {
+        guard let latest = samples.last else { return false }
+        return (0...gapSeconds).contains(now.timeIntervalSince(latest.at))
+    }
+
+    /// Show the measured duration, excluding sleep and gaps between visits.
+    static func chartCaption(_ samples: [RoomMemorySampleRing.Sample], now: Date) -> String? {
+        let window = recent(samples)
+        var seconds = 0.0
+        var gaps = false
+        for (first, last) in zip(window, window.dropFirst()) {
+            let delta = last.at.timeIntervalSince(first.at)
+            if (0...gapSeconds).contains(delta) { seconds += delta } else { gaps = true }
+        }
+        guard seconds >= 1 else { return gaps ? "Gap in readings" : nil }
+        let span = seconds < 60 ? "\(Int(seconds)) sec" : "\(Int(seconds / 60)) min"
+        var caption = "\(span) observed"
+        if gaps { caption += " · gap in readings" }
+        if !isCurrent(window, now: now) { caption += " · paused" }
+        return caption
+    }
+
+    /// Ignore isolated spikes. At least one continuous minute of elevated pressure must still be current.
+    static func advice(_ recommendations: [MemoryRecommendation], samples: [RoomMemorySampleRing.Sample],
+                       now: Date) -> [MemoryRecommendation] {
+        guard let latest = samples.last, isCurrent(samples, now: now) else { return [] }
+        var later = latest.at
+        var readings = 0
+        for sample in samples.reversed() {
+            guard let level = sample.level, level > .normal, (0...gapSeconds).contains(later.timeIntervalSince(sample.at)) else { break }
+            readings += 1
+            if readings >= 3 && latest.at.timeIntervalSince(sample.at) >= 60 {
+                return recommendations.filter { $0.id != "normal" && $0.id != "swap" }
+            }
+            later = sample.at
+        }
+        return []
     }
 }

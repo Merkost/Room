@@ -45,6 +45,28 @@ nonisolated enum RoomCleanUpList {
     static func bytes(_ items: [RoomCleanUpItem]) -> Int64 { items.reduce(0) { $0 + $1.bytes } }
     static func goingBytes(_ items: [RoomCleanUpItem]) -> Int64 { items.reduce(0) { $0 + $1.goingBytes } }
 
+    struct Destinations: Equatable, Sendable {
+        let room: Int64
+        let finder: Int64
+
+        var finderOnly: Bool { room == 0 && finder > 0 }
+        var selectionHint: String {
+            if finderOnly { return "Arrows open Finder." }
+            if finder > 0 { return "Circles select. Arrows open Finder." }
+            return "Click to select or deselect."
+        }
+
+        var title: String {
+            [room > 0 ? "\(RoomFormat.gb(room)) in Room" : nil, finder > 0 ? "\(RoomFormat.gb(finder)) in Finder" : nil]
+                .compactMap { $0 }.joined(separator: " · ")
+        }
+    }
+
+    static func destinations(_ items: [RoomCleanUpItem]) -> Destinations {
+        Destinations(room: RoomDeveloperBuildFolders.sum(items.filter(\.tickable).map(\.bytes)),
+                     finder: RoomDeveloperBuildFolders.sum(items.filter { !$0.tickable }.map(\.bytes)))
+    }
+
     static func commonDevice(_ devices: some Sequence<UInt64?>) -> UInt64? {
         var iterator = devices.makeIterator()
         guard let device = iterator.next() ?? nil else { return nil }
@@ -63,9 +85,10 @@ nonisolated enum RoomCleanUpList {
         return line.prefix(1).uppercased() + line.dropFirst() + ". This may be your only copy."
     }
 
-    static func buildNote(_ project: DeveloperFoundProject, now: Date) -> String {
+    static func buildNote(_ project: DeveloperFoundProject, now: Date, folders: [DeveloperBuildFolder]? = nil) -> String {
         let age = RoomDeveloperBuildFolders.age(project.lastChanged, now: now).map { " Project last changed \($0)." } ?? ""
-        return "Your tools make it again." + age
+        let fetches = (folders ?? project.buildFolders).contains { !$0.content.canRebuildOffline }
+        return (fetches ? "May need to download dependencies again." : "Your tools make it again.") + age
     }
 }
 
@@ -84,7 +107,7 @@ nonisolated extension RoomCleanUpList {
 
     static func supporting(going: Int64, freeBytes: Int64?) -> String {
         guard going > 0 else { return "Pick what you no longer need" }
-        guard let freeBytes else { return "The space returns once Trash is emptied" }
-        return "\(RoomFormat.gb(freeBytes)) free becomes \(RoomFormat.gb(freeBytes + going)) once Trash is emptied"
+        guard let freeBytes else { return "Space may return after you empty Trash" }
+        return beforeMove(freeBytes: freeBytes, freeAfter: RoomDeveloperBuildFolders.sum([freeBytes, going]))
     }
 }

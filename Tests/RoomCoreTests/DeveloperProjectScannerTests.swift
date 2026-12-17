@@ -200,6 +200,9 @@ struct DeveloperProjectScannerTests {
         let project = try #require(scanned.projects.first)
         let changed = try #require(project.lastChanged)
         #expect(abs(changed.timeIntervalSince(old)) < 2)
+        let build = try #require(project.buildFolders.first)
+        let newest = try #require(build.newestContent)
+        #expect(newest > old, "A fresh build matters even if project sources are unchanged")
     }
 
     @Test func cleanupChecksTheFolderAgainOnDisk() async throws {

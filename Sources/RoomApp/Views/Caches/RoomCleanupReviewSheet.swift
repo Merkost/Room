@@ -80,7 +80,7 @@ struct RoomCleanupReviewSheet: View {
                 .foregroundStyle(RoomTokens.Ink.graphite)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityLabel(hidden ? "Move selected items to Trash?" : RoomReviewWords.title(review.selectedBytes, hidden: false))
-            Text(RoomReviewWords.body(kind, comesBack: comesBack(review)))
+            Text(RoomReviewWords.body(kind, comesBack: comesBack(review), verifiedNPM: review.onlyVerifiedNPM))
                 .font(RoomTokens.Typography.body)
                 .foregroundStyle(RoomTokens.Ink.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -91,20 +91,35 @@ struct RoomCleanupReviewSheet: View {
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    #if ROOM_APP_STORE
+                    if review.selectedBytes > 0 && issue == nil {
+                        RoomStorePermissionSection(model: model, retry: { Task { await prepareStoreReview() } },
+                            canApprove: { selectionIssue(presentation) == nil })
+                            .padding(.bottom, RoomTokens.Space.row)
+                    }
+                    #endif
                     ForEach(Array(review.rows.enumerated()), id: \.element.id) { index, row in
                         let keptNote = mapCleanup?.unticked.contains(row.id) == true && !review.selected.contains(row.id)
                             ? "Unticked because you chose Keep" : nil
                         reviewRow(row, review: review, parent: parents[index], ticked: ticked.contains(row.id), editable: review.canCancel
                                   && model.canEditSelection && issue == nil, note: reclaim.rowNotes[.cache(row.id)] ?? keptNote)
                     }
-                    VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
-                        // Shown with Hide on too: nothing should move before its consequence could be read.
-                        ForEach(review.beforeYouMove(keptBytes: nil, keptExample: nil, format: format), id: \.self) { line in
-                            Text(line).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
+                    let consequences = review.beforeYouMove(keptBytes: nil, keptExample: nil, format: format)
+                    if review.onlyVerifiedNPM {
+                        DisclosureGroup("Details") {
+                            if consequences.isEmpty {
+                                Text("Room checks the SHA-512 digest and a minimum age of 30 days. Installed packages and indexes stay in place.")
+                                    .fixedSize(horizontal: false, vertical: true)
+                            } else {
+                                reviewNotes(consequences)
+                            }
                         }
+                        .font(RoomTokens.Typography.caption)
+                        .foregroundStyle(RoomTokens.Ink.secondary)
+                        .padding(.top, RoomTokens.Space.row)
+                    } else {
+                        reviewNotes(consequences).padding(.top, RoomTokens.Space.row)
                     }
-                    .padding(.top, RoomTokens.Space.row)
                     if let issue {
                         Text(issue)
                             .foregroundStyle(RoomTokens.Ink.secondary)
@@ -112,13 +127,6 @@ struct RoomCleanupReviewSheet: View {
                             .padding(.top, RoomTokens.Space.row)
                             .accessibilityIdentifier("RoomMapCleanupUnavailable")
                     }
-                    #if ROOM_APP_STORE
-                    if review.selectedBytes > 0 && issue == nil {
-                        RoomStorePermissionSection(model: model, retry: { Task { await prepareStoreReview() } },
-                            canApprove: { selectionIssue(presentation) == nil })
-                            .padding(.top, RoomTokens.Space.row)
-                    }
-                    #endif
                     if let message = RoomReviewPrivacy.error(model.errorMessage, hidden: hidden) {
                         Text(message)
                             .foregroundStyle(RoomTokens.Ink.secondary)
@@ -184,6 +192,15 @@ struct RoomCleanupReviewSheet: View {
         }
         .onDisappear { model.discardStoreReview() }
         #endif
+    }
+
+    private func reviewNotes(_ consequences: [String]) -> some View {
+        VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
+            ForEach(consequences, id: \.self) { line in
+                Text(line).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     /// One chosen place: tick (editable while reviewing), its real icon, name, size; a check once saved in the receipt.
@@ -345,6 +362,10 @@ struct RoomCleanupReviewSheet: View {
     }
 
     func moveCaches(_ review: RoomCleanupReview) async -> ActivityReceipt? {
+        if let spacePlan, !(await spacePlan.scan.isOnCurrentDisk()) {
+            model.errorMessage = "Disk changed. Close this review and scan again."
+            return nil
+        }
         let ids = review.selectedEntryIDs
         return await model.cleanSelected(reviewedIDs: ids) {
             guard let spacePlan else { return cacheScanIsCurrent }

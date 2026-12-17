@@ -90,6 +90,7 @@ struct RoomCachesView: View {
     @State private var showsPlaces = false
     @State private var pointer = RoomCleanUpPointer()
     @State private var folderReview: RoomFolderTrashModel.Review?
+    @State private var copyScope: RoomCopyScope?
     @AppStorage("RoomCleanUpView") private var mode = RoomCleanUpStage.Mode.rooms
 
     private struct Undo: Equatable {
@@ -176,6 +177,12 @@ struct RoomCachesView: View {
         }
         .roomDock(dockMain(items), side: dockSide(items))
         .foregroundStyle(RoomTokens.Ink.graphite)
+        .sheet(item: $copyScope) { scope in
+            RoomExactCopies(scope: scope, trash: folderTrash, protected: { developer.buildProtections }) { receipt in
+                cleanUp.removeMoved(receipt)
+                moved(receipt, nil)
+            }
+        }
         .sheet(item: $folderReview) { review in
             if let folderTrash { reviewSheet(review, folderTrash: folderTrash) }
         }
@@ -227,6 +234,20 @@ struct RoomCachesView: View {
             } else {
                 accessLink
             }
+            if !model.isScanning {
+                Button("Exact copies…") {
+                    Task {
+                        let start = insights.suggestedHome.appendingPathComponent("Downloads", isDirectory: true)
+                        guard let folder = await RoomNativeFolderPicker.shared.choose(title: "Find exact copies",
+                            message: "Room compares local file contents in this folder. Nothing moves.",
+                            prompt: "Compare", initialURL: start) else { return }
+                        copyScope = RoomCopyScope(folder)
+                    }
+                }
+                .roomLink(accent)
+                .disabled(hidden || model.isWorking)
+                .accessibilityIdentifier("RoomFindCopies")
+            }
             #if !ROOM_APP_STORE
             RoomUnusedAppsLink()
             #endif
@@ -236,7 +257,7 @@ struct RoomCachesView: View {
     private func readout(_ items: [RoomCleanUpItem]) -> some View {
         HStack(spacing: RoomTokens.Space.group) {
             RoomCleanUpReadout(pointer: pointer, unit: RoomCleanUpStage.unit(for: RoomCleanUpList.bytes(items)),
-                               scanning: model.isScanning)
+                               selectionHint: RoomCleanUpList.destinations(items).selectionHint, scanning: model.isScanning)
             if insights.homeTree == nil, !insights.isScanningDisk, !model.isScanning {
                 Button("Find big files") { insights.scanHome() }
                     .roomLink(accent)
@@ -359,6 +380,7 @@ struct RoomCachesView: View {
                 scanIsCurrent() && cachesAreCurrent() && !RoomHideControl.shared.state.masksNow
             }
         }, scanIsCurrent: scanIsCurrent, stillAllowed: {
+            if let plan, !(await plan.scan.isOnCurrentDisk()) { return false }
             guard !found.isEmpty else { return true }
             let groups = await model.foundGroupsInput(folderTrash).readGroups()
             return !Task.isCancelled && RoomFoundList.stillTickable(found, in: groups)

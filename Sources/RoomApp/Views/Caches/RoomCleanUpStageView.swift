@@ -165,7 +165,10 @@ struct RoomCleanUpStageView: View {
             return item.tickable ? "\(size), \(item.isTicked ? "chosen" : "not chosen")" : size
         } ?? "")
         .accessibilityAddTraits(item?.isTicked == true ? .isSelected : [])
-        .accessibilityHint(item.map { hide.masksNow ? "" : $0.note } ?? "Opens the list")
+        .accessibilityHint(item.map { item in
+            let action = item.tickable ? (item.isTicked ? "Deselect" : "Select for review") : "Show in Finder"
+            return hide.masksNow ? action : action + ". " + item.note
+        } ?? "Opens the list")
     }
 
     @ViewBuilder private func name(_ tile: RoomCleanUpStage.Tile, item: RoomCleanUpItem?) -> some View {
@@ -191,9 +194,17 @@ struct RoomCleanUpStageView: View {
                         .foregroundStyle(RoomTokens.Ink.secondary).lineLimit(1)
                 }
             }
+            .padding(.trailing, item != nil && left == nil ? RoomTokens.CleanUp.tick + RoomTokens.Space.tight : 0)
             .frame(maxWidth: .infinity, alignment: .leading)
             .overlay(alignment: .bottomTrailing) {
-                if let item, item.tickable, !tile.isSmall, left == nil { RoomTick(on: item.isTicked, size: RoomTokens.CleanUp.tick) }
+                if let item, left == nil {
+                    if item.tickable {
+                        RoomTick(on: item.isTicked, size: RoomTokens.CleanUp.tick)
+                    } else {
+                        Image(systemName: "arrow.up.forward").font(RoomTokens.Typography.caption)
+                            .foregroundStyle(RoomTokens.Ink.secondary)
+                    }
+                }
             }
             .padding(.horizontal, tile.isSmall ? RoomTokens.Space.row : RoomTokens.Screen2.planPad)
             .padding(.top, tile.isSmall ? RoomTokens.Space.tight : RoomTokens.Space.row)
@@ -229,10 +240,19 @@ struct RoomCleanUpStageView: View {
 
     private var chosen: some View {
         let going = RoomCleanUpList.goingBytes(items)
+        let finderOnly = RoomCleanUpList.destinations(items).finderOnly
         let shape = RoundedRectangle(cornerRadius: RoomTokens.Screen2.planRadius)
         return VStack(alignment: .leading, spacing: 1) {
             if going > 0 { RoomMaskable(RoomFormat.gb(going)).font(RoomTokens.Screen2.figure).foregroundStyle(accent.text) }
-            Text(going > 0 ? "chosen" : "Nothing chosen yet").font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+            if finderOnly {
+                Label("Show in Finder", systemImage: "arrow.up.forward")
+                    .font(RoomTokens.Typography.bodyStrong).foregroundStyle(accent.text)
+                Text("Choose a tile. Finder moves have no Room receipt.")
+                    .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+                    .lineLimit(3)
+            } else {
+                Text(going > 0 ? "chosen" : "Nothing chosen yet").font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+            }
         }
         .lineLimit(1)
         .padding(RoomTokens.Screen2.planPad)
@@ -255,11 +275,9 @@ private struct RoomStillStyle: ButtonStyle {
 struct RoomCleanUpReadout: View {
     let pointer: RoomCleanUpPointer
     let unit: Int64
+    let selectionHint: String
     var scanning = false
     @Environment(\.roomHide) private var hide
-
-    private static let own = RoomFolderTrashModel.isAvailable ? "Click anything to add it or leave it out."
-        : "Rooms without a tick are yours to move. Press one to see it in Finder."
 
     var body: some View {
         VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
@@ -279,7 +297,7 @@ struct RoomCleanUpReadout: View {
             } else if scanning {
                 Text("A scan only reads. Nothing moves.")
             } else {
-                Text(hide.masksNow ? "Nothing moves without a review." : "\(Self.own) Each dot is \(RoomFormat.gb(unit)).")
+                Text(hide.masksNow ? "Nothing moves without a review." : "\(selectionHint) Each dot is \(RoomFormat.gb(unit)).")
             }
         }
         .font(RoomTokens.Typography.body)

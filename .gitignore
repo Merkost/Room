@@ -23,6 +23,7 @@ docs/*
 !docs/RELEASE.md
 !docs/APP_STORE.md
 !docs/INTERFACE-REVIEW.md
+!docs/MAP-REFRESH.md
 !docs/media/
 xcuserdata/
 *.xcuserstate

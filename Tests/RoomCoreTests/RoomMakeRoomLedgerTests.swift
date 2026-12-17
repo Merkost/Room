@@ -16,6 +16,35 @@ struct RoomMakeRoomLedgerTests {
         #expect(differentVolume.stage == .emptiedNoGain)
     }
 
+    @Test func anEarlierPartialRiseDoesNotTurnAnUnobservedEmptyingIntoAMeasuredGain() throws {
+        var entry = try after(stageOne(bytes: 600_000_000), freeGain: 500_000_000)
+        entry.attributionUncertain = true
+        for stage in [RoomMakeRoomEntry.Stage.emptied, .partlyEmptied] {
+            entry.stage = stage
+            #expect(!RoomMakeRoomCopy.headline(entry, format: String.init).contains("Made"))
+            #expect(RoomHistorySummary.make([entry]).madeBytes == 0)
+        }
+    }
+
+    #if !ROOM_APP_STORE
+    @Test func missingItemsOnAnUnavailableDiskRemainUnknown() throws {
+        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        var info = stat()
+        try #require(lstat(root.path, &info) == 0)
+        let realDevice = info.st_dev
+        func observation(_ device: Int32) -> RoomTrashItemState {
+            info.st_dev = device
+            let identity = FileIdentity(info)
+            let item = ActivityItem(id: UUID(), rootID: "sample", originalURL: root.appendingPathComponent(UUID().uuidString),
+                trashURL: root.appendingPathComponent(UUID().uuidString), byteCount: 1, originalIdentity: identity,
+                rootIdentity: identity, status: .trashed)
+            return RoomTrashProbe.state(of: item, home: root)
+        }
+        #expect(observation(realDevice) == .gone)
+        #expect(observation(realDevice &+ 99) == .unknown)
+    }
+    #endif
+
     @Test func noiseSmallMovesAndLongGapsNeverCreditGain() throws {
         let small = try stageOne(bytes: 200_000_000)
         let larger = try stageOne(bytes: 600_000_000)

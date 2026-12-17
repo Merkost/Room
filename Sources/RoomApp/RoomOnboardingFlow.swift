@@ -24,6 +24,7 @@ nonisolated enum RoomOnboardingEffect: Equatable, Sendable {
     case markSeen                       // RoomOnboardingVersion = RoomOnboardingFlow.version
     case close
     case navigate(String)               // RoomDestination raw value
+    case scanDownloads
     case scanHome                       // RoomInsightsModel.scanHome(): picker only if Room can't read it yet
     case chooseStoreCachesFolder        // Store: RoomViewModel.chooseStoreFolder(scanAfterApproval: true)
     case startCachesCheck               // Direct: RoomViewModel.scan()
@@ -47,7 +48,7 @@ nonisolated enum RoomOnboardingKey: Sendable { case returnKey, escape, left, rig
 
 nonisolated enum RoomOnboardingEvent: Sendable {
     case key(RoomOnboardingKey)
-    case continuePressed, backPressed, skipPressed
+    case continuePressed, backPressed, skipPressed, downloadsPressed
     case choose(RoomOnboardingChoice)
     case demoTick                        // one-shot timer, 1.2 s after step 2 appears, full motion only
     case demoTrash                       // the person clicks or flicks an example room into the example Trash
@@ -122,6 +123,9 @@ nonisolated enum RoomOnboardingFlow {
             if let earlier = RoomOnboardingStep(rawValue: state.step.rawValue - 1) { move(to: earlier) }
         case .choose(let choice):
             return choose(choice)
+        case .downloadsPressed:
+            guard state.step == .firstStep, choicesEnabled(isWorking: context.isWorking) else { return (state, []) }
+            return finish([.markSeen, .close, .navigate("disk"), .scanDownloads])
         case .demoTick:
             if state.step == .yourSay, state.beat == .review, context.motionIsFull { next.beat = .trashed }
         case .demoTrash:
@@ -276,7 +280,7 @@ nonisolated enum RoomOnboardingCopy {
     }
 
     static var mapContext: String {
-        T.string("onboarding.v3.map.why", "See what takes up space. Room only reads sizes.")
+        T.string("onboarding.v3.map.why", "Maps your storage. Nothing moves.")
     }
 
     static func cachesTitle(edition: RoomOnboardingEdition) -> String {
@@ -289,7 +293,7 @@ nonisolated enum RoomOnboardingCopy {
 
     static func cachesDetail(edition: RoomOnboardingEdition) -> String {
         edition == .store
-            ? T.string("onboarding.v3.caches.detail.store", "Choose a folder. Room finds its caches. You review first.")
+            ? T.string("onboarding.v3.caches.detail.store", "Only verified npm downloads can move after review.")
             : T.string("onboarding.v3.caches.detail", "Files apps can make again. You review before anything moves.")
     }
 

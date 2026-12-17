@@ -14,7 +14,21 @@ nonisolated struct RoomStoredTree: Codable, Equatable, Sendable {
     var volumeUUID: String?          // URLResourceValues.volumeUUIDString of the root at scan time
     var issueCount: Int
     var tree: RoomTreeNode
-    var isPartial: Bool { cancelled || tree.isPartial }
+    var isPartial: Bool { cancelled || issueCount > 0 || tree.isPartial }
+
+    /// A subtree rescan must still describe this device and the same volume as its parent.
+    /// Older maps without a device ID need a full scan before accepting replacements.
+    func replacingFolder(at path: String, with result: DiskTreeReport) -> Self? {
+        guard !isPartial, !result.report.isPartial, !result.report.cancelled, !result.tree.isPartial,
+              let volumeUUID, !volumeUUID.isEmpty, result.volumeID == volumeUUID,
+              let device = tree.scannedDevice, result.tree.scannedDevice == device,
+              let old = tree.descendant(at: path), old.isDirectory, old.scannedDevice == device,
+              result.tree.isDirectory, result.report.scannedAt >= scannedAt,
+              let updated = RoomTreeSplice.replace(in: tree, at: path, with: result.tree) else { return nil }
+        var next = self
+        next.tree = RoomTreeBudget.trim(updated)
+        return next
+    }
 
     /// The saved map already bounds the retained nodes. This projection never opens the folders or files.
     func metadataReport(for root: URL) -> DiskMapReport {
@@ -49,43 +63,54 @@ nonisolated enum RoomTreeRootID {
     }
 }
 
-/// DM-5 and 04 §2: per root, the current tree and one previous tree at least 3 days older; 8 roots, LRU,
-/// the home root never evicted (the Overview reads it).
+/// Keep a dated reference through daily scans, plus the last successful scan if different.
+/// The home root survives eviction. A missing or changed volume can never supply a comparison.
 nonisolated struct RoomTreeCatalog: Codable, Equatable, Sendable {
     struct Entry: Codable, Equatable, Sendable {
         var current: RoomStoredTree
         var previous: RoomStoredTree?
         var lastUsed: Date
+        var recent: RoomStoredTree?
     }
 
     static let maxRoots = 8
-    static let previousMinimumAge: TimeInterval = 3 * 86_400
+    private static let spacedScan: TimeInterval = 3 * 86_400
+    private static let referenceWindow: TimeInterval = 7 * 86_400
 
     private(set) var entries: [String: Entry] = [:]
     var homeRootID: String?
 
-    /// Records a finished walk. A stopped walk never replaces a complete map (it stays in memory for the session,
-    /// drawn with "≥"); it is persisted only when the root has no map yet. Returns false when nothing was stored.
     @discardableResult
     mutating func record(_ tree: RoomStoredTree, now: Date) -> Bool {
         guard let existing = entries[tree.rootID] else {
-            entries[tree.rootID] = Entry(current: tree, previous: nil, lastUsed: now)
-            evict()
+            restore(current: tree, previous: nil, lastUsed: now)
             return true
         }
-        if tree.cancelled && !existing.current.cancelled { return false }
-        guard tree.scannedAt > existing.current.scannedAt else { return false }
-        // Keep the newest earlier map that is at least 3 days older than the new one.
-        let candidates = [existing.current, existing.previous].compactMap { $0 }
-            .filter { !$0.cancelled && tree.scannedAt.timeIntervalSince($0.scannedAt) >= Self.previousMinimumAge }
-        let previous = candidates.max { $0.scannedAt < $1.scannedAt }
-        entries[tree.rootID] = Entry(current: tree, previous: previous, lastUsed: now)
-        evict()
+        let last = existing.current
+        guard tree.scannedAt > last.scannedAt else { return false }
+        let identified = tree.volumeUUID?.isEmpty == false
+        if !last.isPartial {
+            if !identified && last.volumeUUID?.isEmpty == false { return false }
+            if tree.isPartial { return false }
+        }
+        var reference = last
+        if tree.scannedAt.timeIntervalSince(last.scannedAt) < Self.spacedScan {
+            // Do not move the reference forward every morning. Once it expires, start the
+            // next interval from the oldest retained scan still within the week.
+            reference = [existing.previous, existing.recent].compactMap { $0 }.first {
+                RoomCompare.isAvailable(current: tree, previous: $0) &&
+                tree.scannedAt.timeIntervalSince($0.scannedAt) <= Self.referenceWindow
+            } ?? last
+        }
+        restore(current: tree, previous: reference, recent: last, lastUsed: now)
         return true
     }
 
-    mutating func restore(current: RoomStoredTree, previous: RoomStoredTree?, lastUsed: Date) {
-        entries[current.rootID] = Entry(current: current, previous: previous, lastUsed: lastUsed)
+    mutating func restore(current: RoomStoredTree, previous: RoomStoredTree?, recent: RoomStoredTree? = nil, lastUsed: Date) {
+        let prior = RoomCompare.isAvailable(current: current, previous: previous) ? previous : nil
+        let last = RoomCompare.isAvailable(current: current, previous: recent) ? recent : nil
+        entries[current.rootID] = Entry(current: current, previous: prior ?? last, lastUsed: lastUsed,
+            recent: prior != nil && last?.scannedAt != prior?.scannedAt ? last : nil)
         evict()
     }
 

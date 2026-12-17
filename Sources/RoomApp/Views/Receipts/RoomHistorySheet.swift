@@ -32,8 +32,8 @@ struct RoomHistorySheet: View {
                             .font(RoomTokens.Typography.section).accessibilityHeading(.h2)
                         ForEach(day.receipts) { receipt in
                             let entry = model.makeRoomStore?.entry(for: receipt.id)
-                            RoomReceiptView(receipt: receipt, entry: entry,
-                                restore: model.isScanning || model.isWorking ? nil : { restore(receipt) })
+                            RoomReceiptView(receipt: model.makeRoomStore?.displayed(receipt) ?? receipt, entry: entry,
+                                restore: model.isScanning || model.isWorking ? nil : { restore(receipt) }, store: model.makeRoomStore)
                             details(receipt)
                         }
                     }

@@ -6,12 +6,15 @@ package nonisolated enum RoomShortfall {
 
     /// What left Trash and did not show up as free space, or nil when there is nothing honest to say: nothing has
     /// left yet, Room had no reading from the move, it was closed when the items went, or the gap is within noise.
-    package static func missing(_ entry: RoomMakeRoomEntry) -> Int64? {
+    package static func missing(_ entry: RoomMakeRoomEntry, latest: RoomCapacitySample? = nil) -> Int64? {
         guard [.emptied, .emptiedNoGain, .partlyEmptied].contains(entry.stage),
               entry.freeAtMove != nil, !entry.attributionUncertain else { return nil }
         // Emptying can outlast a check, and the ledger only credits the check where the item first reads as gone.
         // The whole rise since the move is the generous reading, so the gap is never overstated.
-        let rise = zip(entry.lastFree, entry.freeAtMove).map { $0 - $1 } ?? 0
+        var rise = zip(entry.lastFree, entry.freeAtMove).map { $0 - $1 } ?? 0
+        if let latest, let baseline = entry.freeAtMove, latest.device == entry.volumeDevice, latest.at >= entry.lastChecked {
+            rise = max(rise, latest.freeBytes - baseline)
+        }
         let missing = entry.goneBytes - max(entry.observedGain, rise)
         return missing >= max(smallest, entry.goneBytes / 5) ? missing : nil
     }

@@ -8,7 +8,7 @@ import Testing
                                              devices: 27_000_000_000, toolStorage: 20_000_000_000, aiTools: 28_000_000_000)
         let page = RoomDeveloperPage.make(headline: headline, worktreesBytes: 6_000_000_000, projects: 5)
         #expect(page.headline == RoomHeadline(figure: "180 GB", words: "of developer files"))
-        #expect(page.supporting == "14 GB that nothing uses")
+        #expect(page.supporting == "14 GB with no references found")
         #expect(page.parts.map(\.kind) == [.projects, .devices, .storage, .aiTools, .worktrees])
     }
 
@@ -35,6 +35,6 @@ import Testing
         let chips = RoomDeveloperVersionChip.make(projects: projects, summary: summary)
         #expect(chips.map(\.label) == ["Gradle 8.7", "Gradle 8.2", "Kotlin 2.0", "Gradle 8.0"])
         #expect(chips.first?.detail == "2 projects" && chips.first?.projects == ["a", "b"])
-        #expect(chips.last?.unused == true && chips.last?.detail == "unused, \(RoomFormat.gb(1_200_000_000))")
+        #expect(chips.last?.unused == true && chips.last?.detail == "No references found · \(RoomFormat.gb(1_200_000_000))")
     }
 }

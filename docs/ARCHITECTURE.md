@@ -22,8 +22,10 @@ Read approvals and temporary cleanup write approvals are distinct. Review grants
 
 An explicit scan runs on its engine actor and reports partial progress to the main-actor model. Models separate measured, eligible, and held bytes. Cleanup operates only on candidates minted by a completed scan and revalidates them before mutation.
 
-Disk mapping reads metadata rather than file contents. Analysis is advisory and cannot bypass cleanup protections. Memory measurements are observations; occupancy and residual swap alone do not establish pressure.
+Disk Map reads metadata. Its catalog retains the current complete map, a dated reference and the previous complete scan when distinct. Comparisons require the same root and volume. [Quick Refresh](MAP-REFRESH.md) verifies eligible branches in memory. Analysis cannot bypass cleanup protections. Memory guidance requires sustained pressure across fresh readings.
 
-Recovery receipts remain local. Restore validates the original receipt, current item identity, and destination state. A changed or regenerated destination is left in place.
+Exact copies runs only after a folder selection. It groups ordinary local files by size, then uses SHA-256 and a byte comparison. The Store edition only reveals matches in Finder. Direct repeats identity and content checks against the chosen keeper before each move. Hashes and keeper choices are never persisted.
+
+Recovery receipts remain local. Restore validates the original receipt, current item identity and destination state. A changed or regenerated destination stays in place. Trash observations are separate from changes in free space. In Direct, an explicit shortfall check compares open, unlinked file identities against the receipt. It never quits a process.
 
 `Sources/RoomApp/Design/RoomDesignTokens.swift` is generated from the design system source (`design/brand-ds` in the room-site repository, `tokens/room.tokens.json`): run `node build/all.mjs` there and copy `dist/RoomDesignTokens.swift` here unchanged. Never edit it by hand; `RoomDesignTokensTests` fails if it drifts from the JSON copy in the test resources.

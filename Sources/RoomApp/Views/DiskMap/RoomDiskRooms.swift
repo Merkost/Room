@@ -309,8 +309,8 @@ struct RoomDiskRoomsView: View {
             }
         }
         // A refused tick: one short shake. Reduce Motion keeps just the reason under the map.
-        .keyframeAnimator(initialValue: CGFloat.zero, trigger: refusals[room.id] ?? 0) { tile, x in
-            tile.offset(x: motion.isFull ? x : 0)
+        .keyframeAnimator(initialValue: CGFloat.zero, trigger: refusals[room.id] ?? 0) { [full = motion.isFull] tile, x in
+            tile.offset(x: full ? x : 0)
         } keyframes: { _ in
             KeyframeTrack {
                 LinearKeyframe(-6, duration: 0.08)

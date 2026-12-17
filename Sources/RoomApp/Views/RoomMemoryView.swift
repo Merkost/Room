@@ -80,6 +80,7 @@ struct RoomMemoryView: View {
     /// How pressure went while there are readings to say so, otherwise how it is.
     private func supporting(_ words: RoomMemoryWords) -> String {
         let samples = insights.memorySamples.samples
+        if !samples.isEmpty && !RoomMemoryPage.isCurrent(samples, now: .now) { return "Waiting for a current reading" }
         return RoomMemoryPage.hasLine(samples)
             ? RoomMemoryPage.pressureSentence(RoomMemoryPage.recent(samples)) : words.supporting
     }
@@ -93,8 +94,13 @@ struct RoomMemoryView: View {
         VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
             RoomMemoryRooms(parts: RoomMemoryWords.parts(used: report.usedBytes, total: report.totalBytes,
                                                          compressed: report.compressedBytes, wired: report.wiredBytes))
-            RoomMemoryCurve(samples: insights.memorySamples.samples)
-                .frame(height: RoomTokens.Memory2.curveHeight)
+            VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
+                RoomMemoryCurve(samples: insights.memorySamples.samples)
+                    .frame(height: RoomTokens.Memory2.curveHeight)
+                if let caption = RoomMemoryPage.chartCaption(insights.memorySamples.samples, now: .now) {
+                    Text(caption).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+                }
+            }
         }
     }
 
@@ -134,7 +140,7 @@ struct RoomMemoryView: View {
     }
 
     @ViewBuilder private func advice(_ report: MemoryReport) -> some View {
-        ForEach(RoomMemoryPage.advice(report.recommendations)) { recommendation in
+        ForEach(RoomMemoryPage.advice(report.recommendations, samples: insights.memorySamples.samples, now: .now)) { recommendation in
             VStack(alignment: .leading, spacing: 3) {
                 Text(recommendation.title).font(RoomTokens.Typography.bodyStrong).foregroundStyle(RoomTokens.Ink.graphite)
                 Text(recommendation.detail)

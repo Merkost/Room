@@ -1106,10 +1106,12 @@ struct StoreScreenshotFixture: View {
         return rows.map { daysAgo, title, size, source in
             RoomActivity(id: UUID(), date: Date().addingTimeInterval(-daysAgo * 86_400), bytes: gb(size), itemCount: 4,
                 restoredCount: 0, errorCount: 0, canRestore: true,
-                seen: daysAgo > 20 ? RoomTrashObservation(presentBytes: 0, goneBytes: gb(size), restoredBytes: 0, canObserve: true) : nil,
+                seen: RoomTrashObservation(presentBytes: daysAgo > 20 ? 0 : gb(size), goneBytes: daysAgo > 20 ? gb(size) : 0,
+                                           restoredBytes: 0, canObserve: true),
                 title: title, namesFiles: source == "diskMap",
                 details: [RoomActivityItem(id: UUID(), name: title, path: "/", message: "", isRestored: false,
-                    canRestore: true, bytes: gb(size), source: source)])
+                    canRestore: true, bytes: gb(size), source: source, device: Self.sampleDevice,
+                    restoreState: daysAgo > 20 ? .unavailable : .ready)])
         }
     }
 

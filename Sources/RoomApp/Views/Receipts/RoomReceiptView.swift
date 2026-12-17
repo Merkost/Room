@@ -8,6 +8,7 @@ struct RoomReceiptView: View {
     let receipt: RoomActivity
     let entry: RoomMakeRoomEntry?
     let restore: (() -> Void)?
+    var store: RoomMakeRoomStore?
     var printsOnArrival = false
     @State private var printed = false
 
@@ -37,15 +38,20 @@ struct RoomReceiptView: View {
                 if let word = RoomMakeRoomCopy.footerWord(entry, receiptCanRestore: receipt.canRestore) {
                     Text(word)
                 } else {
-                    let count = receipt.details.filter(\.canRestore).count
-                    Text(hidden ? "Items in Trash" : "\(count) \(count == 1 ? "item" : "items") in Trash")
-                    if let restore { Button("Restore", action: restore).buttonStyle(.glass).tint(nil) }
+                    if receipt.waitingBytes > 0 {
+                        Text(hidden ? "Items in Trash" : "\(RoomFormat.gb(receipt.waitingBytes)) in Trash")
+                    } else {
+                        Text("Check Trash in Finder")
+                    }
+                    if let restore, let title = receipt.restoreTitle {
+                        Button(hidden ? "Review" : title, action: restore).buttonStyle(.glass).tint(nil).disabled(hidden)
+                    }
                 }
             }
             .foregroundStyle(RoomTokens.Ink.secondary)
-            if let entry, let missing = RoomShortfall.missing(entry) {
+            if let entry, RoomShortfall.missing(entry) != nil {
                 Divider()
-                RoomShortfallView(missing: missing)
+                RoomShortfallView(entry: entry, store: store)
             }
         }
         .font(RoomTokens.Typography.caption)
@@ -58,10 +64,7 @@ struct RoomReceiptView: View {
         }
     }
 
-    private var observedGain: Int64 {
-        guard let entry, entry.stage == .emptied || entry.stage == .partlyEmptied else { return 0 }
-        return entry.observedGain
-    }
+    private var observedGain: Int64 { entry?.reportedGain ?? 0 }
 
     private var totalLabel: String {
         observedGain > 0 ? "Made room" : receipt.bytes > 0 ? "Moved to Trash" : "Nothing moved"

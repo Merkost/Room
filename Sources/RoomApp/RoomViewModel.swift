@@ -591,7 +591,7 @@ final class RoomViewModel {
                 #endif
                 rows.append(.init(id: item.id.uuidString, name: item.name, bytes: item.bytes,
                     consequence: source.cleanupConsequences.joined(separator: "\n"), entryIDs: [item.id],
-                    parentFolders: parents, location: item.url.path))
+                    parentFolders: parents, location: item.url.path, sourceID: source.id))
             }
         }
         guard !rows.isEmpty else { return nil }
@@ -631,7 +631,7 @@ final class RoomViewModel {
         guard canEditSelection else { return [] }
         return sources.filter { $0.isAvailable && !$0.isPartial && !$0.isInspectionOnly && !putBack.contains($0.id) }
             .compactMap { source in
-                guard let index = candidateIndex[source.id] else { return nil }
+                guard let index = candidateIndex[source.id], !containsWholeDerivedData(source.id) else { return nil }
                 return .init(id: source.id, bytes: source.eligibleBytes, kind: .cache(lossLabel(of: source.id, \.isEligible)),
                              paths: index.items.map { $0.url.standardizedFileURL.path }, scannedDevice: index.device())
             }
@@ -671,7 +671,7 @@ final class RoomViewModel {
             cleanupCandidates(for: source.id).filter { seen.insert($0.id).inserted }.map { item in
                 RoomCleanupReview.Row(id: item.id.uuidString, name: item.name, bytes: item.bytes, consequence: "",
                                       entryIDs: [item.id], parentFolders: [item.url.deletingLastPathComponent().path],
-                                      location: item.url.path)
+                                      location: item.url.path, sourceID: source.id)
             }
         }
         guard !rows.isEmpty else { return nil }
@@ -916,7 +916,7 @@ final class RoomViewModel {
         working = true
         defer { working = false }
         let folder = await RoomNativeFolderPicker.shared.choose(title: "Never Suggest",
-            message: "Choose a folder whose caches Room should keep.", prompt: "Add Folder", initialURL: nil)
+            message: "Choose a folder to leave out of cleanup suggestions.", prompt: "Add Folder", initialURL: nil)
         if let folder { _ = await addIgnoreLocations([folder]) }
     }
 
@@ -1246,9 +1246,17 @@ final class RoomViewModel {
         #endif
         #if ROOM_APP_STORE
         if !usesInjectedEngine { recoveryEngine = Self.makeStoreEngine(approvedFolders: fileAccess.folders.map(\.url)) }
+        let scopes = beginStoreReadAccess()
+        defer { Self.endStoreReadAccess(scopes) }
         #endif
         let receipts = await recoveryEngine.history()
         await makeRoomStore?.updateReceipts(receipts)
+        var availability: [UUID: RoomRestoreState] = [:]
+        for receipt in receipts where receipt.canRestore {
+            guard !Task.isCancelled else { return }
+            let options = await recoveryEngine.recoveryOptions(receipt)
+            availability.merge(options, uniquingKeysWith: { _, next in next })
+        }
         activity = receipts.map { receipt in
             let restored = receipt.items.filter { $0.status == .restored }.count
             let failed = receipt.items.filter { $0.status == .failed || $0.status == .pending }.count
@@ -1262,7 +1270,7 @@ final class RoomViewModel {
                     RoomActivityItem(id: $0.id, name: $0.originalURL.lastPathComponent, path: $0.originalURL.path,
                         message: $0.message ?? ($0.status == .trashed ? "In Trash" : $0.status == .restored ? "Restored" : "Not moved"),
                         isRestored: $0.status == .restored, canRestore: $0.status == .trashed, bytes: $0.byteCount,
-                        source: Self.source($0))
+                        source: Self.source($0), device: $0.originalIdentity.device, restoreState: availability[$0.id])
                 }
             )
         }
@@ -1482,7 +1490,15 @@ final class RoomViewModel {
     }
     #endif
 
-    private func isTickedForYou(_ key: String) -> Bool { !RoomCacheRow.isHandPicked(key) && !putBack.contains(key) }
+    /// A whole DerivedData row can include checkouts and workspaces we cannot identify. Its detailed
+    /// breakdown is read-only in Developer. Leave the whole cache unticked unless explicitly chosen.
+    private func containsWholeDerivedData(_ key: String) -> Bool {
+        sourceGroups[key]?.contains(where: { $0.id == "xcode-derived" && $0.entries.contains { $0.eligibility.isEligible } }) == true
+    }
+
+    private func isTickedForYou(_ key: String) -> Bool {
+        !RoomCacheRow.isHandPicked(key) && !putBack.contains(key) && !containsWholeDerivedData(key)
+    }
 
     static let putBackFor: TimeInterval = 90 * 86_400
 

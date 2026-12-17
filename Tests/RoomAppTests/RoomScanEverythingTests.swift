@@ -31,7 +31,93 @@ struct RoomScanEverythingTests {
         #expect(scan.isRunning)
         #expect(scan.tiles.map(\.state) == [.reading(fraction: nil), .skipped])
         #expect(scan.tiles.last?.detail == "Add a folder in Developer")
-        #expect(RoomScanTile.progress(scan.tiles) == "0 of 1 scanned")
+        #expect(RoomScanTile.progress(scan.tiles) == "0 of 2 scanned · 1 skipped")
+    }
+
+    @Test func choosingANarrowFolderDoesNotPromptAgainForHome() {
+        let cache = Engine(), disk = Engine(), developer = Engine(), memory = Engine()
+        cache.blocked = "Choose a folder"
+        disk.blocked = "Choose Home"
+        var d = disk.source
+        d.needsAccess = { disk.blocked != nil }
+        var c = cache.source
+        c.needsAccess = { cache.blocked != nil }
+        let scan = RoomScanEverything()
+        scan.sources = [.caches: c, .disk: d, .developer: developer.source, .memory: memory.source]
+        scan.start()
+        developer.reading = .init(finished: true)
+        memory.reading = .init(finished: true)
+        scan.settle()
+        scan.dismiss()
+        #expect(RoomScanTile.progress(scan.tiles) == "2 scanned · 2 need folders")
+        cache.blocked = nil
+        d.unavailable = { nil }
+        scan.sources[.disk] = d
+        scan.retryIncomplete(afterChoosingFolders: true)
+        #expect(cache.starts == 1 && disk.starts == 0)
+        #expect(developer.starts == 1 && memory.starts == 1)
+        cache.reading = .init(finished: true)
+        scan.settle()
+        #expect(scan.incomplete.map(\.id) == ["disk"])
+        #expect(RoomScanTile.progress(scan.tiles) == "3 scanned · 1 needs a folder")
+    }
+
+    @Test func dismissingWhileRunningKeepsTrackingOutstandingSections() {
+        let disk = Engine(), memory = Engine()
+        let scan = RoomScanEverything()
+        scan.sources = [.disk: disk.source, .memory: memory.source]
+        scan.start()
+        scan.dismiss()
+        #expect(scan.isRunning && !scan.isPresented)
+        disk.reading = .init(finished: true)
+        memory.reading = .init(problem: "Couldn’t read memory")
+        scan.settle()
+        disk.reading = .init(running: true)
+        #expect(!scan.isRunning)
+        #expect(scan.incomplete.map(\.id) == ["memory"])
+        #expect(RoomScanTile.progress(scan.tiles) == "1 scanned · 1 incomplete")
+    }
+
+    @Test func aStoppedEngineWithHeldDataStillCountsAsStopped() {
+        let caches = Engine(), developer = Engine(), memory = Engine()
+        let scan = RoomScanEverything()
+        developer.blocked = "Choose a folder"
+        scan.sources = [.caches: caches.source, .developer: developer.source, .memory: memory.source]
+        scan.start()
+        memory.reading = .init(finished: true)
+        scan.settle()
+        caches.reading.finished = true
+        scan.stop()
+        scan.settle()
+        scan.dismiss()
+        #expect(scan.tiles.map(\.state) == [.stopped, .skipped, .done])
+        #expect(RoomScanTile.progress(scan.tiles) == "1 scanned · 1 skipped · 1 stopped")
+    }
+
+    @Test func retryOnlyStartsTheTwoSkippedScopesAfterDismissal() {
+        let caches = Engine(), developer = Engine(), disk = Engine(), memory = Engine()
+        let scan = RoomScanEverything()
+        developer.blocked = "Add a folder in Developer"
+        caches.blocked = "Choose a folder in Clean Up"
+        scan.sources = [.caches: caches.source, .disk: disk.source, .developer: developer.source, .memory: memory.source]
+        scan.start()
+        memory.reading = .init(finished: true)
+        disk.reading = .init(finished: true)
+        scan.settle()
+        scan.dismiss()
+        #expect(scan.incomplete.map(\.title) == ["Caches", "Developer"])
+        #expect(RoomScanTile.progress(scan.tiles) == "2 scanned · 2 skipped")
+        developer.blocked = nil
+        caches.blocked = nil
+        scan.retryIncomplete()
+        #expect(scan.isRunning)
+        #expect(caches.starts == 1 && developer.starts == 1)
+        #expect(memory.starts == 1 && disk.starts == 1)
+        caches.reading = .init(finished: true)
+        developer.reading = .init(finished: true)
+        scan.settle()
+        #expect(scan.incomplete.isEmpty)
+        #expect(RoomScanTile.progress(scan.tiles) == "4 of 4 scanned")
     }
 
     @Test("Rooms fill only as far as the engine counted, and finish with its figure")

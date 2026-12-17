@@ -62,7 +62,7 @@ struct RoomUnusedAppRow {
     let app: UnusedApp
 
     var opened: String {
-        guard let date = app.lastOpened else { return "No record of it being opened" }
+        guard let date = app.lastOpened else { return "No launch record" }
         return "Last opened \(date.formatted(.dateTime.month(.wide).year()))"
     }
 

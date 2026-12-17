@@ -458,7 +458,8 @@ public actor DeveloperResourcesEngine {
                 do {
                     guard DRFiles.isDirectory(try DRFiles.metadata(child)) else { continue }
                     try budget.resource()
-                    let measured = try DRFiles.measure(child, budget: budget, beforeFinalValidation: beforeResourceValidation)
+                    let measured = try DRFiles.measure(child, budget: budget, beforeFinalValidation: beforeResourceValidation,
+                                                       classifiesDerivedData: kind == .derivedData)
                     var artifact = DeveloperToolchainResource(path: child.path, kind: kind, version: version,
                                                               bytes: measured.allocated, partial: measured.partial)
                     if kind == .derivedData {
@@ -470,6 +471,7 @@ public actor DeveloperResourcesEngine {
                                 artifact.workspacePath = workspace.path
                                 if approvals.contains(where: { DRFiles.contains(workspace, in: $0) }) {
                                     artifact.workspacePresent = DRFiles.presence(workspace)
+                                    if artifact.workspacePresent == true { artifact.breakdown = measured.breakdown }
                                 }
                             }
                         } catch is CancellationError { throw CancellationError() }
@@ -715,7 +717,13 @@ private final class DRMeasuredFiles {
         add(metadata) ? max(0, Int64(metadata.st_blocks)) * 512 : 0
     }
 }
-private struct DRMeasurement { var allocated: Int64 = 0; var logical: Int64 = 0; var partial = false; var evidence: [DeveloperResourceEvidence] = [] }
+private struct DRMeasurement {
+    var allocated: Int64 = 0
+    var logical: Int64 = 0
+    var partial = false
+    var evidence: [DeveloperResourceEvidence] = []
+    var breakdown: [DeveloperBuildContent: Int64] = [:]
+}
 
 private enum DROwnership {
     case currentUser, readable
@@ -1041,11 +1049,12 @@ private enum DRFiles {
     }
     static func measure(_ url: URL, budget: DRBudget, beforeFinalValidation: ((URL) -> Void)?,
                         files: DRMeasuredFiles = DRMeasuredFiles(), recordsEvidence: Bool = true,
-                        staysOnVolume: Bool = false, ownership: DROwnership = .currentUser) throws -> DRMeasurement {
+                        staysOnVolume: Bool = false, ownership: DROwnership = .currentUser,
+                        classifiesDerivedData: Bool = false) throws -> DRMeasurement {
         var result = DRMeasurement()
         var latest: Date?
         let root = try directory(url, ownership: ownership)
-        func walk(_ current: URL, depth: Int) throws {
+        func walk(_ current: URL, depth: Int, content: DeveloperBuildContent = .unknown) throws {
             try budget.check()
             guard depth <= budget.limits.maximumDepth else { result.partial = true; budget.note(current, "The resource depth limit was reached."); return }
             let entries = try children(current, budget: budget, ownership: ownership, volume: staysOnVolume ? root.st_dev : nil)
@@ -1065,10 +1074,17 @@ private enum DRFiles {
                             result.evidence.append(evidence)
                         }
                     }
-                    if isDirectory(info) { try walk(child, depth: depth + 1) }
+                    var category = content
+                    if classifiesDerivedData {
+                        if depth == 0 { category = .derivedData(child.lastPathComponent) }
+                        if child.pathExtension.lowercased() == "xcarchive" { category = .archives }
+                    }
+                    if isDirectory(info) { try walk(child, depth: depth + 1, content: category) }
                     else if isRegular(info) {
                         if files.add(info) {
-                            result.allocated += max(0, Int64(info.st_blocks)) * 512
+                            let bytes = max(0, Int64(info.st_blocks)) * 512
+                            if classifiesDerivedData { result.breakdown[category, default: 0] += bytes }
+                            result.allocated += bytes
                             result.logical += max(0, Int64(info.st_size))
                         }
                     } else { result.partial = true; budget.note(child, "A link or special item was skipped; its target was not inspected.") }

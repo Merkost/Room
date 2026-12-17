@@ -37,18 +37,26 @@ final class RoomDiskMapModel {
     var level: RoomTreeNode? { current?.tree.descendant(at: levelPath) }
     var trail: [RoomTreeNode] { current?.tree.trail(to: levelPath) ?? [] }
     var canStepOut: Bool { !levelPath.isEmpty }
-    var canCompare: Bool { comparison != nil }
+    var canCompare: Bool { !comparisons.isEmpty }
     var cleanupTarget: RoomMapCleanupTarget? {
         let path = selectedPath ?? levelPath
         guard let current, !current.cancelled, current.tree.descendant(at: path) != nil,
               let url = url(for: path) else { return nil }
         return RoomMapCleanupTarget(url: url, revision: revision, levelPath: levelPath, selectedPath: selectedPath)
     }
-    var comparison: (earlier: RoomTreeNode, date: Date)? {
-        guard let current, !current.cancelled, let previous = catalog.entries[current.rootID]?.previous,
-              RoomCompare.isAvailable(current: current, previous: previous),
-              let earlier = previous.tree.descendant(at: levelPath) else { return nil }
-        return (earlier, previous.scannedAt)
+    var comparisons: [(earlier: RoomTreeNode, date: Date)] {
+        guard let current, let entry = catalog.entries[current.rootID] else { return [] }
+        return [entry.previous, entry.recent].compactMap { candidate in
+            guard let candidate, RoomCompare.isAvailable(current: current, previous: candidate),
+                  let folder = candidate.tree.descendant(at: levelPath), folder.isDirectory, !folder.isPartial
+            else { return nil }
+            return (folder, candidate.scannedAt)
+        }
+    }
+
+    func syncReferences(_ entry: RoomTreeStore.SavedMap) {
+        guard entry.current.rootID == current?.rootID, entry.current.scannedAt == current?.scannedAt else { return }
+        catalog.restore(current: entry.current, previous: entry.previous, recent: entry.recent, lastUsed: entry.root.lastUsed)
     }
 
     func begin(url: URL) {
@@ -117,7 +125,7 @@ final class RoomDiskMapModel {
         catalog.record(map, now: map.scannedAt)
     }
 
-    func restore(_ map: RoomStoredTree, previous: RoomStoredTree?, root: RoomTreeStore.Root, url: URL?) {
+    func restore(_ map: RoomStoredTree, previous: RoomStoredTree?, recent: RoomStoredTree? = nil, root: RoomTreeStore.Root, url: URL?) {
         revision = UUID()
         if rootURL?.standardizedFileURL != url?.standardizedFileURL { ticks.clear() }
         rootURL = url
@@ -126,7 +134,7 @@ final class RoomDiskMapModel {
         changedAt = root.changedAt
         levelPath = ""
         selectedPath = nil
-        catalog.restore(current: map, previous: previous, lastUsed: root.lastUsed)
+        catalog.restore(current: map, previous: previous, recent: recent, lastUsed: root.lastUsed)
     }
 
     func updateChangeDate(_ updated: Date?) { changedAt = updated }
@@ -185,12 +193,14 @@ final class RoomDiskMapModel {
         return relativePath.isEmpty ? rootURL : rootURL.appendingPathComponent(relativePath)
     }
 
-    func replaceSubtree(at path: String, with result: DiskTreeReport) {
-        guard !result.report.cancelled, var current,
-              let updated = RoomTreeSplice.replace(in: current.tree, at: path, with: result.tree) else { return }
-        current.tree = RoomTreeBudget.trim(updated)
+    @discardableResult
+    func replaceSubtree(at path: String, with result: DiskTreeReport) -> Bool {
+        guard url(for: path)?.standardizedFileURL.path == result.report.url.standardizedFileURL.path,
+              let next = current?.replacingFolder(at: path, with: result) else { return false }
         revision = UUID()
-        self.current = current
-        if current.tree.descendant(at: levelPath)?.isDirectory != true { levelPath = "" }
+        current = next
+        if next.tree.descendant(at: levelPath)?.isDirectory != true { levelPath = "" }
+        if let selectedPath, next.tree.descendant(at: selectedPath) == nil { self.selectedPath = nil }
+        return true
     }
 }

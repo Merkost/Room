@@ -41,8 +41,8 @@ struct RoomUnusedAppsTests {
 
     @Test func aRowNeverUsesDateAddedAsItsLastOpenedDate() {
         let row = RoomUnusedAppRow(app: app("Paper Mill", bytes: 2_000_000_000))
-        #expect(row.opened == "No record of it being opened")
-        #expect(row.accessibilityLabel(hide: .off) == "Paper Mill, No record of it being opened, 2 GB")
+        #expect(row.opened == "No launch record")
+        #expect(row.accessibilityLabel(hide: .off) == "Paper Mill, No launch record, 2 GB")
     }
 
     @Test func hideMasksTheRowAndBlocksTheFinderAction() async {

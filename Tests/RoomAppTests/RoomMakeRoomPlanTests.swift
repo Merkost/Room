@@ -15,6 +15,107 @@ struct RoomMakeRoomPlanTests {
         .init(id: id, bytes: size * gb, kind: kind, readiness: readiness, tickable: tickable, scannedDevice: scannedDevice)
     }
 
+    @Test func dependencyPreservingGoalExcludesDownloadsAndOnlyCountsRebuildableProjectPaths() throws {
+        var build = DeveloperBuildFolder(url: URL(fileURLWithPath: "/tmp/app/.next"), name: ".next",
+            kind: .node, bytes: 2 * gb, partial: false, sharesFiles: false)
+        build.scannedDevice = 14
+        var packages = DeveloperBuildFolder(url: URL(fileURLWithPath: "/tmp/app/node_modules"), name: "node_modules",
+            kind: .node, bytes: 9 * gb, partial: false, sharesFiles: false)
+        packages.scannedDevice = 14
+        let mixed = Candidate.project(id: "build:/tmp/app", folders: [packages, build])
+        let options = [mixed, item("npm", 8, .cache(.init(loss: .downloadsAgain, proof: .rule))), item("compiler", 1)]
+        let disk = try #require(RoomVolumeCapacity(capacityBytes: 100 * gb, freeBytes: gb, volumeID: "A", device: 14))
+        let plan = RoomMakeRoomPlan.plan(from: options, target: 5 * gb, disk: disk, keepDependencies: true)
+        #expect(plan.total == 3 * gb && plan.shortfall == 2 * gb)
+        #expect(plan.pickedIDs == [mixed.id, "compiler"])
+        #expect(plan.groups.flatMap(\.items).flatMap(\.paths) == [build.url.path])
+        #expect(plan.revalidated(from: options, disk: disk) == plan)
+        #expect(plan.replacingTicks(["npm"]) == plan.pickedIDs)
+        #expect(RoomMakeRoomPlan.plan(from: options, target: 5 * gb, disk: disk).total == 8 * gb)
+    }
+
+    @Test func keepDependenciesCannotOverrideAHeldProjectOrAnIncompleteBuild() {
+        var folder = DeveloperBuildFolder(url: URL(fileURLWithPath: "/tmp/app/.next"), name: ".next",
+            kind: .node, bytes: 2 * gb, partial: false, sharesFiles: false)
+        folder.scannedDevice = 14
+        for status in [Candidate.Readiness.openApp, .held, .recent, .ready] {
+            var project = Candidate.project(id: "build:/tmp/app", folders: [folder])
+            project.readiness = status
+            if status == .ready { project.tickable = false }
+            let plan = RoomMakeRoomPlan.plan(from: [project], target: gb, disk: displayedDisk, keepDependencies: true)
+            #expect(plan.pickedIDs.isEmpty && plan.total == 0)
+        }
+        let partial = DeveloperBuildFolder(url: folder.url, name: folder.name, kind: .node, bytes: gb, partial: true, sharesFiles: false)
+        let shared = DeveloperBuildFolder(url: folder.url, name: folder.name, kind: .node, bytes: gb, partial: false, sharesFiles: true)
+        for unsafe in [partial, shared] {
+            let project = Candidate.project(id: "build:/tmp/app", folders: [unsafe])
+            #expect(project.tier == nil)
+            #expect(project.preservingDependencies == nil)
+        }
+    }
+
+    @Test func choosesTheSmallestSufficientPlanAtEqualCostAndCount() {
+        let choices = [item("large", 60), item("match", 8), item("unknown", 80, scannedDevice: nil)]
+        let exact = RoomMakeRoomPlan.plan(from: choices, target: 8 * gb, disk: displayedDisk)
+        #expect(exact.pickedIDs == ["match"])
+        #expect(exact.resultLine == "8 GB planned")
+        let both = RoomMakeRoomPlan.plan(from: choices, target: 61 * gb, disk: displayedDisk)
+        #expect(both.total == 68 * gb)
+        #expect(both.shortfall == 0)
+        let short = RoomMakeRoomPlan.plan(from: choices, target: 69 * gb, disk: displayedDisk)
+        #expect(short.total == 68 * gb)
+        #expect(short.shortfall == gb)
+        let pair = RoomMakeRoomPlan.plan(from: [item("a", 18), item("b", 14), item("c", 7), item("d", 6)],
+                                         target: 20 * gb, disk: displayedDisk)
+        #expect(pair.pickedIDs == ["b", "d"])
+    }
+
+    @Test func everyThreeCachePlanPicksTheClosestTotalAtTheLowestCount() {
+        let sizes: [Int64] = [1, 2, 4, 8, 12, 16, 24, 32, 48, 60]
+        var checked = 0
+        for a in sizes {
+            for b in sizes where b > a {
+                for c in sizes where c > b {
+                    let choices = [item("a", a), item("b", b), item("c", c)]
+                    // All non-empty subsets, ordered by number of picks then size.
+                    let amounts = [a, b, c, a + b, a + c, b + c, a + b + c]
+                    for goal in [5, 10, 20, 40] as [Int64] {
+                        let plan = RoomMakeRoomPlan.plan(from: choices, target: goal * gb, disk: displayedDisk)
+                        let index = amounts.firstIndex { $0 >= goal } ?? 6
+                        let count = index == 6 ? 3 : index < 3 ? 1 : 2
+                        #expect(plan.pickedIDs.count == count)
+                        #expect(plan.total == amounts[index] * gb)
+                        #expect(plan.shortfall == max(0, goal - amounts[index]) * gb)
+                        checked += 1
+                    }
+                }
+            }
+        }
+        #expect(checked == 480)
+    }
+
+    @Test func aCloserFitCannotOverlapAnotherPickOrEscalateCost() {
+        var a = item("a", 9), b = item("b", 7), c = item("c", 4)
+        a.paths = ["/tmp/cache"]
+        b.paths = ["/tmp/other"]
+        c.paths = ["/private/tmp/Cache/nested"]
+        let plan = RoomMakeRoomPlan.plan(from: [a, b, c, item("installer", 13, .oldInstaller)],
+                                         target: 13 * gb, disk: displayedDisk)
+        #expect(plan.pickedIDs == ["a", "b"])
+    }
+
+    @Test func recheckBindsTheDisplayedVolumeAndIdenticalSelection() throws {
+        let original = try #require(RoomVolumeCapacity(capacityBytes: 100 * gb, freeBytes: gb, volumeID: "A", device: 14))
+        let plan = RoomMakeRoomPlan.plan(from: [item("local", 8)], target: 8 * gb, disk: original)
+        let all = [item("local", 8), item("external", 12, scannedDevice: 42), item("unknown", 14, scannedDevice: nil)]
+        let changedFree = RoomVolumeCapacity(capacityBytes: 100 * gb, freeBytes: 2 * gb, volumeID: "A", device: 14)
+        #expect(plan.revalidated(from: all, disk: changedFree)?.pickedIDs == ["local"])
+        #expect(plan.revalidated(from: all, disk: nil) == nil)
+        #expect(plan.revalidated(from: [item("other", 8)], disk: original) == nil)
+        let remounted = RoomVolumeCapacity(capacityBytes: 100 * gb, freeBytes: gb, volumeID: "B", device: 14)
+        #expect(plan.revalidated(from: all, disk: remounted) == nil)
+    }
+
     @Test func cheapestTierAndLargestWithinItComeFirst() {
         let input = [item("large build", 40, .oldBuild), item("installer", 9, .oldInstaller),
                      item("redownload", 7, .cache(.init(loss: .downloadsAgain, proof: .rule))),
@@ -61,10 +162,10 @@ struct RoomMakeRoomPlanTests {
         #expect(zero.freeAfter == 19 * gb)
 
         let impossible = RoomMakeRoomPlan.plan(from: input, target: Int64.max, disk: disk)
-        #expect(impossible.pickedIDs == ["cache"])
+        #expect(impossible.pickedIDs.isEmpty)
         #expect(impossible.shortfall == Int64.max)
         #expect(impossible.freeNow == 19 * gb)
-        #expect(impossible.freeAfter == nil)
+        #expect(impossible.freeAfter == 19 * gb)
         #expect(impossible.spaceLine == nil)
         #expect(RoomMakeRoomPlan.plan(from: input, target: -1).freeAfter == nil)
     }
@@ -87,8 +188,8 @@ struct RoomMakeRoomPlanTests {
 
         external.scannedDevice = nil
         let unplaced = RoomMakeRoomPlan.plan(from: [cache, external], target: 6 * gb, disk: disk)
-        #expect(unplaced.total == 7 * gb)
-        #expect(unplaced.spaceLine == nil)
+        #expect(unplaced.pickedIDs == ["cache"])
+        #expect(unplaced.spaceLine == sameDisk.spaceLine)
     }
 
     @Test(arguments: [UInt64(12), nil])
@@ -99,7 +200,7 @@ struct RoomMakeRoomPlanTests {
         var other = item("other", 3)
         other.scannedDevice = otherDevice
         let plan = RoomMakeRoomPlan.plan(from: [local, other], target: 7 * gb, disk: disk)
-        #expect(plan.pickedIDs == (otherDevice == nil ? ["local", "other"] : ["local"]))
+        #expect(plan.pickedIDs == ["local"])
         #expect(plan.shortfall == 2 * gb)
         #expect(plan.resultLine == "2 GB short")
         let bar = try #require(plan.dotBar(hidden: false))

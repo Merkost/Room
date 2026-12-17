@@ -74,7 +74,7 @@ struct RoomStorePermissionSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
             VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
-                RoomListPart(title: "Allow these folders")
+                RoomListPart(title: "Folder access")
                 Text("For this review only. Allowing a folder moves nothing.")
                     .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -91,7 +91,23 @@ struct RoomStorePermissionSection: View {
                     .disabled(model.isWorking || model.isScanning)
                     .accessibilityIdentifier("RoomStoreReviewAgainButton")
             } else {
-                ForEach(model.storeReviewLocations, id: \.path) { location($0) }
+                let queue = RoomStoreGrantPlan.queue(locations: model.storeReviewLocations,
+                                                     granted: model.storeGrantedPaths, hidden: hide.masksNow)
+                Text(queue.progress)
+                    .font(RoomTokens.Typography.captionNumeric).foregroundStyle(RoomTokens.Ink.secondary)
+                    .accessibilityIdentifier("RoomApprovalProgress")
+                if let next = queue.next { location(next) }
+                else if model.storeReviewLocations.count == 1, let only = model.storeReviewLocations.first { location(only) }
+                if model.storeReviewLocations.count > 1 {
+                    DisclosureGroup("All locations") {
+                        ForEach(model.storeReviewLocations, id: \.path) { url in
+                            Label(url.path, systemImage: model.storeGrantedPaths.contains(url.path) ? "checkmark" : "folder")
+                                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .font(RoomTokens.Typography.caption)
+                }
             }
         }
     }
@@ -105,8 +121,8 @@ struct RoomStorePermissionSection: View {
                 if let path = details.path {
                     Text(path)
                         .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
-                        .lineLimit(2).truncationMode(.middle)
-                        .textSelection(.enabled).help(url.path)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -115,10 +131,14 @@ struct RoomStorePermissionSection: View {
                 Label("Allowed", systemImage: "checkmark")
                     .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary).fixedSize()
             } else {
-                Button("Allow…") {
-                    Task { if !hide.masksNow && canApprove() { await model.allowStoreReviewLocation(url) } }
+                Button(model.storeTrashPaths.contains(url.path) ? "Allow item…" : "Allow next folder…") {
+                    Task {
+                        guard !hide.masksNow, canApprove(), model.storeReviewLocations.contains(url),
+                              !model.storeGrantedPaths.contains(url.path) else { return }
+                        await model.allowStoreReviewLocation(url)
+                    }
                 }
-                .roomSecondary(.regular).disabled(hide.masksNow || model.isWorking || model.isScanning)
+                .roomSecondary().fixedSize().disabled(hide.masksNow || model.isWorking || model.isScanning)
                 .help(hide.masksNow ? "Show names to allow this folder." : "")
                 .accessibilityLabel(details.allowLabel)
             }

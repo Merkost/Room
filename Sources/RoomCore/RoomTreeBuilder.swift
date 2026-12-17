@@ -104,7 +104,7 @@ nonisolated struct RoomTreeBuilder: Sendable {
 
     /// Closes the open directory. `partial` is this directory's own state (unreadable, changed during the scan).
     @discardableResult
-    mutating func leaveDirectory(partial: Bool = false) -> RoomTreeNode? {
+    mutating func leaveDirectory(partial: Bool = false, capture: Bool = false) -> RoomTreeNode? {
         precondition(stack.count > 1, "leaveDirectory without enterDirectory")
         var frame = stack.removeLast()
         frame.totals.partial = frame.totals.partial || partial
@@ -113,7 +113,14 @@ nonisolated struct RoomTreeBuilder: Sendable {
             stack[stack.count - 1].scannedDevice = nil
         }
         attach(node, totals: frame.totals)
-        return stack.count == 1 ? node : nil
+        return capture || stack.count == 1 ? node : nil
+    }
+
+    /// Reapply the normal parent retention rules, including folding small children into Other.
+    mutating func reuse(_ node: RoomTreeNode) {
+        if node.scannedDevice != stack[stack.count - 1].scannedDevice { stack[stack.count - 1].scannedDevice = nil }
+        attach(node, totals: RoomTreeTotals(bytes: node.allocatedBytes, files: node.fileCount,
+                                           kinds: node.kindBytes, partial: node.isPartial))
     }
 
     /// The pruned root. Any directory still open (a cancelled walk) is closed as partial first.

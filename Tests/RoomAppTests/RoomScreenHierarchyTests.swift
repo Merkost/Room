@@ -144,6 +144,32 @@ struct RoomScreenHierarchyTests {
         #expect(stopped.supporting == "4 of 11 folders scanned · 86 GB so far")
     }
 
+    @Test func occupiedReceiptLeavesTrashBytesVisibleAndForecastCountsOnlyThisDisk() {
+        let gb: Int64 = 1_000_000_000
+        func receipt(_ device: UInt64?, _ state: RoomRestoreState) -> RoomActivity {
+            RoomActivity(id: UUID(), date: .now, bytes: gb, itemCount: 1, restoredCount: 0, errorCount: 0, canRestore: true,
+                seen: RoomTrashObservation(presentBytes: gb, goneBytes: 0, restoredBytes: 0, canObserve: true),
+                title: "Cache", details: [.init(id: UUID(), name: "Cache", path: "/cache", message: "",
+                    isRestored: false, canRestore: true, bytes: gb, device: device, restoreState: state)])
+        }
+        var offline = receipt(14, .unavailable)
+        offline.seen = nil
+        #expect(offline.waitingBytes == 0)
+        #expect(offline.standing == .adrift)
+        #expect(offline.restoreTitle == nil)
+        let occupied = receipt(14, .occupied)
+        #expect(occupied.waitingBytes == gb)
+        #expect(occupied.restoreTitle == nil)
+        #expect(occupied.recoveryNote?.contains("in use") == true)
+        #expect(receipt(14, .ready).restoreTitle == "Restore")
+        #expect(receipt(nil, .unavailable).restoreTitle == nil)
+        let disk = RoomVolumeCapacity(capacityBytes: 100 * gb, freeBytes: 64 * gb, volumeID: "root", device: 14)
+        let summary = RoomHistoryPresentation.make([occupied, receipt(43, .ready), receipt(nil, .unavailable)], disk: disk)
+        #expect(summary.waitingBytes == 3 * gb)
+        #expect(summary.supporting(freeBytes: 64 * gb) == "64 GB free now. Up to 65 GB once you empty Trash")
+        #expect(summary.note?.contains("restore any") != true)
+    }
+
     @Test func historySaysWhatIsStillInTrash() {
         let calendar = Calendar(identifier: .gregorian)
         let a = UUID(), b = UUID(), c = UUID()
@@ -159,7 +185,7 @@ struct RoomScreenHierarchyTests {
         ], calendar: calendar)
         #expect(presentation.headline == RoomHeadline(figure: "14 GB", words: "in Trash"), "emptied and restored things wait for nothing")
         #expect(presentation.months.map(\.receiptIDs) == [[a, b], [c]])
-        #expect(presentation.supporting(freeBytes: 64_000_000_000) == "64 GB free becomes 78 GB once Trash is emptied")
+        #expect(presentation.supporting(freeBytes: 64_000_000_000) == "64 GB free now", "Unknown devices cannot top up this disk")
         #expect(RoomHistoryScreen.settledWord(receipt(b, 11, 3, gb: 14, gone: 14)) == "Emptied")
         #expect(RoomHistoryPresentation.make([receipt(b, 11, 3, gb: 14, gone: 14)]).headline == .words("Nothing left in Trash"))
         #expect(RoomHistoryPresentation.make([]).headline == .words("Nothing moved yet"))
