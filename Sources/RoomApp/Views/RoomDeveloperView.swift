@@ -28,8 +28,8 @@ struct RoomDeveloperView: View {
     #endif
     /// Moves ticked build folders to Trash. nil in the App Store edition, where they are shown but not ticked.
     var folderTrash: RoomFolderTrashModel?
-    /// Free space on the startup disk, for Build readiness.
-    var freeBytes: Int64?
+    /// The startup disk, for Build readiness.
+    var disk: RoomVolumeCapacity?
     var folderMoved: (FolderTrashReceipt) -> Void = { _ in }
     @State private var buildReview: RoomFolderTrashModel.Review?
     @Environment(\.roomHide) private var hide
@@ -203,9 +203,9 @@ struct RoomDeveloperView: View {
 
     /// Only builds the user measured with Details teach this.
     private var buildWarning: String? {
-        _ = model.buildMeasurement.learned
-        guard let freeBytes, let need = RoomBuildReadiness.warning(RoomBuildNeedStore.shared.needs(), free: freeBytes) else { return nil }
-        return RoomBuildReadiness.line(need, free: freeBytes, hidden: hide.masksNow)
+        guard let disk, let need = RoomBuildReadiness.warning(model.buildMeasurement.needs.needs(), free: disk.freeBytes,
+                                                              device: disk.device) else { return nil }
+        return RoomBuildReadiness.line(need, free: disk.freeBytes, hidden: hide.masksNow)
     }
 
     private var note: String? {
@@ -348,13 +348,16 @@ struct RoomDeveloperView: View {
         let protected = model.buildProtections
         // What can be ticked comes first; what the tools keep elsewhere is cleared with their caches.
         let ticking = kind == .projects && canTick && all.contains { $0.buildBytes > 0 }
+        // Worked out once for the list, not once per row.
+        let precise = ticking && preciseSelection
         return RoomListPane(title: kind.title, heading: field) { beside(kind, ticking: ticking) } rows: {
             if rows.isEmpty {
                 Text(filter.isEmpty ? "Nothing here." : "No matches").font(RoomTokens.Typography.body).foregroundStyle(RoomTokens.Ink.secondary)
                     .padding(.top, RoomTokens.Space.row)
             }
             if ticking {
-                ForEach(rows.filter { $0.buildBytes > 0 }) { tickRow($0, kind: kind, width: width, on: selection.contains($0.id), protected: protected) }
+                ForEach(rows.filter { $0.buildBytes > 0 }) { tickRow($0, kind: kind, width: width, on: selection.contains($0.id),
+                                                                          protected: protected, precise: precise) }
                 let elsewhere = rows.filter { $0.buildBytes <= 0 }
                 if !elsewhere.isEmpty {
                     RoomListPart(title: model.keepDependencies ? "Kept" : "Kept by Gradle and Xcode").padding(.top, RoomTokens.Space.group)
@@ -439,12 +442,12 @@ struct RoomDeveloperView: View {
 
     /// A project with build folders: the tick says whether they go in the review.
     private func tickRow(_ row: RoomDeveloperLargestRow, kind: RoomDeveloperPage.Kind, width: CGFloat,
-                         on: Bool, protected: [RoomProtectionPath]) -> some View {
+                         on: Bool, protected: [RoomProtectionPath], precise: Bool) -> some View {
         let project = model.projectScan?.projects.first { $0.id == row.id }
         let held = project.map { RoomDeveloperBuildFolders.overlaps($0, keptPaths: protected) } ?? true
         let folders = project.map { RoomDeveloperBuildFolders.movable($0, keepingDependencies: model.keepDependencies) } ?? []
         // A ticked row whose size is all build folders shows the decimal its total needs to add up.
-        let value = on && row.bytes == row.buildBytes && preciseSelection ? RoomFormat.precise(row.bytes) : nil
+        let value = on && row.bytes == row.buildBytes && precise ? RoomFormat.precise(row.bytes) : nil
         return Button { model.toggleBuildFolders(row.id) } label: {
             evidence(row, kind: kind, width: width, going: on ? row.buildBytes : 0, value: value) {
                 HStack(spacing: RoomTokens.Space.row) {

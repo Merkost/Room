@@ -19,10 +19,14 @@ struct RoomBuildReadinessTests {
     @Test func warnsOnlyWhenFreeSpaceNoLongerCoversTheLargestBuild() {
         let needs = [RoomBuildNeed(project: "/p/Room", bytes: 8 * gb, at: start),
                      RoomBuildNeed(project: "/p/Small", bytes: 2 * gb, at: start)]
-        #expect(RoomBuildReadiness.warning(needs, free: 20 * gb) == nil)
-        #expect(RoomBuildReadiness.warning(needs, free: 10 * gb) == nil)
-        #expect(RoomBuildReadiness.warning(needs, free: 9 * gb)?.name == "Room")
-        #expect(RoomBuildReadiness.warning(needs, free: 2 * gb)?.name == "Room")
+        let here: (String) -> UInt64? = { _ in 7 }
+        #expect(RoomBuildReadiness.warning(needs, free: 20 * gb, deviceOf: here) == nil)
+        #expect(RoomBuildReadiness.warning(needs, free: 10 * gb, deviceOf: here) == nil)
+        #expect(RoomBuildReadiness.warning(needs, free: 9 * gb, deviceOf: here)?.name == "Room")
+        #expect(RoomBuildReadiness.warning(needs, free: 2 * gb, device: 7, deviceOf: here)?.name == "Room")
+        // A project on another disk, or one since deleted, says nothing about this disk.
+        #expect(RoomBuildReadiness.warning(needs, free: 2 * gb, device: 8, deviceOf: here) == nil)
+        #expect(RoomBuildReadiness.warning(needs, free: 2 * gb, deviceOf: { $0 == "/p/Small" ? 7 : nil })?.name == "Small")
         let line = RoomBuildReadiness.line(needs[0], free: 6 * gb, hidden: false)
         #expect(line == "Building Room last took 8 GB. 6 GB free.")
         #expect(!RoomBuildReadiness.line(needs[0], free: 6 * gb, hidden: true).contains("Room"))
@@ -46,6 +50,8 @@ struct RoomBuildReadinessTests {
 
     @Test func footprintJoinsBuildsToolsAndShareableCopiesPerProject() {
         let folders = [RoomProjectFootprint.Folders(path: "/p/Room", name: "Room",
+                                                    sizes: [.output: 4 * gb, .dependencies: 2 * gb], partial: false),
+                       RoomProjectFootprint.Folders(path: "/p/Room/", name: "Room",
                                                     sizes: [.output: 4 * gb, .dependencies: 2 * gb], partial: false)]
         let tools = [RoomProjectFootprint.Tool(path: "/p/Room", name: "Room", title: "Xcode DerivedData",
                                                bytes: 3 * gb, sharedBy: 1, partial: false),
@@ -62,7 +68,7 @@ struct RoomBuildReadinessTests {
         #expect(rows.map(\.name) == ["Room", "Other"])
         #expect(rows[0].total == 11 * gb)
         #expect(rows[0].parts.map(\.title) == ["Builds", "Dependencies", "Xcode DerivedData", "Gradle"])
-        #expect(rows[0].parts.last?.note == "Shared with 2 more")
+        #expect(rows[0].parts.last?.note == "Partly shared")
         #expect(rows[0].parts.last?.bytes == 2 * gb)
         #expect(rows[0].shareLine == "2 worktrees could share 2 GB")
         #expect(rows[1].shareLine == nil)
@@ -79,4 +85,63 @@ struct RoomBuildReadinessTests {
         #expect(!RoomGrowth.summary(news, now: now, hidden: true, format: RoomFormat.gb).contains("GB"))
     }
     #endif
+
+    @Test func makeRoomAsksForTheBuildAndItsMarginInWholeGB() {
+        let need = RoomBuildNeed(project: "/p/Room", bytes: 8_200_000_000, at: start)
+        #expect(RoomBuildReadiness.wanted(need) == 11 * gb)
+        #expect(RoomBuildReadiness.wanted(RoomBuildNeed(project: "/p/S", bytes: 2 * gb, at: start)) == 3 * gb)
+    }
+
+    @Test func aBuildThatNoLongerFitsIsSaidOnceADay() {
+        #expect(RoomBuildReadiness.shouldAlert(lastAlerted: nil, now: start))
+        #expect(!RoomBuildReadiness.shouldAlert(lastAlerted: start, now: start.addingTimeInterval(23 * 3600)))
+        #expect(RoomBuildReadiness.shouldAlert(lastAlerted: start, now: start.addingTimeInterval(24 * 3600)))
+        let need = RoomBuildNeed(project: "/p/Room", bytes: 8 * gb, at: start)
+        #expect(RoomBuildReadiness.alert(need, free: 6 * gb, hidden: false).title == "The next Room build may not fit")
+        let hidden = RoomBuildReadiness.alert(need, free: 6 * gb, hidden: true)
+        #expect(!hidden.title.contains("Room build") && !hidden.body.contains("GB"))
+    }
+
+    #if !ROOM_APP_STORE
+    @Test func growthAlertsAlsoWarnBeforeABuildRunsOutOfRoom() async throws {
+        let suite = "RoomBuildAlerts-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: RoomGrowthScheduler.enabledKey)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let writer = RoomStateWriter(store: RoomStateStore(directory: directory), debounce: .zero)
+        final class Box { var posted: [String] = []; var time: Date; init(time: Date) { self.time = time } }
+        let box = Box(time: start)
+        let project = directory.appendingPathComponent("Room", isDirectory: true)
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        let needs = [RoomBuildNeed(project: project.path, bytes: 8 * gb, at: start)]
+        let scheduler = RoomGrowthScheduler(defaults: defaults, writer: writer, requestPermission: { true },
+                                            readCapacity: { nil }, measure: { [] },
+                                            post: { title, _ in box.posted.append(title) }, now: { box.time },
+                                            buildNeeds: { needs })
+        func sample(_ free: Int64) throws -> RoomVolumeCapacity {
+            try #require(RoomVolumeCapacity(capacityBytes: 500 * gb, freeBytes: free, volumeID: "disk"))
+        }
+        scheduler.checkBuildRoom(try sample(40 * gb))
+        scheduler.checkBuildRoom(try sample(6 * gb))
+        scheduler.checkBuildRoom(try sample(5 * gb))
+        for _ in 0..<20 where box.posted.count < 1 { await Task.yield() }
+        #expect(box.posted == ["The next Room build may not fit"])
+        box.time = start.addingTimeInterval(25 * 3600)
+        scheduler.checkBuildRoom(try sample(5 * gb))
+        for _ in 0..<20 where box.posted.count < 2 { await Task.yield() }
+        #expect(box.posted.count == 2)
+        scheduler.forget()
+        #expect(defaults.dictionary(forKey: RoomGrowthScheduler.buildAlertsKey) == nil)
+    }
+    #endif
+
+    @Test func makeRoomResumesWithWhatIsStillMissing() {
+        let low = RoomGoalRulerBridge.minimumGoalBytes
+        #expect(RoomMakeRoomPlan.target(forFree: 30 * gb, freeNow: 12 * gb, mode: .additional) == max(18 * gb, low))
+        #expect(RoomMakeRoomPlan.target(forFree: 30 * gb, freeNow: 12 * gb, mode: .freeSpace) == 30 * gb)
+        // Sharing covered it all: the smallest amount, not an old one.
+        #expect(RoomMakeRoomPlan.target(forFree: 10 * gb, freeNow: 12 * gb, mode: .additional) == low)
+    }
 }

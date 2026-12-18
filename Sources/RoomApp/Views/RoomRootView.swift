@@ -98,6 +98,9 @@ struct RoomRootView: View {
     #if !ROOM_APP_STORE
     /// Sharing identical worktree copies frees space without moving anything to Trash.
     @State private var planShare: RoomDeveloperAssets.Opportunity?
+    @State private var planShared: Int64 = 0
+    /// The free space the plan was aiming for when sharing began, so the plan resumes with what is still missing.
+    @State private var planFreeWanted: Int64?
     #if DEBUG
     @State private var unusedApps = RoomUnusedAppsModel.debugInjected ?? RoomUnusedAppsModel()
     @State private var showsUnusedApps = RoomUnusedAppsModel.debugShowsSheet
@@ -341,11 +344,12 @@ struct RoomRootView: View {
             presentedCard
         }
         #if !ROOM_APP_STORE
-        .sheet(item: $planShare, onDismiss: startMakeRoom) { item in
+        .sheet(item: $planShare, onDismiss: returnFromPlanShare) { item in
             RoomShareSheet(review: item.review, model: folderTrash, protected: { developer.sharingProtections },
                            changed: developer.sharedAssets?.opportunities.contains { $0.id == item.id } != true) { outcome, selected in
                 developer.sharing?.finish(item, outcome: outcome, selected: selected, protecting: developer.sharingProtections)
                 if outcome.shared > 0 || outcome.recovery != nil { insights.refreshDiskCapacity() }
+                planShared += outcome.bytes
             }
             .modifier(RoomAccentRoot())
             .preferredColorScheme(colorScheme)
@@ -639,7 +643,9 @@ struct RoomRootView: View {
                                couldGo: cleanUp.items(cache: model, developer: developer,
                                                       folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil,
                                                       home: insights.suggestedHome),
-                               makeRoom: makeRoomEntry, scan: scanEverything, worktreeSavings: developer.worktreeSavings,
+                               makeRoom: makeRoomEntry,
+                               makeRoomForBuild: makeRoomEntry == nil ? nil : { startMakeRoom(freeSpaceWanted: $0) },
+                               scan: scanEverything, worktreeSavings: developer.worktreeSavings,
                                openTrash: model.openTrash, waitingBytes: waitingBytes, sortThrough: screenSortEntry,
                                sharePicture: sharePictureEntry)
         case .clean:
@@ -677,11 +683,11 @@ struct RoomRootView: View {
             }
         case .developer:
             #if ROOM_APP_STORE
-            RoomDeveloperView(model: developer, freeBytes: insights.volumeCapacity?.freeBytes)
+            RoomDeveloperView(model: developer, disk: insights.volumeCapacity)
             #else
             RoomDeveloperView(model: developer, agentWork: agentWork, memoryReport: insights.memoryReport,
                               folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil,
-                              freeBytes: insights.volumeCapacity?.freeBytes,
+                              disk: insights.volumeCapacity,
                               folderMoved: { receipt in
                                   if receipt.canRestore { showToast(RoomMadeToastState(receiptID: receipt.id, bytes: receipt.trashedBytes)) }
                               }, spaceShared: { insights.refreshDiskCapacity() })
@@ -947,6 +953,8 @@ struct RoomRootView: View {
               developer.sharing?.isRefreshing != true,
               let best = developer.sharedAssets?.opportunities.max(by: { $0.bytes < $1.bytes }), best.bytes > 0 else { return nil }
         return RoomMakeRoomSheet.ShareOffer(bytes: best.bytes, place: best.location.title) {
+            let target = Int64(spacePlanTarget)
+            planFreeWanted = spacePlanMode == .freeSpace ? target : (displayedDisk?.freeBytes).map { $0 + target }
             closeSpacePlan()
             planShare = best
         }
@@ -983,12 +991,42 @@ struct RoomRootView: View {
         insights.refreshDiskCapacity()
     }
 
+    private var sharingFromPlan: Bool {
+        #if ROOM_APP_STORE
+        false
+        #else
+        planShare != nil
+        #endif
+    }
+
     private var canOpenScreenFlow: Bool {
-        !blocksBackground && review == nil && sheet == nil && plannedFolders == nil
+        !blocksBackground && review == nil && sheet == nil && plannedFolders == nil && !sharingFromPlan
             && windowContext?.window != .modal && RoomCommandWindowContext.current != .modal
     }
 
     var canPresentSpacePlan: Bool { screenActionAvailability.includes(.makeRoom) && !showsGoTo }
+
+    #if !ROOM_APP_STORE
+    /// Back to the same plan, recalculated, and said once for VoiceOver.
+    private func returnFromPlanShare() {
+        let shared = planShared
+        let wanted = planFreeWanted
+        planShared = 0
+        planFreeWanted = nil
+        if let wanted { startMakeRoom(freeSpaceWanted: wanted) } else { startMakeRoom() }
+        guard shared > 0, !hide.masksNow else { return }
+        AccessibilityNotification.Announcement("Shared \(RoomFormat.gb(shared)). Make Room checked free space again.").post()
+    }
+    #endif
+
+    /// Opens Make Room sized for a build: what is still missing, or the total, by plan mode.
+    private func startMakeRoom(freeSpaceWanted: Int64) {
+        startMakeRoom()
+        guard showsSpacePlan else { return }
+        // startMakeRoom() has just read free space again, so this is what is still missing.
+        spacePlanTarget = Int(RoomMakeRoomPlan.target(forFree: freeSpaceWanted, freeNow: insights.volumeCapacity?.freeBytes,
+                                                      mode: spacePlanMode))
+    }
 
     private func startMakeRoom() {
         guard canPresentSpacePlan else { return }

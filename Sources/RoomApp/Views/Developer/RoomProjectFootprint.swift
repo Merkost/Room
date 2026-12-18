@@ -44,14 +44,26 @@ nonisolated struct RoomProjectFootprint: Identifiable, Equatable, Sendable {
 
     var total: Int64 { RoomDeveloperBuildFolders.sum(parts.map(\.bytes)) }
 
+    /// Each title appears once: two versions of a tool, or one project reached by two paths, add up.
+    /// A part whose pieces are shared differently says so rather than borrowing one piece's note.
+    mutating func add(_ part: Part) {
+        guard let index = parts.firstIndex(where: { $0.title == part.title }) else { parts.append(part); return }
+        let known = parts[index]
+        let note = known.note == part.note ? known.note : "Partly shared"
+        parts[index] = Part(title: known.title, bytes: RoomDeveloperBuildFolders.sum([known.bytes, part.bytes]), note: note)
+    }
+
     static func make(folders: [Folders], tools: [Tool], copies: [Copy]) -> [Self] {
         var byPath: [String: Self] = [:]
         func key(_ path: String) -> String { URL(fileURLWithPath: path).standardizedFileURL.path }
+        var measured: Set<String> = []
         for project in folders {
             let id = key(project.path)
+            // The same folder found twice is measured once.
+            guard measured.insert(id).inserted else { continue }
             var item = byPath[id] ?? Self(id: id, name: project.name)
             for kind in DeveloperBuildContent.allCases {
-                if let bytes = project.sizes[kind], bytes > 0 { item.parts.append(Part(title: kind.title, bytes: bytes)) }
+                if let bytes = project.sizes[kind], bytes > 0 { item.add(Part(title: kind.title, bytes: bytes)) }
             }
             item.partial = item.partial || project.partial
             byPath[id] = item
@@ -60,14 +72,7 @@ nonisolated struct RoomProjectFootprint: Identifiable, Equatable, Sendable {
             let id = key(tool.path)
             var item = byPath[id] ?? Self(id: id, name: tool.name)
             let note = tool.sharedBy > 1 ? "Shared with \(tool.sharedBy - 1) more" : nil
-            // Two versions of one tool read as one part, so each title appears once.
-            if let index = item.parts.firstIndex(where: { $0.title == tool.title }) {
-                let known = item.parts[index]
-                item.parts[index] = Part(title: known.title, bytes: RoomDeveloperBuildFolders.sum([known.bytes, tool.bytes]),
-                                         note: known.note ?? note)
-            } else {
-                item.parts.append(Part(title: tool.title, bytes: tool.bytes, note: note))
-            }
+            item.add(Part(title: tool.title, bytes: tool.bytes, note: note))
             item.partial = item.partial || tool.partial
             byPath[id] = item
         }

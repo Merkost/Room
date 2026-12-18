@@ -15,11 +15,15 @@ final class RoomBuildMeasurement {
     private(set) var baseline: DeveloperBuildSnapshot?
     private(set) var comparison: DeveloperBuildSnapshot.Comparison?
     private(set) var problem: String?
-    /// Bumped when a comparison teaches Build readiness something new.
-    private(set) var learned = 0
     private var task: Task<Void, Never>?
     private var grants: [RoomAccessFolder] = []
     private var token = UUID()
+    /// Where Build readiness learns; the model's own defaults, so tests stay apart.
+    let needs: RoomBuildNeedStore
+
+    init(needs: RoomBuildNeedStore = .shared) {
+        self.needs = needs
+    }
 
     var busy: Bool { task != nil }
     var active: Bool { busy || baseline != nil || problem != nil }
@@ -76,8 +80,7 @@ final class RoomBuildMeasurement {
                     guard let changes = baseline.compared(with: reading) else { self.unavailable(); return }
                     self.comparison = changes
                     if let need = RoomBuildReadiness.need(from: changes) {
-                        RoomBuildNeedStore.shared.record(project: baseline.scope.project, bytes: need)
-                        self.learned += 1
+                        self.needs.record(project: baseline.scope.project, bytes: need)
                     }
                 } else if reading.projectComplete {
                     self.baseline = reading

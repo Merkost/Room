@@ -118,6 +118,8 @@ final class RoomGrowthScheduler {
     @ObservationIgnored private let measure: @Sendable () async -> [SizedPlace]
     @ObservationIgnored private let post: (String, String) async -> Void
     @ObservationIgnored private let now: () -> Date
+    @ObservationIgnored private let buildNeeds: () -> [RoomBuildNeed]
+    static let buildAlertsKey = "RoomBuildAlertedAt"
     @ObservationIgnored private var scheduler: NSBackgroundActivityScheduler?
     @ObservationIgnored private var authorizationTask: Task<Void, Never>?
     @ObservationIgnored private var state: RoomGrowthState?
@@ -134,7 +136,8 @@ final class RoomGrowthScheduler {
          readCapacity: @escaping () -> RoomVolumeCapacity? = { try? RoomVolumeCapacity.read() },
          measure: @escaping @Sendable () async -> [SizedPlace] = RoomGrowth.measure,
          post: @escaping (String, String) async -> Void = RoomGrowthScheduler.deliver,
-         now: @escaping () -> Date = Date.init) {
+         now: @escaping () -> Date = Date.init,
+         buildNeeds: @escaping () -> [RoomBuildNeed] = { RoomBuildNeedStore.shared.needs() }) {
         self.defaults = defaults
         self.writer = writer
         self.requestPermission = requestPermission
@@ -142,6 +145,7 @@ final class RoomGrowthScheduler {
         self.measure = measure
         self.post = post
         self.now = now
+        self.buildNeeds = buildNeeds
         enabled = defaults.bool(forKey: Self.enabledKey)
     }
 
@@ -194,6 +198,7 @@ final class RoomGrowthScheduler {
         state = nil
         news = nil
         loaded = true
+        defaults.removeObject(forKey: Self.buildAlertsKey)
         writer.discardPending(for: .growth)
     }
 
@@ -204,6 +209,7 @@ final class RoomGrowthScheduler {
     /// Overview and the menu bar already read capacity. Ordinary ticks never
     /// start a walk, load history or request notification access.
     func observedFreeSpace(_ sample: RoomVolumeCapacity) {
+        checkBuildRoom(sample)
         guard enabled, let state, loaded else { return }
         if state.volumeKey == sample.growthKey {
             guard case .alert = RoomGrowth.step(state, free: sample.freeBytes, floor: floor, now: now()),
@@ -218,6 +224,20 @@ final class RoomGrowthScheduler {
                 await self.run()
             }
         }
+    }
+
+    /// Build readiness rides on the same opt-in: a measured build that free space no longer covers.
+    func checkBuildRoom(_ sample: RoomVolumeCapacity) {
+        guard enabled, let need = RoomBuildReadiness.warning(buildNeeds(), free: sample.freeBytes, device: sample.device) else { return }
+        var alerted = defaults.dictionary(forKey: Self.buildAlertsKey) as? [String: Date] ?? [:]
+        let date = now()
+        guard RoomBuildReadiness.shouldAlert(lastAlerted: alerted[need.project], now: date) else { return }
+        alerted[need.project] = date
+        defaults.set(alerted, forKey: Self.buildAlertsKey)
+        let notice = RoomBuildReadiness.alert(need, free: sample.freeBytes,
+                                              hidden: defaults.bool(forKey: RoomHideControl.preferenceKey))
+        let post = self.post
+        Task { await post(notice.title, notice.body) }
     }
 
     /// A critical drop can arrive halfway through a long measurement.

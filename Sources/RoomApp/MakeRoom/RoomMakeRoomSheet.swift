@@ -87,8 +87,10 @@ struct RoomMakeRoomSheet: View {
         .foregroundStyle(RoomTokens.Ink.graphite)
         .onExitCommand(perform: close)
         .onChange(of: status) { _, _ in previewTarget = nil }
-        .task(id: cloudDrive) {
-            guard let cloudDrive, FileManager.default.fileExists(atPath: cloudDrive.path) else { return }
+        // Only a plan that falls short shows the iCloud line, so only then is iCloud Drive read, and once per opening.
+        .task(id: cloudLooksNeeded(plan)) {
+            guard cloudLooksNeeded(plan), cloud == nil, let cloudDrive,
+                  FileManager.default.fileExists(atPath: cloudDrive.path) else { return }
             let found = await CloudDownloadFinder.find(in: cloudDrive)
             if !Task.isCancelled { cloud = found }
         }
@@ -185,6 +187,10 @@ struct RoomMakeRoomSheet: View {
             .font(RoomTokens.Typography.caption)
             .foregroundStyle(RoomTokens.Ink.secondary)
         }
+    }
+
+    private func cloudLooksNeeded(_ plan: RoomMakeRoomPlan) -> Bool {
+        cloudDrive != nil && status == .ready && !hide.masksNow && plan.shortfall > 0
     }
 
     /// Only when the plan falls short: Finder can drop local copies iCloud already holds.

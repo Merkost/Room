@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import RoomCore
 
 /// What one measured build took on this Mac. Kept on this Mac only.
@@ -29,12 +30,44 @@ nonisolated enum RoomBuildReadiness {
         return grew > 0 ? grew : nil
     }
 
+    /// The project folder's device, or nil when it is gone.
+    static func projectDevice(_ path: String) -> UInt64? {
+        var info = stat()
+        guard stat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return nil }
+        return UInt64(UInt32(bitPattern: info.st_dev))
+    }
+
     static func margin(_ need: Int64) -> Int64 { max(need / 4, 1_000_000_000) }
 
     /// The largest learned need that free space no longer covers with a margin.
-    static func warning(_ needs: [RoomBuildNeed], free: Int64) -> RoomBuildNeed? {
-        needs.filter { free < $0.bytes + margin($0.bytes) }
+    /// Only projects that still exist on the disk whose free space is known. A project on another disk,
+    /// or one since deleted, says nothing about this one.
+    static func warning(_ needs: [RoomBuildNeed], free: Int64, device: UInt64? = nil,
+                        deviceOf: (String) -> UInt64? = projectDevice) -> RoomBuildNeed? {
+        needs.filter { need in
+            guard free < need.bytes + margin(need.bytes), let found = deviceOf(need.project) else { return false }
+            return device.map { $0 == found } ?? true
+        }
             .max { $0.bytes == $1.bytes ? $0.project > $1.project : $0.bytes < $1.bytes }
+    }
+
+    /// Free space that covers the build with its margin, rounded up to a whole GB.
+    static func wanted(_ need: RoomBuildNeed) -> Int64 {
+        let bytes = need.bytes + margin(need.bytes)
+        return (bytes + 999_999_999) / 1_000_000_000 * 1_000_000_000
+    }
+
+    static let quietHours: Double = 24
+
+    /// One notice a day per project, and only while it still does not fit.
+    static func shouldAlert(lastAlerted: Date?, now: Date) -> Bool {
+        lastAlerted.map { now.timeIntervalSince($0) >= quietHours * 3600 } ?? true
+    }
+
+    static func alert(_ need: RoomBuildNeed, free: Int64, hidden: Bool) -> (title: String, body: String) {
+        if hidden { return ("A build may not fit", "Open Room to make room before the next build.") }
+        return ("The next \(need.name) build may not fit",
+                "It took \(RoomFormat.gb(need.bytes)) last time. \(RoomFormat.gb(free)) free. Open Room to make room.")
     }
 
     static func line(_ need: RoomBuildNeed, free: Int64, hidden: Bool) -> String {
@@ -43,18 +76,21 @@ nonisolated enum RoomBuildReadiness {
     }
 }
 
-@MainActor
+@Observable @MainActor
 final class RoomBuildNeedStore {
     static let shared = RoomBuildNeedStore()
     static let key = "RoomBuildNeeds"
 
-    private let defaults: UserDefaults
+    @ObservationIgnored private let defaults: UserDefaults
+    /// Moves on with every change so views that read `needs()` draw again.
+    private(set) var revision = 0
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
     }
 
     func needs(now: Date = Date()) -> [RoomBuildNeed] {
+        _ = revision
         guard let data = defaults.data(forKey: Self.key),
               let saved = try? JSONDecoder().decode([RoomBuildNeed].self, from: data) else { return [] }
         return saved.filter { now.timeIntervalSince($0.at) < RoomBuildReadiness.keepDays * 86_400 }
@@ -74,7 +110,11 @@ final class RoomBuildNeedStore {
             all.append(RoomBuildNeed(project: path, bytes: bytes, at: now))
         }
         if let data = try? JSONEncoder().encode(all) { defaults.set(data, forKey: Self.key) }
+        revision += 1
     }
 
-    func forget() { defaults.removeObject(forKey: Self.key) }
+    func forget() {
+        defaults.removeObject(forKey: Self.key)
+        revision += 1
+    }
 }

@@ -258,12 +258,12 @@ struct RoomHistoryScreen: View {
                     .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
                     .padding(.bottom, RoomTokens.Space.row)
             }
-            // Only when a later complete scan found it again; Make Room tries other things first next time.
+            // Only when a later complete scan found a new copy at the same place.
             if let back = RoomRegrowthStore.shared.returned(after: receipt) {
                 Label(back.label, systemImage: "arrow.uturn.backward")
                     .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
-                    .help("A scan found it again. Make Room suggests it last next time.")
-                    .accessibilityLabel("\(back.label). Make Room suggests it last next time.")
+                    .help("A later complete scan found it at the same place, rebuilt or downloaded again.")
+                    .accessibilityLabel("\(back.label). A later scan found it rebuilt or downloaded again.")
                     .padding(.bottom, RoomTokens.Space.tight)
             }
             if !hide.masksNow, disk?.volumeID == insights.homeTree?.volumeUUID,

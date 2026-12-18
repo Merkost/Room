@@ -1,4 +1,5 @@
 import Foundation
+import RoomCore
 
 /// Evidence that something Room moved came back: a later complete scan found the same path again, holding a fair
 /// share of what moved. Room never guesses this. With no such scan there is no evidence and nothing is said.
@@ -25,22 +26,35 @@ nonisolated struct RoomRegrowth: Codable, Equatable, Sendable {
     /// What it must hold again to count as back: a quarter of what moved, and at least 10 MB.
     static func threshold(moved: Int64) -> Int64 { max(moved / 4, 10_000_000) }
 
-    /// Compares one complete scan with what Room moved before it. Only items still in Trash or emptied count:
-    /// a restored item was put back, not grown back.
-    static func observe(_ activity: [RoomActivity], found: [String: Int64], scannedAt: Date) -> [RoomRegrowth] {
-        var latest: [String: (date: Date, bytes: Int64)] = [:]
-        for receipt in activity where receipt.date < scannedAt && receipt.standing != .restored {
+    /// What a complete scan found at a path.
+    struct Seen: Equatable, Sendable {
+        let bytes: Int64
+        let identity: FileIdentity?
+    }
+
+    /// Compares one complete scan with what Room moved before it. Only a different file at the old path counts:
+    /// Room's Restore and Finder's Put Back return the same file, which is not growth. With either identity
+    /// unknown, nothing is said. Receipts from before "Forget history…" are left out.
+    static func observe(_ activity: [RoomActivity], found: [String: Seen], scannedAt: Date,
+                        since forgotten: Date? = nil) -> [RoomRegrowth] {
+        var latest: [String: (date: Date, bytes: Int64, identity: FileIdentity?)] = [:]
+        for receipt in activity where receipt.date < scannedAt && receipt.standing != .restored
+            && forgotten.map({ receipt.date > $0 }) ?? true {
             for item in receipt.details where !item.isRestored && item.bytes > 0 {
                 let path = URL(fileURLWithPath: item.path).standardizedFileURL.path
                 if let known = latest[path], known.date >= receipt.date { continue }
-                latest[path] = (receipt.date, item.bytes)
+                latest[path] = (receipt.date, item.bytes, item.identity)
             }
         }
         return latest.compactMap { path, moved in
-            guard let now = found[path], now >= threshold(moved: moved.bytes) else { return nil }
-            return RoomRegrowth(path: path, movedAt: moved.date, movedBytes: moved.bytes, seenAt: scannedAt, seenBytes: now)
+            guard let now = found[path], now.bytes >= threshold(moved: moved.bytes),
+                  let before = moved.identity, let after = now.identity,
+                  before.device != after.device || before.inode != after.inode else { return nil }
+            return RoomRegrowth(path: path, movedAt: moved.date, movedBytes: moved.bytes, seenAt: scannedAt, seenBytes: now.bytes)
         }.sorted { $0.path < $1.path }
     }
+
+    func isCurrent(at now: Date) -> Bool { now.timeIntervalSince(seenAt) <= Double(Self.keepDays) * 86_400 }
 }
 
 /// Keeps what scans showed growing back, one entry per path, so the next plan can learn from it.
@@ -48,13 +62,20 @@ nonisolated struct RoomRegrowth: Codable, Equatable, Sendable {
     static let shared = RoomRegrowthStore()
     static let key = "RoomRegrowthEvidence"
 
-    private let defaults: UserDefaults
-    private(set) var byPath: [String: RoomRegrowth]
+    static let forgottenKey = "RoomRegrowthForgottenAt"
 
-    init(defaults: UserDefaults = .standard) {
+    private let defaults: UserDefaults
+    private let now: () -> Date
+    private(set) var byPath: [String: RoomRegrowth]
+    /// Receipts from before this stay out of new evidence.
+    var forgottenAt: Date? { defaults.object(forKey: Self.forgottenKey) as? Date }
+
+    init(defaults: UserDefaults = .standard, now: @escaping () -> Date = Date.init) {
         self.defaults = defaults
+        self.now = now
         let saved = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([RoomRegrowth].self, from: $0) } ?? []
-        byPath = Dictionary(saved.map { ($0.path, $0) }, uniquingKeysWith: { $0.seenAt >= $1.seenAt ? $0 : $1 })
+        byPath = Dictionary(saved.filter { $0.isCurrent(at: now()) }.map { ($0.path, $0) },
+                            uniquingKeysWith: { $0.seenAt >= $1.seenAt ? $0 : $1 })
     }
 
     /// A newer move of the same path replaces older evidence; so does a newer scan of the same move.
@@ -79,17 +100,21 @@ nonisolated struct RoomRegrowth: Codable, Equatable, Sendable {
     func forget() {
         byPath = [:]
         defaults.removeObject(forKey: Self.key)
+        defaults.set(now(), forKey: Self.forgottenKey)
     }
 
     /// The quickest return among these paths, if any came back fast.
-    func fastest(_ paths: [String]) -> RoomRegrowth? {
+    func fastest(_ paths: [String], movedAt: Date? = nil) -> RoomRegrowth? {
         paths.compactMap { byPath[URL(fileURLWithPath: $0).standardizedFileURL.path] }
-            .filter(\.isFast).min { $0.days == $1.days ? $0.path < $1.path : $0.days < $1.days }
+            .filter { item in
+                item.isFast && item.isCurrent(at: now()) && movedAt.map { abs(item.movedAt.timeIntervalSince($0)) < 1 } ?? true
+            }
+            .min { $0.days == $1.days ? $0.path < $1.path : $0.days < $1.days }
     }
 
-    /// What a receipt moved that a later scan found again.
+    /// What this receipt moved that a later scan found again. Evidence for a later move of the same path
+    /// belongs to that later receipt.
     func returned(after receipt: RoomActivity) -> RoomRegrowth? {
-        fastest(receipt.details.filter { !$0.isRestored }.map(\.path))
-            .flatMap { abs($0.movedAt.timeIntervalSince(receipt.date)) < 1 ? $0 : nil }
+        fastest(receipt.details.filter { !$0.isRestored }.map(\.path), movedAt: receipt.date)
     }
 }

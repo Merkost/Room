@@ -65,6 +65,8 @@ struct RoomOverviewScreen: View {
     /// Everything Clean Up would list.
     var couldGo: [RoomCleanUpItem] = []
     var makeRoom: (() -> Void)? = nil
+    /// Make Room sized so free space covers a measured build.
+    var makeRoomForBuild: ((Int64) -> Void)? = nil
     var scan: RoomScanEverything? = nil
     var worktreeSavings: Int64 = 0
     var openTrash: () -> Void = {}
@@ -135,9 +137,12 @@ struct RoomOverviewScreen: View {
 
     /// A build measured in Developer that free space no longer covers.
     @ViewBuilder private var buildRoom: some View {
-        if let free = capacity?.freeBytes, let need = RoomBuildReadiness.warning(RoomBuildNeedStore.shared.needs(), free: free) {
+        if let free = capacity?.freeBytes,
+           let need = RoomBuildReadiness.warning(RoomBuildNeedStore.shared.needs(), free: free, device: capacity?.device) {
             let line = RoomBuildReadiness.line(need, free: free, hidden: hide.masksNow)
-            Button { if let makeRoom { makeRoom() } else { navigate(.developer) } } label: {
+            Button {
+                if let makeRoomForBuild { makeRoomForBuild(RoomBuildReadiness.wanted(need)) } else { navigate(.developer) }
+            } label: {
                 HStack(spacing: RoomTokens.Space.tight) {
                     Image(systemName: "hammer").accessibilityHidden(true)
                     Text(line)
@@ -148,7 +153,7 @@ struct RoomOverviewScreen: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityHint(makeRoom == nil ? "Opens Developer" : "Opens Make Room")
+            .accessibilityHint(makeRoomForBuild == nil ? "Opens Developer" : "Opens Make Room sized for this build")
             .accessibilityIdentifier("RoomOverviewBuildRoom")
         }
     }

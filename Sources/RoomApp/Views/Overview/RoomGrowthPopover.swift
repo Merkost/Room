@@ -14,7 +14,7 @@ struct RoomGrowthPopover: View {
                 .font(RoomTokens.Typography.caption)
                 .foregroundStyle(RoomTokens.Ink.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            ForEach(news.causes, id: \.name) { cause in
+            ForEach(Array(news.causes.enumerated()), id: \.offset) { _, cause in
                 HStack {
                     RoomMaskable(cause.name, kind: .name).lineLimit(1).truncationMode(.middle)
                     Spacer()

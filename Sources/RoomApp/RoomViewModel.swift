@@ -174,6 +174,8 @@ final class RoomViewModel {
     /// Installers left in Downloads, as of the last finished check. Never ticked.
     private(set) var installers: [RoomLeftItem] = []
     private(set) var downloadedInstallerPaths: Set<String> = []
+    /// What came back after cleanups, for Make Room's ranking.
+    @ObservationIgnored let regrowth: RoomRegrowthStore
     @ObservationIgnored private let findInstallers: (@Sendable () -> [OldInstaller])?
     var heldBytes: Int64 { max(0, totalBytes - clearableBytes) }
     var hasPartialMeasurements: Bool {
@@ -295,8 +297,9 @@ final class RoomViewModel {
          ignoreStore: RoomIgnoreStore? = nil, mapStore: RoomTreeStore? = nil, sortKeeps: RoomSortStore? = nil,
          access: RoomFileAccess? = nil, beforeScanPublication: (@MainActor (ScanReport) async -> Void)? = nil,
          storePicker: (@MainActor (URL, Bool) async -> URL?)? = nil, descriptions: RoomDescribeModel? = nil,
-         findInstallers: (@Sendable () -> [OldInstaller])? = nil) {
+         findInstallers: (@Sendable () -> [OldInstaller])? = nil, regrowth: RoomRegrowthStore? = nil) {
         self.findInstallers = findInstallers
+        self.regrowth = regrowth ?? .shared
         self.descriptions = descriptions ?? RoomDescribeModel(most: RoomDescribeModel.everyFolder)
         self.cachesCheckStore = cachesCheckStore
         self.makeRoomStore = makeRoomStore
@@ -635,7 +638,7 @@ final class RoomViewModel {
                 let paths = index.items.map { $0.url.standardizedFileURL.path }
                 return .init(id: source.id, bytes: source.eligibleBytes, kind: .cache(lossLabel(of: source.id, \.isEligible)),
                              paths: paths, scannedDevice: index.device(),
-                             returnsWithin: RoomRegrowthStore.shared.fastest(paths)?.days)
+                             returnsWithin: regrowth.fastest(paths)?.days)
             }
     }
 
@@ -1017,9 +1020,10 @@ final class RoomViewModel {
         report = allowsCleanup ? result : nil
         if allowsCleanup, !result.cancelled {
             // Whatever Room moved and this complete scan finds again is evidence for the next plan.
-            let found = Dictionary(result.groups.flatMap(\.entries).map { ($0.url.standardizedFileURL.path, $0.byteCount) },
-                                   uniquingKeysWith: max)
-            RoomRegrowthStore.shared.record(RoomRegrowth.observe(activity, found: found, scannedAt: result.scannedAt))
+            let found = Dictionary(result.groups.flatMap(\.entries).map {
+                ($0.url.standardizedFileURL.path, RoomRegrowth.Seen(bytes: $0.byteCount, identity: $0.scannedIdentity))
+            }, uniquingKeysWith: { $0.bytes >= $1.bytes ? $0 : $1 })
+            regrowth.record(RoomRegrowth.observe(activity, found: found, scannedAt: result.scannedAt, since: regrowth.forgottenAt))
         }
         if allowsCleanup { lastScanned = result.scannedAt }
         availableBytes = result.volume.availableBytes
@@ -1278,7 +1282,8 @@ final class RoomViewModel {
                     RoomActivityItem(id: $0.id, name: $0.originalURL.lastPathComponent, path: $0.originalURL.path,
                         message: $0.message ?? ($0.status == .trashed ? "In Trash" : $0.status == .restored ? "Restored" : "Not moved"),
                         isRestored: $0.status == .restored, canRestore: $0.status == .trashed, bytes: $0.byteCount,
-                        source: Self.source($0), device: $0.originalIdentity.device, restoreState: availability[$0.id])
+                        source: Self.source($0), device: $0.originalIdentity.device, restoreState: availability[$0.id],
+                        identity: $0.originalIdentity)
                 }
             )
         }

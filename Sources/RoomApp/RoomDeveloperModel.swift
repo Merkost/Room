@@ -137,7 +137,7 @@ final class RoomDeveloperModel {
     private(set) var projectSearchPartial = false
     /// Projects of every kind and their build folders, from the home search.
     private(set) var projectScan: DeveloperProjectScan?
-    let buildMeasurement = RoomBuildMeasurement()
+    let buildMeasurement: RoomBuildMeasurement
     /// Where the build-folder search is: nil when this scan does not include it.
     private(set) var buildFoldersState: RoomDeveloperScanPart.State?
     /// Projects whose build folders are ticked, by project path.
@@ -249,6 +249,7 @@ final class RoomDeveloperModel {
         self.otherDescriptions = descriptions ?? RoomDescribeModel(defaults: defaults, automatic: false)
         self.access = access
         self.defaults = defaults
+        buildMeasurement = RoomBuildMeasurement(needs: defaults === UserDefaults.standard ? .shared : RoomBuildNeedStore(defaults: defaults))
         self.home = home
         self.activityCenter = activityCenter
         self.unreferencedStore = unreferencedStore
