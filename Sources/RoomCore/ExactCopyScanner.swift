@@ -9,9 +9,12 @@ package struct ExactCopyFile: Identifiable, Equatable, Sendable {
     package let stamp: FolderTrashStamp
     package let logicalBytes: Int64
     package let allocatedBytes: Int64
-    package fileprivate(set) var privateBytes: Int64?
+    package internal(set) var privateBytes: Int64?
+    #if !ROOM_APP_STORE
+    var checkout: CopyShareCheckout?
+    #endif
 
-    fileprivate init(_ url: URL, _ info: stat) {
+    init(_ url: URL, _ info: stat) {
         self.url = url.standardizedFileURL
         logicalBytes = Int64(info.st_size)
         allocatedBytes = max(0, Int64(info.st_blocks)) * 512
@@ -22,7 +25,7 @@ package struct ExactCopyFile: Identifiable, Equatable, Sendable {
 
     fileprivate var physicalURL: URL { url.roomWithoutSystemAliases }
 
-    fileprivate func matches(_ info: stat) -> Bool {
+    func matches(_ info: stat) -> Bool {
         ExactCopyScanner.isLocalFile(info) && info.st_size == logicalBytes && stamp == Self(url, info).stamp
     }
 }
@@ -34,7 +37,8 @@ package struct ExactCopyGroup: Identifiable, Equatable, Sendable {
 
     #if !ROOM_APP_STORE
     package func requests(keeping keeper: URL?, selected: Set<URL>) -> [FolderTrashRequest] {
-        guard let keeper, !selected.isEmpty, !selected.contains(keeper),
+        guard !files.contains(where: { $0.checkout != nil }),
+              let keeper, !selected.isEmpty, !selected.contains(keeper),
               let original = files.first(where: { $0.url == keeper }),
               selected.isSubset(of: Set(files.map(\.url))) else { return [] }
         return files.filter { selected.contains($0.url) }.map { item in
@@ -48,9 +52,10 @@ package struct ExactCopyGroup: Identifiable, Equatable, Sendable {
 }
 
 package struct ExactCopyReport: Sendable {
-    package fileprivate(set) var groups: [ExactCopyGroup] = []
-    package fileprivate(set) var skipped = 0
-    package fileprivate(set) var incomplete = false
+    package internal(set) var groups: [ExactCopyGroup] = []
+    package internal(set) var skipped = 0
+    package internal(set) var incomplete = false
+    package internal(set) var inspectedAssets = 0
 }
 
 /// Only a user-selected local folder. Size and hashes narrow the pairs. Even a hash match needs
@@ -158,7 +163,7 @@ package enum ExactCopyScanner {
         return stop.isStopped ? ExactCopyReport(incomplete: true) : report
     }
 
-    private static func withFile<T>(_ file: ExactCopyFile, _ body: (Int32) -> T?) -> T? {
+    static func withFile<T>(_ file: ExactCopyFile, _ body: (Int32) -> T?) -> T? {
         guard !Task.isCancelled else { return nil }
         let fd = open(file.physicalURL.path, O_RDONLY | O_NOFOLLOW_ANY | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else { return nil }
@@ -189,7 +194,7 @@ package enum ExactCopyScanner {
         }
     }
 
-    private static func identical(_ a: ExactCopyFile, _ b: ExactCopyFile, stop: Stop?) -> Bool {
+    static func identical(_ a: ExactCopyFile, _ b: ExactCopyFile, stop: DeveloperProjectScanner.StopFlag?) -> Bool {
         guard a.stamp.device == b.stamp.device, a.stamp.inode != b.stamp.inode,
               a.logicalBytes == b.logicalBytes, a.url != b.url else { return false }
         let same: Bool? = withFile(a) { input in

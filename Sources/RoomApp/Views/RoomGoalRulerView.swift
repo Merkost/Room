@@ -5,6 +5,7 @@ struct RoomGoalRulerView: View {
     @Binding var value: Int
     let capacityBytes: Int64
     var forAmount = false
+    var amountLabel = "Room needed"
     var preview: (Int?) -> Void = { _ in }
     var haptic: () -> Void = { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
 
@@ -12,6 +13,8 @@ struct RoomGoalRulerView: View {
     @Environment(\.roomHide) private var hide
     @Environment(\.roomAccent) private var accent
     @FocusState private var amountFocused: Bool
+    @State private var editingAmount = false
+    @State private var draft = ""
     @State private var dragStart: Double?
     @State private var display: Double?
     @State private var samples: [DragGesture.Value] = []
@@ -34,7 +37,7 @@ struct RoomGoalRulerView: View {
     }
 
     private var amountText: String {
-        visibleBytes == 0 ? "0 GB" : RoomFormat.gb(visibleBytes, hero: visibleBytes % RoomGoalRulerBridge.bytesPerGB != 0)
+        RoomFormat.planAmount(visibleBytes)
     }
 
     private var amountParts: (number: String, unit: String) {
@@ -47,9 +50,22 @@ struct RoomGoalRulerView: View {
         VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 if forAmount {
-                    RoomMaskable(amountParts.number).font(RoomTokens.Typography.hero)
-                        .tracking(RoomTokens.Typography.heroTracking)
-                    Text(amountParts.unit).font(RoomTokens.Typography.caption).foregroundStyle(.secondary)
+                    Button {
+                        draft = RoomGoalRulerBridge.gb(visibleBytes).formatted(.number.grouping(.never).precision(.fractionLength(0...9)))
+                        editingAmount = true
+                    } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: 3) {
+                            RoomMaskable(amountParts.number).font(RoomTokens.Typography.hero)
+                                .tracking(RoomTokens.Typography.heroTracking)
+                            Text(amountParts.unit).font(RoomTokens.Typography.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(hidesAmount)
+                    .help("Type gigabytes or paste a size in GB or MB")
+                    .accessibilityLabel("Enter an amount in gigabytes")
+                    .accessibilityIdentifier("RoomMakeRoomEnterAmount")
+                    .popover(isPresented: $editingAmount) { amountEditor }
                 } else {
                     let visibleValue = Int(RoomGoalRulerBridge.gb(visibleBytes))
                     Text(visibleValue.formatted()).font(RoomTokens.Typography.figure)
@@ -57,7 +73,7 @@ struct RoomGoalRulerView: View {
                         .animation(motion.isFull ? RoomTokens.Motion.odometerColumn : nil, value: visibleValue)
                     Text("GB").font(RoomTokens.Typography.caption).foregroundStyle(.secondary)
                 }
-            }.accessibilityHidden(true)
+            }.accessibilityHidden(!forAmount || hidesAmount)
 
             RoomGoalRulerTickScale(position: position, lower: lower, upper: upper)
                 .opacity(hidesAmount ? 0 : 1)
@@ -80,7 +96,7 @@ struct RoomGoalRulerView: View {
                 .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .pageUp, .pageDown, .home, .end],
                             phases: [.down, .repeat], action: keyPressed)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(forAmount ? "Room needed" : "Free-space goal")
+                .accessibilityLabel(forAmount ? amountLabel : "Free-space goal")
                 .accessibilityValue(forAmount ? RoomHideSpeech.value(amountText, hide: hide)
                     : "\(Int(RoomGoalRulerBridge.gb(visibleBytes))) gigabytes")
                 .disabled(hidesAmount)
@@ -94,12 +110,40 @@ struct RoomGoalRulerView: View {
                 }
         }
         .onAppear { if forAmount && !hidesAmount { amountFocused = true } }
+        .onChange(of: hidesAmount) { if hidesAmount { editingAmount = false; draft = "" } }
         .onChange(of: display) { _, next in
             if forAmount { preview(next.map { Int(detentBytes($0)) }) }
         }
         .onDisappear {
             scrollSettle?.cancel()
             coastHaptics?.cancel()
+        }
+    }
+
+    @ViewBuilder private var amountEditor: some View {
+        if !hidesAmount {
+            let bytes = RoomGoalRulerBridge.typedAmount(draft)
+            HStack(spacing: RoomTokens.Space.row) {
+                TextField("0–200", text: $draft)
+                    .frame(width: 105).accessibilityLabel("Gigabytes, 0 to 200")
+                    .accessibilityHint("You can also paste a size in GB or MB.")
+                let suffix = draft.trimmingCharacters(in: .whitespacesAndNewlines).suffix(2).lowercased()
+                Text("GB").font(RoomTokens.Typography.caption)
+                    .opacity(suffix == "gb" || suffix == "mb" ? 0 : 1)
+                    .accessibilityHidden(true)
+                Button("Set") {
+                    guard let bytes, !hidesAmount else { return }
+                    scrollSettle?.cancel()
+                    coastHaptics?.cancel()
+                    scrollOrigin = nil
+                    display = nil
+                    value = Int(bytes)
+                    editingAmount = false
+                }
+                .keyboardShortcut(.defaultAction).disabled(bytes == nil)
+            }
+            .padding(RoomTokens.Space.group)
+            .onExitCommand { editingAmount = false }
         }
     }
 

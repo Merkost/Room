@@ -536,7 +536,7 @@ struct StoreScreenshotFixture: View {
             }, names: Self.reviewedFolders.map(\.name), origin: RoomFolderTrashModel.Review.cleanUp), model: folderTrash,
                                   caches: .init(rows: Self.reviewedCaches.map { id, name, size in
                 .init(id: id, name: name, url: nil, bytes: Self.gb(size), candidates: [])
-            }, move: { nil })) { _, _ in }
+            }, move: { _ in nil })) { _, _ in }
         case "source":
             if let source = caches.sources.first { RoomSourceSheet(source: source, model: caches) }
         case "issues":

@@ -1,6 +1,8 @@
 # Disk Map refresh
 
-Use **Folders → Prepare Quick Refresh** on a complete map of an approved local folder. This makes a full measurement and keeps a small set of folder records in memory. The same menu then offers **Quick Refresh**. The bottom bar always runs the ordinary full scan.
+Use **Scan again** as usual. Room starts with a full scan. If repeated scans of an approved local folder are similar in size, Room can prepare a set of folder records and verify them on the next scan. **Folders → Full Scan** always reads all entries and clears the records. When the map looks suitable, **Folders → Prepare Quick Refresh** lets you prepare them explicitly. The same menu then offers **Quick Refresh**.
+
+Automatic preparation needs a complete local map with at least 4,096 files. Room looks for at least 1,024 files in likely file-only folders containing 64 or more files each. After a repeat full scan within 25% of the earlier file count, the next scan can prepare records. A refresh only keeps unchanged records. Room returns to full scans for three passes if less than a third of the map is covered or fewer than 70% of the previously covered files were reusable. These thresholds affect how Room scans, never which results it verifies.
 
 ## What changes
 
@@ -8,7 +10,7 @@ Room still walks the directories. For up to 128 folders within the four retained
 
 The first pass checks the directory metadata on both sides of the measurement. A refresh verifies the folder identity, visibility, metadata and scan policy before reusing its totals, retained nodes and largest files. Changed folders, mixed folders and unsupported metadata take the normal scan path. Hard links still go through the full walk so the same blocks cannot be counted twice. There is no background watcher.
 
-Room checks the root identity, volume, device and folder access again. A mismatch discards the proposed result and directs the user to **Scan again**. Partial results cannot establish a reusable record or replace a complete comparison. A new map, full scan, revoked permission, Forget History or relaunch clears the in-memory records. The usual saved maps remain subject to the history and access settings.
+Room checks the root identity, volume, device and folder access again. A mismatch discards the proposed result and asks you to check access or choose the folder again. Partial results cannot establish a reusable record or replace a complete comparison. A new map, full scan, revoked permission, Forget History or relaunch clears the in-memory records. The usual saved maps remain subject to the history and access settings.
 
 ## Local measurements
 

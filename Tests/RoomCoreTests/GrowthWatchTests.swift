@@ -44,6 +44,24 @@ struct GrowthWatchTests {
             == [GrowthCause(name: "a", grew: 6 * gb)])
     }
 
+    @Test func aRepeatedOrInvalidMeasurementCannotMakeAPlaceLookLarger() {
+        let old = place("a", 1), later = place("a", 4)
+        #expect(GrowthWatch.causes(from: [old, later], to: [later]).isEmpty)
+        #expect(GrowthWatch.causes(from: [old], to: [later, later]).isEmpty)
+        #expect(GrowthWatch.causes(from: [place("a", -3)], to: [old]).isEmpty)
+        #expect(GrowthWatch.causes(from: [old], to: [later, place("b", 0)]) == [GrowthCause(name: "a", grew: 3 * gb)])
+    }
+
+    @Test func sensitiveSupportFoldersAreExcludedRegardlessOfCase() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("growth-private-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let support = home.appendingPathComponent("Library/Application Support")
+        for child in ["COM.Apple.TCC", "MobileSYNC", "addressbook", "CloudDocs", "knowledge", "Ordinary"] {
+            try FileManager.default.createDirectory(at: support.appendingPathComponent(child), withIntermediateDirectories: true)
+        }
+        #expect(GrowthWatch.places(home: home, owners: [:]).map(\.name) == ["Ordinary"])
+    }
+
     @Test func atMostThreeCausesAreNamed() {
         let after = (1...6).map { place("p\($0)", Int64($0 + 1)) }
         #expect(GrowthWatch.causes(from: [], to: after).map(\.name) == [], "with nothing to compare, nothing is claimed")
@@ -72,6 +90,19 @@ struct GrowthWatchTests {
         try FileManager.default.createSymbolicLink(at: home.appendingPathComponent(".cache"), withDestinationURL: elsewhere)
         try FileManager.default.createSymbolicLink(at: home.appendingPathComponent("Library/Caches"), withDestinationURL: elsewhere)
         #expect(GrowthWatch.places(home: home, owners: [:]).isEmpty)
+    }
+
+    @Test func growthUsesTheOwnerOfAnUpdaterAndKeepsSiblingNamesDistinct() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("room-growth-owners-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let parent = home.appendingPathComponent("Library/Caches")
+        for name in ["io.example.Orchid", "io.example.orchid.ShipIt", "io.example.Orchid.backup"] {
+            try FileManager.default.createDirectory(at: parent.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        let places = GrowthWatch.places(home: home, owners: ["io.example.Orchid": "Orchid Studio"])
+        #expect(places.count == 3 && Set(places.map(\.name)).count == 3)
+        #expect(places.first { $0.url.lastPathComponent.hasSuffix(".ShipIt") }?.name.contains("Orchid Studio") == true)
+        #expect(places.first { $0.url.lastPathComponent.hasSuffix(".backup") }?.name == "io.example.Orchid.backup")
     }
 
     @Test func twoPlacesNeverShareAName() throws {

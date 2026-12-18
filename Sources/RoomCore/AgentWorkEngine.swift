@@ -323,29 +323,43 @@ public actor AgentWorkEngine {
             receipt.detail = "The files were already restored; the owned recovery lock was released."
             try persist(receipt); return receipt
         }
-        try validateTrash(source, original: receipt.originalURL)
-        let parent = try AgentFilesystem.identity(receipt.originalURL.deletingLastPathComponent(), directory: true)
-        guard AgentFilesystem.sameNode(parent, receipt.parentIdentity), !AgentFilesystem.exists(receipt.originalURL) else {
-            throw AgentWorkError.message("The original location changed or is occupied. Room will not overwrite files.")
+        let parentURL = receipt.originalURL.deletingLastPathComponent()
+        var retried = false
+        while true {
+            try Task.checkCancellation()
+            try validateTrash(source, original: receipt.originalURL)
+            let parent = try AgentFilesystem.identity(parentURL, directory: true)
+            guard AgentFilesystem.sameNode(parent, receipt.parentIdentity), !AgentFilesystem.exists(receipt.originalURL) else {
+                throw AgentWorkError.message("The original location changed or is occupied. Room will not overwrite files.")
+            }
+            let measured = try AgentFilesystem.snapshot(source, rootReference: receipt.originalIdentity,
+                exactTrash: fixtureTrash == nil, directoryReader: directoryReader)
+            guard measured.fingerprint == receipt.fingerprint, !measured.partial, measured.safe else {
+                throw AgentWorkError.message("The item in Trash changed. Inspect it manually before restoring.")
+            }
+            let activity = try await processReader()
+            guard activity.complete, AgentProcesses.matches(activity, worktree: receipt.originalURL, admin: receipt.adminURL).isEmpty else {
+                throw AgentWorkError.message("Git metadata is in use or activity could not be checked.")
+            }
+            try validateOwnedLock(receipt)
+            try await validateReceiptHEAD(receipt)
+            let pointer = try AgentFilesystem.smallFile(source.appendingPathComponent(".git"), direct: fixtureTrash == nil)
+            guard String(decoding: pointer, as: UTF8.self) == receipt.dotGitPointer else {
+                throw AgentWorkError.message("The recovered Git pointer changed.")
+            }
+            let currentParent = try AgentFilesystem.identity(parentURL, directory: true)
+            let current = try AgentFilesystem.identity(source, directory: true, direct: fixtureTrash == nil)
+            guard AgentFilesystem.sameNode(currentParent, receipt.parentIdentity), !AgentFilesystem.exists(receipt.originalURL),
+                  AgentFilesystem.sameTrashRoot(current, measured.identity) else {
+                throw AgentWorkError.message("A recovery location changed. Nothing was overwritten.")
+            }
+            if current == measured.identity { break }
+            // Finder can finish attaching Trash metadata after the move. Allow
+            // one fresh validation of the entire tree, lock, HEAD and activity.
+            guard !retried else { throw AgentWorkError.message("The item in Trash is still changing. Try again later.") }
+            retried = true
         }
-        let measured = try AgentFilesystem.snapshot(source, rootReference: receipt.originalIdentity, exactTrash: fixtureTrash == nil,
-            directoryReader: directoryReader)
-        guard measured.fingerprint == receipt.fingerprint, !measured.partial, measured.safe else {
-            throw AgentWorkError.message("The item in Trash changed. Inspect it manually before restoring.")
-        }
-        let activity = try await processReader()
-        guard activity.complete, AgentProcesses.matches(activity, worktree: receipt.originalURL, admin: receipt.adminURL).isEmpty else {
-            throw AgentWorkError.message("Git metadata is in use or activity could not be checked.")
-        }
-        try validateOwnedLock(receipt)
-        try await validateReceiptHEAD(receipt)
-        let pointer = String(decoding: try AgentFilesystem.smallFile(source.appendingPathComponent(".git"), direct: fixtureTrash == nil), as: UTF8.self)
-        guard pointer == receipt.dotGitPointer else { throw AgentWorkError.message("The recovered Git pointer changed.") }
-        _ = try AgentFilesystem.identity(receipt.originalURL.deletingLastPathComponent(), directory: true)
-        guard AgentFilesystem.sameNode(try AgentFilesystem.identity(receipt.originalURL.deletingLastPathComponent(), directory: true), receipt.parentIdentity),
-              !AgentFilesystem.exists(receipt.originalURL), try AgentFilesystem.identity(source, directory: true, direct: fixtureTrash == nil) == measured.identity else {
-            throw AgentWorkError.message("A recovery location changed. Nothing was overwritten.")
-        }
+        try Task.checkCancellation()
         try FileManager.default.moveItem(at: source, to: receipt.originalURL)
         receipt.status = .restored; receipt.detail = "Worktree restored to its original location."
         try persist(receipt)
@@ -806,7 +820,7 @@ struct AgentDirectoryReader: Sendable {
     }
 }
 
-private enum AgentFilesystem {
+enum AgentFilesystem {
     static func ensureDirectory(_ url: URL) throws {
         let components = url.pathComponents.filter { $0 != "/" }
         var fd = open("/", O_SEARCH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
@@ -873,6 +887,11 @@ private enum AgentFilesystem {
             byteCount: Int64(metadata.st_size), mode: metadata.st_mode)
     }
     static func sameNode(_ a: FileIdentity, _ b: FileIdentity) -> Bool { a.device == b.device && a.inode == b.inode && a.mode == b.mode }
+    /// The root's change time can advance in Trash. Every other identity field must match.
+    static func sameTrashRoot(_ a: FileIdentity, _ b: FileIdentity) -> Bool {
+        sameNode(a, b) && a.byteCount == b.byteCount
+            && a.modifiedSeconds == b.modifiedSeconds && a.modifiedNanoseconds == b.modifiedNanoseconds
+    }
     static func exists(_ url: URL) -> Bool {
         guard let fd = try? openDirectory(url.deletingLastPathComponent()) else { return errno != ENOENT }
         defer { close(fd) }; var info = stat()
@@ -934,7 +953,7 @@ private enum AgentFilesystem {
         try visit(root, depth: 2)
         return results
     }
-    static func snapshot(_ url: URL, rootReference: FileIdentity? = nil, exactTrash: Bool = false,
+    fileprivate static func snapshot(_ url: URL, rootReference: FileIdentity? = nil, exactTrash: Bool = false,
                          directoryReader: AgentDirectoryReader = AgentDirectoryReader()) throws -> AgentTreeSnapshot {
         let rootFD: Int32
         if exactTrash {
@@ -951,9 +970,7 @@ private enum AgentFilesystem {
         func append(_ text: String) { for byte in text.utf8 { digest = (digest ^ UInt64(byte)) &* 1_099_511_628_211 } }
         func token(_ metadata: stat, _ path: String) {
             var item = identity(metadata)
-            if path == ".", let reference = rootReference,
-               sameNode(item, reference), item.byteCount == reference.byteCount,
-               item.modifiedSeconds == reference.modifiedSeconds, item.modifiedNanoseconds == reference.modifiedNanoseconds { item = reference }
+            if path == ".", let reference = rootReference, sameTrashRoot(item, reference) { item = reference }
             append("\(path.utf8.count):\(path)|\(item.device)|\(item.inode)|\(item.mode)|\(item.byteCount)|\(item.modifiedSeconds):\(item.modifiedNanoseconds)|\(item.changedSeconds):\(item.changedNanoseconds);\(metadata.st_nlink);")
         }
         func walk(_ fd: Int32, relative: String, depth: Int) throws {

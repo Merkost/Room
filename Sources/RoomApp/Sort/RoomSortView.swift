@@ -102,7 +102,7 @@ struct RoomSortView: View {
             if !Task.isCancelled, eligible { lookable = url }
         }
         .sheet(item: $review, onDismiss: focusCard) { presentation in
-            RoomFolderReviewSheet(review: presentation.review, model: folderTrash, stillAllowed: {
+            RoomFolderReviewSheet(review: presentation.review, model: folderTrash, stillAllowed: { _ in
                 guard isReady, !RoomHideControl.shared.state.masksNow else { return false }
                 return model.canReview(presentation.pile, revision: presentation.revision, rules: ignored?.rules ?? [],
                                        trashed: folderTrash.trashedPaths)

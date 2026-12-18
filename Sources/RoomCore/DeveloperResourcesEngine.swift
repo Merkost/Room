@@ -8,6 +8,15 @@ public actor DeveloperResourcesEngine {
 
     public init() { beforeResourceValidation = nil }
 
+    /// Only the bounded, same-user workspace record can tie DerivedData to a project.
+    static func buildWorkspace(in folder: URL) -> URL? {
+        let budget = DRBudget(DeveloperResourcesLimits())
+        guard let data = try? DRFiles.data(folder.roomWithoutSystemAliases.appendingPathComponent("info.plist"), budget: budget,
+                                           limit: budget.limits.maximumProjectFileBytes),
+              let path = RoomDevParse.derivedDataWorkspace(data) else { return nil }
+        return URL(fileURLWithPath: path).roomLexicallyNormalized
+    }
+
     init(beforeResourceValidation: @escaping @Sendable (URL) -> Void) {
         self.beforeResourceValidation = beforeResourceValidation
     }

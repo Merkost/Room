@@ -55,6 +55,18 @@ struct FolderFixtureTests {
         }
     }
 
+    @Test func ownershipWorksWithoutAModelAndLeavesUnattributedFoldersAlone() {
+        let owned = subjects.filter { !$0.row.expect.owners.isEmpty }
+        var correct = 0
+        for (row, subject) in subjects {
+            guard let owner = FolderDescriber.byRules(subject).owner else { continue }
+            let matches = row.expect.owners.map(FolderDescriber.appKey).contains(FolderDescriber.appKey(owner))
+            #expect(matches, "\(row.id) named \(owner)")
+            if matches { correct += 1 }
+        }
+        #expect(correct * 100 >= owned.count * 85, "matched \(correct) of \(owned.count) expected owners")
+    }
+
     @Test func theRulesAloneCoverTheWellKnownNames() {
         let named = subjects.filter { FolderDescriber.byRules($0.subject).line != FolderDescription.unknownLine }
         // Everything installed apps, the names table, marks and log roots can answer without a model.

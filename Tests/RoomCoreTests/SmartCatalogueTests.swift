@@ -34,6 +34,77 @@ struct SmartCatalogueTests {
         #expect(root.guardedProcesses.contains("yandex music") && root.guardedProcesses.contains("yandexmusic"))
     }
 
+    @Test func aRenamedAppProtectsItsDownloadsAndRenderCachesWithEveryProcessName() async throws {
+        let home = try SmartHome()
+        defer { home.remove() }
+        let support = "Library/Application Support/io.studio.orchid"
+        for path in [support + "/Preferences", support + "/GPUCache/x",
+                     "Library/Caches/io.Studio.Orchid.ShipIt/update.zip",
+                     "Library/Application Support/Caches/orchid-suite-updater/update.zip"] {
+            try home.file(path)
+        }
+        let copies = ["Personal", "Work"].map {
+            InstalledApp(name: $0, bundleID: "io.studio.Orchid", executable: $0 + "Engine", displayName: "Orchid Suite")
+        }
+        func catalogue(_ apps: [InstalledApp]) -> CacheConfiguration {
+            CacheConfiguration.addingSmartSources(to: CacheConfiguration(roots: [], homeDirectory: home.url),
+                                                   installedApps: [], appBundles: apps)
+        }
+        let config = catalogue(copies)
+        let roots = config.roots.filter { $0.id.hasPrefix("update-") || $0.id.hasPrefix("app:") }
+        #expect(roots.count == 3)
+        #expect(Set(config.roots.map(\.id)) == Set(catalogue([]).roots.map(\.id)))
+        for root in roots {
+            #expect(root.title == (root.id.hasPrefix("app:") ? "Orchid Suite" : "Orchid Suite update"))
+            #expect(Set(root.guardedProcesses).isSuperset(of: ["personalengine", "workengine", "orchid suite",
+                                                                "io.studio.orchid", "work", "personal"]))
+        }
+        let engine = CacheEngine(configuration: config, activityDirectory: home.url.appendingPathComponent("activity"),
+                                 processProvider: { ["/Applications/Work.app/Contents/MacOS/WorkEngine"] })
+        let open = await engine.scan().groups.flatMap(\.entries)
+        #expect(open.count == 3 && open.allSatisfy(\.eligibility.isInUse))
+    }
+
+    @Test func conflictingOwnersStillProtectEveryPlausibleRunningApp() async throws {
+        let home = try SmartHome()
+        defer { home.remove() }
+        let profile = "Library/Application Support/io.studio.orchid"
+        for path in [profile + "/Preferences", profile + "/GPUCache/data",
+                     "Library/Caches/io.Studio.Orchid.ShipIt/update.zip",
+                     "Library/Caches/windmill-updater/update.zip",
+                     "Library/Caches/slate-app-updater/update.zip"] {
+            try home.file(path)
+        }
+        let installed = [
+            InstalledApp(name: "Personal", bundleID: "io.studio.Orchid", executable: "DrawEngine", displayName: "Windmill"),
+            InstalledApp(name: "Work", bundleID: "io.studio.Orchid", executable: "PaintEngine", displayName: "Slate App"),
+            InstalledApp(name: "Other", bundleID: "io.other.slate", executable: "NoteEngine", displayName: "Slate-App"),
+        ]
+        let config = CacheConfiguration.addingSmartSources(to: CacheConfiguration(roots: [], homeDirectory: home.url),
+                                                           installedApps: [], appBundles: installed)
+        let roots = config.roots.filter { $0.id.hasPrefix("app:") || $0.id.hasPrefix("update-") }
+        #expect(roots.count == 4)
+        for root in roots {
+            #expect(root.title == (root.id.hasPrefix("app:") ? "io.studio.orchid" : "App update"))
+            #expect(Set(root.guardedProcesses).isSuperset(of: ["drawengine", "paintengine", "io.studio.orchid"]))
+            #expect(root.guardedProcesses.contains("noteengine") == root.subtitle.contains("slate-app-updater"))
+        }
+        for executable in ["DrawEngine", "PaintEngine"] {
+            let engine = CacheEngine(configuration: config, activityDirectory: home.url.appendingPathComponent("activity"),
+                                     processProvider: { ["/private/tools/" + executable] })
+            let entries = await engine.scan().groups.flatMap(\.entries)
+            #expect(entries.count == 4 && entries.allSatisfy(\.eligibility.isInUse), "\(executable)")
+        }
+    }
+
+    @Test func punctuationDoesNotTurnAProfileIntoADifferentProduct() {
+        let installed = CacheConfiguration.appNames(["C++", "North Star", "North-Star", "Desk+", "Space Lab"])
+        #expect(CacheConfiguration.appIdentity("C", installed: installed).title == "C")
+        #expect(CacheConfiguration.appIdentity("Desk", installed: installed).title == "Desk")
+        #expect(CacheConfiguration.appIdentity("northstar", installed: installed).title == "Northstar")
+        #expect(CacheConfiguration.appIdentity("spacelab", installed: installed).title == "Space Lab")
+    }
+
     @Test func appsTheCatalogueAlreadyNamesKeepTheirRows() throws {
         let home = try SmartHome()
         defer { home.remove() }

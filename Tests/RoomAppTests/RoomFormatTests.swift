@@ -24,6 +24,17 @@ struct RoomFormatTests {
         }
     }
 
+    @Test func partsThatSeemNotToAddUpGetADecimal() {
+        let parts: [Int64] = [6_100_000_000, 3_300_000_000, 1_400_000_000]
+        #expect(RoomFormat.disagrees(parts, total: 10_800_000_000))
+        #expect(!RoomFormat.disagrees([6_000_000_000, 3_000_000_000], total: 9_000_000_000))
+        #expect(!RoomFormat.disagrees([6_100_000_000], total: 6_100_000_000))
+        #expect(!RoomFormat.disagrees([400_000_000, 300_000_000], total: 700_000_000))
+        #expect(RoomFormat.precise(10_800_000_000, locale: us) == "10.8 GB")
+        #expect(RoomFormat.precise(6_000_000_000, locale: us) == "6.0 GB")
+        #expect(RoomFormat.precise(480_300_000, locale: us) == "480 MB")
+    }
+
     @Test func heroDecimalBelow100Only() {
         #expect(RoomFormat.gb(63_730_000_000, hero: true, locale: us) == "63.7 GB")
         #expect(RoomFormat.gb(64_000_000_000, hero: true, locale: us) == "64.0 GB", "the hero keeps its width")

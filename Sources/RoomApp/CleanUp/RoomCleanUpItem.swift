@@ -60,6 +60,15 @@ nonisolated enum RoomCleanUpList {
             [room > 0 ? "\(RoomFormat.gb(room)) in Room" : nil, finder > 0 ? "\(RoomFormat.gb(finder)) in Finder" : nil]
                 .compactMap { $0 }.joined(separator: " · ")
         }
+
+        /// Overview's figure: everything there is to look at, said as work to review rather than space already won.
+        var reviewTitle: String {
+            String(localized: "overview.more.review", defaultValue: "\(RoomFormat.gb(room + finder)) to review")
+        }
+        var reviewAccessibility: String {
+            String(localized: "overview.more.review.a11y",
+                   defaultValue: "\(RoomFormat.gb(room + finder)) to review in Clean Up. Not free yet.")
+        }
     }
 
     static func destinations(_ items: [RoomCleanUpItem]) -> Destinations {

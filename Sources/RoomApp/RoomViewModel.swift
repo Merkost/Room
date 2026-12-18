@@ -632,8 +632,10 @@ final class RoomViewModel {
         return sources.filter { $0.isAvailable && !$0.isPartial && !$0.isInspectionOnly && !putBack.contains($0.id) }
             .compactMap { source in
                 guard let index = candidateIndex[source.id], !containsWholeDerivedData(source.id) else { return nil }
+                let paths = index.items.map { $0.url.standardizedFileURL.path }
                 return .init(id: source.id, bytes: source.eligibleBytes, kind: .cache(lossLabel(of: source.id, \.isEligible)),
-                             paths: index.items.map { $0.url.standardizedFileURL.path }, scannedDevice: index.device())
+                             paths: paths, scannedDevice: index.device(),
+                             returnsWithin: RoomRegrowthStore.shared.fastest(paths)?.days)
             }
     }
 
@@ -675,7 +677,7 @@ final class RoomViewModel {
             }
         }
         guard !rows.isEmpty else { return nil }
-        return RoomSpacePlanCacheReview(scan: scan, sourceIDs: Set(sources.map(\.id)), rows: rows)
+        return RoomSpacePlanCacheReview(scan: scan, sourceIDs: Set(sources.map(\.id)), rows: rows, goal: plan.reviewGoal)
     }
 
     func isCurrentSpacePlanReview(_ review: RoomSpacePlanCacheReview, entryIDs: Set<UUID>) -> Bool {
@@ -1013,6 +1015,12 @@ final class RoomViewModel {
 
     private func apply(_ result: ScanReport, selectInitially: Bool, allowsCleanup: Bool = true) {
         report = allowsCleanup ? result : nil
+        if allowsCleanup, !result.cancelled {
+            // Whatever Room moved and this complete scan finds again is evidence for the next plan.
+            let found = Dictionary(result.groups.flatMap(\.entries).map { ($0.url.standardizedFileURL.path, $0.byteCount) },
+                                   uniquingKeysWith: max)
+            RoomRegrowthStore.shared.record(RoomRegrowth.observe(activity, found: found, scannedAt: result.scannedAt))
+        }
         if allowsCleanup { lastScanned = result.scannedAt }
         availableBytes = result.volume.availableBytes
         capacityBytes = result.volume.totalBytes

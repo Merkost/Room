@@ -35,6 +35,7 @@ struct RoomDiskDots: View {
 struct RoomReviewGain: View {
     let disk: RoomVolumeCapacity
     let reclaim: RoomReviewReclaim
+    var forPlan = false
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomMotion) private var motion
 
@@ -45,10 +46,13 @@ struct RoomReviewGain: View {
             RoomDiskDots(usedFraction: Double(used) / Double(disk.capacityBytes),
                          goingFraction: Double(min(going, used)) / Double(disk.capacityBytes))
             HStack {
-                Text("\(RoomReviewReclaim.freeFigure(disk.freeBytes)) free now").foregroundStyle(RoomTokens.Ink.secondary)
+                let current = forPlan ? RoomFormat.planFree(disk.freeBytes) : RoomReviewReclaim.freeFigure(disk.freeBytes)
+                // What the disk says now is certain, so it leads. The gain is a best case until Trash is
+                // emptied and local snapshots let go, so it stays quiet.
+                Text("\(current) free now").fontWeight(.semibold).foregroundStyle(RoomTokens.Ink.graphite)
                 Spacer(minLength: RoomTokens.Space.row)
-                if let future = reclaim.afterTrash(freeBytes: disk.freeBytes, capacityBytes: disk.capacityBytes) {
-                    Text(future).foregroundStyle(accent.text).contentTransition(.numericText())
+                if let future = reclaim.afterTrash(freeBytes: disk.freeBytes, capacityBytes: disk.capacityBytes, forPlan: forPlan) {
+                    Text(future).foregroundStyle(RoomTokens.Ink.secondary).contentTransition(.numericText())
                 }
             }
             .font(RoomTokens.Typography.captionNumeric)

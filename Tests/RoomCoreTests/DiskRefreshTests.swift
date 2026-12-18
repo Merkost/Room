@@ -35,7 +35,7 @@ struct DiskRefreshTests {
             try #require(await engine.refreshTree(url: root, volumeID: volume, device: device, using: previous))
         }
 
-        func expectSame(_ result: DiskRefreshResult) async {
+        func expectSame(_ result: DiskRefreshResult, allowPartial: Bool = false) async {
             let complete = await engine.scanTree(url: root)
             #expect(complete.tree == result.map.tree)
             #expect(result.map.volumeID == complete.volumeID)
@@ -45,9 +45,27 @@ struct DiskRefreshTests {
             #expect(a.allocatedBytes == b.allocatedBytes && a.logicalBytes == b.logicalBytes && a.fileCount == b.fileCount)
             #expect(a.kindAllocatedBytes == b.kindAllocatedBytes && a.categories == b.categories)
             #expect(a.hiddenAllocatedBytes == b.hiddenAllocatedBytes && a.hiddenLogicalBytes == b.hiddenLogicalBytes)
-            #expect(a.hiddenFileCount == b.hiddenFileCount && a.issues == b.issues)
-            #expect(!a.isPartial && !a.cancelled)
+            #expect(a.hiddenFileCount == b.hiddenFileCount && a.unreadableItemCount == b.unreadableItemCount)
+            // Each scan assigns fresh IDs to its warnings.
+            #expect(a.issues.map(\.url) == b.issues.map(\.url))
+            #expect(a.issues.map(\.message) == b.issues.map(\.message))
+            #expect(a.isPartial == b.isPartial && !a.cancelled)
+            if !allowPartial { #expect(!a.isPartial) }
         }
+    }
+
+    @Test func automaticRefreshMeasuresChangedFilesAndOnlyKeepsUnchangedLeaves() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let first = try await fixture.refresh()
+        let seed = try #require(first.seed)
+        #expect(seed.reusableFiles == 360)
+        try Data(repeating: 3, count: 300).write(to: fixture.root.appendingPathComponent("Other/3.jpg"))
+        let next = try #require(await fixture.engine.refreshTree(url: fixture.root, volumeID: fixture.volume,
+            device: fixture.device, using: seed, mode: .automatic))
+        #expect(next.reusedFolders == 2)
+        #expect(next.seed?.reusableFiles == 240)
+        await fixture.expectSame(next)
     }
 
     @Test func refreshedTreeAndLargestFilesMatchFreshWalksAfterChanges() async throws {
@@ -110,11 +128,16 @@ struct DiskRefreshTests {
         try FileManager.default.linkItem(at: source, to: link)
         let shared = try await f.refresh(seed)
         #expect(shared.seed == nil)
-        #expect(shared.map.report.allocatedBytes == (await f.engine.scanTree(url: f.root)).report.allocatedBytes)
+        await f.expectSame(shared, allowPartial: true)
+        let automatic = try #require(await f.engine.refreshTree(url: f.root, volumeID: f.volume,
+            device: f.device, using: seed, mode: .automatic))
+        #expect(automatic.seed == nil)
+        await f.expectSame(automatic, allowPartial: true)
         try FileManager.default.removeItem(at: link)
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: source)
         let partial = try await f.refresh(seed)
         #expect(partial.map.report.isPartial && partial.seed == nil)
+        await f.expectSame(partial, allowPartial: true)
         let cancelled = Task { await f.engine.refreshTree(url: f.root, volumeID: f.volume, device: f.device, using: seed) }
         cancelled.cancel()
         #expect(await cancelled.value?.seed == nil)

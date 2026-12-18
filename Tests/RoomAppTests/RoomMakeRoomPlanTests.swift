@@ -121,8 +121,8 @@ struct RoomMakeRoomPlanTests {
                      item("redownload", 7, .cache(.init(loss: .downloadsAgain, proof: .rule))),
                      item("small rebuild", 2), item("large rebuild", 5)]
         let plan = RoomMakeRoomPlan.plan(from: input, target: 23 * gb)
-        #expect(plan.groups.map(\.tier) == [.rebuilds, .downloadsAgain, .oldInstallers, .oldBuilds])
-        #expect(plan.groups.map { $0.items.map(\.id) } == [["large rebuild", "small rebuild"], ["redownload"], ["installer"], []])
+        #expect(plan.groups.map(\.tier) == [.rebuilds, .downloadsAgain, .oldInstallers, .oldBuilds, .growsBack])
+        #expect(plan.groups.map { $0.items.map(\.id) } == [["large rebuild", "small rebuild"], ["redownload"], ["installer"], [], []])
         #expect(plan.total == 23 * gb)
     }
 
@@ -501,9 +501,15 @@ struct RoomMakeRoomPlanTests {
             return destination
         })
         let review = try #require(folders.review([(found, found.lastPathComponent, gb)]))
-        let sheet = RoomFolderReviewSheet(review: review, model: folders, caches: RoomReviewedCaches(rows: []) {
-            await model.cleanSelected(reviewedIDs: ids, showsAlert: false)
-        }, stillAllowed: {
+        let rows: [RoomReviewedCaches.Row] = model.cleanupCandidates(matching: ids).values.map {
+            .init(id: $0.name, name: $0.name, url: $0.url, bytes: $0.bytes, candidates: [$0])
+        }
+        try #require(rows.count == 1)
+        let sheet = RoomFolderReviewSheet(review: review, model: folders, caches: RoomReviewedCaches(rows: rows) { selected in
+            #expect(selected == ids)
+            return await model.cleanSelected(reviewedIDs: selected, showsAlert: false)
+        }, stillAllowed: { requests in
+            #expect(requests.map(\.url) == [found])
             let item = RoomLeftItem(url: found, place: .appCaches, name: found.lastPathComponent, bytes: gb,
                                     files: 2, modifiedAt: .now, reason: nil)
             let running: [RoomRunningApp] = ownerIsOpen.withLock { $0 }
@@ -514,7 +520,7 @@ struct RoomMakeRoomPlanTests {
                 protected: [], running: running, canMove: true)
             return RoomFoundList.stillTickable([found], in: groups)
         }) { _, _ in }
-        try #require(await sheet.stillAllowed())
+        try #require(await sheet.stillAllowed(review.requests))
         let outcome = try #require(await sheet.moveReviewedItems(cautions: [[]]))
         #expect(outcome.caches?.trashedCount == 1)
         #expect(outcome.isComplete(cacheIDs: ids, folderCount: 1) == !ownerOpens)

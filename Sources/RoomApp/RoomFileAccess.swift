@@ -218,7 +218,7 @@ final class RoomFileAccess {
         data.flatMap { try? JSONDecoder().decode([Record].self, from: $0) } ?? []
     }
 
-    static func contains(parent: URL, child: URL) -> Bool {
+    nonisolated static func contains(parent: URL, child: URL) -> Bool {
         guard parent.isFileURL, child.isFileURL else { return false }
         let root = lexicalPath(parent)
         let path = lexicalPath(child)

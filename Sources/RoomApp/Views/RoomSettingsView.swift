@@ -221,6 +221,8 @@ private struct RoomGeneralSettingsView: View {
                 insights.volumeHistory.clearInMemory()
                 model.cachesCheckStore.clearInMemory()
                 model.descriptions.forget()
+                RoomRegrowthStore.shared.forget()
+                RoomBuildNeedStore.shared.forget()
                 #if !ROOM_APP_STORE
                 RoomGrowthScheduler.shared.forget()
                 #endif

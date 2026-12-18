@@ -43,7 +43,7 @@ nonisolated enum RoomFoundList {
         let running: [RoomRunningApp]
         let folderTrash: RoomFolderTrashModel?
 
-        func groups() -> [RoomFoundGroup] {
+        func groups(helpers: [RoomRunningApp] = []) -> [RoomFoundGroup] {
             // What was moved from here is gone until it is put back.
             func present(_ item: RoomLeftItem) -> Bool {
                 !Task.isCancelled && (!trashed.contains(item.url.standardizedFileURL.path)
@@ -51,12 +51,19 @@ nonisolated enum RoomFoundList {
             }
             return RoomFoundList.make(items: items.filter(present), words: { words[$0.id] },
                                       subject: { subjects[$0.id] }, installers: installers.filter(present),
-                                      protected: protected, running: running,
+                                      protected: protected, running: helpers + running,
                                       canMove: folderTrash != nil && RoomFolderTrashModel.isAvailable,
                                       movable: { !Task.isCancelled && folderTrash?.protection(for: $0) == nil })
         }
 
-        @concurrent func readGroups() async -> [RoomFoundGroup] { groups() }
+        @concurrent func readGroups() async -> [RoomFoundGroup] {
+            #if ROOM_APP_STORE
+            return groups()
+            #else
+            let active = InstalledAppFinder.activeOwners(for: Array(subjects.values))
+            return groups(helpers: active.map { RoomRunningApp(bundleID: $0.id, name: $0.name) })
+            #endif
+        }
     }
 
     /// Sorts the leftovers into the junk groups, in a fixed order, and what Room leaves last. `canMove` is false in the
@@ -72,18 +79,23 @@ nonisolated enum RoomFoundList {
                 RoomFoundRow(item: $0, category: .installers, tickable: canMove)
             }
         }
+        let active = InstalledFolderOwners.Running(running.map { (id: $0.bundleID, name: $0.name) })
         var left: [RoomFoundRow] = []
         for item in items.sorted(by: { $0.bytes == $1.bytes ? $0.id < $1.id : $0.bytes > $1.bytes }) {
             let said = words(item)
+            let evidence = subject(item)
             let category = FolderCategory.of(said)
             let offered = !item.isPartial && !item.holdsOtherPlaces && !touches(item.url.path, protected)
                 && (!canMove || movable(item.url))
-                && subject(item).map { FolderCategory.mayOffer(said, $0) } == true
+                && evidence.map { FolderCategory.mayOffer(said, $0) } == true
             guard offered else {
                 left.append(RoomFoundRow(item: item, category: category, tickable: false))
                 continue
             }
-            let open = openApp(owning: ownerNames(for: item, said: said), running: running)
+            let open = evidence.flatMap(active.owner)
+                ?? active.owner(of: item.url.lastPathComponent)
+                ?? active.owner(of: item.name)
+                ?? said?.owner.flatMap(active.owner)
             junk[category, default: []].append(RoomFoundRow(item: item, category: category,
                                                             tickable: canMove && open == nil, openApp: open))
         }
@@ -97,20 +109,6 @@ nonisolated enum RoomFoundList {
     /// Whether a folder is, holds or sits inside something the check marked as protected.
     private static func touches(_ path: String, _ protected: [String]) -> Bool {
         protected.contains { $0 == path || $0.hasPrefix(path + "/") || path.hasPrefix($0 + "/") }
-    }
-
-    static func ownerNames(for item: RoomLeftItem, said: FolderDescription?) -> Set<String> {
-        Set([item.url.lastPathComponent, item.name, said?.owner].compactMap { $0?.lowercased() })
-    }
-
-    static func openApp(owning names: Set<String>, running: [RoomRunningApp]) -> String? {
-        return running.first { app in
-            let identifier = app.bundleID.lowercased()
-            // A maker's folder ("JetBrains", "Google") belongs to every app of theirs.
-            let maker = identifier.split(separator: ".").dropFirst().first.map(String.init)
-            return names.contains(identifier) || names.contains(app.name.lowercased())
-                || maker.map(names.contains) == true
-        }?.name
     }
 
     /// Whether every one of these may still be ticked, asked again just before they move.

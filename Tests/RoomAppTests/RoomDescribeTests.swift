@@ -6,6 +6,79 @@ import Testing
 
 @Suite("Folders Room leaves", .serialized) @MainActor
 struct RoomDescribeModelTests {
+    @Test func savedDescriptionsDependOnTheCurrentReviewOfTheFolder() {
+        var item = FolderSubject(name: "Temp", path: "…/Temp", place: .temporary)
+        let original = RoomDescriptionCache.fingerprint(item, system: "test")
+        item.bytes = 10_000
+        item.daysUnchanged = 4
+        #expect(RoomDescriptionCache.fingerprint(item, system: "test") == original)
+        item.isPartial = true
+        #expect(RoomDescriptionCache.fingerprint(item, system: "test") != original)
+        item.isPartial = false
+        item.bundleOwner = "Example"
+        #expect(RoomDescriptionCache.fingerprint(item, system: "test") != original)
+        item.bundleOwner = nil
+        item.projectTools = ["Swift"]
+        #expect(RoomDescriptionCache.fingerprint(item, system: "test") != original)
+        item.types = ["png": 30, "txt": 15, "json": 12, "mp4": 3]
+        let video = RoomDescriptionCache.fingerprint(item, system: "test")
+        item.types["m4a"] = 2
+        #expect(RoomDescriptionCache.fingerprint(item, system: "test") != video)
+    }
+
+    @Test func aRareSourceFileInvalidatesAnOldAnswerEvenWhenTheDisplayedTypesStayTheSame() {
+        var item = FolderSubject(name: "migrations", path: "~/site/migrations", place: .projectFolder,
+                                 children: ["earlier"], types: ["other": 50], marks: [.cacheTag])
+        let original = RoomDescriptionCache.fingerprint(item, system: "test")
+        item.marks.insert(.hasProjectFiles)
+        #expect(RoomDescriptionCache.fingerprint(item, system: "test") != original)
+        #expect(FolderDescriber.byRules(item).kind == .userData)
+    }
+
+    @Test func refreshingAtTheSamePathCannotResurrectThePreviousOwner() async throws {
+        let world = try DescribeWorld()
+        defer { world.remove() }
+        let library = RoomDescriptionLibrary(defaults: world.defaults)
+        library.setOn(true)
+        var item = try #require(world.items(["io.maker.Studio"]).first)
+        var old = FolderSubject(name: item.name, path: "~/Library/Caches/" + item.name, place: .appCaches,
+                                ownerCandidates: ["Earlier App"], bundleOwner: "Earlier App")
+        old.id = item.id
+        library.record(FolderDescription(owner: "Earlier App", kind: .cache, fromModel: true), for: old)
+        let next = Mutex("Current App")
+        let service = RoomDescriber(availability: { .unsupported }, describe: { _, _ in .unavailable },
+            evidence: { requests in
+                let name = next.withLock { $0 }
+                return Dictionary(uniqueKeysWithValues: requests.map { request in
+                    (request.url, FolderSubject(name: request.url.lastPathComponent,
+                        path: "~/Library/Caches/" + request.url.lastPathComponent, place: request.place,
+                        ownerCandidates: [name], bundleOwner: name))
+                })
+            })
+        let model = RoomDescribeModel(describer: service, library: library)
+        model.update([item])
+        await model.settle()
+        #expect(model.words(at: item.id)?.owner == "Current App")
+        #expect(model.description(of: item)?.owner == "Current App")
+        #expect(model.words(at: item.id)?.fromModel == false)
+        next.withLock { $0 = "Renamed App" }
+        item.modifiedAt = Date(timeIntervalSince1970: 1_740_000_000)
+        model.update([item])
+        await model.settle()
+        #expect(model.words(at: item.id)?.owner == "Renamed App")
+        #expect(model.description(of: item)?.owner == "Renamed App")
+        // A slower request from another screen can complete after this scan.
+        library.record(FolderDescription(owner: "Earlier App", kind: .cache, fromModel: true), for: old)
+        #expect(model.words(at: item.id)?.owner == "Renamed App")
+        #expect(model.wordsByPath[item.id]?.owner == "Renamed App")
+        let current = try #require(model.subject(of: item))
+        library.record(FolderDescription(owner: "Renamed App", kind: .logs, fromModel: true), for: current)
+        #expect(model.words(at: item.id)?.kind == .logs)
+        model.update([])
+        await model.settle()
+        #expect(model.subject(of: item) == nil)
+    }
+
     @Test func mainWindowDefersFolderDropsWhileCleanUpDescribes() async throws {
         let world = try DescribeWorld()
         defer { world.remove() }
@@ -29,6 +102,33 @@ struct RoomDescribeModelTests {
         descriptions.stop()
         await running?.value
         #expect(!root.isRoomBusyForFolderDrop)
+    }
+
+    @Test func oneInstalledAppInventoryServesEveryBatchAndIsReplacedOnANewScan() async throws {
+        let world = try DescribeWorld()
+        defer { world.remove() }
+        let inventories = Mutex(0)
+        let service = RoomDescriber(availability: { .unsupported }, describe: { _, _ in .unavailable },
+            prepareEvidence: {
+                let pass = inventories.withLock { $0 += 1; return $0 }
+                return { requests in
+                    Dictionary(uniqueKeysWithValues: requests.map { request in
+                        (request.url, FolderSubject(name: request.url.lastPathComponent, path: "~/" + request.url.lastPathComponent,
+                            place: request.place, bundleOwner: "App \(pass)"))
+                    })
+                }
+            })
+        let model = RoomDescribeModel(describer: service, defaults: world.defaults, most: 72)
+        let first = world.items((0..<72).map { "example-\($0)" })
+        model.update(first)
+        await model.settle()
+        #expect(inventories.withLock { $0 } == 1)
+        #expect(first.allSatisfy { model.description(of: $0)?.owner == "App 1" })
+        model.reset()
+        model.update(first)
+        await model.settle()
+        #expect(inventories.withLock { $0 } == 2)
+        #expect(first.allSatisfy { model.description(of: $0)?.owner == "App 2" })
     }
 
     @Test func nothingIsAskedUntilThePersonAsks() async throws {
@@ -103,6 +203,7 @@ struct RoomDescribeModelTests {
         calm.update(world.items(["large"]))
         await calm.preparing?.value
         await calm.running?.value
+        #expect(calm.wordsByPath.values.first?.owner == "Maker")
         #expect(world.calls.value == [["large"]] && calm.undescribed == 0)
         calm.update(world.items(["large"]))
         await calm.preparing?.value

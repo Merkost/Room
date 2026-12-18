@@ -1,0 +1,95 @@
+import Foundation
+
+/// Evidence that something Room moved came back: a later complete scan found the same path again, holding a fair
+/// share of what moved. Room never guesses this. With no such scan there is no evidence and nothing is said.
+nonisolated struct RoomRegrowth: Codable, Equatable, Sendable {
+    let path: String
+    let movedAt: Date
+    let movedBytes: Int64
+    let seenAt: Date
+    let seenBytes: Int64
+
+    /// Back this soon counts as fast: worth trying other things first next time.
+    static let fastDays = 7
+    /// Evidence older than this no longer says much about how the thing behaves now.
+    static let keepDays = 90
+
+    /// Whole days from the move to the scan that found it again, at least one. The real return may be sooner.
+    var days: Int { max(1, Int((seenAt.timeIntervalSince(movedAt) / 86_400).rounded(.up))) }
+    var isFast: Bool { days <= Self.fastDays }
+    var label: String {
+        days == 1 ? String(localized: "regrowth.day", defaultValue: "Back within a day")
+                  : String(localized: "regrowth.days", defaultValue: "Back within \(days) days")
+    }
+
+    /// What it must hold again to count as back: a quarter of what moved, and at least 10 MB.
+    static func threshold(moved: Int64) -> Int64 { max(moved / 4, 10_000_000) }
+
+    /// Compares one complete scan with what Room moved before it. Only items still in Trash or emptied count:
+    /// a restored item was put back, not grown back.
+    static func observe(_ activity: [RoomActivity], found: [String: Int64], scannedAt: Date) -> [RoomRegrowth] {
+        var latest: [String: (date: Date, bytes: Int64)] = [:]
+        for receipt in activity where receipt.date < scannedAt && receipt.standing != .restored {
+            for item in receipt.details where !item.isRestored && item.bytes > 0 {
+                let path = URL(fileURLWithPath: item.path).standardizedFileURL.path
+                if let known = latest[path], known.date >= receipt.date { continue }
+                latest[path] = (receipt.date, item.bytes)
+            }
+        }
+        return latest.compactMap { path, moved in
+            guard let now = found[path], now >= threshold(moved: moved.bytes) else { return nil }
+            return RoomRegrowth(path: path, movedAt: moved.date, movedBytes: moved.bytes, seenAt: scannedAt, seenBytes: now)
+        }.sorted { $0.path < $1.path }
+    }
+}
+
+/// Keeps what scans showed growing back, one entry per path, so the next plan can learn from it.
+@MainActor final class RoomRegrowthStore {
+    static let shared = RoomRegrowthStore()
+    static let key = "RoomRegrowthEvidence"
+
+    private let defaults: UserDefaults
+    private(set) var byPath: [String: RoomRegrowth]
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        let saved = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([RoomRegrowth].self, from: $0) } ?? []
+        byPath = Dictionary(saved.map { ($0.path, $0) }, uniquingKeysWith: { $0.seenAt >= $1.seenAt ? $0 : $1 })
+    }
+
+    /// A newer move of the same path replaces older evidence; so does a newer scan of the same move.
+    func record(_ found: [RoomRegrowth], now: Date = Date()) {
+        var changed = false
+        for item in found {
+            if let known = byPath[item.path],
+               known.movedAt > item.movedAt || (known.movedAt == item.movedAt && known.seenAt <= item.seenAt && known.days <= item.days) {
+                continue
+            }
+            byPath[item.path] = item
+            changed = true
+        }
+        let expired = byPath.filter { now.timeIntervalSince($0.value.seenAt) > Double(RoomRegrowth.keepDays) * 86_400 }
+        for path in expired.keys { byPath[path] = nil }
+        if changed || !expired.isEmpty, let data = try? JSONEncoder().encode(Array(byPath.values)) {
+            defaults.set(data, forKey: Self.key)
+        }
+    }
+
+    /// "Forget history…" removes this evidence too.
+    func forget() {
+        byPath = [:]
+        defaults.removeObject(forKey: Self.key)
+    }
+
+    /// The quickest return among these paths, if any came back fast.
+    func fastest(_ paths: [String]) -> RoomRegrowth? {
+        paths.compactMap { byPath[URL(fileURLWithPath: $0).standardizedFileURL.path] }
+            .filter(\.isFast).min { $0.days == $1.days ? $0.path < $1.path : $0.days < $1.days }
+    }
+
+    /// What a receipt moved that a later scan found again.
+    func returned(after receipt: RoomActivity) -> RoomRegrowth? {
+        fastest(receipt.details.filter { !$0.isRestored }.map(\.path))
+            .flatMap { abs($0.movedAt.timeIntervalSince(receipt.date)) < 1 ? $0 : nil }
+    }
+}

@@ -60,15 +60,21 @@ extension RoomScanEverything {
         }, start: model.scan, stop: model.stop, read: { _ in
             let parts = model.scanTiles
             let done = parts.filter { $0.state == .done }.count
+            let figure: String
+            if model.worktreeSavings > 0 {
+                figure = "Save up to \(RoomFormat.planFree(model.worktreeSavings))"
+            } else if model.scanParts.isEmpty {
+                figure = model.worktrees?.measuredBytes.map { RoomFormat.gb($0) } ?? "Scanned"
+            } else {
+                figure = RoomFormat.gb(model.headline.total)
+            }
             return Reading(
                 running: model.isScanning,
                 finished: !parts.isEmpty && done == parts.count,
-                problem: model.projectScan?.partial == true ? "Some projects weren’t fully measured" : nil,
+                problem: model.scanProblem,
                 fraction: parts.isEmpty ? nil : Double(done) / Double(parts.count),
                 detail: parts.first(where: \.isReading).map { "Scanning \(RoomScanTile.spoken($0.title))" } ?? "Scanning",
-                // With no folders set up only the worktrees are read, and the folder total would say zero.
-                figure: model.scanParts.isEmpty ? model.worktrees?.measuredBytes.map { RoomFormat.gb($0) } ?? "Scanned"
-                    : RoomFormat.gb(model.headline.total))
+                figure: figure)
         }, needsAccess: { model.needsHomeAccess })
     }
 

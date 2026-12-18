@@ -128,7 +128,7 @@ struct RoomCachesLeft: View {
                 if isInstaller { reveal(item) } else { open = item.id }
             } label: {
                 RoomEvidenceRow(name: item.name, meta: hidden ? "Details hidden" : words, bytes: item.bytes,
-                                dimmed: !ticked, showsBar: false) {
+                                dimmed: !ticked, stacked: true, showsBar: false) {
                     RoomThumbnail(url: previewURL, fallback: isInstaller ? .doc : .folder)
                 }
                 .contentShape(Rectangle())
@@ -150,7 +150,8 @@ struct RoomCachesLeft: View {
     private func details(_ item: RoomLeftItem) -> some View {
         let said = descriptions.description(of: item)
         return RoomFolderDetails(item: item, description: said, described: descriptions.describedDate(of: item),
-                                 loss: RoomLossLabel.of(said, descriptions.subject(of: item)), showsReclaim: true)
+                                 loss: RoomLossLabel.of(said, descriptions.subject(of: item)), showsReclaim: true,
+                                 subject: descriptions.subject(of: item))
     }
 
     @ViewBuilder private var footer: some View {

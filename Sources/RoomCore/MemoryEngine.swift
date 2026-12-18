@@ -85,7 +85,7 @@ public actor MemoryEngine {
         catch { issues.append(error.localizedDescription) }
 
         var swapUsed: Int64 = 0
-        do { swapUsed = try Self.readSwapUsage() }
+        do { swapUsed = try Self.readSwapUsage().used }
         catch { issues.append(error.localizedDescription) }
 
         var pressure = MemoryPressure.unknown
@@ -132,14 +132,16 @@ public actor MemoryEngine {
             wiredPages: UInt64(statistics.wire_count), compressorPages: UInt64(statistics.compressor_page_count))
     }
 
-    private static func readSwapUsage() throws -> Int64 {
+    /// The Memory page describes use. Disk growth observes changes in the
+    /// amount of space macOS has allocated for swap, even when partly empty.
+    static func readSwapUsage() throws -> (used: Int64, allocated: Int64) {
         var usage = xsw_usage()
         var size = MemoryLayout<xsw_usage>.size
         guard sysctlbyname("vm.swapusage", &usage, &size, nil, 0) == 0,
               size == MemoryLayout<xsw_usage>.size else {
             throw MemoryReadError.message("Swap usage could not be read. Check Activity Monitor for its current value.")
         }
-        return Int64(clamping: usage.xsu_used)
+        return (Int64(clamping: usage.xsu_used), Int64(clamping: usage.xsu_total))
     }
 
     private static func readPressureFlags() throws -> UInt32 {

@@ -6,6 +6,24 @@ import Testing
 
 @MainActor
 struct RoomDiskMapRoomsTests {
+    @Test func folderPreviewShowsMeasuredChildrenAndAccountsForTheTail() {
+        func node(_ name: String, _ size: Int64, _ children: [RoomTreeNode] = []) -> RoomTreeNode {
+            RoomTreeNode(name: name, relativePath: name, allocatedBytes: size, fileCount: 1, kindBytes: [:],
+                         isPartial: false, isDirectory: true, children: children, other: nil)
+        }
+        let children = [node("Tiny", 3), node("Photos", 49), node("Files", 42)]
+        let parts = RoomDiskPreview.parts(of: node("Home", 100, children))
+        #expect(parts.map(\.name) == ["Photos", "Files", nil])
+        #expect(parts.map(\.bytes) == [49, 42, 9])
+        let afterMove = RoomDiskPreview.parts(of: node("Home", 100, children)) { $0 == "Photos" }
+        #expect(afterMove.map(\.name) == ["Files", nil])
+        #expect(afterMove.map(\.bytes) == [42, 58])
+        #expect(RoomDiskPreview.parts(of: node("Empty", 0)).isEmpty)
+        #expect(RoomDiskPreview.parts(of: node("Uncertain", 50, children)).isEmpty)
+        let many = RoomDiskPreview.parts(of: node("More", 90, (1...9).map { node("Folder \($0)", 10) }))
+        #expect(many.count == 6 && many.last?.bytes == 40)
+    }
+
     private func room(_ path: String, _ gb: Int64, _ protection: FolderProtection? = nil) -> RoomMapSelection.Room {
         .init(path: path, name: path, bytes: gb * 1_000_000_000, protection: protection)
     }

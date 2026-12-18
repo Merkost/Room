@@ -150,6 +150,7 @@ struct RoomEvidenceRow<Icon: View, Trailing: View>: View {
     var nameColumn: CGFloat = RoomTokens.Screen2.listNameColumn
     /// Off where there is no room for both a readable name and an honest bar.
     var showsBar = true
+    var stacked = false
     /// The name takes its whole column before the bar gets the rest; otherwise the two share the row.
     var namesFirst = false
     @ViewBuilder var icon: () -> Icon
@@ -161,18 +162,24 @@ struct RoomEvidenceRow<Icon: View, Trailing: View>: View {
         HStack(spacing: RoomTokens.Space.group + 2) {
             HStack(spacing: RoomTokens.Space.row) {
                 icon()
-                Group {
-                    if masksName { RoomMaskable(name, kind: .name) } else { Text(name) }
-                }
-                .font(RoomTokens.Screen2.listName)
-                .foregroundStyle(dimmed ? RoomTokens.Ink.tertiary : RoomTokens.Ink.graphite)
-                .lineLimit(1)
-                .layoutPriority(1)
-                if let meta {
+                let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                    : AnyLayout(HStackLayout(spacing: RoomTokens.Space.row))
+                layout {
                     Group {
-                        if let metaMask { RoomMaskable(meta, kind: metaMask) } else { Text(meta) }
+                        if masksName { RoomMaskable(name, kind: .name) } else { Text(name) }
                     }
-                    .font(RoomTokens.Screen2.listMeta).foregroundStyle(dimmed ? RoomTokens.Ink.tertiary : RoomTokens.Ink.secondary).lineLimit(1)
+                    .font(RoomTokens.Screen2.listName)
+                    .foregroundStyle(dimmed && !stacked ? RoomTokens.Ink.tertiary : RoomTokens.Ink.graphite)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                    if let meta {
+                        Group {
+                            if let metaMask { RoomMaskable(meta, kind: metaMask) } else { Text(meta) }
+                        }
+                        .font(RoomTokens.Screen2.listMeta)
+                        .foregroundStyle(dimmed && !stacked ? RoomTokens.Ink.tertiary : RoomTokens.Ink.secondary)
+                        .lineLimit(1)
+                    }
                 }
             }
             .frame(maxWidth: showsBar ? nameColumn : .infinity, alignment: .leading)
@@ -188,7 +195,7 @@ struct RoomEvidenceRow<Icon: View, Trailing: View>: View {
                 .fixedSize()
             trailing()
         }
-        .frame(minHeight: RoomTokens.Screen2.listRow)
+        .frame(minHeight: stacked ? 48 : RoomTokens.Screen2.listRow)
         .accessibilityElement(children: .combine)
     }
 }
@@ -196,10 +203,12 @@ struct RoomEvidenceRow<Icon: View, Trailing: View>: View {
 extension RoomEvidenceRow where Trailing == EmptyView {
     init(name: String, meta: String? = nil, metaMask: RoomMaskKind? = nil, bytes: Int64, value: String? = nil, masksName: Bool = true,
          barColor: Color = RoomTokens.Ink.secondary, dimmed: Bool = false, going: Int64? = nil,
+         stacked: Bool = false,
          nameColumn: CGFloat = RoomTokens.Screen2.listNameColumn, showsBar: Bool = true, namesFirst: Bool = false,
          @ViewBuilder icon: @escaping () -> Icon) {
         self.init(name: name, meta: meta, metaMask: metaMask, bytes: bytes, value: value, masksName: masksName, barColor: barColor, dimmed: dimmed,
-                  going: going, nameColumn: nameColumn, showsBar: showsBar, namesFirst: namesFirst, icon: icon, trailing: { EmptyView() })
+                  going: going, nameColumn: nameColumn, showsBar: showsBar, stacked: stacked, namesFirst: namesFirst,
+                  icon: icon, trailing: { EmptyView() })
     }
 }
 

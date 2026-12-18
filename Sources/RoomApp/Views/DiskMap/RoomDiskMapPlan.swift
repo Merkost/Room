@@ -48,6 +48,7 @@ struct RoomDiskStartMap: View {
     let places: [RoomStartPlace]
 
     @Environment(\.roomAccent) private var accent
+    @Environment(\.roomMotion) private var motion
     @Environment(\.isEnabled) private var isEnabled
     @State private var hovered: String?
 
@@ -87,34 +88,33 @@ struct RoomDiskStartMap: View {
                     // Any folder at all: an empty room to fill.
                     shape.fill(active ? RoomTokens.Surface.hover : .clear)
                     RoomScanOutline(cornerRadius: RoomTokens.Screen2.mapTileRadius, reading: false, done: false)
-                    Image(systemName: "plus")
-                        .font(RoomTokens.Map.startPlus)
-                        .foregroundStyle(active ? accent.text : RoomTokens.Ink.tertiary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .accessibilityHidden(true)
                 } else {
                     shape.fill(place.tint.opacity(active ? RoomTokens.CleanUp.washHover : RoomTokens.CleanUp.wash))
-                    RoomStartDots(kinds: lead && place.id == "home" ? RoomStartDots.mixed : [(place.kind ?? .documents, 1)], lit: active)
-                        .padding(.top, RoomTokens.Screen2.planDotsTop)
-                        .padding([.horizontal, .bottom], RoomTokens.Screen2.planPad)
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        RoomGlyphView(glyph: place.glyph, size: 14, weight: 1.5).foregroundStyle(place.tint)
-                        Text(place.title).font(RoomTokens.Typography.bodyStrong).foregroundStyle(RoomTokens.Ink.graphite)
+                VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
+                    if place.kind == nil {
+                        Image(systemName: "plus").font(RoomTokens.Map.startPlus)
+                            .foregroundStyle(accent.text)
+                            .accessibilityHidden(true)
+                    } else {
+                        RoomGlyphView(glyph: place.glyph, size: lead ? 44 : 28, filled: active)
+                            .foregroundStyle(place.tint)
                     }
+                    Spacer(minLength: 0)
+                    Text(place.title).font(RoomTokens.Screen2.figure).foregroundStyle(RoomTokens.Ink.graphite)
+                        .lineLimit(2).minimumScaleFactor(0.78)
                     Text(place.note).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+                        .lineLimit(2)
                 }
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .padding(RoomTokens.Screen2.planPad)
+                .padding(RoomTokens.Space.group)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             }
             .clipShape(shape)
             .contentShape(shape)
         }
         .buttonStyle(RoomPressStyle())
         .onHover { inside in hovered = inside ? place.id : (hovered == place.id ? nil : hovered) }
-        .animation(RoomTokens.Motion.quick, value: active)
+        .animation(motion.animation(RoomTokens.Motion.quick), value: active)
         .accessibilityLabel("Scan \(place.title). \(place.note)")
     }
 
@@ -130,38 +130,5 @@ struct RoomDiskStartMap: View {
                         .padding(RoomTokens.Screen2.planPad)
                 }
             }
-    }
-}
-
-/// The dots of Overview, waiting in a room: columns in the colours files are sorted into. Decoration only.
-private struct RoomStartDots: View {
-    static let mixed: [(RoomTokens.Kind, CGFloat)] = [(.developer, 0.30), (.documents, 0.25), (.apps, 0.20),
-                                                       (.media, 0.15), (.archives, 0.10)]
-    let kinds: [(RoomTokens.Kind, CGFloat)]
-    let lit: Bool
-
-    var body: some View {
-        Canvas { context, size in
-            let pitch = RoomTokens.Screen2.planPitch, dot = pitch * RoomCleanUpStage.fill * 2
-            let (columns, rows) = RoomCleanUpStage.grid(size, pitch: pitch)
-            guard columns > 1, rows > 0 else { return }
-            let across = (size.width - dot) / CGFloat(columns - 1)
-            var edges: [Int] = []
-            var sum: CGFloat = 0
-            for (_, share) in kinds {
-                sum += share
-                edges.append(Int((sum * CGFloat(columns)).rounded()))
-            }
-            for column in 0..<columns {
-                let color = kinds[edges.firstIndex { column < $0 } ?? kinds.count - 1].0.mark
-                for row in 0..<rows {
-                    let rect = CGRect(x: CGFloat(column) * across, y: CGFloat(row) * pitch, width: dot, height: dot)
-                    context.fill(Path(ellipseIn: rect), with: .color(color))
-                }
-            }
-        }
-        .opacity(lit ? 1 : RoomTokens.CleanUp.staying)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }

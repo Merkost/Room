@@ -135,6 +135,11 @@ nonisolated struct RoomOverviewHistoryGrowth: Equatable, Sendable {
     /// Report only measured folder pairs. A missing retained row can also mean it was folded into Other.
     static func largest(_ earlier: RoomStoredTree?, _ current: RoomStoredTree?, volume: String?,
                         now: Date) -> [Self] {
+        distinct(ranked(earlier, current, volume: volume, now: now))
+    }
+
+    static func ranked(_ earlier: RoomStoredTree?, _ current: RoomStoredTree?, volume: String?,
+                       now: Date, device: UInt64? = nil) -> [Self] {
         guard let earlier, let current, RoomCompare.isAvailable(current: current, previous: earlier),
               current.volumeUUID == volume, current.scannedAt <= now else { return [] }
 
@@ -154,6 +159,7 @@ nonisolated struct RoomOverviewHistoryGrowth: Equatable, Sendable {
         let new = indexedFolders(current.tree)
         let changes = new.compactMap { path, folder -> (path: String, name: String, bytes: Int64)? in
             guard let before = old[path], before.allocatedBytes >= 0,
+                  device == nil || (before.scannedDevice == device && folder.scannedDevice == device),
                   folder.allocatedBytes > before.allocatedBytes else { return nil }
             return (path, folder.name, folder.allocatedBytes - before.allocatedBytes)
         }
@@ -162,12 +168,16 @@ nonisolated struct RoomOverviewHistoryGrowth: Equatable, Sendable {
             if $0.path.count != $1.path.count { return $0.path.count > $1.path.count }
             return $0.path < $1.path
         }
+        return ranked.map { Self(name: $0.name, bytes: $0.bytes, measuredAt: current.scannedAt,
+                                 path: $0.path, comparedFrom: earlier.scannedAt) }
+    }
+
+    static func distinct(_ ranked: [Self]) -> [Self] {
         var result: [Self] = []
         for row in ranked {
             guard !result.contains(where: { RoomHomeMap.nests($0.path, row.path) || RoomHomeMap.nests(row.path, $0.path) })
             else { continue }
-            result.append(Self(name: row.name, bytes: row.bytes, measuredAt: current.scannedAt,
-                               path: row.path, comparedFrom: earlier.scannedAt))
+            result.append(row)
             if result.count == 3 { break }
         }
         return result

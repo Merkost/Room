@@ -54,7 +54,7 @@ struct RoomCachesPlaces: View {
         let safe = safe
         VStack(alignment: .leading, spacing: 2) {
             if !safe.isEmpty {
-                head("Safe to remove", bytes: safe.reduce(0) { $0 + $1.eligibleBytes }, hint: "ticked for you", first: true)
+                head("Safe to remove", bytes: safe.reduce(0) { $0 + $1.eligibleBytes }, hint: "", first: true)
                 ForEach(Array(safe.enumerated()), id: \.element.id) { index, source in
                     row(key: source.id, source: source, name: source.name,
                         note: note(source.id, \.isEligible, model.putBack.contains(source.id) && !model.selection.contains(source.id)
@@ -65,7 +65,7 @@ struct RoomCachesPlaces: View {
                 }
             }
             if !model.recentRows.isEmpty {
-                head("Used recently", bytes: model.recentBytes, hint: "tick if you want them gone", first: safe.isEmpty)
+                head("Used recently", bytes: model.recentBytes, hint: "Optional", first: safe.isEmpty)
                 ForEach(model.recentRows) { item in
                     row(key: item.id, source: model.sources.first { $0.id == item.sourceID }, name: item.name,
                         note: note(item.sourceID, \.isRecent, item.note), url: item.previewURL, bytes: item.bytes)
@@ -118,7 +118,7 @@ struct RoomCachesPlaces: View {
             model.toggleSelection(id: key)
         } label: {
             RoomEvidenceRow(name: name, meta: note, bytes: bytes, barColor: accent.text,
-                            dimmed: !on, nameColumn: RoomTokens.Screen2.listNameColumnLoss) {
+                            dimmed: !on, stacked: true, showsBar: false) {
                 HStack(spacing: RoomTokens.Space.row) {
                     RoomTick(on: on, partial: partial)
                     RoomThumbnail(url: url, fallback: .box)
@@ -152,7 +152,7 @@ struct RoomCachesPlaces: View {
             if item.tickable { toggle(item) } else { reveal(item) }
         } label: {
             RoomEvidenceRow(name: item.name, meta: note, bytes: item.bytes,
-                            barColor: accent.text, dimmed: !item.isTicked, nameColumn: RoomTokens.Screen2.listNameColumnLoss) {
+                            barColor: accent.text, dimmed: !item.isTicked, stacked: true, showsBar: false) {
                 HStack(spacing: RoomTokens.Space.row) {
                     if item.tickable { RoomTick(on: item.isTicked) }
                     RoomThumbnail(url: url, fallback: item.part == .builds || item.url?.hasDirectoryPath == true ? .folder : .doc)
@@ -179,7 +179,7 @@ struct RoomCachesPlaces: View {
     private func waitingRow(_ item: RoomCacheRow) -> some View {
         let url = item.previewURL
         return RoomEvidenceRow(name: item.name, meta: hide.masksNow ? "Details hidden" : item.note, bytes: item.bytes, dimmed: true,
-                        nameColumn: RoomTokens.Screen2.listNameColumnLoss) {
+                        stacked: true, showsBar: false) {
             HStack(spacing: RoomTokens.Space.row) {
                 Circle()
                     .strokeBorder(RoomTokens.Ink.tertiary, style: StrokeStyle(lineWidth: 1.5, dash: [2.5, 2.5]))

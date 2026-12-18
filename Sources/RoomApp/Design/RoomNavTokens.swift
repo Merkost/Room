@@ -351,8 +351,8 @@ extension RoomTokens {
         static let pictureShare: CGFloat = 0.42
         static let pictureMax: CGFloat = 460
         /// Disk Map's picture is also the way around, so it gets more of the width.
-        static let mapShare: CGFloat = 0.52
-        static let mapMax: CGFloat = 620
+        static let mapShare: CGFloat = 0.60
+        static let mapListMin: CGFloat = 320
         /// What a row's size takes at its end.
         static let besideSize: CGFloat = 76
         static let previewMinWidth: CGFloat = 172

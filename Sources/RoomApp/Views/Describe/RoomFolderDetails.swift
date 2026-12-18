@@ -11,6 +11,7 @@ struct RoomFolderDetails: View {
     /// What would be lost with the folder, or nil where Room has no folder to judge it by.
     var loss: RoomLossLabel? = nil
     var showsReclaim = false
+    var subject: FolderSubject?
 
     @Environment(\.roomHide) private var hide
 
@@ -42,7 +43,7 @@ struct RoomFolderDetails: View {
                     fromModel: description?.fromModel == true,
                     described: described?.formatted(date: .abbreviated, time: .omitted)))
                     .foregroundStyle(RoomTokens.Ink.tertiary)
-                RoomFolderActions(url: item.url)
+                RoomFolderActions(url: item.url, subject: subject)
             }
         }
         .font(RoomTokens.Typography.caption)

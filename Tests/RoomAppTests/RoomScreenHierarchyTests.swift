@@ -185,6 +185,11 @@ struct RoomScreenHierarchyTests {
         ], calendar: calendar)
         #expect(presentation.headline == RoomHeadline(figure: "14 GB", words: "in Trash"), "emptied and restored things wait for nothing")
         #expect(presentation.months.map(\.receiptIDs) == [[a, b], [c]])
+        let entries = [receipt(a, 11, 24, gb: 14), receipt(b, 11, 3, gb: 14, gone: 14), receipt(c, 10, 20, gb: 6, restored: true)]
+        #expect(entries.filter(RoomHistoryPresentation.Filter.waiting.includes).map(\.id) == [a])
+        #expect(entries.filter(RoomHistoryPresentation.Filter.emptied.includes).map(\.id) == [b])
+        #expect(entries.filter(RoomHistoryPresentation.Filter.restored.includes).map(\.id) == [c])
+        #expect(entries.filter(RoomHistoryPresentation.Filter.unverified.includes).isEmpty)
         #expect(presentation.supporting(freeBytes: 64_000_000_000) == "64 GB free now", "Unknown devices cannot top up this disk")
         #expect(RoomHistoryScreen.settledWord(receipt(b, 11, 3, gb: 14, gone: 14)) == "Emptied")
         #expect(RoomHistoryPresentation.make([receipt(b, 11, 3, gb: 14, gone: 14)]).headline == .words("Nothing left in Trash"))

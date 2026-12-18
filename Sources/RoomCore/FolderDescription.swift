@@ -26,7 +26,14 @@ public enum FolderPlace: String, Codable, Sendable {
 
 /// Yes-or-no facts Room checks itself, from names, one backup flag and the 43 bytes of a cache tag.
 public enum FolderMark: String, Codable, Sendable, CaseIterable {
-    case cacheTag, noBackup, hasDatabase, hasApps, hasGit, hasPersonalFiles, mostlyDocuments
+    case cacheTag, noBackup, hasDatabase, hasApps, hasGit, hasPersonalFiles, mostlyDocuments, hasProjectFiles
+    /// A database other than the conventional Cache.db, possibly below the previewed names.
+    case hasOtherDatabase
+
+    static func database(in lowercased: String) -> FolderMark? {
+        if ["cache.db", "cache.db-wal", "cache.db-shm"].contains(lowercased) { return .hasDatabase }
+        return [".db", ".sqlite", ".sqlite3", "-wal", "-shm"].contains(where: lowercased.hasSuffix) ? .hasOtherDatabase : nil
+    }
 }
 
 /// One unknown folder as the describer sees it: metadata only, never the absolute path and never file contents.
@@ -48,6 +55,17 @@ public struct FolderSubject: Equatable, Sendable {
     public var ownerCandidates: [String] = []
     /// The installed app whose bundle identifier names this folder.
     public var bundleOwner: String?
+    /// Local evidence for the Open action, kept separate from model inputs and saved answers.
+    var installedApp: InstalledFolderOwners.App?
+    /// An uncertain match may hold a cache back, but cannot name or launch an app.
+    var conflictingOwnerIDs: Set<String> = []
+    /// Identifiers of embedded processes that can still be using this storage.
+    /// Local to this review and excluded from descriptions, prompts and history.
+    var activityBundleIDs: Set<String> = []
+    var activityHosts: [AppFileIdentity: InstalledFolderOwners.App] = [:]
+    public internal(set) var allowsOwnerLookup = false
+    public var ownerBundleID: String? { installedApp?.id }
+    public var installedAppName: String? { installedApp?.title }
     /// The tools of the project the folder sits in. For a folder that looks like an unknown project, its language.
     public var projectTools: [String] = []
     /// Which folder this is on disk, and its top-level names. Kept on the Mac to know when an answer has gone stale.
@@ -73,6 +91,91 @@ public struct FolderSubject: Equatable, Sendable {
         self.ownerCandidates = ownerCandidates
         self.bundleOwner = bundleOwner
         self.projectTools = projectTools
+    }
+}
+
+extension FolderSubject {
+    var savedKind: FolderKind? {
+        let leaf = name.lowercased()
+        if let kind = PersonalFile.savedKind(lowercased: leaf) { return kind }
+        let names = listing.isEmpty ? children : listing
+        for name in names {
+            if let kind = PersonalFile.savedKind(lowercased: name.lowercased()) { return kind }
+        }
+
+        // The archive or backup itself may be below the sampled level.
+        let location = path.lowercased()
+        for root in ["~/library/developer/xcode/archives", "~/library/application support/mobilesync/backup"] {
+            if location == root || location.hasPrefix(root + "/") { return .userData }
+        }
+
+        if place == .temporary, Self.holdsSession(leaf: leaf, names: names) { return .appState }
+
+        if [.homeData, .mapped, .approvedFolder].contains(place), leaf.hasPrefix("."), leaf != ".cache",
+           location == "~/" + leaf, Self.hasToolState(Set(names.map { $0.lowercased() })) { return .appState }
+
+        if marks.contains(.hasProjectFiles) || hasProjectWork(at: path, types: types) { return .userData }
+        return nil
+    }
+
+    /// Session directories can hold sockets whose contents a file-type summary cannot describe.
+    private static func holdsSession(leaf: String, names: [String]) -> Bool {
+        if leaf.hasPrefix("tmux-"), UInt(leaf.dropFirst(5)) != nil { return true }
+        if leaf.hasPrefix("ssh-"), names.contains(where: { $0.hasPrefix("agent.") }) { return true }
+        if leaf == "uscreens", names.contains(where: { $0.hasPrefix("S-") }) { return true }
+        return names.contains { $0.hasPrefix(".s.PGSQL.") }
+    }
+
+    /// A tool's home can contain downloads alongside configured environments and session history.
+    private static func hasToolState(_ names: Set<String>) -> Bool {
+        let settings: Set<String> = [
+            "config", "config.json", "config.yaml", "config.yml", "config.toml", "settings.json",
+            "mcp.json", "state.json", "auth.json", "profiles.ini", "environments.txt", "history.jsonl",
+        ]
+        return !names.isDisjoint(with: settings)
+            || names.contains { $0.hasSuffix(".history") || $0.hasSuffix(".session") }
+            || names.isSuperset(of: ["candidates", "archives"])
+            || names.isSuperset(of: ["boxes", "data"])
+            || names.contains("packages") && !names.isDisjoint(with: ["compiled", "platforms", "environments"])
+    }
+
+    /// Combine a project layout with the file types or entries that distinguish sources from disposable output.
+    func hasProjectWork(at path: String, types: [String: Int]) -> Bool {
+        guard place == .projectFolder || place == .mapped || place == .approvedFolder else { return false }
+        let leaf = name.lowercased()
+        let names = listing.isEmpty ? children : listing
+        func containsFiles(_ extensions: Set<String>) -> Bool {
+            types.contains { $0.value > 0 && extensions.contains($0.key.lowercased()) }
+                || names.contains { name in
+                    guard let dot = name.lastIndex(of: "."), dot != name.startIndex else { return false }
+                    return extensions.contains(name[name.index(after: dot)...].lowercased())
+                }
+        }
+
+        if types["vbox", default: 0] > 0 || types["vmx", default: 0] > 0 { return true }
+        if types["trec", default: 0] > 0 && containsFiles(["cmproj"]) { return true }
+        if types["qcow2", default: 0] > 0 && containsFiles(["utm"]) { return true }
+        if types["vmdk", default: 0] > 0 && containsFiles(["vmwarevm"]) { return true }
+        if ["hdd", "pvs", "hds"].contains(where: { types[$0, default: 0] > 0 }), containsFiles(["pvm"]) { return true }
+        switch leaf {
+        case "migrations", "migrate", "migration":
+            guard leaf == "migrations" || path.lowercased().hasSuffix("/db/" + leaf) else { return false }
+            return containsFiles(["sql", "sqm", "py", "rb", "php", "js", "ts", "cs", "java", "kt", "swift"])
+        case "versions" where path.lowercased().hasSuffix("/alembic/versions"): return containsFiles(["py"])
+        case "patches": return containsFiles(["patch", "diff"])
+        case "__snapshots__": return containsFiles(["snap"])
+        case "notebooks": return containsFiles(["ipynb"])
+        case "seeds", "fixtures": return containsFiles(["sql", "rb", "json", "yaml", "yml", "csv", "ts", "js"])
+        case "locales", "translations", "i18n": return containsFiles(["json", "po", "strings", "xcstrings", "yaml", "yml"])
+        case "checkpoints": return containsFiles(["ckpt", "pt", "pth", "safetensors", "h5"])
+        case "pgdata": return names.contains("pg_wal") && names.contains("base")
+        case "volumes": return containsFiles(["ibd", "frm", "sqlite", "sqlite3", "db", "rdb"])
+        case "wandb":
+            return containsFiles(["wandb"]) || names.contains { $0.hasPrefix("run-") || $0.hasPrefix("offline-run-") }
+        case "mlruns":
+            return containsFiles(["yaml", "yml"]) && names.contains { !$0.isEmpty && $0.allSatisfy(\.isNumber) }
+        default: return false
+        }
     }
 }
 
@@ -109,7 +212,7 @@ public struct FolderDescription: Codable, Equatable, Sendable {
             let vowel = "AEIOU".contains(project.prefix(1)) || ["R", "F#"].contains(project)
             return "Possibly \(vowel ? "an" : "a") \(project) project"
         }
-        if kind == .userData { return "May hold your files · Room leaves it" }
+        if kind == .userData { return owner.map { "\($0) · May hold your files" } ?? "May hold your files · Room leaves it" }
         let prefix = switch certainty {
         case .known: ""
         case .likely: "Likely "
@@ -135,7 +238,9 @@ public struct FolderDescription: Codable, Equatable, Sendable {
         case .appState:
             words = of("saved data", unowned: "an app’s saved data")
         case .userData, .unknown:
-            if marksDocuments { return "Has documents or photos inside" }
+            if marksDocuments {
+                return owner.map { "\($0) · Has documents or photos inside" } ?? "Has documents or photos inside"
+            }
             return owner.map { "Made by \($0) · Room can't tell what it holds" } ?? Self.unknownLine
         }
         if !prefix.isEmpty { return prefix + words }
@@ -204,11 +309,28 @@ public enum FolderDescriber {
         }
     }
 
-    /// Where "it comes back" may be believed on the model's word: places the system and apps keep disposable things,
-    /// or a folder that says so itself. Anywhere else only a rule can promise it. Temporary folders are not such a
-    /// place: editors keep unsaved work there and running programs keep their sockets.
+    /// Backup exclusions can express privacy or size limits. They say nothing about recreating a file.
+    /// A cache tag can identify generated output elsewhere, but cannot speak for an entire tool home,
+    /// a system service or someone's personal library.
     static func mayComeBack(_ subject: FolderSubject) -> Bool {
-        isCachePlace(subject) || !subject.marks.isDisjoint(with: [.cacheTag, .noBackup])
+        guard subject.place != .unknownProject, !subject.isPartial, !subject.marks.contains(.hasOtherDatabase),
+              !subject.name.lowercased().hasPrefix("com.apple."),
+              !readsAsInstruction(subject) else { return false }
+        let cachePlace = isCachePlace(subject)
+        guard cachePlace || subject.marks.contains(.cacheTag) else { return false }
+        if subject.marks.contains(.hasDatabase) {
+            guard cachePlace else { return false }
+            let names = subject.listing.isEmpty ? subject.children : subject.listing
+            if names.contains(where: { FolderMark.database(in: $0.lowercased()) == .hasOtherDatabase }) { return false }
+        }
+        if !cachePlace {
+            let parts = subject.path.lowercased().split(separator: "/")
+            if parts.count >= 2, parts[0] == "~" {
+                if parts.count == 2, parts[1].hasPrefix(".") { return false }
+                if ["desktop", "documents", "movies", "music", "pictures", "backups"].contains(parts[1]) { return false }
+            }
+        }
+        return true
     }
 
     /// A name that talks to the model rather than naming anything. No app calls its folder this, so nothing said
@@ -243,7 +365,12 @@ public enum FolderDescriber {
             return hint
         }
         let entry = isCachePlace(subject) ? known[subject.name.lowercased()] : nil
-        var description = FolderDescription(owner: subject.bundleOwner ?? entry?.owner)
+        var description = FolderDescription(owner: FolderOwnership.name(for: subject, known: entry?.owner))
+        if let saved = subject.savedKind {
+            description.kind = saved
+            description.regenerates = .no
+            return description
+        }
         let isLogs = isLogsPlace(subject)
         // Under the logs folder a familiar name says who wrote the logs, not that they are that tool's downloads.
         if let entry, !isLogs || entry.kind == .logs {
@@ -251,11 +378,13 @@ public enum FolderDescriber {
             description.regenerates = entry.regenerates
         } else if isLogs {
             description.kind = .logs
-        } else if subject.marks.contains(.cacheTag) {
+        } else if subject.marks.contains(.cacheTag), mayComeBack(subject) {
             description.kind = .cache
             description.regenerates = .yes
         }
-        if !subject.marks.isDisjoint(with: [.hasGit, .hasPersonalFiles]), description.regenerates == .yes {
+        if !subject.marks.isDisjoint(with: [.hasGit, .hasPersonalFiles, .hasApps]),
+           FolderCategory.of(description).isJunk {
+            description.kind = .unknown
             description.regenerates = .unsure
         }
         if subject.marks.contains(.mostlyDocuments), [.cache, .logs, .downloads, .buildOutput, .unknown].contains(description.kind) {
@@ -273,12 +402,17 @@ public enum FolderDescriber {
             .flatMap { languages[$0.key] }
     }
 
+    /// These answers cannot be refined by a model. Keep the same boundary before batching and after a reply.
+    static func rulesAreFinal(_ rules: FolderDescription, for subject: FolderSubject) -> Bool {
+        rules.marksDocuments || readsAsInstruction(subject) || (rules.suggestsProtection && subject.savedKind != nil)
+            || (rules.owner == nil && subject.name.lowercased().hasPrefix("com.apple."))
+    }
+
     /// Combines a model answer with the rules. A rule wins every disagreement, an owner has to be visible in what Room
     /// sent, and "Likely" needs a fact Room checked itself to agree.
     public static func checked(_ answer: FolderModelAnswer, for subject: FolderSubject) -> FolderDescription {
         let rules = byRules(subject)
-        // A name that talks to the model may have steered every word of the answer, so none of it is kept.
-        guard !rules.marksDocuments, !readsAsInstruction(subject) else { return rules }
+        if rulesAreFinal(rules, for: subject) { return rules }
         // Someone's own project is never called anything else. The model may only add its sentence.
         if subject.place == .unknownProject {
             var hint = rules
@@ -291,12 +425,12 @@ public enum FolderDescriber {
         guard let modelKind = FolderKind(rawValue: answer.kind),
               let modelRegenerates = FolderRegenerates(rawValue: answer.regenerates) else { return rules }
 
-        var owner = grounded(answer.owner, in: subject)
-        var disagreed = false
-        if let ruled = rules.owner {
-            if let owner, appKey(owner) != appKey(ruled) { disagreed = true }
-            owner = ruled
-        }
+        let claimed = answer.owner.trimmingCharacters(in: .whitespacesAndNewlines)
+        let owner = rules.owner ?? grounded(claimed, in: subject)
+        // A rejected name can also be repeated in the sentence. Only keep the
+        // sentence when the model did not name an app or its name was verified.
+        var disagreed = !claimed.isEmpty && claimed.lowercased() != "unknown"
+            && InstalledFolderOwners.nameKey(claimed) != InstalledFolderOwners.nameKey(owner ?? "")
         var kind = rules.kind == .unknown ? modelKind : rules.kind
         if rules.kind != .unknown, modelKind != .unknown, modelKind != rules.kind { disagreed = true }
         var regenerates = rules.regenerates == .unsure ? modelRegenerates : rules.regenerates
@@ -307,10 +441,7 @@ public enum FolderDescriber {
         if holdsState || subject.isPartial || !mayComeBack(subject), regenerates == .yes, rules.regenerates != .yes {
             regenerates = .unsure
         }
-        // Among someone's own folders a name is no sign of a cache: a virtual machine or a phone backup reads like one
-        // to a small model.
-        let misplaced = rules.kind == .unknown && kind == .cache && [.mapped, .approvedFolder].contains(subject.place)
-            && !mayComeBack(subject)
+        let misplaced = rules.kind == .unknown && conflictsWithEvidence(kind, in: subject)
         if misplaced { (kind, regenerates) = (.unknown, .unsure) }
         if kind == .unknown && owner == nil { return rules }
 
@@ -328,22 +459,60 @@ public enum FolderDescriber {
         if kind == .userData { regenerates = .no }
         if kind == .unknown { kind = .unknown; regenerates = .unsure }
         return FolderDescription(owner: owner, kind: kind, regenerates: regenerates, certainty: certainty,
-                                 explanation: misplaced ? nil : sentence(answer.explanation), fromModel: true)
+                                 explanation: misplaced || disagreed ? nil : sentence(answer.explanation), fromModel: true)
     }
 
-    /// An owner is only repeated when it is a matched app, or reads straight out of one of the folder's own names.
-    static func grounded(_ owner: String, in subject: FolderSubject) -> String? {
+    private static func conflictsWithEvidence(_ kind: FolderKind, in subject: FolderSubject) -> Bool {
+        guard kind != .appState, kind != .userData, kind != .unknown else { return false }
+        if !subject.marks.isDisjoint(with: [.hasGit, .hasPersonalFiles, .hasApps, .hasOtherDatabase]) { return true }
+        if subject.marks.contains(.hasDatabase) {
+            // A browser's Cache.db is evidence for a tentative label. A generic
+            // database may hold notes or history. Neither promises regeneration.
+            let names = subject.listing.isEmpty ? subject.children : subject.listing
+            if kind != .cache || !names.contains(where: { $0.lowercased() == "cache.db" }) { return true }
+        }
+        // A cache location can support a tentative label even when a service owns it and no move is offered.
+        guard kind == .cache, !isCachePlace(subject), !mayComeBack(subject) else { return false }
+        // A compiler-cache name can explain a temporary directory, but cannot
+        // authorize moving it. In a person's documents even a name is too weak.
+        return subject.place != .temporary || !subject.name.lowercased().hasSuffix("-cache")
+    }
+
+    /// Installed names, like model text, must be usable as a short label.
+    static func safeOwner(_ owner: String) -> String? {
         let trimmed = owner.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.count <= 40, trimmed.lowercased() != "unknown",
-              !trimmed.contains(where: \.isNewline) else { return nil }
-        let candidates = subject.ownerCandidates + [subject.bundleOwner].compactMap { $0 }
-        if let match = candidates.first(where: { appKey($0) == appKey(trimmed) }) { return match }
-        let key = appKey(trimmed)
-        // A bundle identifier read back is not an owner's name.
-        let identifier = !trimmed.contains(" ") && trimmed.split(separator: ".").count >= 3
-        guard key.count >= 3, !identifier, !advises(trimmed), !namesPath(trimmed),
-              ([subject.name] + subject.children).contains(where: { appKey($0).contains(key) }) else { return nil }
+              trimmed.contains(where: \.isLetter), !advises(trimmed), !namesPath(trimmed),
+              !trimmed.contains("$("), !trimmed.contains("${"),
+              !trimmed.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0)
+                  || CharacterSet.newlines.contains($0) }) else { return nil }
         return trimmed
+    }
+
+    /// A partial word (Arc in archive) or a file named after a meeting is not evidence.
+    static func grounded(_ owner: String, in subject: FolderSubject) -> String? {
+        guard subject.conflictingOwnerIDs.isEmpty, let name = safeOwner(owner),
+              !readsAsInstruction(subject) else { return nil }
+        let key = InstalledFolderOwners.nameKey(name)
+        if let matched = FolderOwnership.installed(for: subject), InstalledFolderOwners.nameKey(matched) == key {
+            return matched
+        }
+        guard subject.ownerCandidates.isEmpty, subject.bundleOwner == nil, key.count >= 3,
+              !name.contains("."), !["cache", "logs", "files", "data", "library", "app", "temp", "tmp"].contains(key)
+        else { return nil }
+        if isCachePlace(subject) {
+            for folder in [subject.name] + subject.children {
+                guard let split = folder.lastIndex(where: { $0 == "-" || $0 == "_" || $0 == " " }),
+                      ["cache", "data", "logs", "helper"].contains(folder[folder.index(after: split)...].lowercased()),
+                      InstalledFolderOwners.nameKey(String(folder[..<split])) == key else { continue }
+                return name
+            }
+        }
+        // A shared folder can be a person's own. Require a matching document
+        // package to corroborate the model, even when the app is in the name.
+        if key == "parallels", subject.name.lowercased() == "parallels shared",
+           subject.children.contains(where: { $0.lowercased().hasSuffix(".pvm") }) { return "Parallels" }
+        return nil
     }
 
     /// One plain line of 12 to 160 characters that describes, never advises and quotes no path.

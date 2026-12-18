@@ -91,7 +91,7 @@ struct RoomCachesView: View {
     @State private var pointer = RoomCleanUpPointer()
     @State private var folderReview: RoomFolderTrashModel.Review?
     @State private var copyScope: RoomCopyScope?
-    @AppStorage("RoomCleanUpView") private var mode = RoomCleanUpStage.Mode.rooms
+    @AppStorage("RoomCleanUpView") private var mode = RoomCleanUpStage.Mode.list
 
     private struct Undo: Equatable {
         let rules: Set<UUID>
@@ -144,13 +144,14 @@ struct RoomCachesView: View {
         let words = words(shown)
         let starts = shown.isEmpty && !model.hasReport && (model.isScanning || !model.isPartialScan)
         let cleared = allClear && shown.isEmpty && !model.isAfterRestore && !waiting.isEmpty
-        let draws = !shown.isEmpty && (mode != .list || model.isScanning) && !model.isAfterRestore
+        let draws = !shown.isEmpty && mode != .list && !model.isAfterRestore
+        let showsList = !draws && !shown.isEmpty && !model.isAfterRestore
         RoomScreenFrame(headline: words.headline, supporting: words.supporting, supportingMasked: true,
                         note: draws ? nil : footerNote(words),
                         noteAccessory: AnyView(footerActions(shown, draws: draws, starts: starts)),
                         headlineAccessory: AnyView(headlineActions(hasItems: !items.isEmpty && !model.isAfterRestore)),
                         headlineLineLimit: 1,
-                        scrollsEvidence: !draws && !starts && !cleared,
+                        scrollsEvidence: !draws && !starts && !cleared && !showsList,
                         entersEvidence: !(model.hasReport || model.isScanning || model.isPartialScan)) {
             if draws {
                 VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
@@ -161,8 +162,31 @@ struct RoomCachesView: View {
                                          left: model.isScanning ? max(0, model.scanLocationCount - model.scannedLocationCount) : nil,
                                          toggle: { toggle($0) }, showList: { if !model.isScanning { mode = .list } })
                 }
+            } else if showsList {
+                GeometryReader { area in
+                    HStack(alignment: .top, spacing: RoomTokens.Space.breath1) {
+                        ScrollView {
+                            Group {
+                                if model.isScanning {
+                                    RoomCleanUpScanList(items: shown)
+                                } else {
+                                    list(items)
+                                }
+                            }
+                            .padding(.horizontal, RoomTokens.Space.row)
+                            .padding(.bottom, RoomTokens.Space.group)
+                        }
+                        .padding(.horizontal, -RoomTokens.Space.row)
+                        .roomScrollFade()
+                        if model.isScanning || items.contains(where: \.tickable) {
+                            Divider()
+                            RoomCleanUpSelectionView(selection: RoomCleanUpSelection(items), progress: scanProgress)
+                                .frame(width: min(272, max(224, area.size.width * 0.28)))
+                        }
+                    }
+                }
             } else if starts {
-                RoomPreviewRooms(parts: Self.preview, reading: model.isScanning)
+                RoomCleanUpStart(parts: Self.preview)
             } else if cleared {
                 RoomPictureAndList {
                     RoomTrashRoom(receipts: waiting, pointed: nil)
@@ -178,10 +202,10 @@ struct RoomCachesView: View {
         .roomDock(dockMain(items), side: dockSide(items))
         .foregroundStyle(RoomTokens.Ink.graphite)
         .sheet(item: $copyScope) { scope in
-            RoomExactCopies(scope: scope, trash: folderTrash, protected: { developer.buildProtections }) { receipt in
+            RoomExactCopies(scope: scope, trash: folderTrash, protected: { developer.buildProtections }, moved: { receipt in
                 cleanUp.removeMoved(receipt)
                 moved(receipt, nil)
-            }
+            }, shared: { insights.refreshDiskCapacity() })
         }
         .sheet(item: $folderReview) { review in
             if let folderTrash { reviewSheet(review, folderTrash: folderTrash) }
@@ -215,14 +239,19 @@ struct RoomCachesView: View {
 
     private var viewSwitch: some View {
         Picker("View", selection: $mode) {
+            Text("List").tag(RoomCleanUpStage.Mode.list)
             Text("Rooms").tag(RoomCleanUpStage.Mode.rooms)
             Text("Age").tag(RoomCleanUpStage.Mode.age)
-            Text("List").tag(RoomCleanUpStage.Mode.list)
         }
         .pickerStyle(.segmented).labelsHidden()
         .controlSize(.large)
         .frame(width: RoomTokens.CleanUp.switchWidth, height: RoomTokens.Control.height)
         .accessibilityIdentifier("RoomCleanUpView")
+    }
+
+    private var scanProgress: RoomDockProgress? {
+        guard model.isScanning else { return nil }
+        return RoomDockProgress(done: model.scannedLocationCount, total: model.scanLocationCount)
     }
 
     private func footerActions(_ shown: [RoomCleanUpItem], draws: Bool, starts: Bool) -> some View {
@@ -232,15 +261,21 @@ struct RoomCachesView: View {
             } else if starts && !model.isScanning {
                 placesLink
             } else {
+                if !shown.isEmpty { findBigFiles }
                 accessLink
             }
             if !model.isScanning {
                 Button("Exact copies…") {
                     Task {
                         let start = insights.suggestedHome.appendingPathComponent("Downloads", isDirectory: true)
+                        #if ROOM_APP_STORE
+                        let shortcuts: [RoomFolderShortcut] = []
+                        #else
+                        let shortcuts = await folderTrash?.worktreeShortcuts() ?? []
+                        #endif
                         guard let folder = await RoomNativeFolderPicker.shared.choose(title: "Find exact copies",
                             message: "Room compares local file contents in this folder. Nothing moves.",
-                            prompt: "Compare", initialURL: start) else { return }
+                            prompt: "Compare", initialURL: start, shortcuts: shortcuts) else { return }
                         copyScope = RoomCopyScope(folder)
                     }
                 }
@@ -258,14 +293,18 @@ struct RoomCachesView: View {
         HStack(spacing: RoomTokens.Space.group) {
             RoomCleanUpReadout(pointer: pointer, unit: RoomCleanUpStage.unit(for: RoomCleanUpList.bytes(items)),
                                selectionHint: RoomCleanUpList.destinations(items).selectionHint, scanning: model.isScanning)
-            if insights.homeTree == nil, !insights.isScanningDisk, !model.isScanning {
-                Button("Find big files") { insights.scanHome() }
-                    .roomLink(accent)
-                    .disabled(insights.isChoosingDiskFolder)
-                    .help("Select your home folder and Room finds big files you haven’t changed for months.")
-                    .accessibilityIdentifier("RoomCleanUpMapHome")
-            }
+            findBigFiles
             accessLink
+        }
+    }
+
+    @ViewBuilder private var findBigFiles: some View {
+        if insights.homeTree == nil, !insights.isScanningDisk, !model.isScanning {
+            Button("Find big files") { insights.scanHome() }
+                .roomLink(accent)
+                .disabled(insights.isChoosingDiskFolder)
+                .help("Select your home folder and Room finds big files you haven’t changed for months.")
+                .accessibilityIdentifier("RoomCleanUpMapHome")
         }
     }
 
@@ -281,7 +320,7 @@ struct RoomCachesView: View {
         .init(title: RoomCleanUpItem.Part.caches.title, detail: "Files apps and tools make again", glyph: .caches,
               color: RoomTokens.Kind.developer.mark),
         .init(title: RoomCleanUpItem.Part.builds.title, detail: "From projects you left alone", glyph: .term,
-              color: RoomTokens.Kind.developer.mark),
+              color: RoomTokens.Kind.documents.mark),
         .init(title: RoomCleanUpItem.Part.untouched.title, detail: "Your files, only if you pick them", glyph: .film,
               color: RoomTokens.Kind.media.mark),
     ]
@@ -351,12 +390,6 @@ struct RoomCachesView: View {
 
     private func reviewSheet(_ review: RoomFolderTrashModel.Review, folderTrash: RoomFolderTrashModel,
                              plan: RoomPlannedFolderReview? = nil) -> some View {
-        let found = review.requests.compactMap { request in
-            switch request.offer {
-            case .installer, .folder: request.url
-            case .untouched, nil: nil
-            }
-        }
         let rows: [RoomReviewedCaches.Row]
         if let plan {
             rows = plan.caches?.reclaimRows(in: model) ?? []
@@ -370,21 +403,36 @@ struct RoomCachesView: View {
         }
         let ids = plan?.caches?.entryIDs ?? Set(rows.flatMap(\.entryIDs))
         let scanIsCurrent = { plan?.scanIsCurrent ?? true }
-        let cachesAreCurrent = {
+        let cachesAreCurrent = { (chosen: Set<UUID>) in
+            guard !chosen.isEmpty, chosen.isSubset(of: ids) else { return false }
             guard let caches = plan?.caches else { return true }
-            return model.isCurrentSpacePlanReview(caches, entryIDs: ids)
+            return model.isCurrentSpacePlanReview(caches, entryIDs: chosen)
         }
         return RoomFolderReviewSheet(review: review, model: folderTrash,
-                                     caches: rows.isEmpty ? nil : RoomReviewedCaches(rows: rows) {
-            await model.cleanSelected(reviewedIDs: ids, showsAlert: false) {
-                scanIsCurrent() && cachesAreCurrent() && !RoomHideControl.shared.state.masksNow
+                                     caches: rows.isEmpty ? nil : RoomReviewedCaches(rows: rows) { chosen in
+            await model.cleanSelected(reviewedIDs: chosen, showsAlert: false) {
+                scanIsCurrent() && cachesAreCurrent(chosen) && !RoomHideControl.shared.state.masksNow
             }
-        }, scanIsCurrent: scanIsCurrent, stillAllowed: {
+        }, scanIsCurrent: scanIsCurrent, planGoal: plan?.goal, adjustPlan: plan?.adjust, selectionChanged: { key, excluded in
+            plan?.update(key, omitting: excluded, cache: model, developer: developer)
+        }, stillAllowed: { requests in
             if let plan, !(await plan.scan.isOnCurrentDisk()) { return false }
+            let found = requests.compactMap { request in
+                switch request.offer {
+                case .installer, .folder: request.url
+                case .untouched, nil: nil
+                }
+            }
             guard !found.isEmpty else { return true }
             let groups = await model.foundGroupsInput(folderTrash).readGroups()
             return !Task.isCancelled && RoomFoundList.stillTickable(found, in: groups)
         }) { receipt, caches in
+            if let plan {
+                var ids = Set<UUID>()
+                if let receipt, receipt.movedCount > 0 { ids.insert(receipt.id) }
+                if let caches, caches.trashedCount > 0 { ids.insert(caches.id) }
+                if !ids.isEmpty { plan.moved?(ids) }
+            }
             guard let receipt, receipt.movedCount > 0 else { return }
             if plan == nil { model.found.clear() } else { model.found.removeMoved(receipt) }
             developer.removeMoved(receipt)
@@ -427,7 +475,7 @@ struct RoomCachesView: View {
         switch dock(items).main {
         case .stop:
             return RoomDockAction(title: "Stop", filled: false, stops: true, identifier: "RoomCachesCheck",
-                                  progress: .init(done: model.scannedLocationCount, total: model.scanLocationCount),
+                                  progress: scanProgress,
                                   perform: model.cancelScan)
         case .check:
             let again = model.hasReport && !model.isPartialScan

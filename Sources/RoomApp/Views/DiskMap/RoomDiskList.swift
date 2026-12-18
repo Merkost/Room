@@ -69,13 +69,18 @@ private struct RoomDiskListRow: View {
     let pin: (() -> Void)?
     @Environment(\.roomHide) private var hide
     @State private var hovering = false
+    @State private var cloud: CloudDownloadStatus?
     @FocusState private var previewFocused: Bool
+
+    /// iCloud status is text, so it reads the same without color and with VoiceOver.
+    private var meta: String? { cloud?.words ?? thing.note }
+    private var metaMask: RoomMaskKind? { cloud == nil && thing.noteIsName ? .name : nil }
 
     var body: some View {
         let url = thing.isFolder ? nil : thing.url
         ZStack(alignment: .trailing) {
             Button(action: act) {
-                RoomEvidenceRow(name: thing.room.name, meta: thing.note, metaMask: thing.noteIsName ? .name : nil,
+                RoomEvidenceRow(name: thing.room.name, meta: meta, metaMask: metaMask,
                                 bytes: thing.room.bytes, showsBar: false) {
                     HStack(spacing: RoomTokens.Space.row) {
                         if thing.tickable {
@@ -90,7 +95,8 @@ private struct RoomDiskListRow: View {
             .buttonStyle(.plain)
             .focused($previewFocused)
             .disabled(covered)
-            .accessibilityLabel(hide.masksNow ? "Item, name hidden" : [thing.room.name, thing.note].compactMap { $0 }.joined(separator: ", "))
+            .accessibilityLabel(hide.masksNow ? ["Item, name hidden", cloud?.words].compactMap { $0 }.joined(separator: ", ")
+                                              : [thing.room.name, meta].compactMap { $0 }.joined(separator: ", "))
             .accessibilityValue(hide.masksNow ? "size hidden" : RoomFormat.gb(thing.room.bytes))
             .accessibilityAddTraits(on ? [.isSelected] : [])
             .accessibilityHint(thing.tickable ? "" : thing.canStepInside ? "Opens it on the map" : "Shows it in Finder")
@@ -114,7 +120,17 @@ private struct RoomDiskListRow: View {
         .roomQuickLook(url, focusedRow: { $previewFocused.wrappedValue }) {
             if thing.canStepInside { Button("Open", action: open) }
             Button("Show in Finder", action: reveal).disabled(hide.masksNow)
+            if cloud == .removable {
+                Button("Remove Download in Finder…", action: reveal)
+                    .disabled(hide.masksNow)
+                    .help("Finder shows the file. Control-click it and choose Remove Download. It stays in iCloud.")
+            }
             if let pin, thing.canStepInside { Button("Pin", action: pin) }
+        }
+        .task(id: url) {
+            guard let url else { cloud = nil; return }
+            let status = await CloudDownloadStatus.read(url)
+            if !Task.isCancelled { cloud = status }
         }
     }
 

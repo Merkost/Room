@@ -62,6 +62,8 @@ struct RoomDiskMapView: View {
     @Environment(\.roomAcceptsFolderDrop) private var acceptsFolderDrop
     private var hidden: Bool { privacy.masksNow }
     @State private var layout: Display = .map
+    @State private var expandedMap = false
+    @AppStorage("RoomDiskMapShowsDots") private var showsDots = false
     @State private var filter: String?
     @State private var showsInspector = false
     @State private var hidesWideInspector = false
@@ -104,7 +106,7 @@ struct RoomDiskMapView: View {
                 // to switch between.
                 let hasMenu = showsMap && !showsFolderStart && !insights.isScanningDisk
                 if showsMap, let words = headerWords {
-                    header(words, hasMenu: hasMenu, isWide: isWide, compact: contentWidth < RoomTokens.Screen.compactBreakpoint)
+                    header(words, hasMenu: hasMenu, isWide: isWide)
                 } else if hasMenu {
                     viewActions(isWide: isWide)
                 }
@@ -269,11 +271,11 @@ struct RoomDiskMapView: View {
                                      folders: level.children.filter(\.isDirectory).count, scannedAt: current.scannedAt, now: Date())
     }
 
-    /// The headline and one line, as on every screen. Inside a folder that line is the way back.
-    private func header(_ words: RoomDiskMapWords, hasMenu: Bool, isWide: Bool, compact: Bool) -> some View {
+    /// Keep navigation on the same two lines as the folder changes.
+    private func header(_ words: RoomDiskMapWords, hasMenu: Bool, isWide: Bool) -> some View {
         VStack(alignment: .leading, spacing: RoomTokens.Screen2.supportingGap) {
             HStack(alignment: .lastTextBaseline, spacing: RoomTokens.Space.group) {
-                RoomHeadlineView(headline: words.headline, compact: compact)
+                RoomHeadlineView(headline: words.headline, compact: true, lineLimit: 1)
                 if hasMenu {
                     Spacer(minLength: 0)
                     viewActions(isWide: isWide)
@@ -300,8 +302,8 @@ struct RoomDiskMapView: View {
             .frame(height: RoomTokens.Screen2.supportingLine)
             .help(model.current.map { "Scanned \($0.scannedAt.formatted(.dateTime.weekday(.abbreviated).month().day().hour().minute()))" } ?? "")
         }
-        .padding(.top, RoomTokens.Screen2.headlineTop)
-        .padding(.bottom, RoomTokens.Screen2.evidenceGap - RoomTokens.Space.inner)
+        .padding(.top, RoomTokens.Space.inner)
+        .padding(.bottom, RoomTokens.Space.tight)
     }
 
     private var accessNotice: some View {
@@ -324,6 +326,19 @@ struct RoomDiskMapView: View {
     /// (keyboard and menu bar commands are unchanged). Rescan sits in the dock.
     private func viewActions(isWide: Bool) -> some View {
         HStack(spacing: RoomTokens.Space.row) {
+            if layout == .map, model.level != nil, shownBlueprint == nil {
+                Button {
+                    glance.thing = nil
+                    expandedMap.toggle()
+                } label: {
+                    HStack(spacing: RoomTokens.Space.tight) {
+                        Image(systemName: expandedMap ? "sidebar.right" : "arrow.up.left.and.arrow.down.right")
+                        Text(expandedMap ? "Show list" : "Expand map")
+                    }
+                }
+                .roomDropdown(chevron: false)
+                .accessibilityIdentifier("RoomDiskMapExpand")
+            }
             Menu {
                 if showsMap, model.current != nil, !insights.isScanningDisk {
                     Picker("Show", selection: $layout) {
@@ -332,6 +347,9 @@ struct RoomDiskMapView: View {
                         if model.canCompare { Text(Display.compare.rawValue).tag(Display.compare) }
                     }
                     .pickerStyle(.inline)
+                    if layout == .map {
+                        Toggle("Show size dots", isOn: $showsDots)
+                    }
                     let inspectorVisible = isWide ? !hidesWideInspector : showsInspector
                     Button(inspectorVisible ? "Hide Inspector" : "Show Inspector") { toggleInspector(isWide: isWide) }
                     Divider()
@@ -357,9 +375,9 @@ struct RoomDiskMapView: View {
             Button(RoomCommandBar.Action.chooseFolder.title, action: insights.chooseDiskFolder)
                 .disabled(!insights.canChooseDiskLocation)
             if showsMap, model.current != nil {
-                Button("Scan This Folder Again", action: insights.rescanDisk)
+                Button("Full Scan", action: insights.fullRescanDisk)
                     .disabled(!insights.canRescanDisk)
-                if insights.canQuickRefresh {
+                if insights.offersQuickRefresh {
                     Button(insights.quickRefreshReady ? "Quick Refresh" : "Prepare Quick Refresh", action: insights.quickRefreshDisk)
                         .help("Scan once, then verify each folder before reusing unchanged sizes. Applies to this map until you leave it.")
                         .accessibilityIdentifier("RoomDiskQuickRefresh")
@@ -467,20 +485,18 @@ struct RoomDiskMapView: View {
                             "Scan “\(pending.lastPathComponent)” to see what takes up space.",
                         pending: pending)
         } else {
-            startScreen(title: "See what’s taking up space",
-                        message: "Pick a place to scan")
+            startScreen(title: "Map a folder", message: acceptsFolderDrop
+                        ? "Choose a location or drop a folder here." : "Choose a location to scan.")
         }
     }
 
-    /// The same frame as every other screen: a map of the places that can be scanned, and the quiet links under it. The
-    /// dock keeps its own button.
     private func startScreen(title: String, message: String, pending: URL? = nil) -> some View {
         RoomScreenFrame(headline: .words(title), supporting: message, note: "A scan only reads. Nothing moves.",
-                        noteAccessory: AnyView(startChoices.fixedSize(horizontal: true, vertical: false))) {
+                        noteAccessory: AnyView(startChoices.fixedSize(horizontal: true, vertical: false)), compactHeader: true) {
             RoomDiskStartMap(places: startPlaces(pending: pending))
                 .disabled(!insights.canChooseDiskLocation)
         } action: {
-            dropHint
+            if pending != nil { dropHint }
         }
         // This screen already keeps clear of the bars.
         .environment(\.roomScreenInsets, EdgeInsets())
@@ -606,18 +622,24 @@ struct RoomDiskMapView: View {
     private func mapAndList(_ level: RoomTreeNode) -> some View {
         let rooms = diskRooms(level)
         let picked = pickedRoom(level)
-        let old = picked == nil ? things(untouchedNodes(level), from: level.relativePath, isUntouched: true) : []
-        return RoomPictureAndList(share: RoomTokens.ListPane.mapShare, most: RoomTokens.ListPane.mapMax) {
-            RoomDiskRoomsView(level: level.relativePath,
-                              transition: RoomDiskZoom.transition(inward: zoomInward, anchor: zoomAnchor, motion: motion),
-                              rooms: rooms, picked: model.selectedPath, selection: model.ticks,
-                              going: model.ticks.inside(rooms.map(\.id), of: tickedRooms),
-                              about: showsUntouched ? RoomDiskRoomsLayout.shares(old.map(\.room), in: rooms.map(\.id)) : [:],
-                              glance: glance,
-                              ticksAvailable: ticksAvailable, pick: { model.select($0); protectionNote = nil },
-                              toggle: toggleTick, stepInside: { stepInside($0, from: $1) })
-        } list: { _ in
-            list(level, picked: picked, old: old)
+        let old = picked == nil && !expandedMap ? things(untouchedNodes(level), from: level.relativePath, isUntouched: true) : []
+        return GeometryReader { area in
+            let gap = RoomTokens.Space.breath2
+            let listWidth = max(RoomTokens.ListPane.mapListMin, area.size.width * (1 - RoomTokens.ListPane.mapShare) - gap)
+            HStack(alignment: .top, spacing: gap) {
+                RoomDiskRoomsView(level: level.relativePath,
+                                  transition: RoomDiskZoom.transition(inward: zoomInward, anchor: zoomAnchor, motion: motion),
+                                  rooms: rooms, picked: model.selectedPath, selection: model.ticks,
+                                  going: model.ticks.inside(rooms.map(\.id), of: tickedRooms),
+                                  about: showsUntouched ? RoomDiskRoomsLayout.shares(old.map(\.room), in: rooms.map(\.id)) : [:],
+                                  glance: glance,
+                                  revealList: expandedMap ? { expandedMap = false } : nil,
+                                  ticksAvailable: ticksAvailable, pick: { model.select($0); protectionNote = nil },
+                                  toggle: toggleTick, stepInside: { stepInside($0, from: $1) })
+                if !expandedMap {
+                    list(level, picked: picked, old: old).frame(width: listWidth)
+                }
+            }
         }
     }
 
@@ -712,9 +734,20 @@ struct RoomDiskMapView: View {
         // Files and folders alike. What is risky about one is said in the review, where it is looked into.
         let protection: FolderProtection? = if let folderTrash { folderTrash.protection(for: url) } else { .unverified }
         let kind = child.kindBytes.max { $0.value < $1.value }.flatMap { StorageKind(rawValue: $0.key) }
+        let preview: [RoomDiskPreview.Part]
+        if showsDots || hidden {
+            preview = []
+        } else {
+            let trashed = trashedPaths
+            preview = RoomDiskPreview.parts(of: child) { path in
+                guard !trashed.isEmpty, let url = model.url(for: path) else { return false }
+                return trashed.contains(url.standardizedFileURL.path)
+            }
+        }
         return RoomDiskRoom(room: .init(path: child.relativePath, name: child.name, bytes: child.allocatedBytes,
                                         protection: protection),
-                            kind: kind, canStepInside: child.isDirectory && child.canStepInside, isOther: false)
+                            kind: kind, canStepInside: child.isDirectory && child.canStepInside, isOther: false,
+                            preview: preview)
     }
 
     private func diskRooms(_ level: RoomTreeNode) -> [RoomDiskRoom] {

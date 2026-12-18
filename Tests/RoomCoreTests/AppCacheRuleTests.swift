@@ -76,7 +76,38 @@ struct AppCacheRuleTests {
         defer { home.remove() }
         try home.cache("com.spotify.client", files: ["blob": 11_000_000, path: 10], daysOld: 40)
         let entry = try #require(await home.engine(apps: [spotify]).scan().groups.first?.entries.first)
-        #expect(!entry.eligibility.isSelectable && entry.eligibility.reason?.contains("documents or a project") == true)
+        #expect(!entry.eligibility.isSelectable && entry.eligibility.reason?.contains("personal files") == true)
+    }
+
+    @Test(arguments: ["Settings/.env.local", "Auth/ID_ED25519", "Wallet/wallet.dat", "Data/credentials.db",
+                      "work/terraform.tfstate.backup", "Build/App.xcarchive/Info.plist", "Keys/auth.p8",
+                      "Keys/release.jks", "Keys/upload.keystore", "Keys/id_ed25519_sk", "Auth/adbkey",
+                      "Diagnostics/trace.HAR", "Network/capture.pcapng", "VM/Linux.utm/config.plist",
+                      "Screen/Recording.cmproj/Media/take.trec"])
+    func savedDataKeepsAnOldAppCacheOutOfCleanup(path: String) async throws {
+        let home = try AppCacheHome()
+        defer { home.remove() }
+        let folder = try home.cache("com.spotify.client", files: ["blob": 11_000_000, path: 10], daysOld: 40)
+        let engine = home.engine(apps: [spotify])
+        let entry = try #require(await engine.scan().groups.first?.entries.first)
+        #expect(!entry.eligibility.isSelectable && entry.eligibility.reason?.contains("personal files") == true)
+        let receipt = await engine.clean(entryIDs: [entry.id], includingRecent: [entry.id])
+        #expect(receipt.trashedCount == 0)
+        #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent(path).path))
+    }
+
+    @Test func savedWorkAddedAfterAppCacheReviewPreventsTheMove() async throws {
+        let home = try AppCacheHome()
+        defer { home.remove() }
+        let folder = try home.cache("com.spotify.client", files: ["blob": 11_000_000], daysOld: 40)
+        let engine = home.engine(apps: [spotify])
+        let entry = try #require(await engine.scan().groups.first?.entries.first)
+        try #require(entry.eligibility.isOffered)
+        // Preserve the age of the folder so a recent-file check alone cannot pass the test.
+        try home.cache("com.spotify.client", files: ["Data/keys.p8": 10], daysOld: 40)
+        let receipt = await engine.clean(entryIDs: [entry.id])
+        #expect(receipt.trashedCount == 0)
+        #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("Data/keys.p8").path))
     }
 
     @Test func aSmallFolderIsNotOffered() async throws {
@@ -116,8 +147,36 @@ struct AppCacheRuleTests {
         #expect(home.configuration(apps: [beta, spotify]).roots.first { $0.id.hasPrefix("appcache:") }?.title == "Spotify")
     }
 
+    @Test func unrelatedCopiesDoNotGiveASharedCacheAnArbitraryName() throws {
+        let home = try AppCacheHome()
+        defer { home.remove() }
+        let id = "io.studio.Orchid"
+        try home.cache(id, files: ["blob": 20], daysOld: 40)
+        let apps = [InstalledApp(name: "One", bundleID: id, displayName: "Paint"),
+                    InstalledApp(name: "Two", bundleID: id, displayName: "Calendar")]
+        let roots = home.configuration(apps: apps).roots
+        let shared = try #require(roots.first { $0.isAppCache })
+        #expect(shared.title == id)
+        #expect(Set(shared.guardedProcesses).isSuperset(of: ["one", "two", "paint", "calendar"]))
+    }
+
+    @Test func aRenamedBundleUsesItsDisplayNameWithoutAdmittingAliasesForCleanup() throws {
+        let home = try AppCacheHome()
+        defer { home.remove() }
+        for name in ["io.studio.Orchid", "OrchidSuite", "io.studio.Orchid.helper"] {
+            try home.cache(name, files: ["blob": 20], daysOld: 40)
+        }
+        let app = InstalledApp(name: "Custom", bundleID: "io.studio.Orchid", executable: "Garden", displayName: "Orchid Suite")
+        let roots = home.configuration(apps: [app]).roots.filter(\.isAppCache)
+        #expect(roots.map(\.title) == ["Orchid Suite"])
+        #expect(roots.map(\.id) == ["appcache:io.studio.Orchid"])
+        #expect(roots.first.map { Set($0.guardedProcesses) } == ["custom", "garden", "orchid suite", "io.studio.orchid"])
+    }
+
     @Test func picturesAndPlainTextAreOrdinaryCacheContents() {
-        for name in ["thumb.jpg", "LICENSE.txt", "README.md", "cdn.example.ai"] {
+        for name in ["thumb.jpg", "LICENSE.txt", "README.md", "cdn.example.ai", "release.jks.png", "credential-icon",
+                     "id_ed25519.svg", "environment", "credentials.json.download", "adbkey.png", "example.har.tmp",
+                     "tracking.utm.js", "capture.pcapng.icon"] {
             #expect(!PersonalFile.matches(name, isDirectory: name == "cdn.example.ai"), "\(name)")
         }
     }

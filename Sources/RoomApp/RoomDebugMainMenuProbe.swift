@@ -15,6 +15,8 @@ enum RoomDebugMainMenuProbe {
     nonisolated struct Menu: Codable, Sendable {
         let title: String
         let rows: [Row]
+
+        var hasFullScreen: Bool { rows.contains { $0.title.contains("Full Screen") } }
     }
 
     static func start() {
@@ -24,20 +26,34 @@ enum RoomDebugMainMenuProbe {
                 .flatMap(Int.init) ?? 60
             let deadline = ContinuousClock.now + .seconds(activationTimeout)
             var menus: [Menu] = []
+            var attempts = 0
             repeat {
                 try? await Task.sleep(for: .milliseconds(50))
                 if NSApp.keyWindow?.identifier != RoomApplicationDelegate.primaryWindowID,
                    let window = NSApp.windows.first(where: { $0.identifier == RoomApplicationDelegate.primaryWindowID }) {
-                    NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+                    NSRunningApplication.current.activate(options: [.activateAllWindows])
                     NSApp.activate()
                     bringForward(window)
                 }
                 menus = readMainMenu()
+                // Give the key window a run-loop turn to install its native commands. SwiftUI may
+                // replace the entire menu during launch, so retry against the current submenu.
+                if attempts < 3, NSApp.isActive, NSApp.keyWindow?.isMainWindow == true,
+                   RoomCommandWindowContext.current == .main,
+                   let index = menus.firstIndex(where: { $0.title == "View" }), !menus[index].hasFullScreen,
+                   menus[index].rows.contains(where: { $0.title == "Customise Overview…" && $0.enabled }) {
+                    attempts += 1
+                    try? await Task.sleep(for: .milliseconds(250 * attempts))
+                    if NSApp.isActive, RoomCommandWindowContext.current == .main,
+                       let menu = NSApp.mainMenu?.items.first(where: { $0.title == "View" })?.submenu {
+                        menus[index] = openAndRead(menu, title: menus[index].title)
+                    }
+                }
             } while !menus.contains(where: { menu in
                 guard menu.title == "View" else { return false }
                 let titles = menu.rows.map(\.title)
                 return titles.contains("Refresh Free Space") && titles.contains("Customise Overview…")
-                    && titles.contains(where: { $0.contains("Full Screen") })
+                    && menu.hasFullScreen
             })
                 && ContinuousClock.now < deadline
 
@@ -45,7 +61,7 @@ enum RoomDebugMainMenuProbe {
                 [window.identifier?.rawValue ?? "unidentified", "key=\(window.isKeyWindow)",
                  "visible=\(window.isVisible)", "sheet=\(window.attachedSheet != nil)"].joined(separator: " ")
             }.joined(separator: "\n")
-            let diagnostic = "active=\(NSApp.isActive) context=\(RoomCommandWindowContext.current)\n" + state
+            let diagnostic = "active=\(NSApp.isActive) context=\(RoomCommandWindowContext.current) openings=\(attempts)\n" + state
             try? diagnostic.write(to: URL(fileURLWithPath: path).appendingPathExtension("state"), atomically: true, encoding: .utf8)
             if let data = try? JSONEncoder().encode(menus) {
                 try? data.write(to: URL(fileURLWithPath: path), options: .atomic)
@@ -61,17 +77,40 @@ enum RoomDebugMainMenuProbe {
         if window.canBecomeMain { window.makeMain() }
     }
 
+    /// Take the snapshot while AppKit is tracking. A later SwiftUI update can drop the native rows.
+    private static func openAndRead(_ menu: NSMenu, title: String) -> Menu {
+        var captured: Menu?
+        let stop: @MainActor @Sendable () -> Void = {
+            captured = snapshot(menu, title: title)
+            menu.cancelTrackingWithoutAnimation()
+        }
+        let cancel = Timer(timeInterval: 0.025, repeats: false) { _ in
+            MainActor.assumeIsolated { stop() }
+        }
+        RunLoop.main.add(cancel, forMode: .eventTracking)
+        defer { cancel.invalidate() }
+        menu.popUp(positioning: nil, at: .zero, in: NSApp.keyWindow?.contentView)
+        if let captured, captured.hasFullScreen { return captured }
+        return snapshot(menu, title: title)
+    }
+
+    private static func snapshot(_ submenu: NSMenu, title: String) -> Menu {
+        let rows = submenu.items.filter { !$0.isSeparatorItem && !$0.isHidden }.map {
+            Row(title: $0.title, key: $0.keyEquivalent, modifiers: $0.keyEquivalentModifierMask.rawValue,
+                enabled: $0.isEnabled, alternate: $0.isAlternate)
+        }
+        return Menu(title: title, rows: rows)
+    }
+
     private static func readMainMenu() -> [Menu] {
         guard let mainMenu = NSApp.mainMenu else { return [] }
         mainMenu.update()
         return mainMenu.items.compactMap { item in
             guard let submenu = item.submenu, !item.isHidden else { return nil }
+            // SwiftUI builds dynamic rows on demand. update() alone only validates existing items.
+            submenu.delegate?.menuNeedsUpdate?(submenu)
             submenu.update()
-            let rows = submenu.items.filter { !$0.isSeparatorItem && !$0.isHidden }.map {
-                Row(title: $0.title, key: $0.keyEquivalent, modifiers: $0.keyEquivalentModifierMask.rawValue,
-                    enabled: $0.isEnabled, alternate: $0.isAlternate)
-            }
-            return Menu(title: item.title.isEmpty ? submenu.title : item.title, rows: rows)
+            return snapshot(submenu, title: item.title.isEmpty ? submenu.title : item.title)
         }
     }
 }
