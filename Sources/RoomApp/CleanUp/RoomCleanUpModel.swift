@@ -141,9 +141,13 @@ extension RoomCleanUpModel {
                                    changedAt: cache.newestChange(in: sourceID, matches), scannedDevice: cache.selectedDevice(for: key))
         }
         func sentence(_ text: String) -> String { text.prefix(1).uppercased() + text.dropFirst() }
+        // What happened last time: put back by hand, or found again soon after a cleanup.
+        func history(_ sourceID: String) -> String {
+            if cache.putBack.contains(sourceID) { return "You put this back before" }
+            return cache.returnedFast(sourceID).map { "\($0.label) last time" } ?? ""
+        }
         return cache.sources.filter(\.isAvailable).map {
-            item($0.id, $0.id, $0.name, cache.putBack.contains($0.id) ? "You put this back before" : "",
-                 $0.previewURL, $0.eligibleBytes, \.isEligible)
+            item($0.id, $0.id, $0.name, history($0.id), $0.previewURL, $0.eligibleBytes, \.isEligible)
         } + cache.recentRows.map {
             item($0.id, $0.sourceID, $0.name, sentence($0.note), $0.previewURL, $0.bytes, \.isRecent)
         } + cache.offeredRows.map {

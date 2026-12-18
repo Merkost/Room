@@ -135,6 +135,30 @@ struct RoomOverviewScreen: View {
         }
     }
 
+    /// Free space falling fast right now, from the readings Room already takes.
+    @ViewBuilder private var falling: some View {
+        if let drop = insights.freeSpaceTrend.drop(now: insights.diskCapacitySampledAt ?? Date()) {
+            Button {
+                // Scan again so Disk Map can show which folders changed.
+                if insights.canRescanDisk, !insights.isScanningDisk { insights.rescanDisk() }
+                navigate(.disk)
+            } label: {
+                HStack(spacing: RoomTokens.Space.tight) {
+                    Image(systemName: "arrow.down.right").accessibilityHidden(true)
+                    Text(drop.line(hidden: hide.masksNow))
+                    Image(systemName: "chevron.right").font(RoomTokens.Typography.micro).accessibilityHidden(true)
+                }
+                .font(RoomTokens.Typography.body.weight(.medium))
+                .foregroundStyle(RoomTokens.Status.elevated)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Opens Disk Map and scans again to show which folders changed.")
+            .accessibilityHint("Opens Disk Map and scans again")
+            .accessibilityIdentifier("RoomOverviewFalling")
+        }
+    }
+
     /// A build measured in Developer that free space no longer covers.
     @ViewBuilder private var buildRoom: some View {
         if let free = capacity?.freeBytes,
@@ -301,6 +325,7 @@ struct RoomOverviewScreen: View {
                         }
                         coverage
                     }
+                    falling
                     grew
                     buildRoom
                 } else {

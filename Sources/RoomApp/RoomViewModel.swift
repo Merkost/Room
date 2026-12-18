@@ -630,6 +630,12 @@ final class RoomViewModel {
         !isScanning && !isPartialScan ? report?.id : nil
     }
 
+    /// The quickest return a later scan saw for anything in this source, if it came back within a week.
+    func returnedFast(_ sourceID: String) -> RoomRegrowth? {
+        guard let index = candidateIndex[sourceID] else { return nil }
+        return regrowth.fastest(index.items.map { $0.url.standardizedFileURL.path })
+    }
+
     var spacePlanCandidates: [RoomMakeRoomPlan.Candidate] {
         guard canEditSelection else { return [] }
         return sources.filter { $0.isAvailable && !$0.isPartial && !$0.isInspectionOnly && !putBack.contains($0.id) }

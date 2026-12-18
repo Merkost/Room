@@ -75,6 +75,8 @@ final class RoomInsightsModel {
     }
     let volumeHistory: RoomVolumeHistory
     private(set) var volumeCapacity: RoomVolumeCapacity?
+    /// The last hour of readings, in memory only, to notice a fast fall as it happens.
+    private(set) var freeSpaceTrend = RoomFreeSpaceTrend()
     private(set) var diskCapacitySampledAt: Date?
     var diskAvailableBytes: Int64 { volumeCapacity?.freeBytes ?? 0 }
     var diskCapacityBytes: Int64 { volumeCapacity?.capacityBytes ?? 0 }
@@ -255,6 +257,7 @@ final class RoomInsightsModel {
         volumeCapacity = try? capacityReader()
         diskCapacitySampledAt = Date()
         if let capacity = volumeCapacity {
+            freeSpaceTrend.record(free: capacity.freeBytes, volume: capacity.volumeID, at: diskCapacitySampledAt ?? Date())
             volumeHistory.record(capacity, volumeID: capacity.volumeID, trigger: trigger)
             onFreeSpaceSample?(capacity)
         }
