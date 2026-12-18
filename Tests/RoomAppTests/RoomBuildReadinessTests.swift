@@ -20,13 +20,15 @@ struct RoomBuildReadinessTests {
         let needs = [RoomBuildNeed(project: "/p/Room", bytes: 8 * gb, at: start),
                      RoomBuildNeed(project: "/p/Small", bytes: 2 * gb, at: start)]
         let here: (String) -> UInt64? = { _ in 7 }
-        #expect(RoomBuildReadiness.warning(needs, free: 20 * gb, deviceOf: here) == nil)
-        #expect(RoomBuildReadiness.warning(needs, free: 10 * gb, deviceOf: here) == nil)
-        #expect(RoomBuildReadiness.warning(needs, free: 9 * gb, deviceOf: here)?.name == "Room")
+        #expect(RoomBuildReadiness.warning(needs, free: 20 * gb, device: 7, deviceOf: here) == nil)
+        #expect(RoomBuildReadiness.warning(needs, free: 10 * gb, device: 7, deviceOf: here) == nil)
+        #expect(RoomBuildReadiness.warning(needs, free: 9 * gb, device: 7, deviceOf: here)?.name == "Room")
         #expect(RoomBuildReadiness.warning(needs, free: 2 * gb, device: 7, deviceOf: here)?.name == "Room")
         // A project on another disk, or one since deleted, says nothing about this disk.
         #expect(RoomBuildReadiness.warning(needs, free: 2 * gb, device: 8, deviceOf: here) == nil)
-        #expect(RoomBuildReadiness.warning(needs, free: 2 * gb, deviceOf: { $0 == "/p/Small" ? 7 : nil })?.name == "Small")
+        #expect(RoomBuildReadiness.warning(needs, free: 2 * gb, device: 7, deviceOf: { $0 == "/p/Small" ? 7 : nil })?.name == "Small")
+        // A disk Room could not identify says nothing either.
+        #expect(RoomBuildReadiness.warning(needs, free: 2 * gb, device: nil, deviceOf: here) == nil)
         let line = RoomBuildReadiness.line(needs[0], free: 6 * gb, hidden: false)
         #expect(line == "Building Room last took 8 GB. 6 GB free.")
         #expect(!RoomBuildReadiness.line(needs[0], free: 6 * gb, hidden: true).contains("Room"))
@@ -72,6 +74,10 @@ struct RoomBuildReadinessTests {
         #expect(rows[0].parts.last?.bytes == 2 * gb)
         #expect(rows[0].shareLine == "2 worktrees could share 2 GB")
         #expect(rows[1].shareLine == nil)
+        // Two versions both shared, with different neighbours, are shared, not partly shared.
+        var footprint = rows[1]
+        footprint.add(.init(title: "Gradle", bytes: gb, note: "Shared with 1 more"))
+        #expect(footprint.parts.first { $0.title == "Gradle" }?.note == "Shared")
     }
 
     #if !ROOM_APP_STORE
@@ -118,16 +124,19 @@ struct RoomBuildReadinessTests {
         let needs = [RoomBuildNeed(project: project.path, bytes: 8 * gb, at: start)]
         let scheduler = RoomGrowthScheduler(defaults: defaults, writer: writer, requestPermission: { true },
                                             readCapacity: { nil }, measure: { [] },
-                                            post: { title, _ in box.posted.append(title) }, now: { box.time },
+                                            post: { _, _ in Issue.record("Build notices have their own id") },
+                                            postBuild: { title, _ in box.posted.append(title) }, now: { box.time },
                                             buildNeeds: { needs })
         func sample(_ free: Int64) throws -> RoomVolumeCapacity {
-            try #require(RoomVolumeCapacity(capacityBytes: 500 * gb, freeBytes: free, volumeID: "disk"))
+            try #require(RoomVolumeCapacity(capacityBytes: 500 * gb, freeBytes: free, volumeID: "disk",
+                                             device: RoomBuildReadiness.projectDevice(project.path)))
         }
         scheduler.checkBuildRoom(try sample(40 * gb))
         scheduler.checkBuildRoom(try sample(6 * gb))
         scheduler.checkBuildRoom(try sample(5 * gb))
         for _ in 0..<20 where box.posted.count < 1 { await Task.yield() }
         #expect(box.posted == ["The next Room build may not fit"])
+        #expect(scheduler.buildWanted == RoomBuildReadiness.wanted(needs[0]))
         box.time = start.addingTimeInterval(25 * 3600)
         scheduler.checkBuildRoom(try sample(5 * gb))
         for _ in 0..<20 where box.posted.count < 2 { await Task.yield() }
@@ -138,10 +147,14 @@ struct RoomBuildReadinessTests {
     #endif
 
     @Test func makeRoomResumesWithWhatIsStillMissing() {
-        let low = RoomGoalRulerBridge.minimumGoalBytes
-        #expect(RoomMakeRoomPlan.target(forFree: 30 * gb, freeNow: 12 * gb, mode: .additional) == max(18 * gb, low))
+        #expect(RoomMakeRoomPlan.target(forFree: 30 * gb, freeNow: 12 * gb, mode: .additional) == 18 * gb)
         #expect(RoomMakeRoomPlan.target(forFree: 30 * gb, freeNow: 12 * gb, mode: .freeSpace) == 30 * gb)
-        // Sharing covered it all: the smallest amount, not an old one.
-        #expect(RoomMakeRoomPlan.target(forFree: 10 * gb, freeNow: 12 * gb, mode: .additional) == low)
+        // A small gap asks for a small amount, rounded up to a whole GB.
+        #expect(RoomMakeRoomPlan.target(forFree: 15 * gb, freeNow: 12 * gb + 400_000_000, mode: .additional) == 3 * gb)
+        #expect(RoomMakeRoomPlan.target(forFree: 600 * gb, freeNow: 12 * gb, mode: .additional)
+                == RoomGoalRulerBridge.maximumGoalBytes)
+        // Sharing covered it all: nothing is missing.
+        #expect(RoomMakeRoomPlan.target(forFree: 10 * gb, freeNow: 12 * gb, mode: .additional) == nil)
+        #expect(RoomMakeRoomPlan.target(forFree: 10 * gb, freeNow: 12 * gb, mode: .freeSpace) == nil)
     }
 }

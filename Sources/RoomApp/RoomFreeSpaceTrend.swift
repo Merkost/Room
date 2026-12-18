@@ -40,14 +40,23 @@ nonisolated struct RoomFreeSpaceTrend: Equatable, Sendable {
         if points.count > Self.most { points.removeFirst(points.count - Self.most) }
     }
 
+    /// Within this of a level, free space counts as still there.
+    static let slack: Int64 = 500_000_000
+    /// A fall that ended this long ago is over; the hourly check explains it from here.
+    static let settled: TimeInterval = 600
+
     /// From the most free space in the last hour to the latest reading, when that fall is large and still holds.
+    /// The minutes run from when free space last stood near its peak to when it first reached today's level,
+    /// so a one-minute download reads as one minute however long ago the peak was.
     func drop(now: Date) -> Drop? {
         guard let latest = points.last, now.timeIntervalSince(latest.at) <= Self.stale else { return nil }
         let recent = points.filter { now.timeIntervalSince($0.at) <= Self.window }
-        guard let peak = recent.max(by: { $0.free == $1.free ? $0.at > $1.at : $0.free < $1.free }),
-              peak.at < latest.at else { return nil }
+        guard let peak = recent.max(by: { $0.free < $1.free }), peak.at < latest.at else { return nil }
         let fell = peak.free - latest.free
-        guard fell >= Self.smallestDrop else { return nil }
-        return Drop(bytes: fell, since: peak.at, now: latest.at)
+        guard fell >= Self.smallestDrop,
+              let began = recent.last(where: { $0.free >= peak.free - Self.slack && $0.at < latest.at }),
+              let reached = recent.first(where: { $0.at > began.at && $0.free <= latest.free + Self.slack }),
+              latest.at.timeIntervalSince(reached.at) <= Self.settled else { return nil }
+        return Drop(bytes: fell, since: began.at, now: reached.at)
     }
 }

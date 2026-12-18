@@ -23,7 +23,7 @@ nonisolated struct RoomVolumeCapacity: Equatable, Sendable {
             forKeys: [.volumeAvailableCapacityKey, .volumeTotalCapacityKey, .volumeUUIDStringKey, .volumeLocalizedNameKey])
         return Self(capacityBytes: values.volumeTotalCapacity.map(Int64.init),
                     freeBytes: values.volumeAvailableCapacity.map(Int64.init),
-                    volumeID: values.volumeUUIDString, volumeName: values.volumeLocalizedName)
+                    volumeID: values.volumeUUIDString, volumeName: values.volumeLocalizedName, device: homeDevice())
     }
 
     /// The device that supplies the capacity figures above. Read as part of the background review.

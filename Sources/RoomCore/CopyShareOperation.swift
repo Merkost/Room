@@ -17,6 +17,7 @@ extension CopySharing {
         let pairs = plan.pairs.filter { selected.contains($0.file.url) }
         guard !pairs.isEmpty, pairs.count == selected.count, Set(pairs.map(\.id)) == selected,
               !pairs.contains(where: { selected.contains($0.source.url) }) else { return CopyShareResult() }
+        let journal = self.journal
         return await DeveloperProjectScanner.offPool { stop in
             var result = CopyShareResult()
             var active: CopyShareActivity?
@@ -50,7 +51,7 @@ extension CopySharing {
                     if !fresh, !available(CopyShareActivity(stop: stop, tracking: watched, scope: .here)) {
                         return .skipped
                     }
-                    return CopyShareTransaction.perform(pair, stop: stop) {
+                    return CopyShareTransaction.perform(pair, stop: stop, journal: journal) {
                         // Recheck after long comparisons. Room now holds its own descriptors.
                         if active.expired, !available(CopyShareActivity(stop: stop, tracking: watched, scope: .otherApps)) {
                             return false

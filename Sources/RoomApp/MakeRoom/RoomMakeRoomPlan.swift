@@ -333,10 +333,13 @@ nonisolated struct RoomMakeRoomPlan: Equatable, Sendable {
     }
 
     /// The amount to ask for when the aim is a level of free space: all of it in "Have free", what is
-    /// still missing in "Free up". Kept within the ruler.
-    static func target(forFree wanted: Int64, freeNow: Int64?, mode: RoomSpacePlanMode) -> Int64 {
+    /// still missing in "Free up", rounded up to a whole GB and kept on the ruler. Nil once free space covers it.
+    static func target(forFree wanted: Int64, freeNow: Int64?, mode: RoomSpacePlanMode) -> Int64? {
+        if let freeNow, freeNow >= wanted { return nil }
         let amount = mode == .freeSpace ? wanted : wanted - (freeNow ?? 0)
-        return min(max(amount, RoomGoalRulerBridge.minimumGoalBytes), RoomGoalRulerBridge.maximumGoalBytes)
+        let unit = RoomGoalRulerBridge.bytesPerGB
+        let whole = (amount + unit - 1) / unit * unit
+        return min(max(whole, unit), RoomGoalRulerBridge.maximumGoalBytes)
     }
 
     static func initialTarget(remembered: Int64, goal: Int64?, freeNow: Int64?) -> Int64 {

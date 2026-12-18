@@ -88,6 +88,8 @@ final class RoomInsightsModel {
     /// A disk-filling notice was opened: Overview shows where the space is.
     var requestedSpace = false
     var requestedSpacePlan = false
+    /// Free space a build notice asked for; Make Room opens sized for it.
+    var requestedSpacePlanFree: Int64?
 
     func takeSpacePlanRequest(whenAvailable available: Bool) -> Bool {
         guard requestedSpacePlan, available else { return false }

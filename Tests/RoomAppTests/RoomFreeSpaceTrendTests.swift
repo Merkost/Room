@@ -33,6 +33,21 @@ struct RoomFreeSpaceTrendTests {
         #expect(trend([(0, 40 * gb), (70, 37 * gb), (80, 36 * gb)]).drop(now: start.addingTimeInterval(80 * 60)) == nil)
     }
 
+    @Test func theMinutesCoverTheFallNotTheHour() {
+        // Steady near the peak, then a fast fall: the minutes start where free space left the peak.
+        let jitter = trend([(0, 40 * gb), (10, 40 * gb + 100_000_000), (40, 40 * gb), (45, 34 * gb)])
+        #expect(jitter.drop(now: start.addingTimeInterval(45 * 60))?.minutes == 5)
+        // A one-minute download, then nothing: one minute, and gone once it has held for ten.
+        let download = trend([(0, 40 * gb), (1, 37 * gb), (5, 37 * gb)])
+        #expect(download.drop(now: start.addingTimeInterval(5 * 60))?.minutes == 1)
+        #expect(download.drop(now: start.addingTimeInterval(5 * 60))?.line(hidden: false) == "Free space fell 3 GB in a minute")
+        let held = trend([(0, 40 * gb), (1, 37 * gb), (5, 37 * gb), (11, 37 * gb), (12, 37 * gb)])
+        #expect(held.drop(now: start.addingTimeInterval(12 * 60)) == nil)
+        // Still falling: the minutes run to the latest reading.
+        let falling = trend([(0, 40 * gb), (10, 38 * gb), (20, 35 * gb)])
+        #expect(falling.drop(now: start.addingTimeInterval(20 * 60))?.minutes == 20)
+    }
+
     @Test func anotherDiskStartsOver() {
         var mixed = trend([(0, 40 * gb)], volume: "a")
         mixed.record(free: 10 * gb, volume: "b", at: start.addingTimeInterval(60))

@@ -49,7 +49,11 @@ nonisolated struct RoomProjectFootprint: Identifiable, Equatable, Sendable {
     mutating func add(_ part: Part) {
         guard let index = parts.firstIndex(where: { $0.title == part.title }) else { parts.append(part); return }
         let known = parts[index]
-        let note = known.note == part.note ? known.note : "Partly shared"
+        let note: String? = switch (known.note, part.note) {
+        case let (a, b) where a == b: a
+        case (.some, .some): "Shared"
+        default: "Partly shared"
+        }
         parts[index] = Part(title: known.title, bytes: RoomDeveloperBuildFolders.sum([known.bytes, part.bytes]), note: note)
     }
 

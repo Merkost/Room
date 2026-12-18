@@ -135,12 +135,18 @@ struct RoomOverviewScreen: View {
         }
     }
 
+    private var refreshesForDrop: Bool {
+        guard let volume = capacity?.volumeID, insights.diskMap.current?.volumeUUID == volume else { return false }
+        return insights.offersQuickRefresh && !insights.isScanningDisk
+    }
+
     /// Free space falling fast right now, from the readings Room already takes.
     @ViewBuilder private var falling: some View {
-        if let drop = insights.freeSpaceTrend.drop(now: insights.diskCapacitySampledAt ?? Date()) {
+        if let drop = insights.freeSpaceTrend.drop(now: Date()) {
             Button {
-                // Scan again so Disk Map can show which folders changed.
-                if insights.canRescanDisk, !insights.isScanningDisk { insights.rescanDisk() }
+                // A quick refresh shows which folders changed, but only of a map of this disk. Anything else
+                // would be a long scan the person did not ask for, so Disk Map opens and they choose.
+                if refreshesForDrop { insights.rescanDisk() }
                 navigate(.disk)
             } label: {
                 HStack(spacing: RoomTokens.Space.tight) {
@@ -153,8 +159,8 @@ struct RoomOverviewScreen: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Opens Disk Map and scans again to show which folders changed.")
-            .accessibilityHint("Opens Disk Map and scans again")
+            .help(refreshesForDrop ? "Opens Disk Map and refreshes it to show which folders changed." : "Opens Disk Map.")
+            .accessibilityHint(refreshesForDrop ? "Opens Disk Map and refreshes it" : "Opens Disk Map")
             .accessibilityIdentifier("RoomOverviewFalling")
         }
     }

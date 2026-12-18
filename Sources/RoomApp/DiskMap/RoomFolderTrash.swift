@@ -180,6 +180,22 @@ final class RoomFolderTrashModel {
     /// A comparison made from Clean Up can invalidate one open in Developer, and vice versa.
     private(set) var sharingRevision = UUID()
 
+    private static var clearedInterruptedShares = false
+
+    /// Once a launch, before any share can start: a share a crash cut short left a hidden copy beside the file.
+    /// It goes only when identical to the file at the path. It holds the same slot, so no share runs meanwhile.
+    func clearInterruptedShares() async {
+        guard !Self.clearedInterruptedShares, canMove else { return }
+        Self.clearedInterruptedShares = true
+        isMoving = true
+        defer { isMoving = false }
+        let journal = copySharing.journal
+        let kept = await Task.detached(priority: .utility) { journal.sweep() }.value
+        if !kept.isEmpty {
+            RoomStateStore.logger.notice("Kept \(kept.count) folder(s) from an interrupted share that differ from the file")
+        }
+    }
+
     /// Reserve the same cleanup slot as a move, without creating a Trash receipt.
     func share(_ plan: CopySharePlan, selected: Set<URL>, protected: [RoomProtectionPath],
                progress: (@Sendable (Int) -> Void)? = nil) async -> CopyShareResult? {

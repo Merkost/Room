@@ -136,11 +136,16 @@ struct RoomApp: App {
                         openMainWindow()
                     })
                     insights.onFreeSpaceSample = RoomGrowthScheduler.shared.observedFreeSpace
-                    RoomGrowthScheduler.shared.configure {
+                    RoomGrowthScheduler.shared.configure(open: {
                         navigation.select(.overview)
                         insights.requestedSpace = true
                         openMainWindow()
-                    }
+                    }, openBuild: { wanted in
+                        navigation.select(.overview)
+                        insights.requestedSpacePlanFree = wanted
+                        insights.requestedSpacePlan = true
+                        openMainWindow()
+                    })
                     #endif
                     delegate.configureMonitor(insights: insights, cacheModel: model, rooms: rooms, enabled: menuBarEnabled, openRoom: {
                         openWindow(id: "room")

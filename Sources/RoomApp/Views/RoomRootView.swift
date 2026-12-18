@@ -432,10 +432,14 @@ struct RoomRootView: View {
     private var windowWithSpacePlan: some View {
         windowContent
         .onChange(of: canPresentSpacePlan && insights.requestedSpacePlan, initial: true) { _, _ in
-            if insights.takeSpacePlanRequest(whenAvailable: canPresentSpacePlan) { startMakeRoom() }
+            guard insights.takeSpacePlanRequest(whenAvailable: canPresentSpacePlan) else { return }
+            let wanted = insights.requestedSpacePlanFree
+            insights.requestedSpacePlanFree = nil
+            // A build that fits by now needs no plan; Overview already says so by showing nothing.
+            if let wanted { startMakeRoom(freeSpaceWanted: wanted) } else { startMakeRoom() }
         }
         // A request still waiting when the window goes would open the sheet much later, unasked.
-        .onDisappear { insights.requestedSpacePlan = false }
+        .onDisappear { insights.requestedSpacePlan = false; insights.requestedSpacePlanFree = nil }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didLaunchApplicationNotification)) { _ in
             if showsSpacePlan { spacePlanActivity += 1 }
         }
@@ -683,11 +687,11 @@ struct RoomRootView: View {
             }
         case .developer:
             #if ROOM_APP_STORE
-            RoomDeveloperView(model: developer, disk: insights.volumeCapacity)
+            RoomDeveloperView(model: developer, disk: displayedDisk)
             #else
             RoomDeveloperView(model: developer, agentWork: agentWork, memoryReport: insights.memoryReport,
                               folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil,
-                              disk: insights.volumeCapacity,
+                              disk: displayedDisk,
                               folderMoved: { receipt in
                                   if receipt.canRestore { showToast(RoomMadeToastState(receiptID: receipt.id, bytes: receipt.trashedBytes)) }
                               }, spaceShared: { insights.refreshDiskCapacity() })
@@ -812,6 +816,9 @@ struct RoomRootView: View {
             // One cleanup at a time: folder moves wait for cache moves and restores, and the other way round.
             folderTrash.otherCleanupBusy = { [model] in model.working }
             if RoomFolderTrashModel.isAvailable { await folderTrash.load() }
+            #if !ROOM_APP_STORE
+            if RoomFolderTrashModel.isAvailable { await folderTrash.clearInterruptedShares() }
+            #endif
         }
             .task(id: untouchedRequest) {
             await cleanUp.look(in: insights.homeTree, home: insights.suggestedHome,
@@ -1013,19 +1020,25 @@ struct RoomRootView: View {
         let wanted = planFreeWanted
         planShared = 0
         planFreeWanted = nil
-        if let wanted { startMakeRoom(freeSpaceWanted: wanted) } else { startMakeRoom() }
+        var reopened = true
+        if let wanted { reopened = startMakeRoom(freeSpaceWanted: wanted) } else { startMakeRoom() }
         guard shared > 0, !hide.masksNow else { return }
-        AccessibilityNotification.Announcement("Shared \(RoomFormat.gb(shared)). Make Room checked free space again.").post()
+        AccessibilityNotification.Announcement(reopened
+            ? "Shared \(RoomFormat.gb(shared)). Make Room checked free space again."
+            : "Shared \(RoomFormat.gb(shared)). That covers the space you asked for.").post()
     }
     #endif
 
     /// Opens Make Room sized for a build: what is still missing, or the total, by plan mode.
-    private func startMakeRoom(freeSpaceWanted: Int64) {
+    /// Returns false when free space already covers it, so there is nothing to plan.
+    @discardableResult private func startMakeRoom(freeSpaceWanted: Int64) -> Bool {
+        insights.refreshDiskCapacity()
+        guard let target = RoomMakeRoomPlan.target(forFree: freeSpaceWanted, freeNow: insights.volumeCapacity?.freeBytes,
+                                                   mode: spacePlanMode) else { return false }
         startMakeRoom()
-        guard showsSpacePlan else { return }
-        // startMakeRoom() has just read free space again, so this is what is still missing.
-        spacePlanTarget = Int(RoomMakeRoomPlan.target(forFree: freeSpaceWanted, freeNow: insights.volumeCapacity?.freeBytes,
-                                                      mode: spacePlanMode))
+        guard showsSpacePlan else { return true }
+        spacePlanTarget = Int(target)
+        return true
     }
 
     private func startMakeRoom() {

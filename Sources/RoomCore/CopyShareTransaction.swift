@@ -15,6 +15,7 @@ enum CopyShareTransaction {
                         swap: (Int32, Int32, String) -> Bool = { from, to, name in
                             renameatx_np(from, name, to, name, UInt32(RENAME_SWAP)) == 0
                         },
+                        journal: CopyShareJournal? = nil,
                         authorize: () -> Bool) -> Outcome {
         let source = pair.source
         let file = pair.file
@@ -55,7 +56,14 @@ enum CopyShareTransaction {
 
         // A process interruption leaves either the verified clone or the original at
         // the reviewed path. The other file remains in this private sibling folder.
-        let stagingName = ".room-share-" + UUID().uuidString
+        let stagingName = CopyShareJournal.prefix + UUID().uuidString
+        let stagingURL = parentURL.appendingPathComponent(stagingName, isDirectory: true)
+        // Noted before the folder exists, and dropped once it is gone, so a crash in between leaves a trail.
+        journal?.add(staging: stagingURL, path: parentURL.appendingPathComponent(name))
+        defer {
+            var left = stat()
+            if fstatat(parent, stagingName, &left, AT_SYMLINK_NOFOLLOW) != 0 { journal?.remove(staging: stagingURL) }
+        }
         guard mkdirat(parent, stagingName, 0o700) == 0 else { return .skipped }
         var directory = stat()
         guard fstatat(parent, stagingName, &directory, AT_SYMLINK_NOFOLLOW) == 0,
@@ -92,10 +100,11 @@ enum CopyShareTransaction {
         }
         guard CopyShareMetadata(clone) == metadata, sharesStorage(),
               equalBytes(clone, original, count: file.logicalBytes, stop: stop),
-              dates.apply(to: clone), !stop.isStopped, authorize(), current(),
+              dates.apply(to: clone), !stop.isStopped, authorize(),
               CopyShareStorage(original) == target, sharesStorage(), dates.stillMatches(clone),
               at(staging, name, matches: created), at(parent, stagingName, matches: directory),
-              !stop.isStopped, swap(staging, parent, name) else { return discardClone() }
+              // Last, so a save that lands at the path has the smallest window before the exchange.
+              !stop.isStopped, current(), swap(staging, parent, name) else { return discardClone() }
 
         // rename changes ctime. Check the old and new descriptors, independent IDs,
         // original modification/creation dates and both data forks before retiring the old inode.

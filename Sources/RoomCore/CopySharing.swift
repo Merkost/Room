@@ -28,6 +28,9 @@ package struct CopySharing: Sendable {
         self.records = records.standardizedFileURL.roomWithoutSystemAliases
     }
 
+    /// Staging folders of shares under way, kept with Room's records.
+    package var journal: CopyShareJournal { CopyShareJournal(records: records) }
+
     package func plan(in root: URL, groups: [ExactCopyGroup], protecting paths: [RoomProtectionPath] = [],
                       keepers: [URL: URL] = [:]) async -> CopySharePlan {
         let root = root.standardizedFileURL.roomWithoutSystemAliases

@@ -41,12 +41,12 @@ nonisolated enum RoomBuildReadiness {
 
     /// The largest learned need that free space no longer covers with a margin.
     /// Only projects that still exist on the disk whose free space is known. A project on another disk,
-    /// or one since deleted, says nothing about this one.
-    static func warning(_ needs: [RoomBuildNeed], free: Int64, device: UInt64? = nil,
+    /// or one since deleted, says nothing about this one, and an unknown disk says nothing at all.
+    static func warning(_ needs: [RoomBuildNeed], free: Int64, device: UInt64?,
                         deviceOf: (String) -> UInt64? = projectDevice) -> RoomBuildNeed? {
-        needs.filter { need in
-            guard free < need.bytes + margin(need.bytes), let found = deviceOf(need.project) else { return false }
-            return device.map { $0 == found } ?? true
+        guard let device else { return nil }
+        return needs.filter { need in
+            free < need.bytes + margin(need.bytes) && deviceOf(need.project) == device
         }
             .max { $0.bytes == $1.bytes ? $0.project > $1.project : $0.bytes < $1.bytes }
     }

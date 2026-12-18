@@ -105,6 +105,8 @@ final class RoomGrowthScheduler {
     static let shared = RoomGrowthScheduler()
     static let enabledKey = "RoomGrowthAlertsEnabled"
     static let notificationID = "room.disk-filling"
+    /// Its own notice, so a disk-filling notice and a build notice never replace each other.
+    static let buildNotificationID = "room.build-room"
 
     private(set) var enabled: Bool
     private(set) var permissionDenied = false
@@ -117,6 +119,9 @@ final class RoomGrowthScheduler {
     @ObservationIgnored private let readCapacity: () -> RoomVolumeCapacity?
     @ObservationIgnored private let measure: @Sendable () async -> [SizedPlace]
     @ObservationIgnored private let post: (String, String) async -> Void
+    @ObservationIgnored private let postBuild: (String, String) async -> Void
+    /// Free space the last build notice asked for, so opening it sizes Make Room.
+    @ObservationIgnored private(set) var buildWanted: Int64?
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let buildNeeds: () -> [RoomBuildNeed]
     static let buildAlertsKey = "RoomBuildAlertedAt"
@@ -136,6 +141,7 @@ final class RoomGrowthScheduler {
          readCapacity: @escaping () -> RoomVolumeCapacity? = { try? RoomVolumeCapacity.read() },
          measure: @escaping @Sendable () async -> [SizedPlace] = RoomGrowth.measure,
          post: @escaping (String, String) async -> Void = RoomGrowthScheduler.deliver,
+         postBuild: @escaping (String, String) async -> Void = RoomGrowthScheduler.deliverBuild,
          now: @escaping () -> Date = Date.init,
          buildNeeds: @escaping () -> [RoomBuildNeed] = { RoomBuildNeedStore.shared.needs() }) {
         self.defaults = defaults
@@ -144,13 +150,15 @@ final class RoomGrowthScheduler {
         self.readCapacity = readCapacity
         self.measure = measure
         self.post = post
+        self.postBuild = postBuild
         self.now = now
         self.buildNeeds = buildNeeds
         enabled = defaults.bool(forKey: Self.enabledKey)
     }
 
-    func configure(open: @escaping () -> Void) {
+    func configure(open: @escaping () -> Void, openBuild: @escaping (Int64?) -> Void) {
         RoomNotificationRouter.shared.handlers[Self.notificationID] = open
+        RoomNotificationRouter.shared.handlers[Self.buildNotificationID] = { [weak self] in openBuild(self?.buildWanted) }
         guard enabled, scheduler == nil else { return }
         RoomNotificationRouter.shared.install()
         schedule()
@@ -236,7 +244,8 @@ final class RoomGrowthScheduler {
         defaults.set(alerted, forKey: Self.buildAlertsKey)
         let notice = RoomBuildReadiness.alert(need, free: sample.freeBytes,
                                               hidden: defaults.bool(forKey: RoomHideControl.preferenceKey))
-        let post = self.post
+        buildWanted = RoomBuildReadiness.wanted(need)
+        let post = postBuild
         Task { await post(notice.title, notice.body) }
     }
 
@@ -350,10 +359,18 @@ final class RoomGrowthScheduler {
     }
 
     static func deliver(title: String, body: String) async {
+        await deliver(title: title, body: body, identifier: notificationID)
+    }
+
+    static func deliverBuild(title: String, body: String) async {
+        await deliver(title: title, body: body, identifier: buildNotificationID)
+    }
+
+    private static func deliver(title: String, body: String, identifier: String) async {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
-        let request = UNNotificationRequest(identifier: notificationID, content: content, trigger: nil)
+        let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
         do { try await UNUserNotificationCenter.current().add(request) }
         catch {
             RoomStateStore.logger.error("Could not post disk alert: \(error.localizedDescription, privacy: .private)")

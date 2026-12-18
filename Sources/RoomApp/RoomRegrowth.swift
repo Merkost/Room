@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import RoomCore
 
 /// Evidence that something Room moved came back: a later complete scan found the same path again, holding a fair
@@ -49,7 +50,7 @@ nonisolated struct RoomRegrowth: Codable, Equatable, Sendable {
         return latest.compactMap { path, moved in
             guard let now = found[path], now.bytes >= threshold(moved: moved.bytes),
                   let before = moved.identity, let after = now.identity,
-                  before.device != after.device || before.inode != after.inode else { return nil }
+                  before.device == after.device, before.inode != after.inode else { return nil }
             return RoomRegrowth(path: path, movedAt: moved.date, movedBytes: moved.bytes, seenAt: scannedAt, seenBytes: now.bytes)
         }.sorted { $0.path < $1.path }
     }
@@ -58,21 +59,22 @@ nonisolated struct RoomRegrowth: Codable, Equatable, Sendable {
 }
 
 /// Keeps what scans showed growing back, one entry per path, so the next plan can learn from it.
-@MainActor final class RoomRegrowthStore {
+@Observable @MainActor final class RoomRegrowthStore {
     static let shared = RoomRegrowthStore()
     static let key = "RoomRegrowthEvidence"
 
     static let forgottenKey = "RoomRegrowthForgottenAt"
 
-    private let defaults: UserDefaults
-    private let now: () -> Date
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let now: () -> Date
     private(set) var byPath: [String: RoomRegrowth]
     /// Receipts from before this stay out of new evidence.
-    var forgottenAt: Date? { defaults.object(forKey: Self.forgottenKey) as? Date }
+    private(set) var forgottenAt: Date?
 
     init(defaults: UserDefaults = .standard, now: @escaping () -> Date = Date.init) {
         self.defaults = defaults
         self.now = now
+        forgottenAt = defaults.object(forKey: Self.forgottenKey) as? Date
         let saved = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([RoomRegrowth].self, from: $0) } ?? []
         byPath = Dictionary(saved.filter { $0.isCurrent(at: now()) }.map { ($0.path, $0) },
                             uniquingKeysWith: { $0.seenAt >= $1.seenAt ? $0 : $1 })
@@ -100,7 +102,9 @@ nonisolated struct RoomRegrowth: Codable, Equatable, Sendable {
     func forget() {
         byPath = [:]
         defaults.removeObject(forKey: Self.key)
-        defaults.set(now(), forKey: Self.forgottenKey)
+        let date = now()
+        forgottenAt = date
+        defaults.set(date, forKey: Self.forgottenKey)
     }
 
     /// The quickest return among these paths, if any came back fast.
