@@ -165,6 +165,17 @@ struct RoomApp: App {
                     await model.refreshHistory()
                     await model.makeRoomStore?.checkNow()
                 }
+                .onOpenURL { url in
+                    guard let route = RoomURLRoute(url: url) else { return }
+                    switch route {
+                    case .open(let destination):
+                        navigation.select(destination)
+                    case .makeRoom(let freeBytes):
+                        insights.requestedSpacePlanFree = freeBytes
+                        insights.requestedSpacePlan = true
+                    }
+                    openMainWindow()
+                }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                     Task { await model.makeRoomStore?.checkNow() }
                 }
