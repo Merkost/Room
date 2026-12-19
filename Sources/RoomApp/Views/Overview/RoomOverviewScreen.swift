@@ -137,7 +137,8 @@ struct RoomOverviewScreen: View {
 
     private var refreshesForDrop: Bool {
         guard let volume = capacity?.volumeID, insights.diskMap.current?.volumeUUID == volume else { return false }
-        return insights.offersQuickRefresh && !insights.isScanningDisk
+        // Ready means a quick check against the last walk; anything else would be a full walk.
+        return insights.canQuickRefresh && insights.quickRefreshReady && !insights.isScanningDisk
     }
 
     /// Free space falling fast right now, from the readings Room already takes.
@@ -164,6 +165,33 @@ struct RoomOverviewScreen: View {
             .accessibilityIdentifier("RoomOverviewFalling")
         }
     }
+
+    #if !ROOM_APP_STORE
+    /// A share cut short left a copy that differs from the file. Both stay; the person decides.
+    @ViewBuilder private var interruptedShare: some View {
+        let kept = RoomInterruptedShares.shared.kept
+        if !kept.isEmpty {
+            Button {
+                NSWorkspace.shared.activateFileViewerSelecting(RoomInterruptedShares.shared.files)
+            } label: {
+                HStack(spacing: RoomTokens.Space.tight) {
+                    Image(systemName: "doc.on.doc").accessibilityHidden(true)
+                    Text(kept.count == 1 ? "A share was cut short. Room kept a copy to check."
+                                         : "Shares were cut short. Room kept \(kept.count) copies to check.")
+                    Image(systemName: "chevron.right").font(RoomTokens.Typography.micro).accessibilityHidden(true)
+                }
+                .font(RoomTokens.Typography.body.weight(.medium))
+                .foregroundStyle(RoomTokens.Status.elevated)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(hide.masksNow)
+            .help("Shows the kept copy in Finder. Keep the version you want and delete the other.")
+            .accessibilityHint("Shows the kept copy in Finder")
+            .accessibilityIdentifier("RoomOverviewInterruptedShare")
+        }
+    }
+    #endif
 
     /// A build measured in Developer that free space no longer covers.
     @ViewBuilder private var buildRoom: some View {
@@ -334,6 +362,9 @@ struct RoomOverviewScreen: View {
                     falling
                     grew
                     buildRoom
+                    #if !ROOM_APP_STORE
+                    interruptedShare
+                    #endif
                 } else {
                     Button("Read free space again", action: retryCapacity).roomLink(accent)
                     coverage

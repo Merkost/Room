@@ -26,7 +26,7 @@ struct CopyShareJournalTests {
         let file = try f.file("b")
         let staging = try leftover(f, beside: file, bytes: try Data(contentsOf: file))
         let notes = journal(f)
-        notes.add(staging: staging, path: file)
+        #expect(notes.add(staging: staging, path: file, process: 0))
         #expect(notes.sweep().isEmpty)
         #expect(!FileManager.default.fileExists(atPath: staging.path))
         #expect(try Data(contentsOf: file) == Data(repeating: 42, count: 256_000))
@@ -40,7 +40,7 @@ struct CopyShareJournalTests {
         let file = try f.file("b")
         let staging = try leftover(f, beside: file, bytes: Data("An older version".utf8))
         let notes = journal(f)
-        notes.add(staging: staging, path: file)
+        #expect(notes.add(staging: staging, path: file, process: 0))
         #expect(notes.sweep() == [URL(fileURLWithPath: staging.path, isDirectory: true)])
         #expect(try Data(contentsOf: staging.appendingPathComponent("b")) == Data("An older version".utf8))
         #expect(notes.entries.count == 1)
@@ -59,8 +59,8 @@ struct CopyShareJournalTests {
         try Data(contentsOf: file).write(to: stranger.appendingPathComponent("b"))
         let elsewhere = try f.file("other/" + CopyShareJournal.prefix + "x/b")
         let notes = journal(f)
-        notes.add(staging: stranger, path: file)
-        notes.add(staging: elsewhere.deletingLastPathComponent(), path: file)
+        #expect(notes.add(staging: stranger, path: file, process: 0))
+        #expect(notes.add(staging: elsewhere.deletingLastPathComponent(), path: file, process: 0))
         #expect(notes.sweep().count == 2)
         #expect(FileManager.default.fileExists(atPath: stranger.appendingPathComponent("b").path))
         #expect(FileManager.default.fileExists(atPath: elsewhere.path))
@@ -73,10 +73,41 @@ struct CopyShareJournalTests {
         let empty = file.deletingLastPathComponent().appendingPathComponent(CopyShareJournal.prefix + "empty")
         try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: false)
         let notes = journal(f)
-        notes.add(staging: empty, path: file)
-        notes.add(staging: file.deletingLastPathComponent().appendingPathComponent(CopyShareJournal.prefix + "gone"), path: file)
+        #expect(notes.add(staging: empty, path: file, process: 0))
+        #expect(notes.add(staging: file.deletingLastPathComponent().appendingPathComponent(CopyShareJournal.prefix + "gone"),
+                          path: file, process: 0))
         #expect(notes.sweep().isEmpty)
         #expect(!FileManager.default.fileExists(atPath: empty.path))
+    }
+
+    @Test func aRoomStillRunningOrADiskNotThereIsLeftForLater() throws {
+        let f = Fixture()
+        defer { f.remove() }
+        let file = try f.file("b")
+        let live = try leftover(f, beside: file, bytes: try Data(contentsOf: file))
+        let notes = journal(f)
+        // This test's own process is running, as another Room mid-share would be.
+        #expect(notes.add(staging: live, path: file))
+        let away = URL(fileURLWithPath: "/Volumes/Room-\(UUID().uuidString)/Project", isDirectory: true)
+        #expect(notes.add(staging: away.appendingPathComponent(CopyShareJournal.prefix + "x"),
+                          path: away.appendingPathComponent("b"), process: 0))
+        #expect(notes.sweep().isEmpty)
+        #expect(FileManager.default.fileExists(atPath: live.appendingPathComponent("b").path))
+        #expect(notes.entries.count == 2)
+    }
+
+    @Test func anUnreadableJournalIsSetAsideNotOverwritten() throws {
+        let f = Fixture()
+        defer { f.remove() }
+        let file = try f.file("b")
+        let notes = journal(f)
+        try FileManager.default.createDirectory(at: notes.file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("not a journal".utf8).write(to: notes.file)
+        #expect(notes.add(staging: file.deletingLastPathComponent().appendingPathComponent(CopyShareJournal.prefix + "y"),
+                          path: file, process: 0))
+        let names = try FileManager.default.contentsOfDirectory(atPath: notes.file.deletingLastPathComponent().path)
+        #expect(names.contains { $0.hasPrefix("share-staging.unreadable-") })
+        #expect(notes.entries.count == 1)
     }
 
     @Test func aShareNotesItsFolderWhileItRunsAndForgetsItAfter() async throws {

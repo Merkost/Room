@@ -137,6 +137,12 @@ struct RoomBuildReadinessTests {
         for _ in 0..<20 where box.posted.count < 1 { await Task.yield() }
         #expect(box.posted == ["The next Room build may not fit"])
         #expect(scheduler.buildWanted == RoomBuildReadiness.wanted(needs[0]))
+        // After a relaunch nothing is in memory; the amount comes from what is free now.
+        let relaunched = RoomGrowthScheduler(defaults: defaults, writer: writer, requestPermission: { true },
+                                             readCapacity: { try? sample(5 * gb) }, measure: { [] },
+                                             post: { _, _ in }, postBuild: { _, _ in }, buildNeeds: { needs })
+        #expect(relaunched.buildWanted == nil)
+        #expect(relaunched.wantedForBuildNow() == RoomBuildReadiness.wanted(needs[0]))
         box.time = start.addingTimeInterval(25 * 3600)
         scheduler.checkBuildRoom(try sample(5 * gb))
         for _ in 0..<20 where box.posted.count < 2 { await Task.yield() }

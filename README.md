@@ -81,7 +81,7 @@ The scan reads eligible tracked media and fonts locally. Room compares files at 
 
 Choose a project, a worktree or individual copies. In a long review, use **Filter copies** to narrow the list. **Select matches** only selects the visible results. Room asks you to reveal any hidden selections before sharing. Nothing changes until you confirm. After sharing some copies, Room rechecks the rest.
 
-Close the files before sharing. APFS shares identical data until a copy changes. Selected files get new file IDs, so some aliases may need relinking. Room reports how much data is now shared. Snapshots can delay changes in free space. If Room quits partway through a file, it removes the hidden copy it was using on the next launch, but only when that copy matches the file exactly.
+Close the files before sharing. APFS shares identical data until a copy changes. Selected files get new file IDs, so some aliases may need relinking. Room reports how much data is now shared. Snapshots can delay changes in free space. If Room quits partway through a file, the next launch removes the hidden copy it was using, but only when that copy matches the file exactly. Otherwise Overview says so and shows the copy in Finder, so you keep the version you want.
 
 ## How Room keeps your files safe
 

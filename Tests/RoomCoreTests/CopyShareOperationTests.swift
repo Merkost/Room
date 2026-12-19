@@ -63,8 +63,23 @@ struct CopyShareOperationTests {
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_693_544_823)],
                                               ofItemAtPath: b.path)
         let before = try #require(readSortStat(b.path))
+        // Finder's Date Added, as raw bytes.
+        func added() -> [UInt8]? {
+            var request = attrlist()
+            request.bitmapcount = UInt16(ATTR_BIT_MAP_COUNT)
+            request.commonattr = UInt32(ATTR_CMN_ADDEDTIME)
+            let count = 4 + MemoryLayout<timespec>.size
+            var bytes = [UInt8](repeating: 0, count: count)
+            guard getattrlist(b.path, &request, &bytes, count, 0) == 0,
+                  bytes.withUnsafeBytes({ $0.loadUnaligned(as: UInt32.self) }) == count else { return nil }
+            return Array(bytes.dropFirst(4))
+        }
+        let addedBefore = try #require(added())
+        try await Task.sleep(for: .milliseconds(20))
         let result = await engine(f).share(await plan(f), selected: [b])
         #expect(result.shared == 1)
+        // Finder's Date Added stays, though the clone was made in another folder.
+        #expect(added() == addedBefore)
         let now = try #require(readSortStat(b.path))
         #expect(now.st_uid == before.st_uid && now.st_gid == before.st_gid)
         #expect(now.st_mode == before.st_mode && now.st_flags == before.st_flags)

@@ -811,6 +811,9 @@ struct RoomRootView: View {
         content
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task { await folderTrash.look() }
+            #if !ROOM_APP_STORE
+            RoomInterruptedShares.shared.prune()
+            #endif
         }
             .task {
             // One cleanup at a time: folder moves wait for cache moves and restores, and the other way round.
@@ -1020,17 +1023,17 @@ struct RoomRootView: View {
         let wanted = planFreeWanted
         planShared = 0
         planFreeWanted = nil
-        var reopened = true
-        if let wanted { reopened = startMakeRoom(freeSpaceWanted: wanted) } else { startMakeRoom() }
+        var covered = false
+        if let wanted { covered = !startMakeRoom(freeSpaceWanted: wanted) } else { startMakeRoom() }
         guard shared > 0, !hide.masksNow else { return }
-        AccessibilityNotification.Announcement(reopened
-            ? "Shared \(RoomFormat.gb(shared)). Make Room checked free space again."
-            : "Shared \(RoomFormat.gb(shared)). That covers the space you asked for.").post()
+        let said = covered ? "That covers the space you asked for." : showsSpacePlan ? "Make Room checked free space again." : ""
+        AccessibilityNotification.Announcement("Shared \(RoomFormat.gb(shared)). \(said)").post()
     }
     #endif
 
     /// Opens Make Room sized for a build: what is still missing, or the total, by plan mode.
     /// Returns false when free space already covers it, so there is nothing to plan.
+    /// True otherwise, whether or not Make Room could open just now.
     @discardableResult private func startMakeRoom(freeSpaceWanted: Int64) -> Bool {
         insights.refreshDiskCapacity()
         guard let target = RoomMakeRoomPlan.target(forFree: freeSpaceWanted, freeNow: insights.volumeCapacity?.freeBytes,

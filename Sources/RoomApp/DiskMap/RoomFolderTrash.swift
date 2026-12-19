@@ -182,18 +182,14 @@ final class RoomFolderTrashModel {
 
     private static var clearedInterruptedShares = false
 
-    /// Once a launch, before any share can start: a share a crash cut short left a hidden copy beside the file.
-    /// It goes only when identical to the file at the path. It holds the same slot, so no share runs meanwhile.
+    /// Once a launch: a share a crash cut short left a hidden copy beside the file. It goes only when identical
+    /// to the file at the path. The journal skips shares of any Room still running, this one included.
     func clearInterruptedShares() async {
-        guard !Self.clearedInterruptedShares, canMove else { return }
+        guard !Self.clearedInterruptedShares else { return }
         Self.clearedInterruptedShares = true
-        isMoving = true
-        defer { isMoving = false }
         let journal = copySharing.journal
         let kept = await Task.detached(priority: .utility) { journal.sweep() }.value
-        if !kept.isEmpty {
-            RoomStateStore.logger.notice("Kept \(kept.count) folder(s) from an interrupted share that differ from the file")
-        }
+        RoomInterruptedShares.shared.kept = kept
     }
 
     /// Reserve the same cleanup slot as a move, without creating a Trash receipt.
@@ -398,3 +394,26 @@ final class RoomFolderTrashModel {
         return RoomReceiptName.make(moved.map { (name: ($0.originalPath as NSString).lastPathComponent, bytes: $0.bytes) }) ?? ""
     }
 }
+
+#if !ROOM_APP_STORE
+/// Copies an interrupted share left that differ from the file at their path. Room keeps them and says so,
+/// since either one could be the version the person wants.
+@Observable @MainActor
+final class RoomInterruptedShares {
+    static let shared = RoomInterruptedShares()
+    var kept: [URL] = []
+
+    /// The files to show in Finder: what each kept folder still holds.
+    var files: [URL] {
+        kept.flatMap { folder in
+            (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        }
+    }
+
+    /// Once the person has dealt with a copy, the note goes.
+    func prune() {
+        let left = kept.filter { FileManager.default.fileExists(atPath: $0.path) }
+        if left != kept { kept = left }
+    }
+}
+#endif

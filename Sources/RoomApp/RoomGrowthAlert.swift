@@ -158,7 +158,9 @@ final class RoomGrowthScheduler {
 
     func configure(open: @escaping () -> Void, openBuild: @escaping (Int64?) -> Void) {
         RoomNotificationRouter.shared.handlers[Self.notificationID] = open
-        RoomNotificationRouter.shared.handlers[Self.buildNotificationID] = { [weak self] in openBuild(self?.buildWanted) }
+        RoomNotificationRouter.shared.handlers[Self.buildNotificationID] = { [weak self] in
+            openBuild(self?.buildWanted ?? self?.wantedForBuildNow())
+        }
         guard enabled, scheduler == nil else { return }
         RoomNotificationRouter.shared.install()
         schedule()
@@ -232,6 +234,13 @@ final class RoomGrowthScheduler {
                 await self.run()
             }
         }
+    }
+
+    /// A notice opened after a relaunch: work out again what the build needs, from what is free now.
+    func wantedForBuildNow() -> Int64? {
+        guard let sample = readCapacity(),
+              let need = RoomBuildReadiness.warning(buildNeeds(), free: sample.freeBytes, device: sample.device) else { return nil }
+        return RoomBuildReadiness.wanted(need)
     }
 
     /// Build readiness rides on the same opt-in: a measured build that free space no longer covers.

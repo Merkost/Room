@@ -13,59 +13,102 @@ package struct CopyShareJournal: Sendable {
     struct Entry: Codable, Equatable {
         let staging: String
         let path: String
+        /// The Room that made it. While that process runs, its share may be under way.
+        var process: Int32 = getpid()
     }
 
     package init(records: URL) {
         file = records.appendingPathComponent("share-staging.json")
     }
 
-    func add(staging: URL, path: URL) {
-        update { $0.append(Entry(staging: staging.path, path: path.path)) }
+    /// False when the note could not be saved; the share must not go ahead without it.
+    func add(staging: URL, path: URL, process: Int32 = getpid()) -> Bool {
+        update { $0.append(Entry(staging: staging.path, path: path.path, process: process)) }
     }
 
     func remove(staging: URL) {
-        update { $0.removeAll { $0.staging == staging.path } }
+        _ = update { $0.removeAll { $0.staging == staging.path } }
     }
 
     var entries: [Entry] {
-        Self.lock.withLock { read() }
+        locked { read() ?? [] }
     }
 
-    /// Clears what interrupted shares left. Returns the staging folders it had to keep because their file differs
-    /// from the one at the path, or could not be checked.
+    /// Clears what interrupted shares left. Returns the staging folders it kept because their file differs
+    /// from the one at the path or could not be checked. Shares of a Room still running are left alone, and so
+    /// are folders on a disk that is not there now; both stay noted for a later launch.
     @discardableResult package func sweep() -> [URL] {
-        Self.lock.withLock {
-            var kept: [Entry] = []
-            for entry in read() where !clear(entry) { kept.append(entry) }
-            write(kept)
-            return kept.map { URL(fileURLWithPath: $0.staging, isDirectory: true) }
+        locked {
+            guard let all = read() else { return [] }
+            var noted: [Entry] = []
+            var kept: [URL] = []
+            for entry in all {
+                if entry.process > 0, kill(entry.process, 0) == 0 || errno == EPERM { noted.append(entry); continue }
+                switch clear(entry) {
+                case .cleared: continue
+                case .unreachable: noted.append(entry)
+                case .kept:
+                    noted.append(entry)
+                    kept.append(URL(fileURLWithPath: entry.staging, isDirectory: true))
+                }
+            }
+            _ = write(noted)
+            return kept
         }
     }
 
     // MARK: - Private
 
-    private func update(_ change: (inout [Entry]) -> Void) {
+    /// One process at a time within Room, and one Room at a time across processes.
+    private func locked<T>(_ body: () -> T) -> T {
         Self.lock.withLock {
-            var all = read()
-            change(&all)
-            write(all)
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let fd = open(file.path + ".lock", O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+            if fd >= 0 { _ = flock(fd, LOCK_EX) }
+            defer { if fd >= 0 { _ = flock(fd, LOCK_UN); close(fd) } }
+            return body()
         }
     }
 
-    private func read() -> [Entry] {
-        guard let data = try? Data(contentsOf: file) else { return [] }
-        return (try? JSONDecoder().decode([Entry].self, from: data)) ?? []
+    private func update(_ change: (inout [Entry]) -> Void) -> Bool {
+        locked {
+            guard var all = read() else { return false }
+            change(&all)
+            return write(all)
+        }
     }
 
-    private func write(_ all: [Entry]) {
-        if all.isEmpty { try? FileManager.default.removeItem(at: file); return }
-        guard let data = try? JSONEncoder().encode(all) else { return }
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: file, options: .atomic)
+    /// Nil when the journal is unreadable; it is set aside rather than overwritten, and nothing new is noted.
+    private func read() -> [Entry]? {
+        guard let data = try? Data(contentsOf: file) else {
+            return FileManager.default.fileExists(atPath: file.path) ? nil : []
+        }
+        if let all = try? JSONDecoder().decode([Entry].self, from: data) { return all }
+        let aside = file.deletingPathExtension().appendingPathExtension("unreadable-\(UUID().uuidString).json")
+        return (try? FileManager.default.moveItem(at: file, to: aside)) == nil ? nil : []
     }
 
-    /// True when nothing of this entry remains to look after.
-    private func clear(_ entry: Entry) -> Bool {
+    private func write(_ all: [Entry]) -> Bool {
+        if all.isEmpty {
+            do { try FileManager.default.removeItem(at: file) } catch CocoaError.fileNoSuchFile {} catch { return false }
+            return true
+        }
+        guard let data = try? JSONEncoder().encode(all) else { return false }
+        return (try? data.write(to: file, options: .atomic)) != nil
+    }
+
+    private enum Cleared { case cleared, kept, unreachable }
+
+    private func clear(_ entry: Entry) -> Cleared {
+        switch clearFolder(entry) {
+        case true: .cleared
+        case false: FileManager.default.fileExists(atPath: entry.staging) ? .kept : .unreachable
+        case nil: .unreachable
+        }
+    }
+
+    /// True when nothing of this entry remains to look after, nil when its folder cannot be reached now.
+    private func clearFolder(_ entry: Entry) -> Bool? {
         let staging = URL(fileURLWithPath: entry.staging, isDirectory: true).roomWithoutSystemAliases
         let target = URL(fileURLWithPath: entry.path).roomWithoutSystemAliases
         let name = target.lastPathComponent
@@ -73,7 +116,8 @@ package struct CopyShareJournal: Sendable {
         guard staging.lastPathComponent.hasPrefix(Self.prefix),
               staging.deletingLastPathComponent().path == target.deletingLastPathComponent().path else { return false }
         let parent = open(staging.deletingLastPathComponent().path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
-        guard parent >= 0 else { return errno == ENOENT }
+        // A disk that is not mounted, or a folder moved away, is no proof the copy is gone.
+        guard parent >= 0 else { return nil }
         defer { close(parent) }
         var folder = stat()
         guard fstatat(parent, staging.lastPathComponent, &folder, AT_SYMLINK_NOFOLLOW) == 0 else { return errno == ENOENT }

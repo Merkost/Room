@@ -59,7 +59,7 @@ enum CopyShareTransaction {
         let stagingName = CopyShareJournal.prefix + UUID().uuidString
         let stagingURL = parentURL.appendingPathComponent(stagingName, isDirectory: true)
         // Noted before the folder exists, and dropped once it is gone, so a crash in between leaves a trail.
-        journal?.add(staging: stagingURL, path: parentURL.appendingPathComponent(name))
+        if let journal, !journal.add(staging: stagingURL, path: parentURL.appendingPathComponent(name)) { return .skipped }
         defer {
             var left = stat()
             if fstatat(parent, stagingName, &left, AT_SYMLINK_NOFOLLOW) != 0 { journal?.remove(staging: stagingURL) }

@@ -135,9 +135,10 @@ struct RoomCopySharingTests {
         #expect(model.receipts.isEmpty && model.lastMovedID == nil && model.canMove)
         #expect(FileManager.default.fileExists(atPath: pair.id.path))
         #expect(FileManager.default.fileExists(atPath: pair.source.url.path))
-        // No receipt or history. The note of a share under way is gone once it finishes.
+        // No receipt or history. The note of a share under way is gone once it finishes; only its lock stays.
         let records = f.home.appendingPathComponent("records").path
-        #expect((try? FileManager.default.contentsOfDirectory(atPath: records))?.isEmpty ?? true)
+        let left = (try? FileManager.default.contentsOfDirectory(atPath: records)) ?? []
+        #expect(left.allSatisfy { $0.hasSuffix(".lock") })
     }
 
     @Test func pickerShortcutsOnlyOfferLocalWorktreeFoldersAndNeverFollowLinks() async throws {
