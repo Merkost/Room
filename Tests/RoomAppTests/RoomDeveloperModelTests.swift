@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RoomApp
+@testable import RoomCore
 
 @Suite("Developer folder roles and unreferenced dates") @MainActor
 struct RoomDeveloperModelTests {
@@ -49,5 +50,41 @@ struct RoomDeveloperModelTests {
         #expect(!model.setKeepsDependencies(true, of: "/code/one-too-many"))
         #expect(model.setKeepsDependencies(true, of: "/code/p0"))
         #expect(model.keptDependencyProjects.count == RoomDeveloperModel.keptDependencyLimit)
+    }
+
+    @Test func lettingDependenciesGoAgainDoesNotTickThem() throws {
+        let suite = "RoomKeptUntick-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(suite)) }
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let url = URL(fileURLWithPath: "/Users/sample/code/web", isDirectory: true)
+        let folders = [("node_modules", Int64(2_000_000_000)), (".next", 1_000_000_000)].map {
+            DeveloperBuildFolder(url: url.appendingPathComponent($0.0), name: $0.0, kind: .node, bytes: $0.1, partial: false, sharesFiles: false)
+        }
+        let project = DeveloperFoundProject(url: url, kinds: [.node], buildFolders: folders, lastChanged: Date().addingTimeInterval(-90 * 86_400))
+        let model = RoomDeveloperModel(access: RoomFileAccess(defaults: defaults), defaults: defaults, home: home)
+        model.setKeepsDependencies(true, of: url.path)
+        model.debugInstall(projects: DeveloperProjectScan(projects: [project], partial: false))
+        #expect(model.buildSelection == [url.path] && model.selectedBuildBytes == 1_000_000_000)
+        model.setKeepsDependencies(false, of: url.path)
+        #expect(model.buildSelection.isEmpty && model.selectedBuildBytes == 0)
+    }
+
+    @Test func projectsThatNoLongerExistMakeRoomWhenTheKeepListIsFull() throws {
+        let suite = "RoomKeptPrune-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(suite)) }
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let model = RoomDeveloperModel(access: RoomFileAccess(defaults: defaults), defaults: defaults, home: home)
+        let real = URL(fileURLWithPath: "/Users/sample/code/real", isDirectory: true)
+        model.debugInstall(projects: DeveloperProjectScan(projects: [
+            DeveloperFoundProject(url: real, kinds: [.node], buildFolders: [], lastChanged: nil)], partial: false))
+        for index in 0..<RoomDeveloperModel.keptDependencyLimit { #expect(model.setKeepsDependencies(true, of: "/gone/p\(index)")) }
+        #expect(model.setKeepsDependencies(true, of: real.path))
+        #expect(model.keptDependencyProjects == [real.path])
     }
 }

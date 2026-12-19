@@ -155,10 +155,18 @@ final class RoomDeveloperModel {
     @discardableResult
     func setKeepsDependencies(_ keep: Bool, of projectID: String) -> Bool {
         if keep {
+            if !keptDependencyProjects.contains(projectID), keptDependencyProjects.count >= Self.keptDependencyLimit,
+               let found = projectScan?.projects {
+                // Projects that no longer exist make room first.
+                let present = Set(found.map(\.id))
+                keptDependencyProjects.formIntersection(present)
+            }
             guard keptDependencyProjects.contains(projectID) || keptDependencyProjects.count < Self.keptDependencyLimit else { return false }
             keptDependencyProjects.insert(projectID)
         } else {
             keptDependencyProjects.remove(projectID)
+            // The person ticked the builds, not the dependencies that come back with them.
+            tickedProjects.remove(projectID)
         }
         defaults.set(keptDependencyProjects.sorted(), forKey: Self.keptDependencyKey)
         reconcileBuildSelection()
