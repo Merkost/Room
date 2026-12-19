@@ -143,7 +143,27 @@ final class RoomDeveloperModel {
     /// Projects whose build folders are ticked, by project path.
     private var tickedProjects: Set<String> = []
     var keepDependencies = false
+    /// Projects whose dependencies are kept whatever the general switch says; the rest can still be cleared.
+    private(set) var keptDependencyProjects: Set<String> = []
+    static let keptDependencyKey = "RoomKeptDependencyProjects"
+    static let keptDependencyLimit = 500
     var ignoreStore: RoomIgnoreStore?
+
+    func keepsDependencies(of projectID: String) -> Bool { keepDependencies || keptDependencyProjects.contains(projectID) }
+
+    /// Remembers that one project's dependencies stay. Returns false when the list is full.
+    @discardableResult
+    func setKeepsDependencies(_ keep: Bool, of projectID: String) -> Bool {
+        if keep {
+            guard keptDependencyProjects.contains(projectID) || keptDependencyProjects.count < Self.keptDependencyLimit else { return false }
+            keptDependencyProjects.insert(projectID)
+        } else {
+            keptDependencyProjects.remove(projectID)
+        }
+        defaults.set(keptDependencyProjects.sorted(), forKey: Self.keptDependencyKey)
+        reconcileBuildSelection()
+        return true
+    }
 
     var buildProtections: [RoomProtectionPath] {
         RoomSortKeep.currentPaths(sortKeeps?.records ?? [], at: Date())
@@ -153,7 +173,8 @@ final class RoomDeveloperModel {
     var suggestedProjects: Set<String> {
         guard buildFoldersState != .stopped else { return [] }
         return RoomDeveloperBuildFolders.suggested(projectScan, now: Date(), keeps: sortKeeps?.records ?? [],
-                                                    ignored: ignoreStore?.rules ?? [], keepDependencies: keepDependencies)
+                                                    ignored: ignoreStore?.rules ?? [], keepDependencies: keepDependencies,
+                                                    keptProjects: keptDependencyProjects)
     }
 
     /// Read through the current rules, even in the turn before the window has reconciled its ticks.
@@ -162,7 +183,7 @@ final class RoomDeveloperModel {
         let paths = buildProtections
         return Set((projectScan?.projects ?? []).filter {
             tickedProjects.contains($0.id) && !RoomDeveloperBuildFolders.overlaps($0, keptPaths: paths)
-                && !RoomDeveloperBuildFolders.movable($0, keepingDependencies: keepDependencies).isEmpty
+                && !RoomDeveloperBuildFolders.movable($0, keepingDependencies: keepDependencies, keptProjects: keptDependencyProjects).isEmpty
         }.map(\.id))
     }
 
@@ -264,6 +285,7 @@ final class RoomDeveloperModel {
         comparesWorktreeAssets = defaults.object(forKey: Self.compareAssetsKey) as? Bool ?? true
         #endif
         skippedPaths = defaults.stringArray(forKey: "RoomDeveloperSkipped") ?? []
+        keptDependencyProjects = Set((defaults.stringArray(forKey: Self.keptDependencyKey) ?? []).prefix(Self.keptDependencyLimit))
         let engine = DeveloperResourcesEngine()
         self.scanResources = scanner ?? { request, progress in await engine.scan(request: request, progress: progress) }
         records = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([RoleRecord].self, from: $0) } ?? []
@@ -788,7 +810,7 @@ final class RoomDeveloperModel {
 
     func toggleBuildFolders(_ projectID: String) {
         guard !isScanning, let project = projectScan?.projects.first(where: { $0.id == projectID }),
-              !RoomDeveloperBuildFolders.movable(project, keepingDependencies: keepDependencies).isEmpty,
+              !RoomDeveloperBuildFolders.movable(project, keepingDependencies: keepDependencies, keptProjects: keptDependencyProjects).isEmpty,
               !RoomDeveloperBuildFolders.overlaps(project, keptPaths: buildProtections) else { return }
         if tickedProjects.remove(projectID) == nil { tickedProjects.insert(projectID) }
     }
@@ -801,14 +823,15 @@ final class RoomDeveloperModel {
     }
 
     var selectedBuildBytes: Int64 {
-        RoomDeveloperBuildFolders.bytes(projectScan, selection: buildSelection, keepingDependencies: keepDependencies)
+        RoomDeveloperBuildFolders.bytes(projectScan, selection: buildSelection, keepingDependencies: keepDependencies,
+                                        keptProjects: keptDependencyProjects)
     }
 
     /// The ticked folders, for the review sheet.
     var selectedBuildFolders: [(url: URL, project: URL, name: String, bytes: Int64)] {
         let selection = buildSelection
         return (projectScan?.projects ?? []).filter { selection.contains($0.id) }.flatMap { project in
-            RoomDeveloperBuildFolders.movable(project, keepingDependencies: keepDependencies)
+            RoomDeveloperBuildFolders.movable(project, keepingDependencies: keepDependencies, keptProjects: keptDependencyProjects)
                 .map { ($0.url, project.url, project.name + " · " + $0.name, $0.bytes) }
         }
     }

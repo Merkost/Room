@@ -29,10 +29,12 @@ nonisolated enum RoomDeveloperBuildFolders {
     }
 
     static func suggested(_ scan: DeveloperProjectScan?, now: Date, keeps: [RoomSortKeep] = [],
-                          ignored: [RoomIgnoreRule] = [], keepDependencies: Bool = false) -> Set<String> {
+                          ignored: [RoomIgnoreRule] = [], keepDependencies: Bool = false,
+                          keptProjects: Set<String> = []) -> Set<String> {
         let protected = RoomSortKeep.currentPaths(keeps, at: now) + ignored.map { RoomProtectionPath($0.path) }
         return Set((scan?.projects ?? []).filter {
-            eligible($0, now: now, protected: protected) && !movable($0, keepingDependencies: keepDependencies).isEmpty
+            eligible($0, now: now, protected: protected)
+                && !movable($0, keepingDependencies: keepDependencies, keptProjects: keptProjects).isEmpty
         }.map(\.id))
     }
 
@@ -44,16 +46,20 @@ nonisolated enum RoomDeveloperBuildFolders {
         }
     }
 
-    static func movable(_ project: DeveloperFoundProject, keepingDependencies: Bool) -> [DeveloperBuildFolder] {
-        project.buildFolders.filter {
+    /// `keptProjects` are projects whose dependencies stay whatever the general switch says.
+    static func movable(_ project: DeveloperFoundProject, keepingDependencies: Bool,
+                        keptProjects: Set<String> = []) -> [DeveloperBuildFolder] {
+        let keeping = keepingDependencies || keptProjects.contains(project.id)
+        return project.buildFolders.filter {
             $0.bytes > 0 && $0.content != .unknown && $0.content != .archives
-                && (!keepingDependencies || $0.content.canRebuildOffline)
+                && (!keeping || $0.content.canRebuildOffline)
         }
     }
 
-    static func bytes(_ scan: DeveloperProjectScan?, selection: Set<String>, keepingDependencies: Bool = false) -> Int64 {
+    static func bytes(_ scan: DeveloperProjectScan?, selection: Set<String>, keepingDependencies: Bool = false,
+                      keptProjects: Set<String> = []) -> Int64 {
         sum((scan?.projects ?? []).filter { selection.contains($0.id) }.flatMap {
-            movable($0, keepingDependencies: keepingDependencies).map(\.bytes)
+            movable($0, keepingDependencies: keepingDependencies, keptProjects: keptProjects).map(\.bytes)
         })
     }
 

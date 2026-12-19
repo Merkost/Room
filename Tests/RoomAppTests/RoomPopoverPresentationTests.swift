@@ -41,10 +41,41 @@ struct RoomPopoverPresentationTests {
 
     private func make(input: RoomMenuBarInput? = nil, capacity: Int64 = 994_000_000_000,
                       swap: Int64? = nil, showSwap: Bool = false,
-                      caches: RoomCachesCheck? = nil, room: RoomRoomsModel.State = .empty) -> RoomPopoverPresentation {
+                      caches: RoomCachesCheck? = nil, room: RoomRoomsModel.State = .empty,
+                      drop: RoomFreeSpaceTrend.Drop? = nil, week: RoomVolumeChange = .tracking) -> RoomPopoverPresentation {
         RoomPopoverPresentation.make(input: input ?? self.input, diskCapacityBytes: capacity,
                                      swapBytes: swap, showSwap: showSwap, caches: caches, room: room,
-                                     now: now, calendar: calendar, format: format, formatSize: size)
+                                     now: now, calendar: calendar, drop: drop, weekChange: week,
+                                     format: format, formatSize: size)
+    }
+
+    @Test func freeSpaceSaysWhatItDidLatelyOnlyWhenItMovedEnough() {
+        #expect(make().disk.change == nil)
+        #expect(make(week: .tracking).disk.change == nil)
+        #expect(make(week: .volumeChanged).disk.change == nil)
+        #expect(make(week: .since(label: "Monday", usedBytes: 900_000_000)).disk.change == nil)
+        #expect(make(week: .since(label: "Monday", usedBytes: -900_000_000)).disk.change == nil)
+
+        let less = make(week: .since(label: "Monday", usedBytes: 6_000_000_000)).disk
+        #expect(less.change == .init(text: "6 GB less free than Monday", urgent: false))
+        #expect(less.accessibilityLabel.hasSuffix("6 GB less free than Monday."))
+        let more = make(week: .since(label: "Tuesday", usedBytes: -3_000_000_000)).disk.change
+        #expect(more == .init(text: "3 GB more free than Tuesday", urgent: false))
+    }
+
+    @Test func aFallThatIsStillHappeningComesFirstAndIsUrgent() {
+        let drop = RoomFreeSpaceTrend.Drop(bytes: 6_000_000_000, since: now.addingTimeInterval(-600), now: now)
+        let output = make(drop: drop, week: .since(label: "Monday", usedBytes: 20_000_000_000))
+        #expect(output.disk.change?.urgent == true)
+        #expect(output.disk.change?.text.hasPrefix("Free space fell 6 GB") == true)
+        #expect(output.strings.contains(output.disk.change?.text ?? ""))
+    }
+
+    @Test func noFigureIsOfferedWhenFreeSpaceCannotBeRead() {
+        var unreadable = input
+        unreadable.diskFreeBytes = nil
+        let drop = RoomFreeSpaceTrend.Drop(bytes: 6_000_000_000, since: now.addingTimeInterval(-600), now: now)
+        #expect(make(input: unreadable, drop: drop).disk.change == nil)
     }
 
     /// Free space, then the one next step, then memory and the pinned folder, then the quiet footer.

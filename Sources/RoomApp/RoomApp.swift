@@ -134,6 +134,10 @@ struct RoomApp: App {
                     }, openCaches: {
                         navigation.select(.clean)
                         openMainWindow()
+                    }, openOverview: {
+                        navigation.select(.overview)
+                        insights.requestedSpace = true
+                        openMainWindow()
                     })
                     insights.onFreeSpaceSample = RoomGrowthScheduler.shared.observedFreeSpace
                     RoomGrowthScheduler.shared.configure(open: {

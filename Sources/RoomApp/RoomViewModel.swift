@@ -983,7 +983,8 @@ final class RoomViewModel {
         let bytes = report.groups.filter { !RoomIgnoreFilter.isIgnored(rootPath: $0.rootURL.path, rules: rules) }
             .flatMap(\.eligibleEntries).filter { !RoomIgnoreFilter.keeps(path: $0.url.path, rules: rules) }
             .reduce(Int64(0)) { $0 + $1.byteCount }
-        return RoomWeeklyCheckRecord(at: report.scannedAt, eligibleBytes: bytes, partial: report.isPartial, scope: "quick")
+        return RoomWeeklyCheckRecord(at: report.scannedAt, eligibleBytes: bytes, partial: report.isPartial, scope: "quick",
+                                     freeBytes: (try? RoomVolumeCapacity.read())??.freeBytes)
     }
     #endif
 

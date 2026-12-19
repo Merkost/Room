@@ -68,7 +68,8 @@ struct RoomDeveloperView: View {
     private var page: RoomDeveloperPage {
         .make(headline: model.headline, worktreesBytes: worktreesBytes, projects: projectCount,
               clearable: canTick ? RoomDeveloperBuildFolders.bytes(model.projectScan, selection: model.suggestedProjects,
-                                                                       keepingDependencies: model.keepDependencies) : 0)
+                                                                       keepingDependencies: model.keepDependencies,
+                                                                       keptProjects: model.keptDependencyProjects) : 0)
     }
 
     /// Projects of every kind: the build-folder search and the Gradle and Xcode review, counted once.
@@ -324,7 +325,8 @@ struct RoomDeveloperView: View {
     private func rows(_ kind: RoomDeveloperPage.Kind) -> [RoomDeveloperLargestRow] {
         switch kind {
         case .projects: RoomDeveloperLargest.projects(model.summary, scan: model.projectScan, suggestions: model.suggestedProjects,
-                                                          keepDependencies: model.keepDependencies)
+                                                          keepDependencies: model.keepDependencies,
+                                                          keptProjects: model.keptDependencyProjects)
         case .devices: RoomDeveloperLargest.devices(model.devicesReport)
         case .storage: RoomDeveloperLargest.storage(model.storageReport)
         case .aiTools: RoomDeveloperLargest.aiTools(model.aiToolsReport)
@@ -437,7 +439,25 @@ struct RoomDeveloperView: View {
         .padding(.horizontal, RoomTokens.Space.row)
         .roomRowHover()
         .padding(.horizontal, -RoomTokens.Space.row)
-        .contextMenu { finderItem(row.path) }
+        .contextMenu {
+            finderItem(row.path)
+            keepDependenciesItem(projectID: row.id)
+        }
+    }
+
+    /// Keeps one project's dependencies out of every pick, or lets them go again. Shown only where there are some.
+    @ViewBuilder private func keepDependenciesItem(projectID: String) -> some View {
+        if let project = model.projectScan?.projects.first(where: { $0.id == projectID }) {
+            let kept = model.keptDependencyProjects.contains(project.id)
+            let hasDependencies = project.buildFolders.contains {
+                $0.bytes > 0 && $0.content != .unknown && $0.content != .archives && !$0.content.canRebuildOffline
+            }
+            if kept || hasDependencies {
+                Button(kept ? "Clear dependencies too" : "Keep dependencies") {
+                    model.setKeepsDependencies(!kept, of: project.id)
+                }
+            }
+        }
     }
 
     /// A project with build folders: the tick says whether they go in the review.
@@ -445,7 +465,7 @@ struct RoomDeveloperView: View {
                          on: Bool, protected: [RoomProtectionPath], precise: Bool) -> some View {
         let project = model.projectScan?.projects.first { $0.id == row.id }
         let held = project.map { RoomDeveloperBuildFolders.overlaps($0, keptPaths: protected) } ?? true
-        let folders = project.map { RoomDeveloperBuildFolders.movable($0, keepingDependencies: model.keepDependencies) } ?? []
+        let folders = project.map { RoomDeveloperBuildFolders.movable($0, keepingDependencies: model.keepDependencies, keptProjects: model.keptDependencyProjects) } ?? []
         // A ticked row whose size is all build folders shows the decimal its total needs to add up.
         let value = on && row.bytes == row.buildBytes && precise ? RoomFormat.precise(row.bytes) : nil
         return Button { model.toggleBuildFolders(row.id) } label: {
@@ -471,6 +491,7 @@ struct RoomDeveloperView: View {
         .accessibilityHint(held ? "Protected by your rules" : "Toggles this project's build folders in the review")
         .contextMenu {
             finderItem(row.path)
+            keepDependenciesItem(projectID: row.id)
             ForEach(Array(folders.enumerated()), id: \.element.id) { index, folder in
                 let name = hide.masksNow ? "folder \(index + 1)" : folder.name
                 Button("Show \(name) in Finder") {

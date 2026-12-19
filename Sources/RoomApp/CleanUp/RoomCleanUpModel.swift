@@ -100,7 +100,8 @@ extension RoomCleanUpModel {
             RoomDeveloperBuildFolders.eligible($0, now: now, protected: protected) && developer.buildFoldersState != .stopped
         }
             .compactMap { project -> RoomCleanUpItem? in
-                let folders = RoomDeveloperBuildFolders.movable(project, keepingDependencies: developer.keepDependencies)
+                let folders = RoomDeveloperBuildFolders.movable(project, keepingDependencies: developer.keepDependencies,
+                                                                  keptProjects: developer.keptDependencyProjects)
                 let bytes = RoomDeveloperBuildFolders.sum(folders.map(\.bytes))
                 guard bytes > 0 else { return nil }
                 return RoomCleanUpItem(id: Self.build + project.id, part: .builds, name: "\(project.name) builds",
@@ -209,7 +210,12 @@ extension RoomCleanUpModel {
             let protected = keptPaths + ignored.map { RoomProtectionPath($0.path) }
             for project in developer.projectScan?.projects ?? []
             where RoomDeveloperBuildFolders.eligible(project, now: now, protected: protected) {
-                items.append(.project(id: Self.build + project.id, folders: project.buildFolders))
+                // A project whose dependencies the person keeps offers only what rebuilds offline.
+                let folders = developer.keptDependencyProjects.contains(project.id)
+                    ? RoomDeveloperBuildFolders.movable(project, keepingDependencies: false, keptProjects: developer.keptDependencyProjects)
+                    : project.buildFolders
+                guard !folders.isEmpty else { continue }
+                items.append(.project(id: Self.build + project.id, folders: folders))
             }
         }
         return items
@@ -260,7 +266,8 @@ extension RoomCleanUpModel {
             developer.buildFoldersState != .stopped && RoomDeveloperBuildFolders.eligible(project, now: now, protected: protected)
                 && (picked?.contains(Self.build + project.id) ?? selected.contains(project.id))
         }.flatMap { project in
-            RoomDeveloperBuildFolders.movable(project, keepingDependencies: keepDependencies ?? developer.keepDependencies)
+            RoomDeveloperBuildFolders.movable(project, keepingDependencies: keepDependencies ?? developer.keepDependencies,
+                                              keptProjects: developer.keptDependencyProjects)
                 .map { ($0.url, project.url, project.name + " · " + $0.name, $0.bytes) }
         }
         let chosen = found.filter { $0.tickable && (picked?.contains(Self.found + $0.id) ?? cache.found.isTicked($0)) }

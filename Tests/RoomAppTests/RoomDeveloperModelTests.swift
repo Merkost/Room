@@ -24,4 +24,30 @@ struct RoomDeveloperModelTests {
         let contents = try String(contentsOf: directory.appendingPathComponent("developer-unreferenced.json"), encoding: .utf8)
         #expect(!contents.contains(directory.path))
     }
+
+    @Test func keptDependencyProjectsPersistAndAreCapped() throws {
+        let suite = "RoomKeptDependencies-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(suite)) }
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let model = RoomDeveloperModel(access: RoomFileAccess(defaults: defaults), defaults: defaults, home: home)
+
+        #expect(!model.keepsDependencies(of: "/code/web"))
+        #expect(model.setKeepsDependencies(true, of: "/code/web"))
+        #expect(model.keepsDependencies(of: "/code/web") && !model.keepsDependencies(of: "/code/site"))
+        let again = RoomDeveloperModel(access: RoomFileAccess(defaults: defaults), defaults: defaults, home: home)
+        #expect(again.keptDependencyProjects == ["/code/web"])
+        model.keepDependencies = true
+        #expect(model.keepsDependencies(of: "/code/site"))
+        model.keepDependencies = false
+        #expect(model.setKeepsDependencies(false, of: "/code/web"))
+        #expect(model.keptDependencyProjects.isEmpty)
+
+        for index in 0..<RoomDeveloperModel.keptDependencyLimit { #expect(model.setKeepsDependencies(true, of: "/code/p\(index)")) }
+        #expect(!model.setKeepsDependencies(true, of: "/code/one-too-many"))
+        #expect(model.setKeepsDependencies(true, of: "/code/p0"))
+        #expect(model.keptDependencyProjects.count == RoomDeveloperModel.keptDependencyLimit)
+    }
 }

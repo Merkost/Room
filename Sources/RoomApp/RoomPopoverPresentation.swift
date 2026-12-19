@@ -9,6 +9,14 @@ nonisolated struct RoomPopoverPresentation: Equatable, Sendable {
         let usedFraction: Double?
         let belowGoal: Bool
         let accessibilityLabel: String
+        /// What free space did lately, when it moved enough to say: a fast fall first, else the change since Monday.
+        var change: Change? = nil
+    }
+
+    nonisolated struct Change: Equatable, Sendable {
+        let text: String
+        /// A fall that is still happening reads as a warning.
+        let urgent: Bool
     }
 
     nonisolated struct Memory: Equatable, Sendable {
@@ -52,6 +60,7 @@ nonisolated struct RoomPopoverPresentation: Equatable, Sendable {
     var strings: [String] {
         var strings = [disk.value, disk.caption]
         if let goal = disk.goalCaption { strings.append(goal) }
+        if let change = disk.change { strings.append(change.text) }
         strings += [action.title, action.caption, memory.value, memory.caption]
         if let status = memory.status { strings.append(status) }
         if let swap = memory.swapCaption { strings.append(swap) }
@@ -63,11 +72,26 @@ nonisolated struct RoomPopoverPresentation: Equatable, Sendable {
                      swapBytes: Int64? = nil, showSwap: Bool = false,
                      caches: RoomCachesCheck? = nil, room: RoomRoomsModel.State = .empty,
                      now: Date = Date(), calendar: Calendar = .current,
+                     drop: RoomFreeSpaceTrend.Drop? = nil, weekChange: RoomVolumeChange = .tracking,
                      format: RoomMenuBarFormat, formatSize: (Int64) -> String) -> Self {
-        Self(disk: disk(input: input, capacity: diskCapacityBytes, format: format.disk),
+        var card = disk(input: input, capacity: diskCapacityBytes, format: format.disk)
+        if card.usedFraction != nil, let line = change(drop: drop, week: weekChange, format: formatSize) {
+            card = Disk(value: card.value, caption: card.caption, goalCaption: card.goalCaption, usedFraction: card.usedFraction,
+                        belowGoal: card.belowGoal, accessibilityLabel: "\(card.accessibilityLabel) \(line.text).", change: line)
+        }
+        return Self(disk: card,
              action: action(caches, now: now, calendar: calendar, format: formatSize),
              memory: memory(input: input, swapBytes: swapBytes, showSwap: showSwap, format: format.memory),
              room: roomCard(room, now: now, calendar: calendar, format: formatSize))
+    }
+
+    /// One quiet line under the free space. A fall that is still happening beats the change since Monday; under a
+    /// gigabyte of movement nothing is said.
+    static func change(drop: RoomFreeSpaceTrend.Drop?, week: RoomVolumeChange, format: (Int64) -> String) -> Change? {
+        if let drop { return Change(text: drop.line(hidden: false), urgent: true) }
+        guard case .since(let label, let used) = week, abs(used) >= 1_000_000_000 else { return nil }
+        let text = used < 0 ? "\(format(-used)) more free than \(label)" : "\(format(used)) less free than \(label)"
+        return Change(text: text, urgent: false)
     }
 
     private static func action(_ check: RoomCachesCheck?, now: Date, calendar: Calendar,

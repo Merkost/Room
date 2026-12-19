@@ -24,6 +24,8 @@ struct RoomMenuBarView: View {
             diskCapacityBytes: insights.diskCapacityBytes,
             swapBytes: insights.memoryReport.flatMap(RoomMonitorPresentation.measuredSwap), showSwap: showSwap,
             caches: cacheModel.cachesCheckStore.check, room: rooms.state,
+            drop: insights.freeSpaceTrend.drop(now: Date()),
+            weekChange: insights.volumeHistory.log.change(now: Date(), calendar: .current),
             format: RoomMenuBarFormat.live,
             formatSize: RoomFormat.gb)
     }
@@ -82,6 +84,11 @@ struct RoomMenuBarView: View {
                 if let goal = disk.goalCaption {
                     maskedCaption(goal)
                         .foregroundStyle(disk.belowGoal ? RoomTokens.Status.elevated : RoomTokens.Ink.secondary)
+                }
+                if let change = disk.change {
+                    maskedCaption(change.text)
+                        .foregroundStyle(change.urgent ? RoomTokens.Status.elevated : RoomTokens.Ink.secondary)
+                        .contentTransition(.numericText())
                 }
             }
             .padding(.horizontal, 2)

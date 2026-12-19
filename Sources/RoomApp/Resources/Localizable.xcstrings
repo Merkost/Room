@@ -1335,6 +1335,17 @@
         }
       }
     },
+    "weekly.body.free": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Free space is also down %@. Review in Room."
+          }
+        }
+      }
+    },
     "weekly.body": {
       "extractionState": "manual",
       "localizations": {
@@ -1353,6 +1364,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Caches grew this week."
+          }
+        }
+      }
+    },
+    "weekly.title.free": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Free space fell %@ this week."
+          }
+        }
+      }
+    },
+    "weekly.title.free.hidden": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Free space fell this week."
           }
         }
       }

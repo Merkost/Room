@@ -278,8 +278,8 @@ struct RoomAlertSettingsView: View {
                 .disabled(growth.permissionPending)
                 .accessibilityIdentifier("RoomGrowthAlerts")
                 Toggle(isOn: Binding(get: { weeklyCheck.enabled || weeklyCheck.permissionPending }, set: { weeklyCheck.setEnabled($0) })) {
-                    Text("Tell me when caches grow")
-                    Text("Looks once a week.")
+                    Text("Tell me about my week")
+                    Text("Once a week: caches that grew, or free space that fell. Nothing when it was quiet.")
                 }
                 .disabled(weeklyCheck.permissionPending)
                 .accessibilityIdentifier("RoomWeeklyCachesCheck")

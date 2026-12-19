@@ -10,6 +10,7 @@ final class RoomWeeklyCheckScheduler {
     static let enabledKey = "RoomWeeklyCheckEnabled"
     static let thresholdKey = "RoomWeeklyThresholdGB"
     static let notificationID = "room.weekly-caches"
+    static let freeNotificationID = "room.weekly-free"
 
     private(set) var enabled: Bool
     private(set) var permissionDenied = false
@@ -42,9 +43,11 @@ final class RoomWeeklyCheckScheduler {
         thresholdGB = min(max(stored, RoomWeeklyCheck.thresholdRangeGB.lowerBound), RoomWeeklyCheck.thresholdRangeGB.upperBound)
     }
 
-    func configure(source: @escaping () async -> RoomWeeklyCheckRecord?, openCaches: @escaping () -> Void) {
+    func configure(source: @escaping () async -> RoomWeeklyCheckRecord?, openCaches: @escaping () -> Void,
+                   openOverview: @escaping () -> Void) {
         self.source = source
         RoomNotificationRouter.shared.handlers[Self.notificationID] = openCaches
+        RoomNotificationRouter.shared.handlers[Self.freeNotificationID] = openOverview
         guard !didConfigure else { return }
         didConfigure = true
         guard enabled else { return }
@@ -122,6 +125,26 @@ final class RoomWeeklyCheckScheduler {
         return String.localizedStringWithFormat(template, RoomFormat.gb(growth))
     }
 
+    /// What the week's check says, if anything: caches that grew come first and open Clean Up; free space lost on its own
+    /// opens Overview. With Hide on, no figure appears. A quiet week says nothing.
+    static func notice(growth: Int64?, freeLost: Int64?, hideSizes: Bool) -> (id: String, title: String, body: String)? {
+        let review = String(localized: "weekly.body", defaultValue: "Review in Room.", bundle: RoomCopy.bundle)
+        if let growth {
+            var body = review
+            if let freeLost, !hideSizes {
+                let template = String(localized: "weekly.body.free", defaultValue: "Free space is also down %@. Review in Room.", bundle: RoomCopy.bundle)
+                body = String.localizedStringWithFormat(template, RoomFormat.gb(freeLost))
+            }
+            return (notificationID, title(growth: growth, hideSizes: hideSizes), body)
+        }
+        guard let freeLost else { return nil }
+        if hideSizes {
+            return (freeNotificationID, String(localized: "weekly.title.free.hidden", defaultValue: "Free space fell this week.", bundle: RoomCopy.bundle), review)
+        }
+        let template = String(localized: "weekly.title.free", defaultValue: "Free space fell %@ this week.", bundle: RoomCopy.bundle)
+        return (freeNotificationID, String.localizedStringWithFormat(template, RoomFormat.gb(freeLost)), review)
+    }
+
     private func run() async {
         guard enabled, !running else { return }
         running = true
@@ -130,12 +153,15 @@ final class RoomWeeklyCheckScheduler {
         let previous = await writer.store.load(RoomWeeklyCheckRecord.self, from: .weeklyCheck)
         guard enabled, !previous.isReadOnly else { return }
         writer.submit(current, to: .weeklyCheck)
-        guard let growth = RoomWeeklyCheck.growthToReport(previous: previous.value, current: current,
-                                    thresholdBytes: Int64(thresholdGB) * 1_000_000_000) else { return }
+        let threshold = Int64(thresholdGB) * 1_000_000_000
+        let growth = RoomWeeklyCheck.growthToReport(previous: previous.value, current: current, thresholdBytes: threshold)
+        let freeLost = RoomWeeklyCheck.freeSpaceLost(previous: previous.value, current: current, thresholdBytes: threshold)
+        guard let notice = Self.notice(growth: growth, freeLost: freeLost,
+                                       hideSizes: defaults.bool(forKey: RoomHideControl.preferenceKey)) else { return }
         let content = UNMutableNotificationContent()
-        content.title = Self.title(growth: growth, hideSizes: defaults.bool(forKey: RoomHideControl.preferenceKey))
-        content.body = String(localized: "weekly.body", defaultValue: "Review in Room.", bundle: RoomCopy.bundle)
-        let request = UNNotificationRequest(identifier: Self.notificationID, content: content, trigger: nil)
+        content.title = notice.title
+        content.body = notice.body
+        let request = UNNotificationRequest(identifier: notice.id, content: content, trigger: nil)
         do { try await UNUserNotificationCenter.current().add(request) }
         catch {
             RoomStateStore.logger.error("Could not post weekly check: \(error.localizedDescription, privacy: .private)")
