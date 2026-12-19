@@ -41,14 +41,30 @@ public struct SpacePlace: Equatable, Sendable {
     public let atLeast: Bool
     /// Whether macOS usually counts it as System Data.
     public let isSystemData: Bool
+    /// The folders inside that take the most, by name. Names are the person's.
+    public var largest: String?
 
-    public init(id: String, title: String, note: String, bytes: Int64, atLeast: Bool = false, isSystemData: Bool = true) {
+    public init(id: String, title: String, note: String, bytes: Int64, atLeast: Bool = false, isSystemData: Bool = true,
+                largest: String? = nil) {
         self.id = id
         self.title = title
         self.note = note
         self.bytes = bytes
         self.atLeast = atLeast
         self.isSystemData = isSystemData
+        self.largest = largest
+    }
+
+    /// Smaller folders say nothing about where the space went.
+    public static let namedBytes: Int64 = 100_000_000
+
+    /// "Largest: a 6 GB · b 905 MB", up to three, or nil when none is large enough to name.
+    public static func largestLine(_ sizes: [(name: String, bytes: Int64)], format: (Int64) -> String) -> String? {
+        let named = sizes.filter { $0.bytes >= namedBytes }
+            .sorted { $0.bytes == $1.bytes ? $0.name < $1.name : $0.bytes > $1.bytes }
+            .prefix(3)
+        guard !named.isEmpty else { return nil }
+        return "Largest: " + named.map { "\($0.name) \(format($0.bytes))" }.joined(separator: " · ")
     }
 }
 
@@ -62,6 +78,8 @@ public struct SpacePart: Identifiable, Equatable, Sendable {
     public var isSystemData = false
     /// Whether it was measured by the scan of the home folder.
     public var isHome = false
+    /// Named folders inside, for the places outside home that list them.
+    public var largest: String?
 
     public init(id: String, title: String, note: String, bytes: Int64, atLeast: Bool = false, isSystemData: Bool = false,
                 isHome: Bool = false) {
@@ -104,8 +122,10 @@ public struct SpaceReport: Equatable, Sendable {
                                    bytes: volumes.vm, isSystemData: true))
         }
         parts += places.map {
-            SpacePart(id: $0.id, title: $0.title, note: $0.note, bytes: $0.bytes, atLeast: $0.atLeast,
-                      isSystemData: $0.isSystemData)
+            var part = SpacePart(id: $0.id, title: $0.title, note: $0.note, bytes: $0.bytes, atLeast: $0.atLeast,
+                                 isSystemData: $0.isSystemData)
+            part.largest = $0.largest
+            return part
         }
         parts = parts.filter { $0.bytes > 0 }.sorted { $0.bytes == $1.bytes ? $0.id < $1.id : $0.bytes > $1.bytes }
 
