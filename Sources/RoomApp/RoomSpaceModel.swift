@@ -44,6 +44,8 @@ nonisolated enum RoomSpaceReader {
         ("libraryDeveloper", "/Library/Developer", "Developer tools for all users", "Command line tools and simulator runtimes."),
         ("librarySupport", "/Library/Application Support", "App support for all users", "Kept by apps installed for everyone."),
         ("temporary", "/private/var/folders", "Temporary files", "macOS clears these itself, often after a restart."),
+        ("sharedTemporary", "/private/tmp", "Shared temporary folder",
+         "Work files tools and coding agents leave. macOS removes old ones; a tool still running may need its own."),
         ("homebrew", "/opt/homebrew", "Homebrew", "Installed packages. Remove them with Homebrew."),
         ("shared", "/Users/Shared", "Shared folder", "Files any user of this Mac can see."),
         ("assets", "/System/Library/AssetsV2", "macOS downloads", "Voices, dictionaries and language models macOS fetched."),
@@ -57,14 +59,35 @@ nonisolated enum RoomSpaceReader {
         return VolumeSpace.parse(list, container: container)
     }
 
+    /// Places measured folder by folder, so the largest can be named.
+    static let named: Set<String> = ["sharedTemporary"]
+
     static func place(_ entry: (id: String, path: String, title: String, note: String)) -> SpacePlace? {
         let url = URL(fileURLWithPath: entry.path, isDirectory: true)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        let measured = FolderSizer.allocated(url, deadline: Date().addingTimeInterval(20), isCancelled: { Task.isCancelled })
-        guard measured.bytes > 0 else { return nil }
-        return SpacePlace(id: entry.id, title: entry.title, note: entry.note, bytes: measured.bytes,
-                          atLeast: !measured.complete,
-                          isSystemData: !["applications", "shared", "homebrew"].contains(entry.id))
+        let deadline = Date().addingTimeInterval(20)
+        var bytes: Int64 = 0
+        var complete = true
+        var largest: String?
+        if named.contains(entry.id) {
+            var sizes: [(name: String, bytes: Int64)] = []
+            let children = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) ?? []
+            for child in children {
+                guard !Task.isCancelled, Date() < deadline else { complete = false; break }
+                let measured = FolderSizer.allocated(child, deadline: deadline, isCancelled: { Task.isCancelled })
+                bytes += measured.bytes
+                complete = complete && measured.complete
+                sizes.append((child.lastPathComponent, measured.bytes))
+            }
+            largest = SpacePlace.largestLine(sizes) { RoomFormat.gb($0) }
+        } else {
+            let measured = FolderSizer.allocated(url, deadline: deadline, isCancelled: { Task.isCancelled })
+            bytes = measured.bytes
+            complete = measured.complete
+        }
+        guard bytes > 0 else { return nil }
+        return SpacePlace(id: entry.id, title: entry.title, note: entry.note, bytes: bytes, atLeast: !complete,
+                          isSystemData: !["applications", "shared", "homebrew"].contains(entry.id), largest: largest)
     }
 
     private static func output(_ tool: String, _ arguments: [String]) -> Data? {

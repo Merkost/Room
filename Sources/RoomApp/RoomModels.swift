@@ -144,4 +144,6 @@ nonisolated struct RoomActivityItem: Identifiable, Sendable {
     var source: String?
     var device: UInt64?
     var restoreState: RoomRestoreState?
+    /// Device and inode when it moved. The same file back at its path was put back, not regrown.
+    var identity: FileIdentity?
 }

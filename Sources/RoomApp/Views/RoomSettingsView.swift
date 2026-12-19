@@ -221,6 +221,8 @@ private struct RoomGeneralSettingsView: View {
                 insights.volumeHistory.clearInMemory()
                 model.cachesCheckStore.clearInMemory()
                 model.descriptions.forget()
+                RoomRegrowthStore.shared.forget()
+                RoomBuildNeedStore.shared.forget()
                 #if !ROOM_APP_STORE
                 RoomGrowthScheduler.shared.forget()
                 #endif
@@ -271,7 +273,7 @@ struct RoomAlertSettingsView: View {
             Section {
                 Toggle(isOn: Binding(get: { growth.enabled || growth.permissionPending }, set: { growth.setEnabled($0) })) {
                     Text("Tell me when the disk is filling")
-                    Text("And what grew. Once a day at most, while Room is open.")
+                    Text("And what grew, or when a measured build may not fit. Once a day at most, while Room is open.")
                 }
                 .disabled(growth.permissionPending)
                 .accessibilityIdentifier("RoomGrowthAlerts")

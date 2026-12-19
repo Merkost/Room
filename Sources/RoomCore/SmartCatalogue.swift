@@ -96,15 +96,45 @@ extension CacheConfiguration {
         add("chatgpt-cache", "ChatGPT", "Library/Caches/com.openai.chat", category: "agents", symbol: "sparkle",
             processes: ["chatgpt"], consequence: "Downloaded images and web content are fetched again. Conversations stay in your account.")
 
+        // A match can improve an existing label and add process guards. It does
+        // not qualify a folder for a rule or replace the profile's own guards.
+        #if ROOM_APP_STORE
+        let installed = appBundles ?? []
+        #else
+        let installed = appBundles ?? (installedApps == nil ? InstalledApp.all(in: InstalledApp.standardFolders(home: home)) : [])
+        #endif
+        let bundles = Dictionary(grouping: installed, by: \.bundleID)
+        let copiesByID = Dictionary(grouping: installed, by: { $0.bundleID.lowercased() })
+        let index = InstalledFolderOwners(bundles: bundles)
+        func identity(_ folder: String, fallback: String, processes: [String], update: Bool = false)
+            -> (title: String, processes: [String]) {
+            let match = update ? index.updateMatch(folder) : index.match(folder)
+            if match.ambiguous {
+                let ids = match.conflictingIDs
+                let copies = ids.flatMap { copiesByID[$0] ?? [] }
+                let guards = processes + Array(ids) + copies.flatMap(\.processNames)
+                return (update ? "App update" : folder, Set(guards.map { $0.lowercased() }).sorted())
+            }
+            guard let id = match.bundleID, let title = match.candidates.first, let copies = bundles[id] else {
+                return (fallback, processes)
+            }
+            let guards = processes + [id] + copies.flatMap(\.processNames)
+            return (update ? "\(title) update" : title, Set(guards.map { $0.lowercased() }).sorted())
+        }
+        func update(_ name: String) -> (title: String, processes: [String]) {
+            let fallback = Self.updateOwner(name)
+            return identity(name, fallback: fallback.title, processes: fallback.processes, update: true)
+        }
+
         // App updates already downloaded: Squirrel's ShipIt folders and electron-updater's.
         for name in folders("Library/Caches") where name.hasSuffix(".ShipIt") || name.hasSuffix("-updater") {
-            let owner = Self.updateOwner(name)
+            let owner = update(name)
             add("update-" + CatalogueMetadata.stableID(name), owner.title, "Library/Caches/" + name, category: "apps",
                 symbol: "app", processes: owner.processes + ["shipit"],
                 consequence: "A downloaded app update. The app downloads it again if it still needs it; installed apps stay as they are.")
         }
         for name in folders("Library/Application Support/Caches") where name.hasSuffix("-updater") {
-            let owner = Self.updateOwner(name)
+            let owner = update(name)
             add("update-" + CatalogueMetadata.stableID("support/" + name), owner.title, "Library/Application Support/Caches/" + name,
                 category: "apps", symbol: "app", processes: owner.processes,
                 consequence: "A downloaded app update. The app downloads it again if it still needs it; installed apps stay as they are.")
@@ -125,6 +155,7 @@ extension CacheConfiguration {
             let parent = "Library/Application Support/" + name
             guard Self.isChromiumProfile(exists: { exists(parent + "/" + $0) }) else { continue }
             let app = Self.appIdentity(name, installed: apps)
+            let owner = identity(name, fallback: app.title, processes: app.processes)
             var profiles = [parent]
             for partition in folders(parent + "/Partitions").prefix(16) {
                 let path = parent + "/Partitions/" + partition
@@ -136,8 +167,8 @@ extension CacheConfiguration {
                 for folder in render + (editor && profile == parent ? ["CachedData", "CachedExtensionVSIXs"] : []) {
                     guard exists(profile + "/" + folder) else { continue }
                     add("app:" + CatalogueMetadata.stableID(name) + ":" + CatalogueMetadata.stableID(profile + "/" + folder),
-                        app.title, profile + "/" + folder, category: app.category, symbol: app.category == "agents" ? "sparkle" : "app",
-                        processes: app.processes,
+                        owner.title, profile + "/" + folder, category: app.category, symbol: app.category == "agents" ? "sparkle" : "app",
+                        processes: owner.processes,
                         consequence: "Downloaded web content and compiled graphics are recreated. The app’s documents, sign-in, settings and stored data stay.",
                         lock: location(parent + "/SingletonLock"))
                 }
@@ -147,12 +178,11 @@ extension CacheConfiguration {
         #if !ROOM_APP_STORE
         // Installed apps' own cache folders, offered and never ticked. Last, so every named rule keeps its folder.
         // Two copies of an app can share an identifier, so every one of their process names keeps the folder.
-        let bundles = Dictionary(grouping: appBundles ?? InstalledApp.all(in: InstalledApp.standardFolders(home: home)),
-                                 by: \.bundleID)
         for name in folders("Library/Caches") {
-            guard let apps = bundles[name], let title = apps.map(\.name).min(by: { ($0.count, $0) < ($1.count, $1) }),
-                  CacheRoot.isOfferableAppCacheName(name) else { continue }
-            let processes = Set(apps.flatMap { [$0.name, $0.executable].compactMap { $0 } }).sorted()
+            guard bundles[name] != nil, !index.isComponent(name), CacheRoot.isOfferableAppCacheName(name),
+                  let apps = copiesByID[name.lowercased()] else { continue }
+            let title = InstalledApp.cacheTitle(for: apps, identifier: name)
+            let processes = Set(apps.flatMap(\.processNames)).sorted()
             let root = CacheRoot.appCache(bundleID: name, title: title, processes: processes, home: home)
             guard !automaticContainerApprovalRequired(for: root.url, home: home),
                   CatalogueMetadata.hasPhysicalExistingAncestors(root.url), !taken(root.url) else { continue }
@@ -185,9 +215,8 @@ extension CacheConfiguration {
     }
 
     static func appNames(_ names: [String]) -> [String: String] {
-        var map: [String: String] = [:]
-        for name in names.sorted() where !appKey(name).isEmpty { map[appKey(name)] = map[appKey(name)] ?? name }
-        return map
+        Dictionary(grouping: Set(names.compactMap(FolderDescriber.safeOwner)), by: InstalledFolderOwners.nameKey)
+            .compactMapValues { $0.count == 1 ? $0.first : nil }
     }
 
     /// Folder names apps use that aren't the app's name, and the AI and developer apps among them.
@@ -214,7 +243,8 @@ extension CacheConfiguration {
         let lower = folder.lowercased()
         var processes = Set([lower, lower.replacingOccurrences(of: "-", with: " ")])
         // The installed app's own name reads better and is what its process is called.
-        let app = installed[appKey(folder)] ?? installed[appKey(folder.replacingOccurrences(of: "Plus", with: "+"))]
+        let app = installed[InstalledFolderOwners.nameKey(folder)]
+            ?? installed[InstalledFolderOwners.nameKey(folder.replacingOccurrences(of: "Plus", with: "+"))]
         if let app { processes.insert(app.lowercased()) }
         return (app ?? readable(folder), processes.sorted(), "apps")
     }

@@ -79,6 +79,26 @@ nonisolated enum RoomGoalRulerBridge {
         Int64(min(RoomGoalRuler.maximumGB, max(0, gb.rounded()))) * bytesPerGB
     }
 
+    /// Accept decimal Finder units when pasting. Bare numbers are gigabytes.
+    static func typedAmount(_ text: String, separator: String = Locale.current.decimalSeparator ?? ".") -> Int64? {
+        guard !separator.isEmpty, text.utf8.count <= 80 else { return nil }
+        var number = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let unit = number.suffix(2).lowercased()
+        if unit == "gb" || unit == "mb" {
+            number = number.dropLast(2).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let multiplier: Int64 = unit == "mb" ? 1_000_000 : bytesPerGB
+        let decimals = unit == "mb" ? 6 : 9
+        let parts = number.components(separatedBy: separator)
+        guard parts.count <= 2, parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy { $0.isASCII && $0.isNumber } }),
+              let whole = Int64(parts[0]), whole <= maximumGoalBytes / multiplier else { return nil }
+        let fraction = parts.count == 2 ? parts[1] : ""
+        guard fraction.count <= decimals,
+              let remainder = Int64(fraction + String(repeating: "0", count: decimals - fraction.count)) else { return nil }
+        let bytes = whole * multiplier + remainder
+        return bytes <= maximumGoalBytes ? bytes : nil
+    }
+
     static func stepAmount(_ bytes: Int64, key: Key) -> Int64 {
         let current = gb(bytes)
         let next: Double

@@ -9,6 +9,8 @@ struct RoomCleanupReviewSheet: View {
     var mapCleanup: RoomMapCleanup? = nil
     var spacePlan: RoomSpacePlanCacheReview? = nil
     var spacePlanScanIsCurrent: () -> Bool = { true }
+    var adjustPlan: (() -> Void)?
+    var planMoved: ((UUID) -> Void)?
     var canAccessMapCleanup: () -> Bool = { true }
     /// Set when the review is drawn in the window (`roomSheetOverlay`) rather than as a system sheet.
     var close: (() -> Void)? = nil
@@ -85,7 +87,15 @@ struct RoomCleanupReviewSheet: View {
                 .foregroundStyle(RoomTokens.Ink.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, RoomTokens.Space.tight)
-            if let gain { RoomReviewGain(disk: gain, reclaim: reclaim).padding(.top, RoomTokens.Space.group) }
+            if let gain {
+                RoomReviewGain(disk: gain, reclaim: reclaim, forPlan: spacePlan?.goal != nil).padding(.top, RoomTokens.Space.group)
+            }
+            if let goal = spacePlan?.goal, issue == nil, committed == nil {
+                RoomReviewTarget(goal: goal, reclaim: reclaim,
+                                 measuring: !selection.isEmpty && measurement?.0 != selection,
+                                 hasSelection: !selection.isEmpty,
+                                 adjust: review.canCancel && !model.isWorking ? adjustPlan : nil)
+            }
             if let summary = reclaim.summary {
                 RoomReclaimCaption(summary).padding(.top, RoomTokens.Space.tight)
             }
@@ -347,10 +357,11 @@ struct RoomCleanupReviewSheet: View {
                 }
                 await model.cleanMapSelection(mapCleanup, entryIDs: review.selectedEntryIDs)
             } else {
-                guard await moveCaches(review) != nil else {
+                guard let moved = await moveCaches(review) else {
                     committed = nil
                     return
                 }
+                if moved.trashedCount > 0 { planMoved?(moved.id) }
             }
             committed = nil
             #if ROOM_APP_STORE

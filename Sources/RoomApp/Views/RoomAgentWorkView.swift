@@ -217,7 +217,7 @@ struct RoomAgentWorkView: View {
         HStack(spacing: RoomTokens.Space.row) {
             Picker("Owner", selection: $owner) {
                 Text("All owners").tag(nil as AgentWorkOwner?)
-                ForEach([AgentWorkOwner.codex, .claude, .project], id: \.self) {
+                ForEach([AgentWorkOwner.codex, .claude, .t3, .project], id: \.self) {
                     Text(ownerTitle($0)).tag(Optional($0))
                 }
             }
@@ -738,11 +738,11 @@ private enum AgentWorkSheet: Identifiable {
 }
 
 private func ownerTitle(_ owner: AgentWorkOwner) -> String {
-    switch owner { case .codex: "Codex"; case .claude: "Claude"; case .project: "Project" }
+    switch owner { case .codex: "Codex"; case .claude: "Claude"; case .t3: "T3 Code"; case .project: "Project" }
 }
 
 private func ownerSymbol(_ owner: AgentWorkOwner) -> String {
-    switch owner { case .codex: "terminal"; case .claude: "sparkles"; case .project: "folder" }
+    switch owner { case .codex: "terminal"; case .claude: "sparkles"; case .t3: "rectangle.split.2x1"; case .project: "folder" }
 }
 
 private func branchTitle(_ item: AgentWorkItem, hidden: Bool) -> String {

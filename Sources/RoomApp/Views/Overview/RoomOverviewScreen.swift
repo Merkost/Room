@@ -65,7 +65,10 @@ struct RoomOverviewScreen: View {
     /// Everything Clean Up would list.
     var couldGo: [RoomCleanUpItem] = []
     var makeRoom: (() -> Void)? = nil
+    /// Make Room sized so free space covers a measured build.
+    var makeRoomForBuild: ((Int64) -> Void)? = nil
     var scan: RoomScanEverything? = nil
+    var worktreeSavings: Int64 = 0
     var openTrash: () -> Void = {}
     /// What Room moved that is still in Trash.
     var waitingBytes: Int64 = 0
@@ -74,6 +77,7 @@ struct RoomOverviewScreen: View {
 
     @State private var space = RoomSpaceModel()
     @State private var showsCoverage = false
+    @State private var showsGrowth = false
     @State private var showsHistory = false
     @State private var earlierMap: RoomStoredTree?
     @State private var showsSpace = false
@@ -107,10 +111,12 @@ struct RoomOverviewScreen: View {
     /// What there is to have on top of what is free.
     private var more: some View {
         Button { navigate(.clean) } label: {
-            RoomMaskable(RoomCleanUpList.destinations(couldGo).title)
+            RoomMaskable(RoomCleanUpList.destinations(couldGo).reviewTitle)
                 .font(RoomTokens.Typography.bodyStrong).foregroundStyle(accent.text)
                 .lineLimit(1).minimumScaleFactor(0.85)
-                .accessibilityElement(children: .combine)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(hide.masksNow ? Text("Files to review. Sizes hidden.")
+                                                  : Text(RoomCleanUpList.destinations(couldGo).reviewAccessibility))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -129,15 +135,107 @@ struct RoomOverviewScreen: View {
         }
     }
 
+    private var refreshesForDrop: Bool {
+        guard let volume = capacity?.volumeID, insights.diskMap.current?.volumeUUID == volume else { return false }
+        // Ready means a quick check against the last walk; anything else would be a full walk.
+        return insights.canQuickRefresh && insights.quickRefreshReady && !insights.isScanningDisk
+    }
+
+    /// Free space falling fast right now, from the readings Room already takes.
+    @ViewBuilder private var falling: some View {
+        if let drop = insights.freeSpaceTrend.drop(now: Date()) {
+            Button {
+                // A quick refresh shows which folders changed, but only of a map of this disk. Anything else
+                // would be a long scan the person did not ask for, so Disk Map opens and they choose.
+                if refreshesForDrop { insights.rescanDisk() }
+                navigate(.disk)
+            } label: {
+                HStack(spacing: RoomTokens.Space.tight) {
+                    Image(systemName: "arrow.down.right").accessibilityHidden(true)
+                    Text(drop.line(hidden: hide.masksNow))
+                    Image(systemName: "chevron.right").font(RoomTokens.Typography.micro).accessibilityHidden(true)
+                }
+                .font(RoomTokens.Typography.body.weight(.medium))
+                .foregroundStyle(RoomTokens.Status.elevated)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(refreshesForDrop ? "Opens Disk Map and refreshes it to show which folders changed." : "Opens Disk Map.")
+            .accessibilityHint(refreshesForDrop ? "Opens Disk Map and refreshes it" : "Opens Disk Map")
+            .accessibilityIdentifier("RoomOverviewFalling")
+        }
+    }
+
+    #if !ROOM_APP_STORE
+    /// A share cut short left a copy that differs from the file. Both stay; the person decides.
+    @ViewBuilder private var interruptedShare: some View {
+        let kept = RoomInterruptedShares.shared.kept
+        if !kept.isEmpty {
+            Button {
+                NSWorkspace.shared.activateFileViewerSelecting(RoomInterruptedShares.shared.files)
+            } label: {
+                HStack(spacing: RoomTokens.Space.tight) {
+                    Image(systemName: "doc.on.doc").accessibilityHidden(true)
+                    Text(kept.count == 1 ? "A share was cut short. Room kept a copy to check."
+                                         : "Shares were cut short. Room kept \(kept.count) copies to check.")
+                    Image(systemName: "chevron.right").font(RoomTokens.Typography.micro).accessibilityHidden(true)
+                }
+                .font(RoomTokens.Typography.body.weight(.medium))
+                .foregroundStyle(RoomTokens.Status.elevated)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(hide.masksNow)
+            .help("Shows the kept copy in Finder. Keep the version you want and delete the other.")
+            .accessibilityHint("Shows the kept copy in Finder")
+            .accessibilityIdentifier("RoomOverviewInterruptedShare")
+        }
+    }
+    #endif
+
+    /// A build measured in Developer that free space no longer covers.
+    @ViewBuilder private var buildRoom: some View {
+        if let free = capacity?.freeBytes,
+           let need = RoomBuildReadiness.warning(RoomBuildNeedStore.shared.needs(), free: free, device: capacity?.device) {
+            let line = RoomBuildReadiness.line(need, free: free, hidden: hide.masksNow)
+            Button {
+                if let makeRoomForBuild { makeRoomForBuild(RoomBuildReadiness.wanted(need)) } else { navigate(.developer) }
+            } label: {
+                HStack(spacing: RoomTokens.Space.tight) {
+                    Image(systemName: "hammer").accessibilityHidden(true)
+                    Text(line)
+                    Image(systemName: "chevron.right").font(RoomTokens.Typography.micro).accessibilityHidden(true)
+                }
+                .font(RoomTokens.Typography.body.weight(.medium))
+                .foregroundStyle(RoomTokens.Status.elevated)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(makeRoomForBuild == nil ? "Opens Developer" : "Opens Make Room sized for this build")
+            .accessibilityIdentifier("RoomOverviewBuildRoom")
+        }
+    }
+
     /// What the last disk-filling notice named, for two days.
     @ViewBuilder private var grew: some View {
         #if !ROOM_APP_STORE
         if let line = RoomGrowth.overviewLine(RoomGrowthScheduler.shared.news, now: Date(), hidden: hide.masksNow,
                                               format: RoomFormat.gb) {
-            Text(line)
+            Button { showsGrowth = true } label: {
+                HStack(spacing: RoomTokens.Space.tight) {
+                    Text(line)
+                    Image(systemName: "chevron.right").font(RoomTokens.Typography.micro)
+                }
                 .font(RoomTokens.Typography.body.weight(.medium))
                 .foregroundStyle(RoomTokens.Ink.graphite)
-                .accessibilityIdentifier("RoomOverviewGrew")
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Shows what grew when free space dropped")
+            .accessibilityIdentifier("RoomOverviewGrew")
+            .popover(isPresented: $showsGrowth) {
+                if let news = RoomGrowthScheduler.shared.news { RoomGrowthPopover(news: news) }
+            }
         }
         #endif
     }
@@ -249,9 +347,24 @@ struct RoomOverviewScreen: View {
                     HStack(spacing: RoomTokens.Space.inner) {
                         volumeChange(words)
                         Spacer(minLength: 0)
+                        if worktreeSavings > 0, !hide.masksNow {
+                            Button { navigate(.developer) } label: {
+                                RoomFooterLinkLabel(symbol: "square.on.square") {
+                                    RoomMaskable("Worktrees · Save up to \(RoomFormat.planFree(worktreeSavings))")
+                                }
+                            }
+                            .roomLink(accent)
+                            .accessibilityIdentifier("RoomOverviewWorktreeSavings")
+                            .accessibilityHint("Review identical files in Developer")
+                        }
                         coverage
                     }
+                    falling
                     grew
+                    buildRoom
+                    #if !ROOM_APP_STORE
+                    interruptedShare
+                    #endif
                 } else {
                     Button("Read free space again", action: retryCapacity).roomLink(accent)
                     coverage

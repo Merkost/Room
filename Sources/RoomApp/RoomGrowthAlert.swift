@@ -18,6 +18,22 @@ nonisolated struct RoomGrowthState: Codable, Equatable, Sendable {
     var baselineFree: Int64
     var places: [SizedPlace]
     var news: RoomGrowthNews?
+    var baselineLimited: Bool?
+    var volumeKey: String?
+
+    /// Leave room in the 256 KB state file for the news and envelope.
+    mutating func prepareForStorage() {
+        let saved = GrowthWatch.baseline(places, limit: 1_500)
+        if saved.count != places.count { baselineLimited = true }
+        places = saved
+    }
+}
+
+private extension RoomVolumeCapacity {
+    var growthKey: String? {
+        guard let volumeID, !volumeID.isEmpty else { return nil }
+        return SizedPlace.key(volumeID.lowercased())
+    }
 }
 
 nonisolated enum RoomGrowthStep: Equatable, Sendable {
@@ -52,7 +68,8 @@ nonisolated enum RoomGrowth {
 
     static func body(_ news: RoomGrowthNews, hidden: Bool, format: (Int64) -> String) -> String {
         let next = "Open Room to see what is using space."
-        return hidden ? next : "\(format(news.free)) free. \(next)"
+        guard !hidden, news.dropped != nil || !news.causes.isEmpty else { return next }
+        return "\(format(news.free)) free. \(next)"
     }
 
     static func overviewLine(_ news: RoomGrowthNews?, now: Date, hidden: Bool, format: (Int64) -> String) -> String? {
@@ -60,34 +77,36 @@ nonisolated enum RoomGrowth {
         return hidden ? "Something grew recently" : "\(cause.name) grew \(format(cause.grew)) recently"
     }
 
-    /// Sizes the watched places. A place that could not be finished in time is kept as "at least".
+    /// When, and by how much, for the list of what grew.
+    static func summary(_ news: RoomGrowthNews, now: Date, hidden: Bool, format: (Int64) -> String) -> String {
+        let when = RelativeDateTimeFormatter().localizedString(for: news.at, relativeTo: now)
+        if hidden { return "Free space dropped \(when)." }
+        if let dropped = news.dropped { return "Free space fell by \(format(dropped)) \(when), to \(format(news.free))." }
+        return "Free space was down to \(format(news.free)) \(when)."
+    }
+
+    /// Snapshot the system reading close to the free-space check, before walking folders.
     @concurrent
     static func measure() async -> [SizedPlace] {
         let home = FileManager.default.homeDirectoryForCurrentUser
-        let owners = FolderEvidence.installedOwners(home: home)
-        // Utility-priority work: a place cut off here could never be named, so the limit is generous.
-        let end = Date().addingTimeInterval(600)
-        var sizes: [SizedPlace] = []
-        for place in GrowthWatch.places(home: home, owners: owners) {
-            if Task.isCancelled { break }
-            let size = FolderSizer.allocated(place.url, deadline: min(end, Date().addingTimeInterval(20)),
-                                             isCancelled: { Task.isCancelled })
-            // Small folders are not worth keeping: nothing under a hundred megabytes can be named as a cause later.
-            if size.bytes >= 100_000_000 || !size.finished {
-                sizes.append(SizedPlace(id: place.url.path, name: place.name, bytes: size.bytes, complete: size.finished))
-            }
-        }
+        let swap = SizedPlace.swap(on: home)
+        let index = FolderEvidence.installedIndex(home: home)
+        var sizes = GrowthWatch.measure(home: home, index: index, deadline: Date().addingTimeInterval(600),
+                                        isCancelled: { Task.isCancelled })
+        if let swap, !Task.isCancelled { sizes.append(swap) }
         return sizes
     }
 }
 
-/// Checks free space every hour while Room is open and the person asked for it. It measures and notifies; it never
-/// moves anything.
+/// Opt-in hourly checks also use existing free-space samples while Room is open.
+/// This scheduler only measures and notifies.
 @Observable @MainActor
 final class RoomGrowthScheduler {
     static let shared = RoomGrowthScheduler()
     static let enabledKey = "RoomGrowthAlertsEnabled"
     static let notificationID = "room.disk-filling"
+    /// Its own notice, so a disk-filling notice and a build notice never replace each other.
+    static let buildNotificationID = "room.build-room"
 
     private(set) var enabled: Bool
     private(set) var permissionDenied = false
@@ -97,10 +116,15 @@ final class RoomGrowthScheduler {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let writer: RoomStateWriter
     @ObservationIgnored private let requestPermission: () async -> Bool
-    @ObservationIgnored private let readFree: () -> Int64?
+    @ObservationIgnored private let readCapacity: () -> RoomVolumeCapacity?
     @ObservationIgnored private let measure: @Sendable () async -> [SizedPlace]
     @ObservationIgnored private let post: (String, String) async -> Void
+    @ObservationIgnored private let postBuild: (String, String) async -> Void
+    /// Free space the last build notice asked for, so opening it sizes Make Room.
+    @ObservationIgnored private(set) var buildWanted: Int64?
     @ObservationIgnored private let now: () -> Date
+    @ObservationIgnored private let buildNeeds: () -> [RoomBuildNeed]
+    static let buildAlertsKey = "RoomBuildAlertedAt"
     @ObservationIgnored private var scheduler: NSBackgroundActivityScheduler?
     @ObservationIgnored private var authorizationTask: Task<Void, Never>?
     @ObservationIgnored private var state: RoomGrowthState?
@@ -114,22 +138,29 @@ final class RoomGrowthScheduler {
          requestPermission: @escaping () async -> Bool = {
              (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])) ?? false
          },
-         readFree: @escaping () -> Int64? = { (try? RoomVolumeCapacity.read())?.freeBytes },
+         readCapacity: @escaping () -> RoomVolumeCapacity? = { try? RoomVolumeCapacity.read() },
          measure: @escaping @Sendable () async -> [SizedPlace] = RoomGrowth.measure,
          post: @escaping (String, String) async -> Void = RoomGrowthScheduler.deliver,
-         now: @escaping () -> Date = Date.init) {
+         postBuild: @escaping (String, String) async -> Void = RoomGrowthScheduler.deliverBuild,
+         now: @escaping () -> Date = Date.init,
+         buildNeeds: @escaping () -> [RoomBuildNeed] = { RoomBuildNeedStore.shared.needs() }) {
         self.defaults = defaults
         self.writer = writer
         self.requestPermission = requestPermission
-        self.readFree = readFree
+        self.readCapacity = readCapacity
         self.measure = measure
         self.post = post
+        self.postBuild = postBuild
         self.now = now
+        self.buildNeeds = buildNeeds
         enabled = defaults.bool(forKey: Self.enabledKey)
     }
 
-    func configure(open: @escaping () -> Void) {
+    func configure(open: @escaping () -> Void, openBuild: @escaping (Int64?) -> Void) {
         RoomNotificationRouter.shared.handlers[Self.notificationID] = open
+        RoomNotificationRouter.shared.handlers[Self.buildNotificationID] = { [weak self] in
+            openBuild(self?.buildWanted ?? self?.wantedForBuildNow())
+        }
         guard enabled, scheduler == nil else { return }
         RoomNotificationRouter.shared.install()
         schedule()
@@ -177,47 +208,126 @@ final class RoomGrowthScheduler {
         state = nil
         news = nil
         loaded = true
+        defaults.removeObject(forKey: Self.buildAlertsKey)
         writer.discardPending(for: .growth)
     }
 
+    private var floor: Int64 {
+        RoomMenuBarSettings.goalEnabled(in: defaults) ? RoomMenuBarSettings.goalBytes(in: defaults) : RoomGrowth.defaultFloor
+    }
+
+    /// Overview and the menu bar already read capacity. Ordinary ticks never
+    /// start a walk, load history or request notification access.
+    func observedFreeSpace(_ sample: RoomVolumeCapacity) {
+        checkBuildRoom(sample)
+        guard enabled, let state, loaded else { return }
+        if state.volumeKey == sample.growthKey {
+            guard case .alert = RoomGrowth.step(state, free: sample.freeBytes, floor: floor, now: now()),
+                  !running || sample.freeBytes < GrowthWatch.criticalFree else { return }
+        } else if running || sample.growthKey == nil { return }
+        let expected = revision
+        Task { [weak self] in
+            guard let self, self.revision == expected else { return }
+            if self.running {
+                if let latest = self.readCapacity() { await self.warnIfCritical(latest) }
+            } else {
+                await self.run()
+            }
+        }
+    }
+
+    /// A notice opened after a relaunch: work out again what the build needs, from what is free now.
+    func wantedForBuildNow() -> Int64? {
+        guard let sample = readCapacity(),
+              let need = RoomBuildReadiness.warning(buildNeeds(), free: sample.freeBytes, device: sample.device) else { return nil }
+        return RoomBuildReadiness.wanted(need)
+    }
+
+    /// Build readiness rides on the same opt-in: a measured build that free space no longer covers.
+    func checkBuildRoom(_ sample: RoomVolumeCapacity) {
+        guard enabled, let need = RoomBuildReadiness.warning(buildNeeds(), free: sample.freeBytes, device: sample.device) else { return }
+        var alerted = defaults.dictionary(forKey: Self.buildAlertsKey) as? [String: Date] ?? [:]
+        let date = now()
+        guard RoomBuildReadiness.shouldAlert(lastAlerted: alerted[need.project], now: date) else { return }
+        alerted[need.project] = date
+        defaults.set(alerted, forKey: Self.buildAlertsKey)
+        let notice = RoomBuildReadiness.alert(need, free: sample.freeBytes,
+                                              hidden: defaults.bool(forKey: RoomHideControl.preferenceKey))
+        buildWanted = RoomBuildReadiness.wanted(need)
+        let post = postBuild
+        Task { await post(notice.title, notice.body) }
+    }
+
+    /// A critical drop can arrive halfway through a long measurement.
+    /// Preserve the baseline so Overview can explain it once the walk finishes.
+    private func warnIfCritical(_ sample: RoomVolumeCapacity) async {
+        guard enabled, sample.freeBytes < GrowthWatch.criticalFree, var prior = state,
+              prior.volumeKey == sample.growthKey,
+              case .alert = RoomGrowth.step(prior, free: sample.freeBytes, floor: floor, now: now()) else { return }
+        let urgent = RoomGrowthNews(at: now(), free: sample.freeBytes, dropped: nil, causes: [])
+        prior.news = urgent
+        save(prior)
+        await notify(urgent)
+    }
+
     func run() async {
-        guard enabled, !running, let free = readFree() else { return }
+        guard enabled, !running else { return }
         running = true
         defer { running = false }
         let started = revision
         if !loaded {
             let stored = await writer.store.load(RoomGrowthState.self, from: .growth)
-            if stored.isReadOnly { return }
-            // "Forget history" may have run while this was being read.
-            if !loaded {
-                state = stored.value
-                news = state?.news
-                loaded = true
-            }
+            guard !stored.isReadOnly, started == revision else { return }
+            state = stored.value
+            news = state?.news
+            loaded = true
         }
-        let goalEnabled = defaults.object(forKey: RoomMenuBarSettings.goalEnabledKey) as? Bool ?? true
-        let goal = defaults.object(forKey: RoomMenuBarSettings.goalBytesKey) as? Int
-        let floor = goalEnabled ? RoomMenuBarSettings.clampGoalBytes(goal.map(Int64.init) ?? RoomMenuBarSettings.defaultGoalBytes)
-            : RoomGrowth.defaultFloor
-        let step = RoomGrowth.step(state, free: free, floor: floor, now: now())
-        guard step != .nothing, started == revision else { return }
-        let sizes = await walkPlaces()
+        guard let sample = readCapacity(), !Task.isCancelled else { return }
+        let volume = sample.growthKey
+        if let previous = state, previous.volumeKey != volume {
+            // A missing identifier cannot invalidate a known disk.
+            guard volume != nil else { return }
+            state = nil
+            news = nil
+        }
+        let reference = state
+        let step = RoomGrowth.step(reference, free: sample.freeBytes, floor: floor, now: now())
+        guard step != .nothing else { return }
+
+        await warnIfCritical(sample)
         guard enabled, !Task.isCancelled, started == revision else { return }
-        var next = RoomGrowthState(baselineAt: now(), baselineFree: free, places: sizes, news: state?.news)
-        var notice: RoomGrowthNews?
-        if case .alert(let reason) = step {
-            var dropped: Int64?
-            if case .dropped(let bytes) = reason { dropped = bytes }
-            let found = RoomGrowthNews(at: now(), free: free, dropped: dropped,
-                                       causes: GrowthWatch.causes(from: state?.places ?? [], to: sizes))
-            next.news = found
-            news = found
-            notice = found
+        let sizes = await walkPlaces()
+        guard enabled, !Task.isCancelled, started == revision,
+              let latest = readCapacity(), latest.growthKey == volume else { return }
+        let date = now()
+        let warned = reference?.news != state?.news
+        var next = RoomGrowthState(baselineAt: date, baselineFree: latest.freeBytes, places: sizes,
+                                   news: state?.news, volumeKey: volume)
+        // Temporary builds and swap can disappear while the folders are being sized.
+        guard case .alert(let reason) = RoomGrowth.step(reference, free: latest.freeBytes, floor: floor, now: date) else {
+            if step == .measure || warned { save(next) }
+            return
         }
-        // Saved before posting, so "Forget history" during the post is not undone afterwards.
+        var dropped: Int64?
+        if case .dropped(let bytes) = reason { dropped = bytes }
+        let causes = GrowthWatch.causes(from: reference?.places ?? [], to: sizes,
+                                        baselineLimited: reference?.baselineLimited == true)
+        let found = RoomGrowthNews(at: date, free: latest.freeBytes, dropped: dropped, causes: causes)
+        next.news = found
+        save(next)
+        if !warned { await notify(found) }
+    }
+
+    /// Save before posting so "Forget history" during a post cannot be undone.
+    private func save(_ next: RoomGrowthState) {
+        var next = next
+        next.prepareForStorage()
         state = next
+        news = next.news
         writer.submit(next, to: .growth)
-        guard let notice else { return }
+    }
+
+    private func notify(_ notice: RoomGrowthNews) async {
         let hidden = defaults.bool(forKey: RoomHideControl.preferenceKey)
         await post(RoomGrowth.title(notice, hidden: hidden, format: RoomFormat.gb),
                    RoomGrowth.body(notice, hidden: hidden, format: RoomFormat.gb))
@@ -258,10 +368,18 @@ final class RoomGrowthScheduler {
     }
 
     static func deliver(title: String, body: String) async {
+        await deliver(title: title, body: body, identifier: notificationID)
+    }
+
+    static func deliverBuild(title: String, body: String) async {
+        await deliver(title: title, body: body, identifier: buildNotificationID)
+    }
+
+    private static func deliver(title: String, body: String, identifier: String) async {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
-        let request = UNNotificationRequest(identifier: notificationID, content: content, trigger: nil)
+        let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
         do { try await UNUserNotificationCenter.current().add(request) }
         catch {
             RoomStateStore.logger.error("Could not post disk alert: \(error.localizedDescription, privacy: .private)")

@@ -1,6 +1,6 @@
 import Foundation
 
-public enum AgentWorkOwner: String, Codable, Sendable { case codex, claude, project }
+public enum AgentWorkOwner: String, Codable, Sendable { case codex, claude, t3, project }
 public enum AgentWorkPushState: String, Codable, Sendable { case notChecked, verified, unavailable, mismatch }
 public struct AgentWorkPushVerification: Codable, Equatable, Sendable {
     public let state: AgentWorkPushState

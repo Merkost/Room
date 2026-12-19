@@ -1,6 +1,9 @@
 import Darwin
 import Foundation
 import Synchronization
+#if !ROOM_APP_STORE
+import AppKit
+#endif
 
 /// Serializes scan, Trash and restore work away from the UI actor.
 /// Cleanup accepts only IDs minted by the latest completed scan.
@@ -109,8 +112,8 @@ public actor CacheEngine {
         var issues: [ScanIssue] = configuration.inspectionIssues
         var pendingCandidates: [UUID: Candidate] = [:]
         let contentBudget = NPMContentBudget(npmContentLimits)
-        let processes: Result<[String], any Error> = configuration.roots.contains(where: { !$0.guardedProcesses.isEmpty })
-            ? Result { try processProvider() } : .success([])
+        let processes = configuration.roots.contains(where: { !$0.guardedProcesses.isEmpty })
+            ? Result { try ProcessSnapshot(processProvider()) } : .success(ProcessSnapshot([]))
         var seenRootIDs: Set<String> = []
         let totalRoots = configuration.roots.count + configuration.protectedLocations.count
         var completedRoots = 0
@@ -191,6 +194,9 @@ public actor CacheEngine {
                     guard rootStat.isDirectory else { throw EngineError.message("Expected a cache folder. This location was skipped.") }
                     children = [root.url]
                 }
+                // The process list is fixed for this scan. Its match is the same for every child.
+                // Singleton locks are still checked live, including during partitioning.
+                let owner = processes.map { $0.owner(of: root) }
                 for child in children {
                     if Task.isCancelled || activeScan != scanID { partial = true; break }
                     if boundedMeasurement && (remainingNodes <= 0 || Date() >= measurementDeadline) { partial = true; break }
@@ -199,13 +205,13 @@ public actor CacheEngine {
                     do {
                         let budget = boundedMeasurement ? MeasurementBudget(maximumNodes: remainingNodes, deadline: measurementDeadline) : nil
                         let snapshot = try Self.snapshot(child, measurementBudget: budget,
-                            partitionDepth: boundedMeasurement || isBlockedByOwner(root, processes: processes) ? 0 : root.candidateDepth - 1,
+                            partitionDepth: boundedMeasurement || isBlockedByOwner(root, owner: owner) ? 0 : root.candidateDepth - 1,
                             maximumPartitionUnits: candidatePartitionUnitLimit, excluding: inspectionOnly ? root.excludedURLs : [])
                         remainingNodes -= snapshot.visitedNodes
                         partial = partial || snapshot.measurementLimited
                         groupIssues.append(contentsOf: snapshot.issues.prefix(max(0, 100 - groupIssues.count)))
                         func append(_ url: URL, _ measured: TreeSnapshot, parentIdentity: FileIdentity) {
-                            var eligibility = eligibility(for: root, url: url, snapshot: measured, now: now, processes: processes)
+                            var eligibility = eligibility(for: root, url: url, snapshot: measured, now: now, owner: owner)
                             if eligibility.isEligible, root.contentValidation != nil {
                                 do { try NPMContentPolicy.verify(source: url, originalURL: url, root: root,
                                     identity: measured.identity, budget: contentBudget) }
@@ -216,7 +222,7 @@ public actor CacheEngine {
                             // metadata walk never creates eligible descendant candidates.
                             if !inspectionOnly, !eligibility.isEligible, root.candidateDepth > 1,
                                measured.issues.isEmpty, !measured.measurementLimited, measured.partitionComplete,
-                               !measured.children.isEmpty, !isBlockedByOwner(root, processes: processes) {
+                               !measured.children.isEmpty, !isBlockedByOwner(root, owner: owner) {
                                 for unit in measured.children { append(unit.url, unit.snapshot, parentIdentity: measured.identity) }
                                 return
                             }
@@ -374,9 +380,11 @@ public actor CacheEngine {
             return (id, root)
         }
         guard !guarded.isEmpty else { return [] }
-        let processes = Result { try processProvider() }
+        let processes = Result { try ProcessSnapshot(processProvider()) }
         let roots = Dictionary(guarded.map { ($0.1.id, $0.1) }, uniquingKeysWith: { first, _ in first })
-        let held = Set(roots.values.filter { isBlockedByOwner($0, processes: processes) }.map(\.id))
+        let held = Set(roots.values.filter { root in
+            isBlockedByOwner(root, owner: processes.map { $0.owner(of: root) })
+        }.map(\.id))
         return Set(guarded.filter { held.contains($0.1.id) }.map(\.0))
     }
 
@@ -674,7 +682,7 @@ public actor CacheEngine {
     }
 
     private func eligibility(for root: CacheRoot, url: URL, snapshot: TreeSnapshot, now: Date,
-                             processes: Result<[String], any Error>) -> Eligibility {
+                             owner: Result<String?, any Error>) -> Eligibility {
         if case .inspectOnly(let reason) = root.cleanupPolicy { return .blocked(reason) }
         if intersectsProtected(url) { return .blocked("Contains protected user work or installed resources. Inspect only.") }
         if root.contentValidation != nil,
@@ -692,7 +700,7 @@ public actor CacheEngine {
         if snapshot.hasMultipleLinks { return .blocked("Contains shared hard links. Reclaimed space cannot be guaranteed; review in Finder.") }
         if snapshot.hasUnsupportedType { return .blocked("Contains a special filesystem item. Review this item in Finder.") }
         if root.isAppCache {
-            if snapshot.hasPersonalFiles { return .blocked("Holds documents or a project. Review it in Finder.") }
+            if snapshot.hasPersonalFiles { return .blocked("May contain personal files. Review in Finder.") }
             if snapshot.byteCount < CacheRoot.smallestAppCache { return .blocked("Too small to be worth moving.") }
         }
         let minimumAge = root.contentValidation == nil ? root.minimumAge : max(root.minimumAge, NPMContentPolicy.minimumAge)
@@ -710,15 +718,15 @@ public actor CacheEngine {
         }
         // A running owner outranks age: its caches cannot be ticked at all.
         if !root.guardedProcesses.isEmpty {
-            switch processes {
+            switch owner {
             case .failure:
                 #if ROOM_APP_STORE
                 return .inUse("Background-tool activity is unavailable in the App Store sandbox. This cache stays held; review it with its owning app.")
                 #else
                 return .inUse("Running tools could not be checked. Try scanning again.")
                 #endif
-            case .success(let names):
-                if let process = Self.activeProcess(for: root, in: names) {
+            case .success(let name):
+                if let process = Self.activeProcess(for: root, matching: name) {
                     return .inUse("\(process) is running. Quit it and scan again.")
                 }
             }
@@ -733,11 +741,11 @@ public actor CacheEngine {
             url.path == location.url.path || url.path.hasPrefix(location.url.path + "/") || location.url.path.hasPrefix(url.path + "/")
         }
     }
-    private func isBlockedByOwner(_ root: CacheRoot, processes: Result<[String], any Error>) -> Bool {
+    private func isBlockedByOwner(_ root: CacheRoot, owner: Result<String?, any Error>) -> Bool {
         guard !root.guardedProcesses.isEmpty else { return false }
-        switch processes {
+        switch owner {
         case .failure: return true
-        case .success(let names): return Self.activeProcess(for: root, in: names) != nil
+        case .success(let name): return Self.activeProcess(for: root, matching: name) != nil
         }
     }
 
@@ -790,8 +798,8 @@ public actor CacheEngine {
 
     private func requireInactive(_ root: CacheRoot) throws {
         guard !root.guardedProcesses.isEmpty else { return }
-        let names: [String]
-        do { names = try processProvider() }
+        let owner: String?
+        do { owner = try ProcessSnapshot(processProvider()).owner(of: root) }
         catch {
             #if ROOM_APP_STORE
             throw EngineError.message("Background-tool activity is unavailable in the App Store sandbox. This cache stays held; review it with its owning app.")
@@ -799,30 +807,49 @@ public actor CacheEngine {
             throw EngineError.message("Running tools could not be checked. Nothing moved.")
             #endif
         }
-        if let name = Self.activeProcess(for: root, in: names) {
+        if let name = Self.activeProcess(for: root, matching: owner) {
             throw EngineError.move(.inUse, "\(name) started running. Quit it and scan again.")
         }
     }
 
-    private static func activeProcess(for root: CacheRoot, in names: [String]) -> String? {
+    private static func activeProcess(for root: CacheRoot, matching name: String?) -> String? {
         if let lock = root.runningLock, lockIsHeld(lock) { return root.title }
-        let containedPrefix = root.url.path == "/" ? "/" : root.url.path + "/"
-        if names.contains(where: { $0.hasPrefix("/") && $0.hasPrefix(containedPrefix) }) {
-            return "A cached tool"
+        return name
+    }
+
+    /// Parse a command once per observation. A process path is just a string here.
+    /// Asking Foundation if each one is a directory can touch thousands of files.
+    private struct ProcessSnapshot {
+        let commands: [(original: String, lower: String, base: String)]
+
+        init(_ names: [String]) {
+            commands = names.map { original in
+                let lower = original.lowercased()
+                return (original, lower, URL(fileURLWithPath: lower, isDirectory: false).lastPathComponent)
+            }
         }
-        for guardName in root.guardedProcesses {
-            if names.contains(where: { name in
-                let lower = name.lowercased()
-                let base = URL(fileURLWithPath: lower).lastPathComponent
-                let suffix = base.hasPrefix(guardName) ? base.dropFirst(guardName.count) : ""[...]
-                let versionedExecutable = suffix.first?.isNumber == true && suffix.allSatisfy { $0.isNumber || $0 == "." }
-                return base == guardName || base.hasPrefix(guardName + "-") ||
-                    base.hasPrefix(guardName + " ") || versionedExecutable ||
-                    lower.contains("/\(guardName).app/") || lower.contains("/\(guardName)/") ||
-                    (guardName == "studio" && lower.contains("android studio.app"))
-            }) { return guardName.prefix(1).uppercased() + guardName.dropFirst() }
+
+        func owner(of root: CacheRoot) -> String? {
+            guard !root.guardedProcesses.isEmpty else { return nil }
+            let path = root.url.path
+            let prefix = path == "/" ? "/" : path + "/"
+            if commands.contains(where: { $0.original.hasPrefix("/") && $0.original.hasPrefix(prefix) }) {
+                return "A cached tool"
+            }
+            for name in root.guardedProcesses {
+                let bundle = "/\(name).app/"
+                let folder = "/\(name)/"
+                if commands.contains(where: { command in
+                    if command.lower.contains(bundle) || command.lower.contains(folder) ||
+                        (name == "studio" && command.lower.contains("android studio.app")) { return true }
+                    guard command.base.hasPrefix(name) else { return false }
+                    let suffix = command.base.dropFirst(name.count)
+                    guard let first = suffix.first else { return true }
+                    return first == "-" || first == " " || (first.isNumber && suffix.allSatisfy { $0.isNumber || $0 == "." })
+                }) { return name.prefix(1).uppercased() + name.dropFirst() }
+            }
+            return nil
         }
-        return nil
     }
 
     /// Chromium and Electron apps hold a SingletonLock link named "host-pid" while they run, and remove it when they
@@ -936,7 +963,7 @@ private struct TreeSnapshot: Sendable {
     let hasForeignOwner: Bool
     let hasMultipleLinks: Bool
     let hasUnsupportedType: Bool
-    /// A document, a project or a Git folder, by name.
+    /// Personal files, projects or app state, recognized by name.
     let hasPersonalFiles: Bool
     let isDirectory: Bool
     let issues: [ScanIssue]
@@ -1331,7 +1358,9 @@ extension CacheEngine {
         guard process.terminationStatus == 0, let text = String(data: data, encoding: .utf8) else {
             throw EngineError.message("The system process list was unavailable.")
         }
-        return text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        // A registered extension may have an unrelated executable name.
+        let commands = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        return commands + NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
         #endif
     }
 

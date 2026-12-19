@@ -13,7 +13,7 @@ final class RoomDescriptionLibrary {
     /// Whether Clean Up describes by itself after a check, and whether answers are kept between launches.
     private(set) var isOn: Bool
     /// The model's answers this session, by path.
-    private(set) var said: [String: FolderDescription] = [:]
+    private var said: [String: RoomDescriptionCache.Entry] = [:]
 
     private struct Listener { weak var model: RoomDescribeModel? }
 
@@ -51,14 +51,26 @@ final class RoomDescriptionLibrary {
         if let stored { cache.entries.merge(stored.entries) { held, _ in held } }
     }
 
+    /// A request from another screen may have started before the current check.
+    /// Share its answer only if the evidence on this screen still agrees.
+    func sharedAnswer(at path: String, matching subject: FolderSubject?) -> FolderDescription? {
+        guard let entry = said[path] else { return nil }
+        if let subject, entry.fingerprint != RoomDescriptionCache.fingerprint(subject, system: system) { return nil }
+        return entry.description
+    }
+
     /// A saved answer that still describes this folder. Reading it counts as seeing the folder.
     func saved(for subject: FolderSubject) -> RoomDescriptionCache.Entry? {
         let key = RoomDescriptionCache.key(subject)
         let date = now()
         guard let entry = cache.fresh(key, fingerprint: RoomDescriptionCache.fingerprint(subject, system: system), now: date)
-        else { return nil }
+        else {
+            // A name at this path from another screen can describe an older installation.
+            if said[subject.id] != nil { said[subject.id] = nil }
+            return nil
+        }
         cache.entries[key]?.seenAt = date
-        if entry.description?.fromModel == true { said[subject.id] = entry.description }
+        said[subject.id] = entry.description?.fromModel == true ? entry : nil
         save()
         return entry
     }
@@ -66,10 +78,11 @@ final class RoomDescriptionLibrary {
     /// Keeps one answer. Nil records that the folder couldn't be described.
     func record(_ description: FolderDescription?, for subject: FolderSubject) {
         let date = now()
-        cache.entries[RoomDescriptionCache.key(subject)] = .init(
+        let entry = RoomDescriptionCache.Entry(
             fingerprint: RoomDescriptionCache.fingerprint(subject, system: system),
             description: description, describedAt: date, seenAt: date)
-        if description?.fromModel == true { said[subject.id] = description }
+        cache.entries[RoomDescriptionCache.key(subject)] = entry
+        said[subject.id] = description?.fromModel == true ? entry : nil
         save()
     }
 

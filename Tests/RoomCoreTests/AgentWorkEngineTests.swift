@@ -246,6 +246,45 @@ struct AgentWorkEngineTests {
         #expect(try await fixture.engine().restore(receiptID: receipt.id).status == .restored)
     }
 
+    enum TrashChange: CaseIterable, Sendable { case once, repeated, changedFile, activityLost }
+
+    @Test("Undo rechecks a late Trash metadata update and requires a stable, unchanged item", arguments: TrashChange.allCases)
+    func lateTrashMetadata(_ change: TrashChange) async throws {
+        let fixture = try await AgentFixture()
+        defer { fixture.remove() }
+        _ = try await fixture.git(["checkout", "--detach"], at: fixture.worktree)
+        let engine = fixture.engine()
+        let report = await engine.scan(approvedProjectRoots: [fixture.project])
+        let item = try #require(report.items.first { $0.url.path == fixture.worktree.path })
+        let receipt = try await engine.clean(worktreeID: item.id, confirmsFinished: true)
+        let source = try #require(receipt.trashURL)
+        let checks = Mutex(0)
+        let restorer = fixture.engine(processes: {
+            let count = checks.withLock { $0 += 1; return $0 }
+            if count == 1 || change == .repeated {
+                let result = Data([UInt8(clamping: count)]).withUnsafeBytes { bytes in
+                    setxattr(source.path, "com.room.fixture-trash", bytes.baseAddress, bytes.count, 0, XATTR_NOFOLLOW)
+                }
+                try #require(result == 0)
+                if change == .changedFile {
+                    try Data("changed after inspection".utf8).write(to: source.appendingPathComponent("tracked.txt"))
+                }
+            }
+            return AgentProcessSnapshot(paths: [], complete: !(change == .activityLost && count > 1))
+        })
+        if change == .once {
+            let result = try await restorer.restore(receiptID: receipt.id)
+            #expect(result.status == .restored && !result.lockAcquired)
+            #expect(FileManager.default.fileExists(atPath: fixture.worktree.path))
+        } else {
+            await #expect(throws: (any Error).self) { try await restorer.restore(receiptID: receipt.id) }
+            #expect(!FileManager.default.fileExists(atPath: fixture.worktree.path))
+            #expect(FileManager.default.fileExists(atPath: source.path))
+            #expect(FileManager.default.fileExists(atPath: receipt.adminURL.appendingPathComponent("locked").path))
+        }
+        #expect(checks.withLock { $0 } == (change == .changedFile ? 1 : 2))
+    }
+
     @Test("Real macOS Trash roundtrip preserves detached HEAD, owned lock and exact file bytes")
     func systemTrashRoundTrip() async throws {
         let fixture = try await AgentFixture()

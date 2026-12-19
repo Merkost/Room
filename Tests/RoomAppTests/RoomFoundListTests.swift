@@ -58,6 +58,53 @@ struct RoomFoundListTests {
         #expect(!row.tickable && row.openApp == "IntelliJ IDEA")
     }
 
+    @Test func helpersAndNormalizedNamesNoticeAnAppOpeningAfterReview() {
+        let running = [RoomRunningApp(bundleID: "md.compass", name: "North Star")]
+        for name in ["md.compass.ShipIt", "MD.COMPASS.helper.Renderer", "NorthStar", "north-star"] {
+            let folder = item(name, gb: 2)
+            let open = list([folder], [name: .cache], running: running)
+            #expect(open[0].rows[0].openApp == "North Star", "\(name)")
+            #expect(!RoomFoundList.stillTickable([folder.url], in: open))
+            #expect(RoomFoundList.stillTickable([folder.url], in: list([folder], [name: .cache])))
+        }
+        for name in ["md.compass.backup", "md.compass.Other", "NorthStars", "NorthStarNotes"] {
+            #expect(list([item(name, gb: 2)], [name: .cache], running: running)[0].rows[0].tickable, "\(name)")
+        }
+    }
+
+    @Test func anOpenHelperAlsoKeepsItsParentAppCache() {
+        let running = [RoomRunningApp(bundleID: "com.maker.Editor.helper.Renderer", name: "Renderer")]
+        let name = "com.maker.Editor"
+        let row = list([item(name, gb: 1)], [name: .cache], running: running)[0].rows[0]
+        #expect(!row.tickable && row.openApp == "Renderer")
+        #expect(list([item("com.maker.Reader", gb: 1)], ["com.maker.Reader": .cache],
+                     running: running)[0].rows[0].tickable)
+    }
+
+    @Test(arguments: [false, true])
+    func aLocalizedRunningAppStillKeepsItsNameBasedCache(shared: Bool) throws {
+        let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let url = home.appendingPathComponent("Library/Caches/NorthStar", isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        let entry = RoomLeftItem(url: url, place: .appCaches, name: "NorthStar", bytes: 1_000_000_000, files: 1, reason: nil)
+        let request = FolderEvidence.Request(url: url, place: .appCaches, bytes: entry.bytes, files: 1, modifiedAt: nil)
+        var owners = ["com.maker.studio": "North Star"]
+        if shared { owners["io.other.star"] = "North-Star" }
+        let found = try #require(FolderEvidence.subjects(for: [request], home: home, owners: owners)[url])
+        if shared {
+            #expect(found.ownerBundleID == nil && !found.allowsOwnerLookup)
+            #expect(FolderDescriber.byRules(found).owner == nil)
+        }
+        let groups = RoomFoundList.make(items: [entry], words: { _ in self.words(.cache) }, subject: { _ in found },
+            protected: [], running: [RoomRunningApp(bundleID: "com.maker.studio", name: "Étoile du Nord")], canMove: true)
+        #expect(groups[0].rows[0].openApp == "Étoile du Nord")
+        #expect(!RoomFoundList.stillTickable([url], in: groups))
+        let unrelated = RoomFoundList.make(items: [entry], words: { _ in self.words(.cache) }, subject: { _ in found },
+            protected: [], running: [RoomRunningApp(bundleID: "io.other.product", name: "Other")], canMove: true)
+        #expect(RoomFoundList.stillTickable([url], in: unrelated))
+    }
+
     @Test func aTickDoesNotOutliveWhatItWasMadeFor() {
         let items = [item("blob", gb: 4)]
         var selection = RoomFoundSelection()

@@ -371,6 +371,8 @@ public enum DeveloperProjectScanner {
         var folders: [(url: URL, name: String, kind: DeveloperProjectKind)]
         var changed: time_t
         var fullyRead = true
+        /// A formerly proven build can lose its marker without the folder disappearing.
+        var unverified: Set<String> = []
     }
 
     /// Stop for work running outside Swift's task tree, where `Task.isCancelled` can't be seen.
@@ -447,7 +449,8 @@ public enum DeveloperProjectScanner {
     }
 
     /// The walk: project folders, their kinds, and the build folders in them, not yet measured.
-    static func search(home: URL, excluding: Set<String>, limits: Limits, stop: StopFlag = StopFlag()) -> (found: [Found], partial: Bool) {
+    static func search(home: URL, excluding: Set<String>, limits: Limits, stop: StopFlag = StopFlag(),
+                       focusedProject: Bool = false) -> (found: [Found], partial: Bool) {
         let home = home.roomLexicallyNormalized
         let deadline = Date().addingTimeInterval(limits.searchTime)
         var partial = false
@@ -459,14 +462,19 @@ public enum DeveloperProjectScanner {
             if next >= limits.maximumDirectories || Date() >= deadline || stop.isStopped { partial = true; break }
             let (folder, depth, owner, inside) = queue[next]
             next += 1
-            guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { continue }
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else {
+                if focusedProject { partial = true }
+                continue
+            }
             let set = Set(names)
             var current = owner
             var level = inside
             // Desktop, Documents, Downloads or a synced folder is never one project, even with a stray
             // package.json in it: Room could not move anything from it, and its projects are searched one by one.
-            let kinds = depth > 0 && FolderTrashEngine.protection(for: folder, home: home) == nil
+            let kinds = (depth == 0 && focusedProject) || (depth > 0 && FolderTrashEngine.protection(for: folder, home: home) == nil)
                 ? kinds(names: set, folder: folder) : []
+            if focusedProject && depth == 0 && kinds.isEmpty { return ([], true) }
+            if focusedProject && depth > 0 && set.contains(".git") { continue }
             if !kinds.isEmpty {
                 // A nested folder with its own Git is its own project; otherwise it belongs to the one above.
                 if let owner, !set.contains(".git") {
@@ -480,7 +488,12 @@ public enum DeveloperProjectScanner {
             if let current {
                 let root = found[current].url
                 for name in names.sorted() {
-                    guard let rule = match(name: name, in: folder, names: set, kinds: kinds, projectRoot: root) else { continue }
+                    guard let rule = match(name: name, in: folder, names: set, kinds: kinds, projectRoot: root) else {
+                        if focusedProject, ruleNames.contains(name) || cmakeBuild(name) {
+                            found[current].unverified.insert(folder.appendingPathComponent(name).path)
+                        }
+                        continue
+                    }
                     let url = folder.appendingPathComponent(name, isDirectory: true)
                     let relative = String(url.path.dropFirst(root.path.count + 1))
                     found[current].folders.append((url, relative, rule.kind))
@@ -490,7 +503,9 @@ public enum DeveloperProjectScanner {
                     let url = folder.appendingPathComponent("vendor/bundle", isDirectory: true)
                     found[current].folders.append((url, String(url.path.dropFirst(root.path.count + 1)), rule.kind))
                 }
-                found[current].changed = max(found[current].changed, lastChange(folder, names: names, isRoot: level == 0))
+                if !focusedProject {
+                    found[current].changed = max(found[current].changed, lastChange(folder, names: names, isRoot: level == 0))
+                }
             }
             let limit = current == nil ? limits.maximumDepth : min(limits.maximumDepth, depth + limits.depthInsideProject - level)
             guard depth < limit else { continue }

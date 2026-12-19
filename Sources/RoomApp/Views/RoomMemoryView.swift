@@ -18,9 +18,19 @@ struct RoomMemoryView: View {
         let words = RoomMemoryWords.make(usedBytes: insights.memoryReport?.usedBytes,
                                          totalBytes: insights.memoryReport?.totalBytes,
                                          pressureRaw: insights.memoryReport?.pressure.rawValue)
-        RoomScreenFrame(headline: words.headline, supporting: supporting(words), note: swap, noteMasked: true) {
+        RoomScreenFrame(headline: hide.masksNow && words.headline.figure != nil ? .words("Memory in use") : words.headline,
+                        supporting: supporting(words), note: swap, noteMasked: true, compactHeader: true) {
             if let report = insights.memoryReport {
-                RoomPictureAndList { picture(report) } list: { _ in list(report) }
+                GeometryReader { area in
+                    VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
+                        picture(report)
+                            .frame(height: min(188, max(118, area.size.height * 0.39)))
+                        Divider()
+                        list(report)
+                    }
+                }
+            } else {
+                RoomMemoryCurve(samples: insights.memorySamples.samples)
             }
         } action: {
             EmptyView()
@@ -91,16 +101,11 @@ struct RoomMemoryView: View {
     }
 
     private func picture(_ report: MemoryReport) -> some View {
-        VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
-            RoomMemoryRooms(parts: RoomMemoryWords.parts(used: report.usedBytes, total: report.totalBytes,
-                                                         compressed: report.compressedBytes, wired: report.wiredBytes))
-            VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
-                RoomMemoryCurve(samples: insights.memorySamples.samples)
-                    .frame(height: RoomTokens.Memory2.curveHeight)
-                if let caption = RoomMemoryPage.chartCaption(insights.memorySamples.samples, now: .now) {
-                    Text(caption).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
-                }
-            }
+        HStack(spacing: RoomTokens.Space.breath2) {
+            RoomMemoryCurve(samples: insights.memorySamples.samples)
+            RoomMemoryBreakdown(parts: RoomMemoryWords.parts(used: report.usedBytes, total: report.totalBytes,
+                                                            compressed: report.compressedBytes, wired: report.wiredBytes))
+                .frame(width: 216)
         }
     }
 
@@ -117,24 +122,22 @@ struct RoomMemoryView: View {
             notes(report)
         }
         #else
-        RoomListPane(title: "Apps") {
-            if memoryActions.selectedCount > 0 {
-                Button("Untick all") { memoryActions.clearSelection() }.roomLink(accent)
-            } else {
-                Text("Tick to quit")
+        HStack(alignment: .top, spacing: RoomTokens.Space.breath2) {
+            RoomListPane(title: "Apps") {
+                if memoryActions.selectedCount > 0 {
+                    Button("Untick all") { memoryActions.clearSelection() }.roomLink(accent)
+                } else {
+                    Text("Tick to quit")
+                }
+            } rows: {
+                advice(report)
+                applications
+                caption("App sizes count the main process only.")
             }
-        } rows: {
-            // Suggestions come before any long list of processes (DESIGN.md).
-            advice(report)
-            applications
-            HStack {
-                RoomListPart(title: "In the background")
-                Spacer(minLength: 0)
-                activityMonitor.font(RoomTokens.Typography.caption.weight(.medium))
+            RoomListPane(title: "In the background") { activityMonitor } rows: {
+                processes(RoomMemoryPage.background(report.processes, apps: Set(memoryActions.applications.map(\.id))))
+                notes(report)
             }
-            .padding(.top, RoomTokens.Space.group)
-            processes(RoomMemoryPage.background(report.processes, apps: Set(memoryActions.applications.map(\.id))))
-            notes(report)
         }
         #endif
     }
@@ -174,11 +177,7 @@ struct RoomMemoryView: View {
     }
 
     @ViewBuilder private func notes(_ report: MemoryReport) -> some View {
-        #if ROOM_APP_STORE
         caption("Sizes include shared pages, so they don’t add up.")
-        #else
-        caption("Sizes include shared pages, so they don’t add up. Apps count their main process only.")
-        #endif
         if !report.issues.isEmpty {
             Button(report.issues.count == 1 ? "1 reading failed" : "\(report.issues.count) readings failed") { showingIssues = true }
                 .roomLink(accent).font(RoomTokens.Typography.caption)

@@ -80,6 +80,8 @@ final class RoomFolderTrashModel {
         var dropped: [String] = []
         /// nil for Disk Map folders; "developer" for project build folders.
         var origin: String?
+        /// Display only. Moves and receipts always use the original requests.
+        var copyLabels: [URL: String] = [:]
         var isBuildFolders: Bool { origin == Self.developer }
         /// Folders Clean Up sorted into a group and the person ticked there.
         var isFound: Bool { origin == Self.found }
@@ -172,6 +174,39 @@ final class RoomFolderTrashModel {
     }
 
     var canMove: Bool { Self.isAvailable && !isMoving && !otherCleanupBusy() }
+
+    #if !ROOM_APP_STORE
+    nonisolated var copySharing: CopySharing { CopySharing(home: home, records: records) }
+    /// A comparison made from Clean Up can invalidate one open in Developer, and vice versa.
+    private(set) var sharingRevision = UUID()
+
+    private static var clearedInterruptedShares = false
+
+    /// Once a launch: a share a crash cut short left a hidden copy beside the file. It goes only when identical
+    /// to the file at the path. The journal skips shares of any Room still running, this one included.
+    func clearInterruptedShares() async {
+        guard !Self.clearedInterruptedShares else { return }
+        Self.clearedInterruptedShares = true
+        let journal = copySharing.journal
+        let kept = await Task.detached(priority: .utility) { journal.sweep() }.value
+        RoomInterruptedShares.shared.kept = kept
+    }
+
+    /// Reserve the same cleanup slot as a move, without creating a Trash receipt.
+    func share(_ plan: CopySharePlan, selected: Set<URL>, protected: [RoomProtectionPath],
+               progress: (@Sendable (Int) -> Void)? = nil) async -> CopyShareResult? {
+        guard canMove else { return nil }
+        isMoving = true
+        defer { isMoving = false }
+        let rules = (ignoreStore?.rules ?? []).map { RoomProtectionPath($0.path) }
+        let result = await copySharing.share(plan, selected: selected, protecting: protected + rules, progress: progress)
+        if result.shared > 0 || result.recovery != nil {
+            sharingRevision = UUID()
+            await RoomReclaimCache.shared.clear()
+        }
+        return result
+    }
+    #endif
 
     nonisolated func protection(for url: URL?) -> FolderProtection? {
         guard Self.isAvailable else { return .unverified }
@@ -359,3 +394,26 @@ final class RoomFolderTrashModel {
         return RoomReceiptName.make(moved.map { (name: ($0.originalPath as NSString).lastPathComponent, bytes: $0.bytes) }) ?? ""
     }
 }
+
+#if !ROOM_APP_STORE
+/// Copies an interrupted share left that differ from the file at their path. Room keeps them and says so,
+/// since either one could be the version the person wants.
+@Observable @MainActor
+final class RoomInterruptedShares {
+    static let shared = RoomInterruptedShares()
+    var kept: [URL] = []
+
+    /// The files to show in Finder: what each kept folder still holds.
+    var files: [URL] {
+        kept.flatMap { folder in
+            (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        }
+    }
+
+    /// Once the person has dealt with a copy, the note goes.
+    func prune() {
+        let left = kept.filter { FileManager.default.fileExists(atPath: $0.path) }
+        if left != kept { kept = left }
+    }
+}
+#endif

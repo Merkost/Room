@@ -37,15 +37,18 @@ Found something that could be better? [Open an issue](https://github.com/Merkost
 
 This page describes the source on `main`. Exact copies, Quick Refresh and weekly folder changes are in development for 1.4.0. The [latest Direct download](https://github.com/Merkost/Room/releases/latest) is still 1.3.0.
 
-- **Overview** shows free space, what you can review in Room or Finder, and any folders the scan missed. Open the change line to see which folders grew between complete scans of the same disk.
-- **Disk Map** sizes folders, lists the largest files, and compares dated scans. For repeated checks of one approved folder, choose **Folders → Prepare Quick Refresh**. [How refresh works](docs/MAP-REFRESH.md).
-- **Clean Up** brings caches, old builds and large untouched files together. Circles select items for review. Arrows reveal them in Finder. **Exact copies** compares local files in a folder you choose.
-- **Developer** sizes project build folders, simulators, Android images, Gradle storage and what AI tools keep, on one screen.
-- **Memory** shows pressure over time, compression, swap, and what uses the most.
-- **History** keeps receipts for moves made in Room. It checks what’s still in Trash, what can be restored, and how free space changed.
+- **Overview** shows free space, what you can review in Room or Finder, and any folders the scan missed. Open the change line to see which folders grew between complete scans of the same disk. With disk-filling alerts on, the growth line lists what grew when free space dropped. When free space falls by 2 GB or more within the hour, Overview says so right away and links to Disk Map.
+- **Disk Map** previews each folder’s largest contents and lists the biggest items. Rows say in words when a file is in iCloud and downloaded. **Expand map** gives the whole window to the map. **Scan again** can verify and reuse unchanged folders on repeat scans. **Folders → Full Scan** always measures everything again. [How refresh works](docs/MAP-REFRESH.md).
+- **Clean Up** brings caches, old builds and large untouched files together. The ring breaks down your selection by size. Circles beside items select them for review. Arrows reveal them in Finder. A cache a later scan found back within a week says so, like **Back within 2 days last time**. **Exact copies** compares files in a folder you choose. Press **⌘F** to find a file or folder and see all its matches together.
+- **Developer** sizes build folders, simulators, Android images and tool storage. Pick a category and filter the list. The Direct edition also checks for identical worktree assets. **Details** shows each project's footprint: builds, dependencies, Xcode and Gradle storage, and what its worktrees could share. **Measure a build** compares folders before and after a build; Room remembers what it took and warns, in Developer and on Overview, when free space no longer covers it.
+- **Memory** plots usage over time. Point at a reading to see the time, memory in use and pressure.
+- **History** groups receipts by month and lets you filter by status. It checks what’s still in Trash, what can be restored, and how free space changed. **What grew back?** needs two complete scans of the same folder after the move. A receipt says **Back within N days** when a later complete scan found a cache back, and Make Room then tries it last.
 - **Menu bar** shows free space or memory.
-- **Make room** suggests a one-time plan on the selected disk. Choose **Keep dependencies** to leave downloads and mixed build folders in place. Your ongoing free-space goal stays the same.
+- **Links** open Room from a script, Shortcut or launcher: `room://overview`, `clean-up`, `disk-map`, `developer`, `memory`, `history`, and `room://make-room?free=20` to plan for 20 GB free. A link only opens a screen or the Make Room sheet. It never scans or moves anything.
+- **Make room** lets you **Free up** an amount or choose how much to **Have free**. Click the number to type or paste a size in MB or GB. If you already have enough free space, you can finish without scanning. Untick items in review to update the estimate. **Keep dependencies** leaves downloads and mixed build folders in place. Your ongoing goal stays the same. In the Direct edition, Make Room offers **Share space first** when worktree copies can share storage, then checks free space again. When the plan falls short, it lists the largest iCloud Drive downloads; Finder's **Remove Download** keeps each file in iCloud. Room never removes them itself and skips pinned files, pending uploads and unknown status.
 - **In the direct edition**, Sort through lets you work through big files one at a time. Apps you haven't opened shows apps macOS last recorded opening at least six months ago, or has no record of opening.
+
+To measure a build, open **Developer → Projects → Details → Measure a build**. Choose a project and any tool folders to include, save a baseline, then build as usual. Return to **Details** and choose **Compare**. Room shows project changes separately from shared caches that other builds can also affect. The baseline stays in memory until reset, a new Developer scan, loss of access or quit.
 
 On a Mac with Apple Intelligence ready, an on-device model can describe large folders. It sees names, sizes, dates and file types, never file contents, and it can never make something removable on its own say.
 
@@ -63,15 +66,27 @@ The App Store edition is sandboxed. The direct edition, [downloaded from GitHub]
 | --- | --- | --- |
 | What can move to Trash | npm downloads older than 30 days that pass a local SHA-512 check, after you approve each folder. | A wider cache catalog, project build folders, and files or folders you tick on the Disk Map, each after a review. |
 | Developer | Reports sizes and leaves everything in place. | Also moves ticked build folders, reviews finished Git worktrees, and shows commands for tools that clean themselves (Room never runs them). |
-| Exact copies | Review matches in Finder. | Choose a copy to keep, select others and review the move. Protected items stay in Finder. |
+| Exact copies | Review matches in Finder. | Share space between identical files on APFS, or choose a keeper and select copies to move to Trash. You can also prefer a folder for this comparison. |
 | Memory | Monitoring and suggestions. | Also a review for quitting selected apps normally. |
 | Alerts | None. | Optional notice when the disk is filling. |
 | Access | Folders you choose. | Your home folder; Full Disk Access is optional. |
 | Updates | Through the App Store. | Room asks to check GitHub once a day, then offers each new release. Every update is signature-checked. |
 
+## Keep every copy on less space
+
+In the Direct edition, go to **Clean Up → Exact copies** and choose a folder. When Room finds eligible files, click **Share space…**. The review starts empty. Choose individual copies or use **Select all** for the groups shown by your search. The source stays in place. Each selected copy keeps its name and location and can be edited independently.
+
+**Developer → Scan** and **Scan everything** check inactive Git worktrees automatically in the Direct edition. Room checks the managed locations `~/.t3/worktrees`, `~/.codex/worktrees`, `~/.claude/worktrees` and `~/.worktrees`, plus `.worktrees` and `.claude/worktrees` under discovered projects. Turn this check off in **Developer → Choose folders…**. You can also choose a worktrees shortcut in **Exact copies**.
+
+The scan reads eligible tracked media and fonts locally. Room compares files at the same path with the same committed contents and checks for storage they can share on APFS. When it finds savings, Overview links to **Developer → Share space…**. The estimate stays separate from the build cleanup total.
+
+Choose a project, a worktree or individual copies. In a long review, use **Filter copies** to narrow the list. **Select matches** only selects the visible results. Room asks you to reveal any hidden selections before sharing. Nothing changes until you confirm. After sharing some copies, Room rechecks the rest.
+
+Close the files before sharing. APFS shares identical data until a copy changes. Selected files get new file IDs, so some aliases may need relinking. Room reports how much data is now shared. Snapshots can delay changes in free space. If Room quits partway through a file, the next launch removes the hidden copy it was using, but only when that copy matches the file exactly. Otherwise Overview says so and shows the copy in Finder, so you keep the version you want.
+
 ## How Room keeps your files safe
 
-- Disk Map reads metadata. Exact copies reads file contents only when you start a comparison. Hashes and keeper choices stay in memory.
+- Disk Map reads metadata. Exact copies and the Developer worktree check read file contents to compare them. Room checks selected copies again before sharing space. Searches use the names already scanned. Hashes, queries and keeper choices stay in memory.
 - Nothing moves without a review that names what will move and what it costs.
 - Room moves items to Trash and never empties it. Shared blocks, open files and snapshots can delay or reduce the space you get back.
 - Items are checked again immediately before they move, and anything newly risky is refused.

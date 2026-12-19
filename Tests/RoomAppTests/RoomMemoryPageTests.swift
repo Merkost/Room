@@ -3,7 +3,7 @@ import Testing
 @testable import RoomApp
 @testable import RoomCore
 
-/// Memory shows everything on one screen: one pressure sentence, the memory as rooms, the curve and one list.
+/// The memory graph, its measured readings, and the process lists.
 struct RoomMemoryPageTests {
     private let end = Date(timeIntervalSince1970: 1_800_000_000)
 
@@ -14,6 +14,20 @@ struct RoomMemoryPageTests {
     @Test func onlyTheLastHourCounts() {
         #expect(RoomMemoryPage.recent([sample(5_000), sample(1_800), sample(0)]).count == 2)
         #expect(RoomMemoryPage.recent([]).isEmpty)
+    }
+
+    @Test func chartReadsRealSamplesAndNeverInterpolatesGaps() {
+        let samples = [sample(300), sample(280, .critical), sample(20), sample(0)]
+        #expect(RoomMemoryPage.timeAxis([]) == nil)
+        #expect(RoomMemoryPage.timeAxis([sample(20), sample(0)]) == sample(300).at...end)
+        #expect(RoomMemoryPage.timeAxis([sample(400), sample(0)]) == sample(400).at...end)
+        #expect(RoomMemoryPage.reading(samples, at: 0) == sample(300))
+        #expect(RoomMemoryPage.reading(samples, at: 0.06)?.level == .critical)
+        #expect(RoomMemoryPage.reading(samples, at: 0.5) == nil)
+        #expect(RoomMemoryPage.reading(samples, at: 1) == sample(0))
+        #expect(RoomMemoryPage.reading([sample(20), sample(0)], at: 0.6) == nil)
+        #expect(RoomMemoryPage.reading(samples, at: -0.1) == nil)
+        #expect(RoomMemoryPage.reading([], at: 0.2) == nil)
     }
 
     @Test func pressureSentenceNamesTheWorstLevelAndTheTimeReallyCovered() {

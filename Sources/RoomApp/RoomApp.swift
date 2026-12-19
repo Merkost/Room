@@ -135,11 +135,17 @@ struct RoomApp: App {
                         navigation.select(.clean)
                         openMainWindow()
                     })
-                    RoomGrowthScheduler.shared.configure {
+                    insights.onFreeSpaceSample = RoomGrowthScheduler.shared.observedFreeSpace
+                    RoomGrowthScheduler.shared.configure(open: {
                         navigation.select(.overview)
                         insights.requestedSpace = true
                         openMainWindow()
-                    }
+                    }, openBuild: { wanted in
+                        navigation.select(.overview)
+                        insights.requestedSpacePlanFree = wanted
+                        insights.requestedSpacePlan = true
+                        openMainWindow()
+                    })
                     #endif
                     delegate.configureMonitor(insights: insights, cacheModel: model, rooms: rooms, enabled: menuBarEnabled, openRoom: {
                         openWindow(id: "room")
@@ -158,6 +164,17 @@ struct RoomApp: App {
                     await model.ignoreStore?.load()
                     await model.refreshHistory()
                     await model.makeRoomStore?.checkNow()
+                }
+                .onOpenURL { url in
+                    guard let route = RoomURLRoute(url: url) else { return }
+                    switch route {
+                    case .open(let destination):
+                        navigation.select(destination)
+                    case .makeRoom(let freeBytes):
+                        insights.requestedSpacePlanFree = freeBytes
+                        insights.requestedSpacePlan = true
+                    }
+                    openMainWindow()
                 }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                     Task { await model.makeRoomStore?.checkNow() }

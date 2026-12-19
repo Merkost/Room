@@ -58,7 +58,8 @@ public actor AgentWorkEngine {
     /// Agent-owned worktree folders under home. Codex keeps managed worktrees in
     /// `$CODEX_HOME/worktrees` (default `~/.codex`); Claude Code's default is a
     /// repository's `.claude/worktrees`, and `~/.claude/worktrees` is kept for
-    /// hook-created worktrees. A documented override counts only when it is an
+    /// hook-created worktrees. T3 Code keeps its threads' worktrees in
+    /// `~/.t3/worktrees/<project>/<name>`. A documented override counts only when it is an
     /// absolute, normalized path strictly inside home; anything else is ignored.
     nonisolated static func agentWorktreeRoots(home: URL, environment: [String: String]) -> [(URL, AgentWorkOwner)] {
         let home = home.roomLexicallyNormalized
@@ -69,7 +70,8 @@ public actor AgentWorkEngine {
         }
         var result: [(URL, AgentWorkOwner)] = [
             (home.appendingPathComponent(".codex/worktrees", isDirectory: true), .codex),
-            (home.appendingPathComponent(".claude/worktrees", isDirectory: true), .claude)
+            (home.appendingPathComponent(".claude/worktrees", isDirectory: true), .claude),
+            (home.appendingPathComponent(".t3/worktrees", isDirectory: true), .t3)
         ]
         if let codex = inside(environment["CODEX_HOME"]) {
             result.append((codex.appendingPathComponent("worktrees", isDirectory: true), .codex))
@@ -87,6 +89,31 @@ public actor AgentWorkEngine {
     nonisolated static func owner(of path: String, roots: [(URL, AgentWorkOwner)]) -> AgentWorkOwner {
         if let match = roots.first(where: { path.hasPrefix($0.0.path + "/") }) { return match.1 }
         return path.contains("/.claude/worktrees/") ? .claude : .project
+    }
+
+    /// Whether a running process belongs to the agent that owns a worktree. T3 Code
+    /// runs Claude and Codex sessions inside its worktrees, so either counts for it.
+    nonisolated static func ownerProcess(_ processName: String, owner: AgentWorkOwner) -> Bool {
+        let name = processName.lowercased()
+        let codex = name.hasPrefix("codex") || name.hasPrefix("chatgpt")
+        let claude = name.hasPrefix("claude") || name == "node"
+        switch owner {
+        case .codex: return codex
+        case .claude: return claude
+        case .t3: return name.hasPrefix("t3 code") || codex || claude
+        case .project: return false
+        }
+    }
+
+    /// Claude Code's native installer runs a binary named after its version, such as
+    /// `~/.local/share/claude/versions/2.1.346`, so lsof reports the name `2.1.346`.
+    /// Its executable path still says who it is.
+    nonisolated static func ownerRunning(_ paths: [AgentProcessPath], owner: AgentWorkOwner) -> Bool {
+        paths.contains { path in
+            if ownerProcess(path.name, owner: owner) { return true }
+            guard owner == .claude || owner == .t3 else { return false }
+            return path.url.path.contains("/.local/share/claude/versions/")
+        }
     }
 
     public func scan(approvedProjectRoots: [URL] = [], progress: (@Sendable (AgentWorkProgress) -> Void)? = nil) async -> AgentWorkReport {
@@ -323,29 +350,43 @@ public actor AgentWorkEngine {
             receipt.detail = "The files were already restored; the owned recovery lock was released."
             try persist(receipt); return receipt
         }
-        try validateTrash(source, original: receipt.originalURL)
-        let parent = try AgentFilesystem.identity(receipt.originalURL.deletingLastPathComponent(), directory: true)
-        guard AgentFilesystem.sameNode(parent, receipt.parentIdentity), !AgentFilesystem.exists(receipt.originalURL) else {
-            throw AgentWorkError.message("The original location changed or is occupied. Room will not overwrite files.")
+        let parentURL = receipt.originalURL.deletingLastPathComponent()
+        var retried = false
+        while true {
+            try Task.checkCancellation()
+            try validateTrash(source, original: receipt.originalURL)
+            let parent = try AgentFilesystem.identity(parentURL, directory: true)
+            guard AgentFilesystem.sameNode(parent, receipt.parentIdentity), !AgentFilesystem.exists(receipt.originalURL) else {
+                throw AgentWorkError.message("The original location changed or is occupied. Room will not overwrite files.")
+            }
+            let measured = try AgentFilesystem.snapshot(source, rootReference: receipt.originalIdentity,
+                exactTrash: fixtureTrash == nil, directoryReader: directoryReader)
+            guard measured.fingerprint == receipt.fingerprint, !measured.partial, measured.safe else {
+                throw AgentWorkError.message("The item in Trash changed. Inspect it manually before restoring.")
+            }
+            let activity = try await processReader()
+            guard activity.complete, AgentProcesses.matches(activity, worktree: receipt.originalURL, admin: receipt.adminURL).isEmpty else {
+                throw AgentWorkError.message("Git metadata is in use or activity could not be checked.")
+            }
+            try validateOwnedLock(receipt)
+            try await validateReceiptHEAD(receipt)
+            let pointer = try AgentFilesystem.smallFile(source.appendingPathComponent(".git"), direct: fixtureTrash == nil)
+            guard String(decoding: pointer, as: UTF8.self) == receipt.dotGitPointer else {
+                throw AgentWorkError.message("The recovered Git pointer changed.")
+            }
+            let currentParent = try AgentFilesystem.identity(parentURL, directory: true)
+            let current = try AgentFilesystem.identity(source, directory: true, direct: fixtureTrash == nil)
+            guard AgentFilesystem.sameNode(currentParent, receipt.parentIdentity), !AgentFilesystem.exists(receipt.originalURL),
+                  AgentFilesystem.sameTrashRoot(current, measured.identity) else {
+                throw AgentWorkError.message("A recovery location changed. Nothing was overwritten.")
+            }
+            if current == measured.identity { break }
+            // Finder can finish attaching Trash metadata after the move. Allow
+            // one fresh validation of the entire tree, lock, HEAD and activity.
+            guard !retried else { throw AgentWorkError.message("The item in Trash is still changing. Try again later.") }
+            retried = true
         }
-        let measured = try AgentFilesystem.snapshot(source, rootReference: receipt.originalIdentity, exactTrash: fixtureTrash == nil,
-            directoryReader: directoryReader)
-        guard measured.fingerprint == receipt.fingerprint, !measured.partial, measured.safe else {
-            throw AgentWorkError.message("The item in Trash changed. Inspect it manually before restoring.")
-        }
-        let activity = try await processReader()
-        guard activity.complete, AgentProcesses.matches(activity, worktree: receipt.originalURL, admin: receipt.adminURL).isEmpty else {
-            throw AgentWorkError.message("Git metadata is in use or activity could not be checked.")
-        }
-        try validateOwnedLock(receipt)
-        try await validateReceiptHEAD(receipt)
-        let pointer = String(decoding: try AgentFilesystem.smallFile(source.appendingPathComponent(".git"), direct: fixtureTrash == nil), as: UTF8.self)
-        guard pointer == receipt.dotGitPointer else { throw AgentWorkError.message("The recovered Git pointer changed.") }
-        _ = try AgentFilesystem.identity(receipt.originalURL.deletingLastPathComponent(), directory: true)
-        guard AgentFilesystem.sameNode(try AgentFilesystem.identity(receipt.originalURL.deletingLastPathComponent(), directory: true), receipt.parentIdentity),
-              !AgentFilesystem.exists(receipt.originalURL), try AgentFilesystem.identity(source, directory: true, direct: fixtureTrash == nil) == measured.identity else {
-            throw AgentWorkError.message("A recovery location changed. Nothing was overwritten.")
-        }
+        try Task.checkCancellation()
         try FileManager.default.moveItem(at: source, to: receipt.originalURL)
         receipt.status = .restored; receipt.detail = "Worktree restored to its original location."
         try persist(receipt)
@@ -398,10 +439,7 @@ public actor AgentWorkEngine {
             }
         }
         if clock().timeIntervalSince(latest) < 7 * 86_400 { reasons.append("Files or Git metadata were active within the last 7 days.") }
-        if owner != .project, activity.paths.contains(where: { path in
-            let name = path.name.lowercased()
-            return owner == .codex ? (name.hasPrefix("codex") || name.hasPrefix("chatgpt")) : (name.hasPrefix("claude") || name == "node")
-        }) { reasons.append("The owning agent is running; an idle session may still need this worktree.") }
+        if Self.ownerRunning(activity.paths, owner: owner) { reasons.append("The owning agent is running; an idle session may still need this worktree.") }
         for path in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge", "rebase-apply", "sequencer"] {
             if AgentFilesystem.exists(admin.appendingPathComponent(path)) { reasons.append("A Git operation is in progress."); break }
         }
@@ -806,7 +844,7 @@ struct AgentDirectoryReader: Sendable {
     }
 }
 
-private enum AgentFilesystem {
+enum AgentFilesystem {
     static func ensureDirectory(_ url: URL) throws {
         let components = url.pathComponents.filter { $0 != "/" }
         var fd = open("/", O_SEARCH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
@@ -873,6 +911,11 @@ private enum AgentFilesystem {
             byteCount: Int64(metadata.st_size), mode: metadata.st_mode)
     }
     static func sameNode(_ a: FileIdentity, _ b: FileIdentity) -> Bool { a.device == b.device && a.inode == b.inode && a.mode == b.mode }
+    /// The root's change time can advance in Trash. Every other identity field must match.
+    static func sameTrashRoot(_ a: FileIdentity, _ b: FileIdentity) -> Bool {
+        sameNode(a, b) && a.byteCount == b.byteCount
+            && a.modifiedSeconds == b.modifiedSeconds && a.modifiedNanoseconds == b.modifiedNanoseconds
+    }
     static func exists(_ url: URL) -> Bool {
         guard let fd = try? openDirectory(url.deletingLastPathComponent()) else { return errno != ENOENT }
         defer { close(fd) }; var info = stat()
@@ -934,7 +977,7 @@ private enum AgentFilesystem {
         try visit(root, depth: 2)
         return results
     }
-    static func snapshot(_ url: URL, rootReference: FileIdentity? = nil, exactTrash: Bool = false,
+    fileprivate static func snapshot(_ url: URL, rootReference: FileIdentity? = nil, exactTrash: Bool = false,
                          directoryReader: AgentDirectoryReader = AgentDirectoryReader()) throws -> AgentTreeSnapshot {
         let rootFD: Int32
         if exactTrash {
@@ -951,9 +994,7 @@ private enum AgentFilesystem {
         func append(_ text: String) { for byte in text.utf8 { digest = (digest ^ UInt64(byte)) &* 1_099_511_628_211 } }
         func token(_ metadata: stat, _ path: String) {
             var item = identity(metadata)
-            if path == ".", let reference = rootReference,
-               sameNode(item, reference), item.byteCount == reference.byteCount,
-               item.modifiedSeconds == reference.modifiedSeconds, item.modifiedNanoseconds == reference.modifiedNanoseconds { item = reference }
+            if path == ".", let reference = rootReference, sameTrashRoot(item, reference) { item = reference }
             append("\(path.utf8.count):\(path)|\(item.device)|\(item.inode)|\(item.mode)|\(item.byteCount)|\(item.modifiedSeconds):\(item.modifiedNanoseconds)|\(item.changedSeconds):\(item.changedNanoseconds);\(metadata.st_nlink);")
         }
         func walk(_ fd: Int32, relative: String, depth: Int) throws {

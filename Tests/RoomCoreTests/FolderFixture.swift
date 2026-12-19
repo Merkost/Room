@@ -39,12 +39,11 @@ struct FolderFixture: Decodable {
 
     func subject(_ row: Row) -> FolderSubject? {
         guard let place = FolderPlace(rawValue: row.place) else { return nil }
-        let owner = FolderEvidence.owner(of: row.name, in: installed)
         var subject = FolderSubject(name: row.name, path: row.path, place: place, children: row.children,
             types: row.types, bytes: Int64(row.mb) * 1_000_000, files: row.files, daysUnchanged: row.days,
-            marks: Set(row.marks.compactMap(FolderMark.init(rawValue:))), ownerCandidates: owner.candidates,
-            bundleOwner: owner.exact, projectTools: row.tools ?? [])
+            marks: Set(row.marks.compactMap(FolderMark.init(rawValue:))), projectTools: row.tools ?? [])
         subject.id = row.id
+        InstalledFolderOwners(installed).identify(&subject, folder: row.name)
         return subject
     }
 }

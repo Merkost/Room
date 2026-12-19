@@ -106,6 +106,7 @@ struct RoomDiskRoom: Identifiable, Equatable {
     let kind: StorageKind?
     let canStepInside: Bool
     let isOther: Bool
+    var preview: [RoomDiskPreview.Part] = []
     var id: String { room.path }
 }
 
@@ -124,6 +125,8 @@ struct RoomDiskRoomsView: View {
     /// What the list beside the map is about, lit until something is ticked.
     var about: [String: Int64] = [:]
     let glance: RoomDiskGlance
+    /// With the list tucked away, a folder opens immediately and a leaf reveals its details.
+    var revealList: (() -> Void)? = nil
     let ticksAvailable: Bool
     let pick: (String) -> Void
     let toggle: (RoomDiskRoom) -> Void
@@ -220,6 +223,7 @@ struct RoomDiskRoomsView: View {
                            ? RoomDiskRoomsLayout.anchor(of: frames[index], in: size) : .center)
             } else {
                 pick(room.id)
+                revealList?()
             }
             return .handled
         default:
@@ -245,10 +249,17 @@ struct RoomDiskRoomsView: View {
             shape.fill(color.opacity(small && lit != nil && !hide.masksNow ? RoomTokens.CleanUp.washHover : RoomTokens.CleanUp.wash))
             // A folder lights up while it is pointed at, looked at or ticked; what is ticked or pointed at inside it lights its own share.
             if !small {
-                RoomPlanDots(color: color, count: dots, bright: bright(room, of: dots, lit: lit,
-                                                                                 whole: isTicked || isPicked || hovered == room.id), dims: true)
-                    .padding(.top, RoomTokens.Screen2.planDotsTop)
-                    .padding([.horizontal, .bottom], RoomTokens.Space.row)
+                let active = isTicked || isPicked || hovered == room.id
+                Group {
+                    if !hide.masksNow, !room.preview.isEmpty, lit == nil || isTicked {
+                        RoomDiskPreview(parts: room.preview, color: color, active: active)
+                    } else {
+                        RoomPlanDots(color: color, count: dots,
+                                     bright: bright(room, of: dots, lit: lit, whole: active), dims: true)
+                    }
+                }
+                .padding(.top, RoomTokens.Screen2.planDotsTop)
+                .padding([.horizontal, .bottom], RoomTokens.Space.row)
             }
             if isTicked {
                 shape.strokeBorder(accent.text, lineWidth: 2)
@@ -355,10 +366,11 @@ struct RoomDiskRoomsView: View {
         showsRing = false
         if ticksAvailable, NSEvent.modifierFlags.contains(.command) {
             press(room)
-        } else if picked == room.id, room.canStepInside {
+        } else if room.canStepInside, revealList != nil || picked == room.id {
             stepInside(room.id, anchor)
         } else {
             pick(room.id)
+            revealList?()
         }
     }
 

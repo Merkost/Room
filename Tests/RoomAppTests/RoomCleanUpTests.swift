@@ -15,6 +15,17 @@ struct RoomCleanUpTests {
                         kind: .media, changedAt: now.addingTimeInterval(-months * 30.4 * 86_400))
     }
 
+    @Test func selectionUsesOnlyChosenBytesAndOmitsFinderOnlyPlaces() {
+        var finder = item("Finder", gb: 12, going: 12, part: .untouched)
+        finder.tickable = false
+        let plan = RoomCleanUpSelection([finder, item("Some", gb: 9, going: 2), item("None", gb: 12),
+                                        item("Build", gb: 3, going: 3, part: .builds)])
+        #expect(plan.bytes == 5 * gb && plan.count == 2)
+        #expect(plan.groups.map(\.part) == [.caches, .builds])
+        #expect(plan.groups.map(\.bytes) == [2 * gb, 3 * gb])
+        #expect(RoomCleanUpSelection([]).groups.isEmpty)
+    }
+
     @Test func npmRulesGoUnderDetailsOnlyForAStoreSelectionOfVerifiedDownloads() {
         let npm = RoomCleanupReview.Row(id: "one-item", name: "Download", bytes: 22, consequence: "Digest and age",
             entryIDs: [UUID()], parentFolders: ["/cache/a"], sourceID: "npm-downloads")
@@ -45,6 +56,8 @@ struct RoomCleanUpTests {
         #expect(finder.selectionHint == "Arrows open Finder.")
         let mixed = RoomCleanUpList.destinations([build, movie, item("cache", gb: 0.503, going: 0.2)])
         #expect(mixed.title == "503 MB in Room · 44 GB in Finder")
+        #expect(mixed.reviewTitle == "45 GB to review")
+        #expect(mixed.reviewAccessibility == "45 GB to review in Clean Up. Not free yet.")
         #expect(!mixed.finderOnly)
         #expect(mixed.selectionHint == "Circles select. Arrows open Finder.")
         #expect(RoomCleanUpList.destinations([item("cache", gb: 1)]).selectionHint == "Click to select or deselect.")

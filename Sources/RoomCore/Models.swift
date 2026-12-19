@@ -315,7 +315,7 @@ public struct CacheRoot: Sendable {
     /// Chromium's SingletonLock: while it points at a live process, the app that owns this cache is open.
     public let runningLock: URL?
     /// An installed app's own cache folder: never ticked for the person, never offered while anything in it is recent,
-    /// and never offered when it holds documents or a project.
+    /// and never offered when it holds personal files, a project or saved app state.
     public let isAppCache: Bool
 
     public init(id: String, title: String, subtitle: String, symbol: String, category: String,

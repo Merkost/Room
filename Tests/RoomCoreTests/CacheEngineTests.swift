@@ -249,6 +249,30 @@ struct CacheEngineTests {
         #expect(report.isPartial)
     }
 
+    @Test("Each review uses a fresh process list, even with many children of one cache")
+    func aHelperCanHoldEveryChildAfterTheScan() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        for i in 0..<12 { _ = try fixture.write("cache/item-\(i)", "cache") }
+        let runtime = RuntimeState()
+        runtime.names = ["/Applications/Canvas Backup.app/Contents/MacOS/Paint", "io.engine.render.backup"]
+        let root = fixture.root(processes: ["Canvas", "io.engine.render"])
+        let engine = fixture.engine(root: root, processes: { runtime.names })
+        let ids = Set(await engine.scan().eligibleEntries.map(\.id))
+        #expect(ids.count == 12)
+        #expect(await engine.heldSpacePlanEntries(ids).isEmpty)
+        for name in ["IO.Engine.Render", "/Applications/CANVAS.app/Contents/XPCServices/Paint.xpc/Contents/MacOS/Engine"] {
+            runtime.names = [name]
+            #expect(await engine.heldSpacePlanEntries(ids) == ids)
+        }
+        runtime.names = []
+        #expect(await engine.heldSpacePlanEntries(ids).isEmpty)
+        runtime.names = ["io.engine.render"]
+        let receipt = await engine.clean(entryIDs: ids)
+        #expect(receipt.trashedCount == 0)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.cache.path).count == 12)
+    }
+
     @Test("A runtime that starts after review prevents the Trash move")
     func runtimeStartsAfterScan() async throws {
         let fixture = try Fixture()

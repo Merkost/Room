@@ -44,7 +44,7 @@ public enum FolderCategory: String, CaseIterable, Sendable {
     /// Whether the person may tick this folder. Anything that points at someone's work or an app's state says no,
     /// whatever the words are.
     public static func mayOffer(_ description: FolderDescription?, _ subject: FolderSubject) -> Bool {
-        guard let description, of(description).isJunk, !FolderDescriber.readsAsInstruction(subject) else { return false }
+        guard let description, of(description).isJunk else { return false }
         // Logs never come back and are still only records, so they are offered from the logs folder alone: elsewhere a
         // model calling a database "logs" would be enough. Anything else has to come back, not merely be able to:
         // `unsure` is what a description is left with when nothing Room checked backs the model's "yes".
@@ -55,7 +55,13 @@ public enum FolderCategory: String, CaseIterable, Sendable {
 
     /// What on disk withdraws a tick whatever the words said. Asked at the check and again just before a move.
     public static func vetoes(_ subject: FolderSubject) -> Bool {
-        subject.isPartial || !subject.marks.isDisjoint(with: [.hasGit, .hasPersonalFiles, .mostlyDocuments, .hasApps])
-            || (subject.marks.contains(.hasDatabase) && !FolderDescriber.isCachePlace(subject))
+        guard !subject.isPartial, subject.place != .unknownProject,
+              subject.marks.isDisjoint(with: [.hasGit, .hasPersonalFiles, .mostlyDocuments, .hasApps, .hasOtherDatabase]),
+              !FolderDescriber.readsAsInstruction(subject) else { return true }
+        // A previously valid tick can outlive the tag or the location that supported it.
+        guard FolderDescriber.isLogsPlace(subject) || FolderDescriber.mayComeBack(subject) else { return true }
+        let rule = FolderDescriber.byRules(subject)
+        // Logs are offered specifically because they are records, even when the rule says they will not return.
+        return rule.kind != .logs && rule.suggestsProtection
     }
 }

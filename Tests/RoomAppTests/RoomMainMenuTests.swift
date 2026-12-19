@@ -46,7 +46,7 @@ struct RoomMainMenuTests {
             }
         }
 
-        application.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+        application.activate(options: [.activateAllWindows])
         let deadline = ContinuousClock.now + .seconds(activationTimeout + 15)
         while !files.fileExists(atPath: output.path), !application.isTerminated, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(50))
@@ -75,7 +75,7 @@ struct RoomMainMenuTests {
         let view = try menu("View")
         let context = (try? String(contentsOf: output.appendingPathExtension("state"), encoding: .utf8)) ?? "No window context recorded"
         #expect(view.contains { $0.title == "Refresh Free Space" && $0.key == "r" && $0.enabled }, Comment(rawValue: context))
-        #expect(view.contains { $0.title.contains("Full Screen") })
+        #expect(view.contains { $0.title.contains("Full Screen") }, Comment(rawValue: context))
         #expect(view.contains { $0.title == "Customise Overview…" && $0.key == "c" && $0.enabled })
 
         let go = try menu("Go")

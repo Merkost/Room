@@ -124,7 +124,31 @@ extension RoomDeveloperModel {
             tile.detail = Self.scanDetail(state)
             tiles.append(tile)
         }
+        #if !ROOM_APP_STORE
+        if let comparison = sharing?.state {
+            let state: RoomScanTile.State = switch comparison {
+            case .waiting: .waiting
+            case .reading: .reading(fraction: nil)
+            case .stopped: .stopped
+            case .done: .done
+            }
+            var tile = RoomScanTile(id: "Worktree assets", title: "Worktree assets", glyph: .stack, state: state)
+            if let assets = sharedAssets {
+                tile.value = assets.bytes > 0 ? "Up to \(RoomFormat.planFree(assets.bytes))" : "Checked"
+            }
+            tile.detail = Self.scanDetail(state)
+            tiles.append(tile)
+        }
+        #endif
         return tiles
+    }
+
+    var scanProblem: String? {
+        if projectScan?.partial == true { return "Some projects weren’t fully measured" }
+        #if !ROOM_APP_STORE
+        if sharedAssets?.incomplete == true { return "Some worktrees couldn’t be compared" }
+        #endif
+        return nil
     }
 
     private static func found(_ bytes: Int64) -> String { bytes > 0 ? RoomFormat.gb(bytes) : "None found" }

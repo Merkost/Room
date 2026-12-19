@@ -67,10 +67,14 @@ nonisolated struct RoomDescriptionCache: Codable, Equatable, Sendable {
 
     /// What a folder is, not how big it is today: sizes and dates change daily and the answer doesn't.
     static func fingerprint(_ subject: FolderSubject, system: String) -> String {
-        let types = subject.types.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.prefix(3).map(\.key)
-        return hash([subject.identity, subject.listing.joined(separator: "/"), types.sorted().joined(separator: ","),
+        let types = subject.types.filter { $0.value > 0 }.keys.sorted()
+        let names = subject.listing.isEmpty ? subject.children : subject.listing
+        return hash([subject.identity, names.joined(separator: "/"), types.joined(separator: ","),
                      subject.marks.map(\.rawValue).sorted().joined(separator: ","),
-                     subject.ownerCandidates.joined(separator: ","), "prompt1", "checks3", system])
+                     subject.ownerCandidates.joined(separator: "\u{0}"), subject.bundleOwner ?? "", subject.ownerBundleID ?? "",
+                     subject.installedAppName ?? "", subject.allowsOwnerLookup ? "lookup" : "withheld",
+                     subject.projectTools.joined(separator: ","), subject.isPartial ? "partial" : "complete",
+                     "prompt1", "checks7", system])
     }
 }
 
@@ -82,28 +86,44 @@ nonisolated private final class RoomStopFlag: Sendable {
 
 /// How the model reaches Clean Up; tests put their own in.
 nonisolated struct RoomDescriber: Sendable {
-    var availability: @Sendable () async -> FolderModelAvailability
-    var describe: @Sendable ([FolderSubject], @escaping @Sendable (FolderSubject, FolderDescribeOutcome) async -> Void) async -> FolderDescribeEnd
-    var evidence: @Sendable ([FolderEvidence.Request]) async -> [URL: FolderSubject]
+    typealias Availability = @Sendable () async -> FolderModelAvailability
+    typealias Describe = @Sendable ([FolderSubject], @escaping @Sendable (FolderSubject, FolderDescribeOutcome) async -> Void) async -> FolderDescribeEnd
+    typealias Evidence = @Sendable ([FolderEvidence.Request]) async -> [URL: FolderSubject]
+    var availability: Availability
+    var describe: Describe
+    var prepareEvidence: @Sendable () async -> Evidence
 
     static func system(home: URL?) -> RoomDescriber {
         let engine = StorageAIEngine()
         return RoomDescriber(
             availability: { FolderModelAvailability.system },
             describe: { subjects, progress in await engine.describe(subjects, progress: progress) },
-            evidence: { requests in
-                guard let home else { return [:] }
-                // The walk blocks, so it stays off the cooperative pool and hears of cancellation through a flag.
-                let stopped = RoomStopFlag()
-                return await withTaskCancellationHandler {
-                    await withCheckedContinuation { continuation in
-                        DispatchQueue.global(qos: .utility).async {
-                            continuation.resume(returning: FolderEvidence.subjects(for: requests, home: home,
-                                owners: FolderEvidence.installedOwners(home: home), isCancelled: { stopped.isSet }))
-                        }
+            prepareEvidence: {
+                guard let home else { return { _ in [:] } }
+                // One inventory per check, shared across batches and refreshed on the next pass.
+                let index = await withCheckedContinuation { continuation in
+                    DispatchQueue.global(qos: .utility).async {
+                        continuation.resume(returning: FolderEvidence.installedIndex(home: home))
                     }
-                } onCancel: { stopped.set() }
+                }
+                return { requests in
+                    let stopped = RoomStopFlag()
+                    return await withTaskCancellationHandler {
+                        await withCheckedContinuation { continuation in
+                            DispatchQueue.global(qos: .utility).async {
+                                continuation.resume(returning: FolderEvidence.subjects(for: requests, home: home,
+                                    index: index, isCancelled: { stopped.isSet }))
+                            }
+                        }
+                    } onCancel: { stopped.set() }
+                }
             })
+    }
+}
+
+extension RoomDescriber {
+    init(availability: @escaping Availability, describe: @escaping Describe, evidence: @escaping Evidence) {
+        self.init(availability: availability, describe: describe, prepareEvidence: { evidence })
     }
 }
 
@@ -135,7 +155,7 @@ final class RoomDescribeModel {
     private var failed: Set<String> = []
     private var queue: [String] = []
 
-    /// Set by the screen while it shows, so describing keeps its place behind everything the person is doing.
+    /// Offscreen automatic checks yield between batches.
     @ObservationIgnored var isOnScreen = false
     @ObservationIgnored private let automatic: Bool
     /// The most folders this screen looks inside and asks about, largest first.
@@ -209,7 +229,9 @@ final class RoomDescribeModel {
 
     /// What is known about the folder at `path`: this screen's answer, one given on another screen, or the rules' own.
     func words(at path: String) -> FolderDescription? {
-        answers[path] ?? library.said[path] ?? subjects[path].map(FolderDescriber.byRules)
+        if let answer = answers[path] { return answer }
+        let subject = subjects[path]
+        return library.sharedAnswer(at: path, matching: subject) ?? subject.map(FolderDescriber.byRules)
     }
 
     /// Everything this screen can say about its folders, by path.
@@ -236,20 +258,14 @@ final class RoomDescribeModel {
     /// the setting is on, asks about the rest. `scopes` are the folders the App Store edition has to open to look.
     func update(_ found: [RoomLeftItem], scopes: [URL] = []) {
         let sorted = Self.largestFirst(found)
-        if sorted.map(\.id) == items.map(\.id) { items = sorted; return }
+        guard sorted != items else { return }
         prepare(sorted, scopes: scopes, requested: false)
     }
 
     /// The person asked about these folders on a screen that never describes by itself. The setting stays as it is.
     func describe(_ found: [RoomLeftItem], scopes: [URL] = []) {
         let sorted = Self.largestFirst(found)
-        if sorted.map(\.id) == items.map(\.id), !isPreparing, !subjects.isEmpty {
-            items = sorted
-            askAgain()
-            start(automatic: false)
-        } else {
-            prepare(sorted, scopes: scopes, requested: true)
-        }
+        prepare(sorted, scopes: scopes, requested: true)
     }
 
     /// Waits until nothing is being looked at or described.
@@ -321,6 +337,7 @@ final class RoomDescribeModel {
     }
 
     private func prepare(_ sorted: [RoomLeftItem], scopes: [URL], requested: Bool) {
+        guard !sorted.isEmpty else { reset(); return }
         stop()
         generation += 1
         items = sorted
@@ -337,11 +354,13 @@ final class RoomDescribeModel {
         preparing = Task { [weak self, describer, library] in
             let held = scopes.filter { $0.startAccessingSecurityScopedResource() }
             defer { held.forEach { $0.stopAccessingSecurityScopedResource() } }
+            let evidence = await describer.prepareEvidence()
             // A walk has a time budget of its own, so many folders are looked into a few at a time, and each lot is
             // shown as it arrives.
             for start in stride(from: 0, to: requests.count, by: FolderEvidence.maximumSubjects) {
                 let chunk = Array(requests[start..<min(start + FolderEvidence.maximumSubjects, requests.count)])
-                let found = await describer.evidence(chunk)
+                guard !Task.isCancelled else { return }
+                let found = await evidence(chunk)
                 let availability = await describer.availability()
                 await library.load()
                 guard let self, !Task.isCancelled, self.generation == current else { return }
@@ -366,6 +385,7 @@ final class RoomDescribeModel {
             subjects = [:]
             answers = [:]
             describedAt = [:]
+            failed = []
         }
         let arrived = Dictionary(found.map { url, subject in
             var subject = subject
@@ -413,12 +433,15 @@ final class RoomDescribeModel {
         let report: @Sendable (FolderSubject, FolderDescribeOutcome) async -> Void = { [weak self] subject, outcome in
             await self?.receive(outcome, for: subject, generation: current)
         }
-        let priority: TaskPriority = isOnScreen || !startedByRoom ? .utility : .background
         let calm = calm
-        running = Task(priority: priority) { [weak self, describer] in
+        // Background priority can leave a pending check starved indefinitely on
+        // a busy Mac, even after the person returns to the screen. Match the
+        // evidence reader and keep the power and temperature checks per batch.
+        running = Task(priority: .utility) { [weak self, describer] in
             // One run of the model covers a screenful and has its own time limit, so a long list takes several.
             var end = FolderDescribeEnd.finished
             for start in stride(from: 0, to: asked.count, by: FolderEvidence.maximumSubjects) {
+                if start > 0, startedByRoom, self?.isOnScreen == false { await Task.yield() }
                 if Task.isCancelled || (startedByRoom && !calm()) { break }
                 let chunk = asked[start..<min(start + FolderEvidence.maximumSubjects, asked.count)]
                 end = await describer.describe(chunk.map(\.1), report)

@@ -278,6 +278,85 @@ struct RoomHomeRescanTests {
         }
     }
 
+    @Test func scanAgainPreparesOnlyRepeatedLargeLocalMapsAndBacksOffAfterChurn() async throws {
+        let f = try HomeMapFixture()
+        defer { f.remove() }
+        let model = f.model()
+        try await f.mapHome(model)
+        #expect(model.rescanAction == .full && !model.offersQuickRefresh)
+        for index in 0..<16 {
+            let dir = f.projects.appendingPathComponent("Build-\(index)", isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+            for file in 0..<256 { try Data([1]).write(to: dir.appendingPathComponent("\(file).bin")) }
+        }
+        try await f.mapHome(model)
+        #expect(model.rescanAction == .full)
+        func repeatScan() async {
+            model.rescanDisk()
+            #expect(await RoomTestWait.until(timeout: .seconds(25)) { !model.isScanningDisk })
+            #expect(model.diskReport?.fileCount == 4_097)
+            #expect(model.diskMap.current?.isPartial == false)
+        }
+        await repeatScan()
+        #expect(model.rescanAction == .prepare && model.offersQuickRefresh)
+        await repeatScan()
+        #expect(model.quickRefreshReady && model.rescanAction == .verify)
+        await repeatScan()
+        #expect(model.quickRefreshReady && model.rescanAction == .verify)
+        for index in 0..<12 {
+            try Data(repeating: 2, count: 6).write(to: f.projects.appendingPathComponent("Build-\(index)/0.bin"))
+        }
+        await repeatScan()
+        let expected: Int64 = 4_096 + 4_096 + 12 * 5
+        let fresh = await DiskMapEngine().scanTree(url: f.home)
+        #expect(model.diskReport?.logicalBytes == expected)
+        #expect(model.diskReport?.logicalBytes == fresh.report.logicalBytes)
+        #expect(model.diskMap.current?.tree == fresh.tree)
+        #expect(model.rescanAction == .full && !model.quickRefreshReady)
+        await repeatScan()
+        #expect(model.rescanAction == .full)
+        model.fullRescanDisk()
+        #expect(await RoomTestWait.until(timeout: .seconds(25)) { !model.isScanningDisk })
+        #expect(!model.quickRefreshReady && model.rescanAction == .full)
+        await model.treeStore.flush()
+    }
+
+    @Test func reapprovingTheSamePathCannotReuseAPreviousMapGrant() async throws {
+        let f = try HomeMapFixture()
+        defer { f.remove() }
+        let model = f.model()
+        try await f.mapHome(model)
+        model.quickRefreshDisk()
+        #expect(await RoomTestWait.until(timeout: .seconds(10)) { !model.isScanningDisk })
+        #expect(model.quickRefreshReady)
+        let previous = try #require(model.diskMap.current)
+        let oldID = try #require(f.access.folders.first?.id)
+        f.access.forget(id: oldID)
+        _ = try f.access.remember(f.home)
+        #expect(f.access.folders.first?.id != oldID)
+        #expect(!model.canQuickRefresh && !model.quickRefreshReady)
+        model.rescanDisk()
+        #expect(!model.isScanningDisk && model.quickRefreshNote != nil)
+        #expect(model.diskMap.current == previous)
+        try await f.mapHome(model)
+        #expect(!model.quickRefreshReady && model.canQuickRefresh)
+    }
+
+    @Test func scanAgainKeepsTheLastMapWhenTheFolderWasReplaced() async throws {
+        let f = try HomeMapFixture()
+        defer { f.remove() }
+        let model = f.model()
+        try await f.mapHome(model)
+        let previous = try #require(model.diskMap.current)
+        try FileManager.default.moveItem(at: f.home, to: f.directory.appendingPathComponent("Former"))
+        try FileManager.default.createDirectory(at: f.home, withIntermediateDirectories: false)
+        model.rescanDisk()
+        #expect(await RoomTestWait.until(timeout: .seconds(10)) { !model.isScanningDisk })
+        #expect(model.diskMap.current == previous)
+        #expect(!model.quickRefreshReady && model.quickRefreshNote != nil)
+        await model.treeStore.flush()
+    }
+
     @Test func rescanningAFolderKeepsTheMapOnScreenAndSavesItsNewSizes() async throws {
         let fixture = try HomeMapFixture()
         defer { fixture.remove() }
@@ -318,7 +397,7 @@ private struct HomeMapFixture {
     let home: URL
     let projects: URL
     let state: URL
-    private let access: RoomFileAccess
+    let access: RoomFileAccess
     private let suite: String
     private let defaults: UserDefaults
 
