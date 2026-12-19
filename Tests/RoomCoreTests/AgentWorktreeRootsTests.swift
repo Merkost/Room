@@ -6,11 +6,23 @@ import Testing
 struct AgentWorktreeRootsTests {
     private let home = URL(fileURLWithPath: "/Users/someone", isDirectory: true)
 
-    @Test("Default roots are the Codex and Claude worktree folders in home")
+    @Test("Default roots are the Codex, Claude and T3 Code worktree folders in home")
     func defaults() {
         let roots = AgentWorkEngine.agentWorktreeRoots(home: home, environment: [:])
-        #expect(roots.map(\.0.path) == ["/Users/someone/.codex/worktrees", "/Users/someone/.claude/worktrees"])
-        #expect(roots.map(\.1) == [.codex, .claude])
+        #expect(roots.map(\.0.path) == ["/Users/someone/.codex/worktrees", "/Users/someone/.claude/worktrees", "/Users/someone/.t3/worktrees"])
+        #expect(roots.map(\.1) == [.codex, .claude, .t3])
+    }
+
+    @Test("A worktree counts as in use while its owning agent runs; T3 Code hosts Claude and Codex")
+    func owningProcesses() {
+        #expect(AgentWorkEngine.ownerProcess("codex", owner: .codex))
+        #expect(!AgentWorkEngine.ownerProcess("claude", owner: .codex))
+        #expect(AgentWorkEngine.ownerProcess("node", owner: .claude))
+        for name in ["T3 Code (Beta)", "claude", "codex", "node"] {
+            #expect(AgentWorkEngine.ownerProcess(name, owner: .t3), "\(name)")
+        }
+        #expect(!AgentWorkEngine.ownerProcess("Xcode", owner: .t3))
+        #expect(!AgentWorkEngine.ownerProcess("claude", owner: .project))
     }
 
     @Test("CODEX_HOME and CLAUDE_CONFIG_DIR add worktree roots only strictly inside home")
@@ -20,10 +32,10 @@ struct AgentWorktreeRootsTests {
         #expect(roots.contains { $0.0.path == "/Users/someone/agents/codex/worktrees" && $0.1 == .codex })
         #expect(roots.contains { $0.0.path == "/Users/someone/agents/claude/worktrees" && $0.1 == .claude })
         for value in ["/private/tmp/codex", "/Users/someone", "/Users/someone/../other", "relative/codex", "/Users/someone/./codex"] {
-            #expect(AgentWorkEngine.agentWorktreeRoots(home: home, environment: ["CODEX_HOME": value]).count == 2, "\(value)")
+            #expect(AgentWorkEngine.agentWorktreeRoots(home: home, environment: ["CODEX_HOME": value]).count == 3, "\(value)")
         }
         // The documented default spelled out does not duplicate a root.
-        #expect(AgentWorkEngine.agentWorktreeRoots(home: home, environment: ["CODEX_HOME": "/Users/someone/.codex"]).count == 2)
+        #expect(AgentWorkEngine.agentWorktreeRoots(home: home, environment: ["CODEX_HOME": "/Users/someone/.codex"]).count == 3)
     }
 
     @Test("Approved-repository worktrees are attributed by folder, never guessed from names")
@@ -32,6 +44,7 @@ struct AgentWorktreeRootsTests {
         #expect(AgentWorkEngine.owner(of: "/Users/someone/.codex/worktrees/a1/repo", roots: roots) == .codex)
         #expect(AgentWorkEngine.owner(of: "/Users/someone/agents/codex/worktrees/a1/repo", roots: roots) == .codex)
         #expect(AgentWorkEngine.owner(of: "/Users/someone/Code/app/.claude/worktrees/fix", roots: roots) == .claude)
+        #expect(AgentWorkEngine.owner(of: "/Users/someone/.t3/worktrees/app/fix-onboarding", roots: roots) == .t3)
         #expect(AgentWorkEngine.owner(of: "/Users/someone/Code/app-feature", roots: roots) == .project)
         #expect(AgentWorkEngine.owner(of: "/Users/someone/.codex/worktrees-old/repo", roots: roots) == .project)
     }

@@ -58,7 +58,8 @@ public actor AgentWorkEngine {
     /// Agent-owned worktree folders under home. Codex keeps managed worktrees in
     /// `$CODEX_HOME/worktrees` (default `~/.codex`); Claude Code's default is a
     /// repository's `.claude/worktrees`, and `~/.claude/worktrees` is kept for
-    /// hook-created worktrees. A documented override counts only when it is an
+    /// hook-created worktrees. T3 Code keeps its threads' worktrees in
+    /// `~/.t3/worktrees/<project>/<name>`. A documented override counts only when it is an
     /// absolute, normalized path strictly inside home; anything else is ignored.
     nonisolated static func agentWorktreeRoots(home: URL, environment: [String: String]) -> [(URL, AgentWorkOwner)] {
         let home = home.roomLexicallyNormalized
@@ -69,7 +70,8 @@ public actor AgentWorkEngine {
         }
         var result: [(URL, AgentWorkOwner)] = [
             (home.appendingPathComponent(".codex/worktrees", isDirectory: true), .codex),
-            (home.appendingPathComponent(".claude/worktrees", isDirectory: true), .claude)
+            (home.appendingPathComponent(".claude/worktrees", isDirectory: true), .claude),
+            (home.appendingPathComponent(".t3/worktrees", isDirectory: true), .t3)
         ]
         if let codex = inside(environment["CODEX_HOME"]) {
             result.append((codex.appendingPathComponent("worktrees", isDirectory: true), .codex))
@@ -87,6 +89,20 @@ public actor AgentWorkEngine {
     nonisolated static func owner(of path: String, roots: [(URL, AgentWorkOwner)]) -> AgentWorkOwner {
         if let match = roots.first(where: { path.hasPrefix($0.0.path + "/") }) { return match.1 }
         return path.contains("/.claude/worktrees/") ? .claude : .project
+    }
+
+    /// Whether a running process belongs to the agent that owns a worktree. T3 Code
+    /// runs Claude and Codex sessions inside its worktrees, so either counts for it.
+    nonisolated static func ownerProcess(_ processName: String, owner: AgentWorkOwner) -> Bool {
+        let name = processName.lowercased()
+        let codex = name.hasPrefix("codex") || name.hasPrefix("chatgpt")
+        let claude = name.hasPrefix("claude") || name == "node"
+        switch owner {
+        case .codex: return codex
+        case .claude: return claude
+        case .t3: return name.hasPrefix("t3 code") || codex || claude
+        case .project: return false
+        }
     }
 
     public func scan(approvedProjectRoots: [URL] = [], progress: (@Sendable (AgentWorkProgress) -> Void)? = nil) async -> AgentWorkReport {
@@ -412,10 +428,7 @@ public actor AgentWorkEngine {
             }
         }
         if clock().timeIntervalSince(latest) < 7 * 86_400 { reasons.append("Files or Git metadata were active within the last 7 days.") }
-        if owner != .project, activity.paths.contains(where: { path in
-            let name = path.name.lowercased()
-            return owner == .codex ? (name.hasPrefix("codex") || name.hasPrefix("chatgpt")) : (name.hasPrefix("claude") || name == "node")
-        }) { reasons.append("The owning agent is running; an idle session may still need this worktree.") }
+        if activity.paths.contains(where: { Self.ownerProcess($0.name, owner: owner) }) { reasons.append("The owning agent is running; an idle session may still need this worktree.") }
         for path in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge", "rebase-apply", "sequencer"] {
             if AgentFilesystem.exists(admin.appendingPathComponent(path)) { reasons.append("A Git operation is in progress."); break }
         }
