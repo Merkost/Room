@@ -11,6 +11,8 @@ struct StorageAnalysisTests {
             ("/Users/test/.codex/cache/model.bin", .cachesBuilds),
             ("/Users/test/.codex/cache-other/model.bin", .agents),
             ("/Users/test/.claude/projects/session.bin", .agents),
+            ("/Users/test/.t3/worktrees/app/feature/notes.md", .agents),
+            ("/Users/test/.t3/worktrees/app/feature/build/output.bin", .cachesBuilds),
             ("/Users/test/Library/Caches", .cachesBuilds),
             ("/Users/test/project/build/output.bin", .cachesBuilds),
             ("/Users/test/project/rebuild/output.bin", .systemOther),

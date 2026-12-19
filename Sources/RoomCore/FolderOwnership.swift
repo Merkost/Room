@@ -81,7 +81,7 @@ enum FolderOwnership {
         ".azure": "Azure", ".netlify": "Netlify", ".vercel": "Vercel", ".heroku": "Heroku", ".gem": "Ruby",
         ".thunderbird": "Thunderbird", ".electrum": "Electrum", ".bitcoin": "Bitcoin", ".ethereum": "Ethereum",
         ".android": "Android", ".lima": "Lima", ".colima": "Colima", ".orbstack": "OrbStack",
-        ".jupyter": "Jupyter", ".ipython": "IPython", ".codex": "Codex", ".cursor": "Cursor",
+        ".jupyter": "Jupyter", ".ipython": "IPython", ".codex": "Codex", ".t3": "T3 Code", ".cursor": "Cursor",
         ".wrangler": "Wrangler", ".fastlane": "fastlane", ".cargo": "Rust", ".rustup": "Rust",
         ".gradle": "Gradle", ".m2": "Maven", ".bun": "Bun", ".npm": "npm", ".yarn": "Yarn",
         ".pub-cache": "Dart", ".vscode": "Visual Studio Code", ".ollama": "Ollama", ".lmstudio": "LM Studio",

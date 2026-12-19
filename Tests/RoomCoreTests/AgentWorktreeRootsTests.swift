@@ -25,6 +25,18 @@ struct AgentWorktreeRootsTests {
         #expect(!AgentWorkEngine.ownerProcess("claude", owner: .project))
     }
 
+    @Test("Claude Code's native binary is named after its version; its path identifies it")
+    func nativeClaudeBinary() {
+        let native = AgentProcessPath(pid: 42, name: "2.1.346",
+                                      url: URL(fileURLWithPath: "/Users/someone/.local/share/claude/versions/2.1.346"))
+        #expect(AgentWorkEngine.ownerRunning([native], owner: .claude))
+        #expect(AgentWorkEngine.ownerRunning([native], owner: .t3))
+        #expect(!AgentWorkEngine.ownerRunning([native], owner: .codex))
+        #expect(!AgentWorkEngine.ownerRunning([native], owner: .project))
+        let other = AgentProcessPath(pid: 43, name: "2.1.346", url: URL(fileURLWithPath: "/Users/someone/tools/2.1.346"))
+        #expect(!AgentWorkEngine.ownerRunning([other], owner: .claude))
+    }
+
     @Test("CODEX_HOME and CLAUDE_CONFIG_DIR add worktree roots only strictly inside home")
     func overrides() {
         let roots = AgentWorkEngine.agentWorktreeRoots(home: home, environment: [

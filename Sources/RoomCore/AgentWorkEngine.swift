@@ -105,6 +105,17 @@ public actor AgentWorkEngine {
         }
     }
 
+    /// Claude Code's native installer runs a binary named after its version, such as
+    /// `~/.local/share/claude/versions/2.1.346`, so lsof reports the name `2.1.346`.
+    /// Its executable path still says who it is.
+    nonisolated static func ownerRunning(_ paths: [AgentProcessPath], owner: AgentWorkOwner) -> Bool {
+        paths.contains { path in
+            if ownerProcess(path.name, owner: owner) { return true }
+            guard owner == .claude || owner == .t3 else { return false }
+            return path.url.path.contains("/.local/share/claude/versions/")
+        }
+    }
+
     public func scan(approvedProjectRoots: [URL] = [], progress: (@Sendable (AgentWorkProgress) -> Void)? = nil) async -> AgentWorkReport {
         let operation = UUID()
         guard !isMutating else { return AgentWorkReport(id: operation, scannedAt: clock(), items: [], processAssociations: [],
@@ -428,7 +439,7 @@ public actor AgentWorkEngine {
             }
         }
         if clock().timeIntervalSince(latest) < 7 * 86_400 { reasons.append("Files or Git metadata were active within the last 7 days.") }
-        if activity.paths.contains(where: { Self.ownerProcess($0.name, owner: owner) }) { reasons.append("The owning agent is running; an idle session may still need this worktree.") }
+        if Self.ownerRunning(activity.paths, owner: owner) { reasons.append("The owning agent is running; an idle session may still need this worktree.") }
         for path in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge", "rebase-apply", "sequencer"] {
             if AgentFilesystem.exists(admin.appendingPathComponent(path)) { reasons.append("A Git operation is in progress."); break }
         }

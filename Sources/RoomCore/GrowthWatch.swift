@@ -197,7 +197,7 @@ public enum GrowthWatch {
     private static let parents = ["Library/Developer/Xcode", "Library/Developer/CoreSimulator", "Library/Caches",
                                   "Library/Application Support", ".cache"]
     private static let whole = [".gradle": "Gradle", ".npm": "npm", ".cargo": "Rust packages", ".rustup": "Rust toolchains",
-                                ".ollama": "Ollama", ".lmstudio": "LM Studio", ".codex": "Codex CLI", ".claude": "Claude Code",
+                                ".ollama": "Ollama", ".lmstudio": "LM Studio", ".codex": "Codex CLI", ".claude": "Claude Code", ".t3": "T3 Code",
                                 ".docker": "Docker", ".android": "Android emulators and tools", ".pub-cache": "Dart packages",
                                 ".m2": "Maven", ".konan": "Kotlin Native", ".bun": "Bun", ".nvm": "Node versions",
                                 "Library/pnpm": "pnpm", "Library/Android": "Android SDK", "go": "Go"]
