@@ -102,6 +102,7 @@ struct RoomCleanUpSelectionView: View {
                                 if !hide.masksNow {
                                     Image(systemName: "chevron.right").font(RoomTokens.Typography.micro)
                                         .foregroundStyle(RoomTokens.Ink.secondary)
+                                        .accessibilityHidden(true)
                                 }
                             }
                             .padding(.horizontal, RoomTokens.Space.row)

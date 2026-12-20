@@ -224,7 +224,7 @@ struct RoomOverviewScreen: View {
             Button { showsGrowth = true } label: {
                 HStack(spacing: RoomTokens.Space.tight) {
                     Text(line)
-                    Image(systemName: "chevron.right").font(RoomTokens.Typography.micro)
+                    Image(systemName: "chevron.right").font(RoomTokens.Typography.micro).accessibilityHidden(true)
                 }
                 .font(RoomTokens.Typography.body.weight(.medium))
                 .foregroundStyle(RoomTokens.Ink.graphite)
@@ -292,7 +292,7 @@ struct RoomOverviewScreen: View {
                     } else {
                         Text("Your week")
                     }
-                    Image(systemName: "chevron.right").font(RoomTokens.Typography.micro)
+                    Image(systemName: "chevron.right").font(RoomTokens.Typography.micro).accessibilityHidden(true)
                 }
                 .font(RoomTokens.Typography.body)
                 .foregroundStyle(RoomTokens.Ink.secondary)

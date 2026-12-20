@@ -255,7 +255,7 @@ struct RoomOverviewHistoryPopover: View {
                         Text(change.path).lineLimit(1).truncationMode(.middle)
                         Spacer()
                         Text("+" + RoomFormat.gb(change.bytes)).monospacedDigit()
-                        Image(systemName: "chevron.right")
+                        Image(systemName: "chevron.right").accessibilityHidden(true)
                     }
                     .contentShape(Rectangle())
                 }

@@ -174,6 +174,7 @@ struct RoomDiskMapView: View {
             if activeFind == nil { filter = nil }
             pointer.item = nil
             if mapStep?.destination != path { mapStep = nil }
+            announceLevel()
         }
         .onChange(of: model.current?.rootID) { _, _ in
             filter = nil
@@ -922,6 +923,14 @@ struct RoomDiskMapView: View {
     }
 
     private func toggleTick(_ room: RoomDiskRoom) { tick(room.room) }
+
+    /// Stepping into a folder redraws the map. Say where it landed, without a name while Hide is on.
+    private func announceLevel() {
+        guard let level = model.level else { return }
+        let count = visibleChildren(level, moved: excluded).count
+        let spoken = hidden ? "Folder opened" : "\(level.name), \(count) \(count == 1 ? "item" : "items")"
+        AccessibilityNotification.Announcement(spoken).post()
+    }
 
     private func tick(_ room: RoomMapSelection.Room) {
         if let protection = model.ticks.toggle(room) {

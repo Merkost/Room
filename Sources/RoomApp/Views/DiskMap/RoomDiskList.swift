@@ -104,7 +104,7 @@ private struct RoomDiskListRow: View {
                                               : [thing.room.name, meta].compactMap { $0 }.joined(separator: ", "))
             .accessibilityValue(hide.masksNow ? "size hidden" : RoomFormat.gb(thing.room.bytes))
             .accessibilityAddTraits(on ? [.isSelected] : [])
-            .accessibilityHint(thing.tickable ? "" : thing.canStepInside ? "Opens it on the map" : "Shows it in Finder")
+            .accessibilityHint(thing.tickable || (hide.masksNow && !thing.canStepInside) ? "" : thing.canStepInside ? "Opens it on the map" : "Shows it in Finder")
             Button(action: reveal) {
                 Image(systemName: "magnifyingglass").font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
                     .frame(width: RoomTokens.Control.height, height: RoomTokens.Control.height)

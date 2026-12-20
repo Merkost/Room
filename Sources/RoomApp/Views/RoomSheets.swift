@@ -94,6 +94,9 @@ struct RoomSourceSheet: View {
             if let url { RoomThumbnail(url: url, size: RoomTokens.Screen2.tick) }
         }
         .accessibilityElement(children: .combine)
+        // Hidden sizes are drawn as bullets, which VoiceOver would read out one by one.
+        .accessibilityLabel(text)
+        .accessibilityValue(hidden ? "Size hidden" : value)
         .roomQuickLook(url, focusRow: true) { EmptyView() }
     }
 

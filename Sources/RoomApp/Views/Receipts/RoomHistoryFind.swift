@@ -160,6 +160,13 @@ struct RoomHistoryItemRow: View {
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomHide) private var hide
 
+    /// The sentence shown under the path, when there is one worth reading.
+    private var shownMessage: String? {
+        guard expanded, !item.message.isEmpty, !["In Trash", "Restored", "Not moved"].contains(item.message),
+              !item.wasPutBack, item.restoreState != .gone else { return nil }
+        return item.message
+    }
+
     var body: some View {
         if !hide.isOn {
             HStack(alignment: .center, spacing: RoomTokens.Space.inner) {
@@ -173,9 +180,8 @@ struct RoomHistoryItemRow: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .textSelection(.enabled)
-                    if expanded, !item.message.isEmpty, !["In Trash", "Restored", "Not moved"].contains(item.message),
-                       !item.wasPutBack, item.restoreState != .gone {
-                        Text(item.message)
+                    if let message = shownMessage {
+                        Text(message)
                             .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -183,6 +189,7 @@ struct RoomHistoryItemRow: View {
                 .help(item.path)
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(item.path)
+                .accessibilityValue(shownMessage ?? "")
                 Spacer(minLength: 0)
                 RoomMaskable(RoomFormat.gb(item.bytes)).font(RoomTokens.Screen2.listValue).fixedSize()
                 action

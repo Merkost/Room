@@ -325,7 +325,7 @@ struct RoomHistoryScreen: View {
                         RoomMaskable(change.path, kind: .name).lineLimit(1).truncationMode(.middle)
                         Spacer()
                         RoomMaskable("+" + RoomFormat.gb(change.bytes))
-                        Image(systemName: "chevron.right")
+                        Image(systemName: "chevron.right").accessibilityHidden(true)
                     }
                 }
                 .roomLink(accent)
@@ -344,7 +344,7 @@ struct RoomHistoryScreen: View {
             Button { openReceipt = receipt.id } label: {
                 HStack(spacing: RoomTokens.Space.tight) {
                     RoomMaskable(receipt.title, kind: .name)
-                    if !hide.masksNow { Image(systemName: "chevron.right").font(RoomTokens.Typography.micro) }
+                    if !hide.masksNow { Image(systemName: "chevron.right").font(RoomTokens.Typography.micro).accessibilityHidden(true) }
                 }
                 .font(RoomTokens.Screen2.listName)
                 .lineLimit(1)
@@ -374,7 +374,8 @@ struct RoomHistoryScreen: View {
                         .roomLink(accent)
                         .disabled(hide.isOn || busy)
                         .accessibilityIdentifier("RoomHistoryRestoreReceipt")
-                        .accessibilityLabel(hide.masksNow ? "Restore receipt" : "Restore \(receipt.title)")
+                        .accessibilityLabel(hide.masksNow ? "\(title.replacingOccurrences(of: "…", with: "")) receipt"
+                                                            : "\(title.replacingOccurrences(of: "…", with: "")) \(receipt.title)")
                 } else {
                     Text(Self.settledWord(receipt)).foregroundStyle(RoomTokens.Ink.tertiary)
                 }

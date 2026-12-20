@@ -27,6 +27,7 @@ struct RoomCleanUpFindList<Rows: View>: View {
 
     @State private var index = RoomCleanUpSearch.Index()
     @State private var reply: (request: Request, matches: RoomCleanUpSearch.Results)?
+    @State private var announced: Int?
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomHide) private var hide
 
@@ -54,11 +55,13 @@ struct RoomCleanUpFindList<Rows: View>: View {
         .task(id: request) {
             guard !request.text.isEmpty else {
                 reply = nil
+                announced = nil
                 if !hide.isOn { await index.prepare(request.scope) }
                 return
             }
             guard let matches = await request.scope.find(request.text, using: index), !Task.isCancelled else { return }
             reply = (request, matches)
+            announce(matches.count)
         }
     }
 
@@ -88,6 +91,14 @@ struct RoomCleanUpFindList<Rows: View>: View {
             }
         }
         .font(RoomTokens.Typography.caption)
+    }
+
+    /// Focus stays in the field while typing, so say what the search found, once per change.
+    private func announce(_ count: Int) {
+        guard count != announced else { return }
+        announced = count
+        let empty = find.inGroup ? "No matches in this group" : "No matches in this scan"
+        AccessibilityNotification.Announcement(count == 0 ? empty : count == 1 ? "1 result" : "\(count.formatted()) results").post()
     }
 
     private func results(_ matches: RoomCleanUpSearch.Results?) -> some View {

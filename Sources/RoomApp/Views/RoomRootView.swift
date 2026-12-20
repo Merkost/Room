@@ -379,7 +379,7 @@ struct RoomRootView: View {
             if !Task.isCancelled { measuredDiskDevice = device.map { (volumeID, $0) } }
         }
         .environment(\.roomPreviewScan, RoomPreviewScan(caches: model.lastScanned, disk: insights.diskMap.current?.scannedAt))
-        .alert(model.operationAlert?.title ?? "Room couldn’t complete that",
+        .alert(model.operationAlert?.title(hidden: hide.masksNow) ?? "Room couldn’t complete that",
                isPresented: Binding(get: { model.operationAlert != nil || model.errorMessage != nil }, set: { if !$0 { dismissAlert() } })) {
             if let alert = model.operationAlert {
                 Button(alert.primary.rawValue) { performAlertAction(alert.primary) }

@@ -81,6 +81,7 @@ struct RoomInlineConfirmButton: View {
     let undo: () -> Void
 
     @FocusState private var focused: Bool
+    @Environment(\.roomHide) private var hide
     private let center = RoomInlineConfirmCenter.shared
 
     var body: some View {
@@ -88,6 +89,7 @@ struct RoomInlineConfirmButton: View {
         Button {
             center.press(id, doneLine: doneLine, stage: stage, commit: commit, undo: undo)
             focused = true
+            announceResult()
         } label: {
             Text(armed ? confirmTitle : title)
                 .foregroundStyle(armed ? RoomTokens.Status.elevated : RoomTokens.Ink.graphite)
@@ -101,6 +103,19 @@ struct RoomInlineConfirmButton: View {
         .onChange(of: focused) { _, value in if !value { center.disarm(id) } }
         .onExitCommand { center.disarm(id) }
         .accessibilityLabel(armed ? confirmTitle : title)
+    }
+
+    /// The label changes, and the button may vanish, without VoiceOver being told. Say what the press did.
+    private func announceResult() {
+        switch center.phase(id) {
+        case .armed:
+            AccessibilityNotification.Announcement("\(confirmTitle) Press again to confirm.").post()
+        case .staged:
+            let done = doneLine.hasSuffix(".") ? doneLine : doneLine + "."
+            AccessibilityNotification.Announcement(hide.masksNow ? "Done. Undo is available." : "\(done) Undo is available.").post()
+        case .idle:
+            break
+        }
     }
 }
 

@@ -15,6 +15,10 @@ nonisolated struct RoomActionAlert: Equatable, Sendable {
 
     var primary: Primary
     var secondary: String?
+    /// What the title says while Hide is on, when it would otherwise carry an amount.
+    var hiddenTitle: String?
+
+    func title(hidden: Bool) -> String { hidden ? hiddenTitle ?? title : title }
 }
 
 nonisolated struct RoomMoveOutcome: Equatable, Sendable {
@@ -31,7 +35,8 @@ nonisolated struct RoomMoveOutcome: Equatable, Sendable {
             ? " \(withoutRecoveryInfo) \(withoutRecoveryInfo == 1 ? "item needs" : "items need") Put Back in Finder to restore." : ""
         if movedCount > 0, failedCount == 0 {
             return withoutRecoveryInfo > 0
-                ? RoomActionAlert(title: "Moved \(format(movedBytes)) to Trash", message: String(tail.dropFirst()), primary: .ok, secondary: nil)
+                ? RoomActionAlert(title: "Moved \(format(movedBytes)) to Trash", message: String(tail.dropFirst()), primary: .ok, secondary: nil,
+                                 hiddenTitle: "Moved to Trash")
                 : nil
         }
         if movedCount > 0 {

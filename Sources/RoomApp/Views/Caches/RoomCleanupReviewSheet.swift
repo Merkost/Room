@@ -114,7 +114,8 @@ struct RoomCleanupReviewSheet: View {
                         reviewRow(row, review: review, parent: parents[index], ticked: ticked.contains(row.id), editable: review.canCancel
                                   && model.canEditSelection && issue == nil, note: reclaim.rowNotes[.cache(row.id)] ?? keptNote)
                     }
-                    let consequences = review.beforeYouMove(keptBytes: nil, keptExample: nil, format: format)
+                    // These sentences name the apps and tools behind the rows, which Hide keeps back.
+                    let consequences = hidden ? [] : review.beforeYouMove(keptBytes: nil, keptExample: nil, format: format)
                     if review.onlyVerifiedNPM {
                         DisclosureGroup("Details") {
                             if consequences.isEmpty {
@@ -128,7 +129,7 @@ struct RoomCleanupReviewSheet: View {
                         .foregroundStyle(RoomTokens.Ink.secondary)
                         .padding(.top, RoomTokens.Space.row)
                     } else {
-                        reviewNotes(consequences).padding(.top, RoomTokens.Space.row)
+                        if !consequences.isEmpty { reviewNotes(consequences).padding(.top, RoomTokens.Space.row) }
                     }
                     if let issue {
                         Text(issue)

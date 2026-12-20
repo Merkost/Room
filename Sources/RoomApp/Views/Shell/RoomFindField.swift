@@ -66,7 +66,8 @@ struct RoomFindField: View {
             Button("Done", action: close)
                 .roomLink(accent)
                 .keyboardShortcut(covered ? nil : .cancelAction)
-                .accessibilityLabel("Close Find")
+                .accessibilityLabel("Done")
+                .accessibilityHint("Closes Find")
                 .accessibilityIdentifier(prefix + "FindDone")
         }
         // An overlay owns Escape until dismissal. Return to the same query afterwards.
