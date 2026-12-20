@@ -53,9 +53,15 @@ nonisolated struct RoomOverviewFloorPlan: Equatable, Sendable {
         case "apps": "Apps"
         case "archives": "Archives"
         case "system": "System"
-        case "hidden": "Hidden"
+        case "hidden": "Hidden files"
         default: raw.capitalized
         }
+    }
+
+    /// What a room holds when its name alone could mislead. It names no file, so Hide leaves it in place.
+    static func explanation(_ room: Room) -> String? {
+        guard case .kind(let raw) = room.fill else { return nil }
+        return StorageKind(rawValue: raw)?.explanation
     }
 
     static func glyph(_ raw: String) -> RoomGlyph {
@@ -157,7 +163,8 @@ struct RoomOverviewFloorPlanView: View {
 
     private func share(_ room: RoomOverviewFloorPlan.Room) -> String {
         let name = room.isFree ? "Free space" : room.title
-        return hide.masksNow ? name : "\(name) is \(plan.percent(of: room))% of this Mac"
+        let share = hide.masksNow ? name : "\(name) \(name.hasSuffix("files") ? "are" : "is") \(plan.percent(of: room))% of this Mac"
+        return [share, RoomOverviewFloorPlan.explanation(room)].compactMap { $0 }.joined(separator: ". ")
     }
 
     private func roomView(_ room: RoomOverviewFloorPlan.Room, pitch: CGFloat, compact: Bool) -> some View {
@@ -216,6 +223,7 @@ struct RoomOverviewFloorPlanView: View {
         // The room reads as one thing, except where it also holds its words and the way to fill it.
         .accessibilityElement(children: room.fill == .notMapped && prompt != nil ? .contain : .ignore)
         .accessibilityLabel(room.title)
+        .accessibilityHint(RoomOverviewFloorPlan.explanation(room) ?? "")
         .accessibilityValue(hide.masksNow ? "size hidden" : RoomFormat.gb(room.bytes)
             + (room.couldGo > 0 ? ", \(RoomFormat.gb(room.couldGo)) could go" : ""))
     }
