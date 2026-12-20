@@ -149,14 +149,10 @@ final class RoomFolderTrashModel {
         engine = FolderTrashEngine(home: home, directory: receipts, records: records, trash: trash)
     }
 
-    #if DEBUG
-    /// Screenshot fixture only.
-    static var debugInjected: RoomFolderTrashModel?
-    #endif
-
     func load() async {
+        guard !isMoving else { return }
         let history = await engine.history()
-        guard !Task.isCancelled else { return }
+        guard !isMoving, !Task.isCancelled else { return }
         receipts = history
         await look()
     }
@@ -348,7 +344,7 @@ final class RoomFolderTrashModel {
     /// Restores and says what happened: "Put back", or how many came back and why the rest stayed.
     @discardableResult
     func restore(_ id: UUID) async -> String {
-        guard Self.isAvailable, !isMoving, !otherCleanupBusy() else { return "Room is busy. Try again in a moment." }
+        guard canMove else { return "Room is busy. Try again in a moment." }
         isMoving = true
         defer { isMoving = false }
         guard let updated = await engine.restore(receiptID: id) else { return "Room could not read this receipt." }

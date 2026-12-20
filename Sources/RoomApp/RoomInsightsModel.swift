@@ -87,14 +87,12 @@ final class RoomInsightsModel {
     var requestedWelcome = false
     /// A disk-filling notice was opened: Overview shows where the space is.
     var requestedSpace = false
-    var requestedSpacePlan = false
-    /// Free space a build notice asked for; Make Room opens sized for it.
-    var requestedSpacePlanFree: Int64?
+    var requestedSpacePlan: RoomSpacePlanRequest?
 
-    func takeSpacePlanRequest(whenAvailable available: Bool) -> Bool {
-        guard requestedSpacePlan, available else { return false }
-        requestedSpacePlan = false
-        return true
+    func takeSpacePlanRequest(whenAvailable available: Bool) -> RoomSpacePlanRequest? {
+        guard available else { return nil }
+        defer { requestedSpacePlan = nil }
+        return requestedSpacePlan
     }
 
     @ObservationIgnored private let readMemory: @MainActor () async -> MemoryReport

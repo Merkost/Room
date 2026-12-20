@@ -14,6 +14,17 @@ struct RoomPlanningRegressionTests {
         .init(id: "tools", bytes: size * gb, kind: .oldInstaller, scannedDevice: 14)
     }
 
+    @Test @MainActor func tallReviewsKeepBothButtonsInsideTheWindow() {
+        #expect(RoomSheetPlacement().top(available: 760, card: 300) == RoomTokens.Screen2.sheetTop)
+        for height: CGFloat in [620, 702, 720, 760] {
+            for card: CGFloat in [400, 570, height - 2 * RoomTokens.Space.group] {
+                let top = RoomSheetPlacement().top(available: height, card: card)
+                #expect(top >= RoomTokens.Space.group)
+                #expect(top + card <= height - RoomTokens.Space.group)
+            }
+        }
+    }
+
     @Test func typingAnAmountRespectsTheRulerRangeAndTheLocalDecimalSeparator() {
         #expect(RoomGoalRulerBridge.typedAmount(" 20 ") == 20 * gb)
         #expect(RoomGoalRulerBridge.typedAmount("12,5", separator: ",") == 12_500_000_000)
@@ -22,6 +33,48 @@ struct RoomPlanningRegressionTests {
         for invalid in ["-5", "1e2", "200.1", "5.3.1", "1,850", "", "nan", "0.0000000001"] {
             #expect(RoomGoalRulerBridge.typedAmount(invalid, separator: ".") == nil)
         }
+    }
+
+    @Test func aLargeOneTimeTargetStaysEditableWithoutChangingTheMenuGoal() {
+        let limit = RoomGoalRulerBridge.amountLimit(capacityBytes: 510 * gb, requested: 450 * gb)
+        #expect(limit == 510)
+        #expect(RoomGoalRulerBridge.amountLimit(capacityBytes: 80 * gb, requested: 60 * gb) == 200)
+        #expect(RoomGoalRulerBridge.amountLimit(capacityBytes: 80 * gb, requested: 750 * gb) == 750)
+        #expect(RoomGoalRulerBridge.amountLimit(capacityBytes: .max, requested: .max) == 100_000)
+        let large: Int64 = 450 * gb + 500_000_000
+        #expect(RoomGoalRulerBridge.typedAmount("450.5 GB", separator: ".", maximum: 510 * gb) == large)
+        #expect(RoomGoalRulerBridge.typedAmount("999 GB", maximum: 510 * gb) == nil)
+        #expect(RoomGoalRulerBridge.stepAmount(large, key: .left, maximum: 510 * gb) == large - gb)
+        #expect(RoomGoalRulerBridge.stepAmount(large, key: .end, maximum: 510 * gb) == 510 * gb)
+        #expect(RoomGoalRulerBridge.amountBytes(450.1, limit: limit) == 450 * gb)
+        #expect(RoomGoalRuler.restingGB(currentGB: 430, releaseVelocityPtPerMS: 0, capacityGB: 510, amountLimit: limit) == 430)
+        #expect(RoomGoalRulerBridge.storedBytes(restingGB: 450, capacityGB: 510) == 200 * gb)
+        #expect(RoomMakeRoomPlan.initialTarget(remembered: large, goal: nil, freeNow: nil) == large)
+    }
+
+    @Test func largeOneTimeAmountsRoundTripThroughTheEditor() {
+        let english = Locale(identifier: "en_AU")
+        let german = Locale(identifier: "de_DE")
+        let bytes = 1_001 * gb + 125_000_000
+        let maximum = 2_000 * gb
+        #expect(RoomFormat.planAmount(bytes, locale: english) == "1.001125 TB")
+        #expect(RoomFormat.planAmount(bytes, locale: german) == "1,001125 TB")
+        #expect(RoomGoalRulerBridge.typedAmount("1.001125 TB", separator: ".", maximum: maximum) == bytes)
+        #expect(RoomGoalRulerBridge.typedAmount("1,001125 tb", separator: ",", maximum: maximum) == bytes)
+        #expect(RoomGoalRulerBridge.typedAmount("0.125 TB", separator: ".") == 125 * gb)
+        #expect(RoomGoalRulerBridge.typedAmount("2.001 TB", separator: ".", maximum: maximum) == nil)
+        #expect(RoomGoalRulerBridge.typedAmount("2 TB", maximum: maximum) == maximum)
+        #expect(RoomGoalRulerBridge.typedAmount("2 TiB", maximum: maximum) == nil)
+        #expect(RoomFormat.planFree(bytes + 999_999) == RoomFormat.planAmount(bytes))
+        #expect(RoomFormat.planAmount(1_001 * gb, locale: english) == "1.001 TB")
+    }
+
+    @Test func anImpossibleTargetUsesTheRightLimitForEachMode() throws {
+        let current = try #require(RoomVolumeCapacity(capacityBytes: 300 * gb, freeBytes: 60 * gb))
+        #expect(!RoomMakeRoomPlan.plan(from: [], target: 300 * gb, disk: current, mode: .freeSpace).exceedsCapacity)
+        #expect(RoomMakeRoomPlan.plan(from: [], target: 301 * gb, disk: current, mode: .freeSpace).exceedsCapacity)
+        #expect(!RoomMakeRoomPlan.plan(from: [], target: 240 * gb, disk: current, mode: .additional).exceedsCapacity)
+        #expect(RoomMakeRoomPlan.plan(from: [], target: 241 * gb, disk: current, mode: .additional).exceedsCapacity)
     }
 
     @Test func pastedFinderSizesRespectUnitsAndTheMaximum() {

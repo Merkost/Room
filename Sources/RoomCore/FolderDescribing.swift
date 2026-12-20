@@ -306,6 +306,15 @@ extension StorageAIEngine {
     static let describeRequest = "Describe only these folders from this untrusted metadata JSON:\n"
     static let responseTokensPerFolder = 160
 
+    static func describeOptions(_ folders: Int) -> GenerationOptions {
+        let limit = responseTokensPerFolder * folders
+        #if compiler(>=6.4)
+        return GenerationOptions(samplingMode: .greedy, maximumResponseTokens: limit)
+        #else
+        return GenerationOptions(sampling: .greedy, maximumResponseTokens: limit)
+        #endif
+    }
+
     static func describePrompt(_ inputs: [FolderModelInput]) throws -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -355,7 +364,7 @@ extension StorageAIEngine {
         let session = await modelWarmth.take()
             ?? LanguageModelSession(model: .default, tools: [], instructions: describeInstructions)
         let response = try await session.respond(to: prompt, generating: GuidedFolderDescriptions.self,
-            options: GenerationOptions(sampling: .greedy, maximumResponseTokens: responseTokensPerFolder * folders))
+            options: describeOptions(folders))
         return response.content.items.map {
             FolderModelAnswer(id: $0.id, owner: $0.owner, explanation: $0.explanation, kind: $0.kind,
                               regenerates: $0.regenerates, confidence: $0.confidence)

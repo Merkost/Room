@@ -72,7 +72,7 @@ struct RoomRootView: View {
         if sheet != nil || review != nil || plannedFolders != nil || blocksBackground || showsGoTo || sort != nil {
             return true
         }
-        if model.isWorking || model.isScanning || model.descriptions.isBusy || folderTrash.isMoving || developer.isScanning
+        if model.isWorking || model.isScanning || model.descriptions.isBusy || developer.isScanning
             || developer.isChoosingFolder || scanEverything.isRunning || insights.isAnalyzingStorage {
             return true
         }
@@ -87,20 +87,17 @@ struct RoomRootView: View {
     /// Make room: the bytes the review chose (for "Moving 7 of 22 GB") and the toast after it lands.
     @State private var makeRoomTotal: Int64 = 0
     @State private var madeToast: RoomMadeToastState?
-    #if DEBUG
-    @State private var folderTrash = RoomFolderTrashModel.debugInjected ?? RoomFolderTrashModel()
-    #else
-    @State private var folderTrash = RoomFolderTrashModel()
-    #endif
+    private var folderTrash: RoomFolderTrashModel { model.folderTrash }
     @State private var sort: RoomSortModel?
     @State private var showsGoTo = false
-    @State private var showsSpacePlan = false
+    @State private var activePlan: RoomSpacePlanRequest?
+    private var showsSpacePlan: Bool { activePlan != nil }
     #if !ROOM_APP_STORE
     /// Sharing identical worktree copies frees space without moving anything to Trash.
     @State private var planShare: RoomDeveloperAssets.Opportunity?
     @State private var planShared: Int64 = 0
     /// The free space the plan was aiming for when sharing began, so the plan resumes with what is still missing.
-    @State private var planFreeWanted: Int64?
+    @State private var goalBeforeSharing: RoomSpacePlanGoal?
     #if DEBUG
     @State private var unusedApps = RoomUnusedAppsModel.debugInjected ?? RoomUnusedAppsModel()
     @State private var showsUnusedApps = RoomUnusedAppsModel.debugShowsSheet
@@ -123,9 +120,9 @@ struct RoomRootView: View {
     @State private var spacePlanOptions: (request: SpacePlanAvailabilityRequest, choices: RoomMakeRoomPlan.Prepared)?
     @State private var offeredSpacePlan: RoomMakeRoomPlan?
     @State private var plannedFolders: RoomPlannedFolderReview?
-    @State private var adjustingGoal: RoomSpacePlanGoal?
+    @State private var spacePlanMode: RoomSpacePlanMode = .additional
     @State private var planProgress: RoomSpacePlanProgress?
-    @AppStorage(RoomSpacePlanMode.preferenceKey) private var spacePlanMode: RoomSpacePlanMode = .additional
+    @AppStorage(RoomSpacePlanMode.preferenceKey) private var preferredPlanMode: RoomSpacePlanMode = .additional
     @AppStorage(RoomMakeRoomPlan.preferenceKey) private var lastSpacePlanAmount = -1
     /// The cleanup review, drawn in the window over a scrim (mockup `.sheet`).
     @State private var review: RoomReviewKind?
@@ -395,7 +392,6 @@ struct RoomRootView: View {
         }
         .onAppear {
             developer.ignoreStore = model.ignoreStore
-            folderTrash.ignoreStore = model.ignoreStore
             #if DEBUG
             if RoomScanEverything.debugInjected != nil { return }
             #endif
@@ -425,21 +421,27 @@ struct RoomRootView: View {
         .onChange(of: model.storeAccessRevision) { _, _ in model.storeAccessChanged() }
         #endif
         .onChange(of: insights.requestedDestination, initial: true) { _, _ in
-            navigation.consumeRequest(from: insights)
+            // Consume a menu review once. A busy window keeps its current screen and sheet.
+            // A changed selection can still be inspected in Clean Up without opening a review.
+            let allowReview = !hide.isOn && !navigation.needsWelcome && !scanEverything.isPresented
+                && canOpenScreenFlow && !isRoomBusyForFolderDrop
+            guard let target = navigation.consumeRequest(from: insights, allowReview: allowReview),
+                  let snapshot = model.menuReview(matching: target) else { return }
+            openReview(.caches(snapshot))
         }
     }
 
     private var windowWithSpacePlan: some View {
         windowContent
-        .onChange(of: canPresentSpacePlan && insights.requestedSpacePlan, initial: true) { _, _ in
-            guard insights.takeSpacePlanRequest(whenAvailable: canPresentSpacePlan) else { return }
-            let wanted = insights.requestedSpacePlanFree
-            insights.requestedSpacePlanFree = nil
-            // A build that fits by now needs no plan; Overview already says so by showing nothing.
-            if let wanted { startMakeRoom(freeSpaceWanted: wanted) } else { startMakeRoom() }
+        .onChange(of: canPresentSpacePlan ? insights.requestedSpacePlan : nil, initial: true) { _, _ in
+            guard let request = insights.takeSpacePlanRequest(whenAvailable: canPresentSpacePlan) else { return }
+            startMakeRoom(request)
         }
-        // A request still waiting when the window goes would open the sheet much later, unasked.
-        .onDisappear { insights.requestedSpacePlan = false; insights.requestedSpacePlanFree = nil }
+        .onChange(of: insights.requestedSpacePlan) { _, next in
+            // Opening the same link twice should only bring the existing plan forward.
+            if let next, next == activePlan { insights.requestedSpacePlan = nil }
+        }
+        .onDisappear { insights.requestedSpacePlan = nil }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didLaunchApplicationNotification)) { _ in
             if showsSpacePlan { spacePlanActivity += 1 }
         }
@@ -455,7 +457,7 @@ struct RoomRootView: View {
         .onChange(of: hide.masksNow) { if hide.masksNow { offeredSpacePlan = nil } }
         .onChange(of: insights.volumeCapacity?.volumeID) { _, volume in
             if planProgress?.goal.volumeID != volume { planProgress = nil }
-            if adjustingGoal?.volumeID != volume { adjustingGoal = nil }
+            if let previous = activePlan?.previousGoal, previous.volumeID != volume { closeSpacePlan() }
         }
         .task(id: spacePlanAvailabilityRequest) {
             guard let request = spacePlanAvailabilityRequest else { return }
@@ -648,7 +650,7 @@ struct RoomRootView: View {
                                                       folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil,
                                                       home: insights.suggestedHome),
                                makeRoom: makeRoomEntry,
-                               makeRoomForBuild: makeRoomEntry == nil ? nil : { startMakeRoom(freeSpaceWanted: $0) },
+                               makeRoomForBuild: makeRoomEntry == nil ? nil : { startMakeRoom(.free($0)) },
                                scan: scanEverything, worktreeSavings: developer.worktreeSavings,
                                openTrash: model.openTrash, waitingBytes: waitingBytes, sortThrough: screenSortEntry,
                                sharePicture: sharePictureEntry)
@@ -816,8 +818,6 @@ struct RoomRootView: View {
             #endif
         }
             .task {
-            // One cleanup at a time: folder moves wait for cache moves and restores, and the other way round.
-            folderTrash.otherCleanupBusy = { [model] in model.working }
             if RoomFolderTrashModel.isAvailable { await folderTrash.load() }
             #if !ROOM_APP_STORE
             if RoomFolderTrashModel.isAvailable { await folderTrash.clearInterruptedShares() }
@@ -827,7 +827,6 @@ struct RoomRootView: View {
             await cleanUp.look(in: insights.homeTree, home: insights.suggestedHome,
                                excluding: untouchedRequest.listed, scopes: insights.readableFolders)
         }
-            .onChange(of: folderTrash.isMoving) { _, moving in model.externalCleanupBusy = moving }
             .onChange(of: isMakingRoom) { _, moving in
             if moving { makeRoomTotal = model.selectedBytes }
         }
@@ -901,7 +900,8 @@ struct RoomRootView: View {
     private var spacePlanScan: RoomSpacePlanScan? {
         guard let caches = model.spacePlanReportID, planFolderTrash == nil || !developer.isScanning else { return nil }
         return RoomSpacePlanScan(caches: caches, projects: planFolderTrash == nil ? nil : developer.projectScan?.scannedAt,
-                                 volumeID: displayedDisk?.volumeID, device: displayedDisk?.device)
+                                 volumeID: displayedDisk?.volumeID, device: displayedDisk?.device,
+                                 protectedProjects: planFolderTrash == nil ? [] : developer.keptDependencyProjects)
     }
 
     private struct SpacePlanAvailabilityRequest: Equatable {
@@ -936,9 +936,11 @@ struct RoomRootView: View {
     private var spacePlanSheet: some View {
         RoomMakeRoomSheet(target: Binding(get: { spacePlanTarget }, set: {
             spacePlanTarget = $0
+            preferredPlanMode = spacePlanMode
             lastSpacePlanAmount = $0
         }), mode: Binding(get: { spacePlanMode }, set: {
             spacePlanMode = $0
+            preferredPlanMode = $0
             lastSpacePlanAmount = spacePlanTarget
         }), status: spacePlanStatus, prepared: spacePlanOptions?.choices,
                           scanOrigin: spacePlanScan,
@@ -950,7 +952,7 @@ struct RoomRootView: View {
                               insights.refreshDiskCapacity()
                           }, largeFiles: { insights.largeFilesForReview() },
                           downloads: insights.suggestedHome.appendingPathComponent("Downloads", isDirectory: true),
-                          startsKeepingDependencies: adjustingGoal?.keepDependencies ?? developer.keepDependencies,
+                          startsKeepingDependencies: activePlan?.previousGoal?.keepDependencies ?? developer.keepDependencies,
                           sortThrough: sortEntry.map { sort in { closeSpacePlan(); sort() } },
                           reviewTrash: reviewPlanTrash, shareSpace: planShareOffer, cloudDrive: planCloudDrive,
                           pick: { if offeredSpacePlan == nil { offeredSpacePlan = $0 } }, close: closeSpacePlan)
@@ -962,9 +964,9 @@ struct RoomRootView: View {
         guard RoomFolderTrashModel.isAvailable, folderTrash.canMove, !developer.isScanning,
               developer.sharing?.isRefreshing != true,
               let best = developer.sharedAssets?.opportunities.max(by: { $0.bytes < $1.bytes }), best.bytes > 0 else { return nil }
-        return RoomMakeRoomSheet.ShareOffer(bytes: best.bytes, place: best.location.title) {
-            let target = Int64(spacePlanTarget)
-            planFreeWanted = spacePlanMode == .freeSpace ? target : (displayedDisk?.freeBytes).map { $0 + target }
+        return RoomMakeRoomSheet.ShareOffer(bytes: best.bytes, place: best.location.title) { goal in
+            guard goal.matches(displayedDisk), !hide.masksNow else { return }
+            goalBeforeSharing = goal
             closeSpacePlan()
             planShare = best
         }
@@ -991,8 +993,7 @@ struct RoomRootView: View {
     }
 
     private func adjustSpacePlan(_ goal: RoomSpacePlanGoal?) {
-        adjustingGoal = goal
-        insights.requestedSpacePlan = true
+        insights.requestedSpacePlan = goal.map(RoomSpacePlanRequest.resume) ?? .standard
     }
 
     private func trackSpacePlan(_ goal: RoomSpacePlanGoal?, receipts: Set<UUID>) {
@@ -1017,50 +1018,36 @@ struct RoomRootView: View {
     var canPresentSpacePlan: Bool { screenActionAvailability.includes(.makeRoom) && !showsGoTo }
 
     #if !ROOM_APP_STORE
-    /// Back to the same plan, recalculated, and said once for VoiceOver.
+    /// Wait for the native share sheet to finish dismissing. The next plan reads the disk
+    /// again even on cancellation. Bytes shared are not a measurement of free space.
     private func returnFromPlanShare() {
-        let shared = planShared
-        let wanted = planFreeWanted
-        planShared = 0
-        planFreeWanted = nil
-        var covered = false
-        if let wanted { covered = !startMakeRoom(freeSpaceWanted: wanted) } else { startMakeRoom() }
-        guard shared > 0, !hide.masksNow else { return }
-        let said = covered ? "That covers the space you asked for." : showsSpacePlan ? "Make Room checked free space again." : ""
-        AccessibilityNotification.Announcement("Shared \(RoomFormat.gb(shared)). \(said)").post()
+        defer { goalBeforeSharing = nil; planShared = 0 }
+        guard let goal = goalBeforeSharing else { return }
+        insights.requestedSpacePlan = .resume(goal)
+        if planShared > 0, !hide.masksNow {
+            AccessibilityNotification.Announcement("Shared \(RoomFormat.gb(planShared)).").post()
+        }
     }
     #endif
 
-    /// Opens Make Room sized for a build: what is still missing, or the total, by plan mode.
-    /// Returns false when free space already covers it, so there is nothing to plan.
-    /// True otherwise, whether or not Make Room could open just now.
-    @discardableResult private func startMakeRoom(freeSpaceWanted: Int64) -> Bool {
-        insights.refreshDiskCapacity()
-        guard let target = RoomMakeRoomPlan.target(forFree: freeSpaceWanted, freeNow: insights.volumeCapacity?.freeBytes,
-                                                   mode: spacePlanMode) else { return false }
-        startMakeRoom()
-        guard showsSpacePlan else { return true }
-        spacePlanTarget = Int(target)
-        return true
-    }
-
-    private func startMakeRoom() {
+    private func startMakeRoom(_ request: RoomSpacePlanRequest = .standard) {
         guard canPresentSpacePlan else { return }
         insights.refreshDiskCapacity()
         let defaults = UserDefaults.standard
         let goal = RoomMenuBarSettings.goalEnabled(in: defaults) ? RoomMenuBarSettings.goalBytes(in: defaults) : nil
-        spacePlanTarget = Int(RoomMakeRoomPlan.initialTarget(remembered: Int64(lastSpacePlanAmount),
-                                 goal: goal, freeNow: insights.volumeCapacity?.freeBytes))
+        guard let opening = request.opening(on: displayedDisk, remembered: Int64(lastSpacePlanAmount),
+                                            mode: preferredPlanMode, goal: goal) else { return }
+        spacePlanTarget = Int(opening.amount)
+        spacePlanMode = opening.mode
         reviewByKeyboard = RoomSelectionOrigin.controlActivation == .keyboard
         spacePlanActivity += 1
         spacePlanOptions = nil
         spacePlanChanged = false
-        showsSpacePlan = true
+        activePlan = request
     }
 
     private func closeSpacePlan() {
-        showsSpacePlan = false
-        adjustingGoal = nil
+        activePlan = nil
         offeredSpacePlan = nil
         spacePlanOptions = nil
     }
@@ -1103,7 +1090,7 @@ struct RoomRootView: View {
               plan.revalidated(against: options.choices, disk: displayedDisk) != nil else { return }
         ready = true
         cleanUp.applySpacePlan(plan, cache: model, developer: developer, found: options.found)
-        lastSpacePlanAmount = Int(plan.requestedBytes)
+        if activePlan == .standard { lastSpacePlanAmount = Int(plan.requestedBytes) }
         closeSpacePlan()
         sort = nil
         navigation.select(.screen(.clean), origin: .controlActivation)

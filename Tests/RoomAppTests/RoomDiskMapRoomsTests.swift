@@ -243,17 +243,13 @@ struct RoomDiskMapRoomsTests {
     @Test func oneCleanupAtATime() {
         let folders = RoomFolderTrashModel(home: URL(fileURLWithPath: "/Users/someone", isDirectory: true),
                                            directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
-        var cacheBusy = true
-        folders.otherCleanupBusy = { cacheBusy }
-        #expect(!folders.canMove, "a cache move or restore blocks folder moves")
-        cacheBusy = false
-        #expect(folders.canMove == RoomFolderTrashModel.isAvailable)
         let caches = RoomViewModel(engine: CacheEngine(configuration: .standard, activityDirectory:
-            FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
+            FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)), folderTrash: folders)
+        #expect(caches.folderTrash === folders)
         #expect(!caches.isWorking)
-        caches.externalCleanupBusy = true
-        #expect(caches.isWorking, "a folder move blocks cache cleanups, restores and the menu bar")
-        #expect(!caches.canReviewCleanup)
+        #expect(folders.canMove == RoomFolderTrashModel.isAvailable)
+        folders.otherCleanupBusy = { true }
+        #expect(!folders.canMove, "a cache move or restore blocks folder moves")
     }
 }
 

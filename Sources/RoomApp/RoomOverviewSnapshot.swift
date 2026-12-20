@@ -69,7 +69,7 @@ nonisolated struct RoomOverviewSnapshot: Equatable, Sendable {
     let cachesCheckedAt: Date?
     var mapLinkAvailable = false
 
-    static let cacheFreshness: TimeInterval = 86_400
+    static let cacheFreshness = RoomCachesCheck.freshness
     static let actionMinimumBytes: Int64 = 100_000_000
     static let noGoalSentenceMinimumBytes: Int64 = 1_000_000_000
 
@@ -90,8 +90,7 @@ nonisolated struct RoomOverviewSnapshot: Equatable, Sendable {
             return check
         }
         let fresh = recorded.flatMap { check -> RoomCachesCheck? in
-            guard input.now.timeIntervalSince(check.at) < cacheFreshness,
-                  input.cachesInvalidatedAt.map({ $0 < check.at }) ?? true else { return nil }
+            guard check.isCurrent(at: input.now, invalidatedAt: input.cachesInvalidatedAt) else { return nil }
             return check
         }
         let action: RoomOverviewAction

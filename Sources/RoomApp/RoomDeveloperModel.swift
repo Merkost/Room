@@ -144,33 +144,61 @@ final class RoomDeveloperModel {
     private var tickedProjects: Set<String> = []
     var keepDependencies = false
     /// Projects whose dependencies are kept whatever the general switch says; the rest can still be cleared.
-    private(set) var keptDependencyProjects: Set<String> = []
+    private(set) var keptDependencyProjects: RoomProjectKeeps = []
+    private(set) var checkingProjectKeeps = false
     static let keptDependencyKey = "RoomKeptDependencyProjects"
     static let keptDependencyLimit = 500
     var ignoreStore: RoomIgnoreStore?
 
     func keepsDependencies(of projectID: String) -> Bool { keepDependencies || keptDependencyProjects.contains(projectID) }
 
-    /// Remembers that one project's dependencies stay. Returns false when the list is full.
+    /// A normal change never evicts another project, even after a partial or narrower scan.
     @discardableResult
     func setKeepsDependencies(_ keep: Bool, of projectID: String) -> Bool {
+        guard RoomProjectKeeps.isProjectPath(projectID) else { return false }
+        guard keep != keptDependencyProjects.contains(projectID) else { return true }
         if keep {
-            if !keptDependencyProjects.contains(projectID), keptDependencyProjects.count >= Self.keptDependencyLimit,
-               let found = projectScan?.projects {
-                // Projects that no longer exist make room first.
-                let present = Set(found.map(\.id))
-                keptDependencyProjects.formIntersection(present)
-            }
-            guard keptDependencyProjects.contains(projectID) || keptDependencyProjects.count < Self.keptDependencyLimit else { return false }
+            guard keptDependencyProjects.count < Self.keptDependencyLimit else { return false }
             keptDependencyProjects.insert(projectID)
         } else {
             keptDependencyProjects.remove(projectID)
-            // The person ticked the builds, not the dependencies that come back with them.
-            tickedProjects.remove(projectID)
+            // Turning protection off must not add dependencies to an earlier build-only pick.
+            let changed = RoomProtectionPath(projectID)
+            tickedProjects = tickedProjects.filter { RoomProtectionPath($0) != changed }
         }
-        defaults.set(keptDependencyProjects.sorted(), forKey: Self.keptDependencyKey)
-        reconcileBuildSelection()
+        saveProjectKeeps()
         return true
+    }
+
+    /// At the limit, ask the filesystem for evidence off the main actor. A concurrent scan
+    /// or list edit makes that evidence stale. The previous list stays intact on failure.
+    func keepDependenciesForProject(_ id: String) async -> Bool {
+        if setKeepsDependencies(true, of: id) { return true }
+        guard !checkingProjectKeeps, !isScanning, !projectSearchPartial, let home,
+              RoomProjectKeeps.isProjectPath(id), keptDependencyProjects.count == Self.keptDependencyLimit,
+              let scan = projectScan, !scan.partial, buildFoldersState != .stopped,
+              scan.projects.contains(where: { $0.id == id && $0.fullyRead }) else { return false }
+        checkingProjectKeeps = true
+        defer { checkingProjectKeeps = false }
+        let original = keptDependencyProjects
+        let skipped = skippedPaths
+        let token = generation
+        guard let vacant = await original.missingSibling(in: scan, home: home, skipping: skipped),
+              !Task.isCancelled, !isScanning, generation == token, scan.scannedAt == projectScan?.scannedAt,
+              original == keptDependencyProjects, skipped == skippedPaths else {
+            return keptDependencyProjects.contains(id)
+        }
+        var updated = original
+        updated.remove(vacant)
+        updated.insert(id)
+        keptDependencyProjects = updated
+        saveProjectKeeps()
+        return true
+    }
+
+    private func saveProjectKeeps() {
+        defaults.set(keptDependencyProjects.paths.sorted(), forKey: Self.keptDependencyKey)
+        reconcileBuildSelection()
     }
 
     var buildProtections: [RoomProtectionPath] {
@@ -293,7 +321,7 @@ final class RoomDeveloperModel {
         comparesWorktreeAssets = defaults.object(forKey: Self.compareAssetsKey) as? Bool ?? true
         #endif
         skippedPaths = defaults.stringArray(forKey: "RoomDeveloperSkipped") ?? []
-        keptDependencyProjects = Set((defaults.stringArray(forKey: Self.keptDependencyKey) ?? []).prefix(Self.keptDependencyLimit))
+        keptDependencyProjects = RoomProjectKeeps(defaults.stringArray(forKey: Self.keptDependencyKey) ?? [])
         let engine = DeveloperResourcesEngine()
         self.scanResources = scanner ?? { request, progress in await engine.scan(request: request, progress: progress) }
         records = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([RoleRecord].self, from: $0) } ?? []

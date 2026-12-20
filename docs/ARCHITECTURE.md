@@ -22,7 +22,7 @@ Read approvals and temporary cleanup write approvals are distinct. Review grants
 
 An explicit scan runs on its engine actor and reports partial progress to the main-actor model. Models separate measured, eligible, and held bytes. Cleanup operates only on candidates minted by a completed scan and revalidates them before mutation.
 
-The folder check and Direct’s installed-app cache scan share the same personal file rules. A recognized signing key, recovery file or saved project state can block the whole folder, even below the first level. A cached description or a cache tag cannot override that evidence.
+The folder check and Direct’s installed-app cache scan share the same personal file rules. A signing key, saved project state, SQL export, compressed database backup or local model file (`.gguf` or `.safetensors`) can block a whole folder, even below the first level. Room rechecks before a move. An earlier description or a cache tag cannot override this evidence.
 
 Folder reviews also protect Xcode archives, tool settings and project work such as migrations, patches and experiment runs. Room checks the full set of file types observed during its bounded walk before shortening the list for display. A change in that evidence invalidates a saved answer. The same check runs again before a move.
 
@@ -48,9 +48,17 @@ An explicitly chosen managed worktrees folder has a separate comparison. Only re
 
 Build comparisons are two explicit, read-only measurements of one project and optional tool folders. The project scanner recognizes outputs again on each pass, including newly created folders. A verified workspace path ties DerivedData to the project. Shared cache changes stay separate. The session checks grants and physical roots on both passes, suppresses incomplete totals, and never persists its baseline or feeds it into cleanup.
 
+The menu bar can open a cache review only for a complete, current scan. The report, candidate revision, selected groups, exclusions and byte count must still match. A busy window drops a pending review without changing its current screen.
+
+A project's dependency protection applies to Developer, Clean Up and Make room. Paths are compared conservatively and kept across narrower or incomplete scans. At the list limit, Room can replace one missing sibling only after a complete scan and a fresh local directory check. Removing a rule never selects additional dependencies.
+
 Make room anchors its one-time goal to a volume and device. It can answer an already-met free-space goal using the disk reading alone. Room prepares the eligible items off the main thread and reuses them as the ruler moves. It checks the scan and disk again before review. Unticking a row narrows the original requests, preserving the link between each folder and its cautions. Only checked rows contribute to the reclaim estimate.
 
+Returning from sharing uses the original target and dependency choice with a new capacity reading. Shared file sizes cannot predict the change in free space. For iCloud downloads, Room checks File Provider status and file identity again before revealing a file in Finder. The handoff stops if Hide turns on, the file changes or the view closes.
+
 History uses observed free space and stops showing progress if a receipt is restored or the disk changes. Growth across a move is a general folder comparison. Attributing regrowth to a receipt requires a matching path in two complete scans after the move.
+
+Direct’s weekly cache and free-space alerts are independent. The first complete reading after opting in sets a baseline. Weekly history contains timestamps, byte counts, fixed cache categories and opaque comparison keys. The two readings must cover the same cache scope or volume. Room saves the relevant baselines before posting at most one combined notice per week.
 
 Direct’s optional disk alerts use the hourly schedule and existing Overview and menu bar readings. Room rechecks free space after measuring, so a temporary drop can clear without an alert. When free space crosses below 1 GB, Room can warn during a measurement and add the explanation to Overview afterwards. Both paths respect the daily limit and Hide setting.
 

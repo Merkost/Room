@@ -4,7 +4,10 @@ import Foundation
 import Observation
 import RoomCore
 
-nonisolated enum RoomInsightDestination: Hashable, Sendable { case overview, clean, memory, disk }
+nonisolated enum RoomInsightDestination: Hashable, Sendable {
+    case overview, clean, memory, disk
+    case reviewCaches(RoomCleanupReview.MenuTarget)
+}
 
 nonisolated struct RoomAccessFolder: Identifiable, Equatable, Sendable {
     let id: String

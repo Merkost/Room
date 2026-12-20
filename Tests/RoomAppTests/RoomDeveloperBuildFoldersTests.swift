@@ -56,7 +56,7 @@ import Testing
         let web = project("web", age: 90, folders: [("node_modules", 2_000_000_000), (".next", 1_000_000_000)])
         let site = project("site", age: 90, folders: [("node_modules", 4_000_000_000), (".next", 500_000_000)])
         let scan = DeveloperProjectScan(projects: [web, site], partial: false)
-        let kept: Set<String> = [web.id]
+        let kept: RoomProjectKeeps = [web.id]
 
         #expect(RoomDeveloperBuildFolders.movable(web, keepingDependencies: false).map(\.name) == ["node_modules", ".next"])
         #expect(RoomDeveloperBuildFolders.movable(web, keepingDependencies: false, keptProjects: kept).map(\.name) == [".next"])

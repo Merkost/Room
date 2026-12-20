@@ -24,7 +24,8 @@ struct CacheEngineTests {
             let saved = files.compactMap { try? JSONDecoder().decode(ActivityReceipt.self, from: Data(contentsOf: $0)) }
                 .flatMap(\.items).first { $0.id == id }
             #expect(saved?.status == status && status == .trashed)
-            seen.withLock { $0.insert(id) }
+            let firstUpdate = seen.withLock { $0.insert(id).inserted }
+            #expect(firstUpdate)
         }
         #expect(receipt.trashedCount == 2 && seen.withLock { $0 } == ids)
     }

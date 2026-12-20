@@ -15,15 +15,17 @@ struct RoomMenuBarView: View {
     @Environment(\.roomMotion) private var motion
     @Environment(\.roomAccent) private var accent
 
-    private var presentation: RoomPopoverPresentation {
+    private func presentation(review: RoomCleanupReview.MenuTarget?) -> RoomPopoverPresentation {
         // Reading the storage property also refreshes the card when Settings changes the goal.
         _ = storedGoal
+        _ = goalEnabled
         return RoomPopoverPresentation.make(
             input: RoomMenuBarSettings.makeInput(defaults: .standard, memoryReport: insights.memoryReport,
                 diskCapacityBytes: insights.diskCapacityBytes, diskAvailableBytes: insights.diskAvailableBytes),
             diskCapacityBytes: insights.diskCapacityBytes,
             swapBytes: insights.memoryReport.flatMap(RoomMonitorPresentation.measuredSwap), showSwap: showSwap,
-            caches: cacheModel.cachesCheckStore.check, room: rooms.state,
+            caches: cacheModel.cachesCheckStore.check, invalidatedAt: cacheModel.cachesCheckStore.invalidatedAt,
+            selectedCacheBytes: review?.bytes, room: rooms.state,
             drop: insights.freeSpaceTrend.drop(now: Date()),
             weekChange: insights.volumeHistory.log.change(now: Date(), calendar: .current),
             format: RoomMenuBarFormat.live,
@@ -31,10 +33,11 @@ struct RoomMenuBarView: View {
     }
 
     var body: some View {
-        let content = presentation
+        let review = hide.isOn ? nil : cacheModel.menuReviewTarget
+        let content = presentation(review: review)
         VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
-            diskHero(content.disk)
-            nextStep(content.action, belowGoal: content.disk.belowGoal)
+            diskHero(content.disk, selection: review?.bytes)
+            nextStep(content.action, belowGoal: content.disk.belowGoal, review: review)
             VStack(spacing: 0) {
                 memoryRow(content.memory)
                 if let room = content.room {
@@ -57,15 +60,10 @@ struct RoomMenuBarView: View {
         }
     }
 
-    /// How much of the disk the caches on the button are.
-    private var goingFraction: Double {
-        guard let bytes = cacheModel.cachesCheckStore.check?.bytes, insights.diskCapacityBytes > 0 else { return 0 }
-        return Double(bytes) / Double(insights.diskCapacityBytes)
-    }
-
-    /// The first thing read: how much is free, on no card, the largest figure in the popup.
-    private func diskHero(_ disk: RoomPopoverPresentation.Disk) -> some View {
-        Button { open(.disk) } label: {
+    /// Only draw the part that can actually be reviewed.
+    private func diskHero(_ disk: RoomPopoverPresentation.Disk, selection: Int64?) -> some View {
+        let goingFraction = Double(selection ?? 0) / Double(max(1, insights.diskCapacityBytes))
+        return Button { open(.disk) } label: {
             VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
                 HStack(alignment: .firstTextBaseline, spacing: RoomTokens.Space.tight) {
                     RoomMaskable(disk.value)
@@ -99,14 +97,16 @@ struct RoomMenuBarView: View {
     }
 
     /// The one filled button.
-    private func nextStep(_ action: RoomPopoverPresentation.Action, belowGoal: Bool) -> some View {
-        let title = belowGoal ? "Make room" : action.title
-        let spoken = belowGoal ? title : (hide.masksNow ? "Caches, hidden" : action.accessibilityLabel)
+    private func nextStep(_ action: RoomPopoverPresentation.Action, belowGoal: Bool,
+                          review: RoomCleanupReview.MenuTarget?) -> some View {
+        let title = belowGoal ? "Make room" : hide.masksNow ? "Open Clean Up" : action.title
+        let spoken = belowGoal || hide.masksNow ? title : action.accessibilityLabel
+        let goal = RoomMenuBarSettings.clampGoalBytes(Int64(storedGoal))
         return VStack(spacing: RoomTokens.Space.tight) {
             Button {
-                if belowGoal { openMakeRoom() } else { openCaches() }
+                if belowGoal { openMakeRoom(goal: goal) } else { openCaches(review) }
             } label: {
-                RoomMaskable(title).font(RoomTokens.Typography.bodyStrong)
+                Text(title).font(RoomTokens.Typography.bodyStrong)
                     .contentTransition(.numericText())
                     .frame(maxWidth: .infinity)
             }
@@ -183,7 +183,7 @@ struct RoomMenuBarView: View {
             .accessibilityIdentifier("RoomPopoverOpenRoom")
             Spacer(minLength: 0)
             footerIcon("gearshape", RoomPopoverPresentation.settingsTitle, "RoomPopoverSettings", openSettings)
-            footerIcon("power", RoomPopoverPresentation.quitTitle, "RoomPopoverQuit") { NSApp.terminate(nil) }
+            footerIcon("power", RoomPopoverPresentation.quitTitle, "RoomPopoverQuit") { RoomApplicationDelegate.requestQuit() }
         }
         .font(RoomTokens.Typography.body)
         .foregroundStyle(RoomTokens.Ink.secondary)
@@ -228,10 +228,16 @@ struct RoomMenuBarView: View {
         openRoom()
     }
 
-    func openCaches() { open(.clean) }
+    func openCaches(_ target: RoomCleanupReview.MenuTarget? = nil) {
+        if let target, target == cacheModel.menuReviewTarget {
+            open(.reviewCaches(target))
+        } else {
+            open(.clean)
+        }
+    }
 
-    func openMakeRoom() {
-        insights.requestedSpacePlan = true
+    func openMakeRoom(goal: Int64) {
+        insights.requestedSpacePlan = .free(goal)
         openRoom()
     }
 

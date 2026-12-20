@@ -15,7 +15,10 @@ nonisolated enum RoomFormat {
     /// Preserve a one-time target and the gap to the nearest MB. Whole GB stay compact.
     static func planAmount(_ bytes: Int64, locale: Locale = .current) -> String {
         guard bytes > 0 else { return "0 GB" }
-        guard bytes >= 1_000_000_000, bytes < 1_000_000_000_000 else {
+        if bytes >= 1_000_000_000_000 {
+            return number(Double(bytes) / 1e12, decimals: 6, keepsZero: false, locale: locale) + " TB"
+        }
+        guard bytes >= 1_000_000_000 else {
             return gb(bytes, hero: false, locale: locale)
         }
         return number(Double(bytes) / 1e9, decimals: 3, keepsZero: false, locale: locale) + " GB"
@@ -24,7 +27,7 @@ nonisolated enum RoomFormat {
     /// Keep a one-time goal and its free-space reading comparable without rounding space up.
     static func planFree(_ bytes: Int64) -> String {
         guard bytes > 0 else { return "0 GB" }
-        guard (1_000_000_000..<1_000_000_000_000).contains(bytes) else {
+        guard bytes >= 1_000_000_000 else {
             return gb(bytes, hero: false, rounding: .down)
         }
         return planAmount(bytes - bytes % 1_000_000)

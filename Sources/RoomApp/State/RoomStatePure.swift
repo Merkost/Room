@@ -20,7 +20,7 @@ nonisolated struct RoomStateFile: Hashable, Sendable {
     static let roomSizes = RoomStateFile(name: "room-sizes.json", schema: 1, maxBytes: 512_000, survivesForget: false)
     static let volumeSamples = RoomStateFile(name: "snapshots.json", schema: 1, maxBytes: 256_000, survivesForget: false)
     static let reports = RoomStateFile(name: "reports.json", schema: 1, maxBytes: 128_000, survivesForget: false)
-    static let weeklyCheck = RoomStateFile(name: "weekly-check.json", schema: 1, maxBytes: 4_000, survivesForget: false)
+    static let weeklyCheck = RoomStateFile(name: "weekly-check.json", schema: 2, maxBytes: 4_000, survivesForget: false)
     static let growth = RoomStateFile(name: "growth.json", schema: 1, maxBytes: 256_000, survivesForget: false)
     // Named here so names never collide; schemas are owned by Jobs B, C, D (ASSUMED there).
     static let ledger = RoomStateFile(name: "ledger.json", schema: 1, maxBytes: 256_000, survivesForget: true)

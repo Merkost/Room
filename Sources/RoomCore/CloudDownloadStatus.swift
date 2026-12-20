@@ -35,13 +35,7 @@ public enum CloudDownloadStatus: Equatable, Sendable {
     }
 
     @concurrent public static func read(_ url: URL) async -> Self? {
-        guard url.isFileURL else { return nil }
-        let keys: Set<URLResourceKey> = [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey,
-                                         .ubiquitousItemIsUploadedKey, .ubiquitousItemIsUploadingKey]
-        guard let values = try? url.resourceValues(forKeys: keys), values.isUbiquitousItem == true else { return nil }
-        return classify(ubiquitous: values.isUbiquitousItem, downloading: values.ubiquitousItemDownloadingStatus,
-                        uploaded: values.ubiquitousItemIsUploaded, uploading: values.ubiquitousItemIsUploading,
-                        pinned: pinned(url))
+        await CloudDownloadFinder.inspect(url)?.status
     }
 
     /// Keep Downloaded is recorded as a File Provider extended attribute.

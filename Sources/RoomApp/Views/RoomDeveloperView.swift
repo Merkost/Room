@@ -36,6 +36,7 @@ struct RoomDeveloperView: View {
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomMotion) private var motion
     @State private var showingFolderPopover = false
+    @State private var showingProjectKeeps = false
     #if !ROOM_APP_STORE
     var spaceShared: () -> Void = {}
     @State private var sharingReview: RoomDeveloperAssets.Opportunity?
@@ -146,6 +147,9 @@ struct RoomDeveloperView: View {
         .roomDock(dockMain, side: dockSide)
         .onChange(of: hide.masksNow) { if hide.masksNow { query = "" } }
         .onChange(of: model.isScanning) { if model.isScanning { query = "" } }
+        .sheet(isPresented: $showingProjectKeeps) {
+            RoomProjectKeepsSheet(model: model)
+        }
         .sheet(item: $buildReview) { review in
             if let folderTrash {
                 RoomFolderReviewSheet(review: review, model: folderTrash) { receipt, _ in
@@ -362,7 +366,7 @@ struct RoomDeveloperView: View {
                                                                           protected: protected, precise: precise) }
                 let elsewhere = rows.filter { $0.buildBytes <= 0 }
                 if !elsewhere.isEmpty {
-                    RoomListPart(title: model.keepDependencies ? "Kept" : "Kept by Gradle and Xcode").padding(.top, RoomTokens.Space.group)
+                    RoomListPart(title: model.keepDependencies || !model.keptDependencyProjects.isEmpty ? "Kept" : "Kept by Gradle and Xcode").padding(.top, RoomTokens.Space.group)
                     ForEach(elsewhere) { plainRow($0, kind: kind, width: width, dim: true) }
                 }
             } else {
@@ -381,9 +385,7 @@ struct RoomDeveloperView: View {
         switch kind {
         case .projects:
             HStack(spacing: RoomTokens.Space.inner) {
-                if canTick, model.projectScan?.projects.contains(where: {
-                    $0.buildFolders.contains { !$0.content.canRebuildOffline }
-                }) == true {
+                if canTick, model.projectScan?.projects.contains(where: RoomDeveloperBuildFolders.hasDependencies) == true {
                     Toggle("Keep dependencies", isOn: $model.keepDependencies)
                         .toggleStyle(.checkbox)
                         .help("Skip packages and mixed build folders.")
@@ -447,15 +449,19 @@ struct RoomDeveloperView: View {
 
     /// Keeps one project's dependencies out of every pick, or lets them go again. Shown only where there are some.
     @ViewBuilder private func keepDependenciesItem(projectID: String) -> some View {
-        if let project = model.projectScan?.projects.first(where: { $0.id == projectID }) {
+        if canTick, !hide.masksNow, let project = model.projectScan?.projects.first(where: { $0.id == projectID }) {
             let kept = model.keptDependencyProjects.contains(project.id)
-            let hasDependencies = project.buildFolders.contains {
-                $0.bytes > 0 && $0.content != .unknown && $0.content != .archives && !$0.content.canRebuildOffline
-            }
-            if kept || hasDependencies {
-                Button(kept ? "Clear dependencies too" : "Keep dependencies") {
-                    model.setKeepsDependencies(!kept, of: project.id)
+            if kept || RoomDeveloperBuildFolders.hasDependencies(project) {
+                Button(kept ? "Stop keeping dependencies" : "Keep dependencies") {
+                    if !model.setKeepsDependencies(!kept, of: project.id), !kept {
+                        Task {
+                            if !(await model.keepDependenciesForProject(project.id)), !hide.masksNow {
+                                showingProjectKeeps = true
+                            }
+                        }
+                    }
                 }
+                .disabled(model.isScanning || model.checkingProjectKeeps)
             }
         }
     }
@@ -582,7 +588,7 @@ struct RoomDeveloperView: View {
     // MARK: Folders (optional)
 
     private var foldersLine: some View {
-        HStack(spacing: RoomTokens.Space.tight) {
+        HStack(spacing: RoomTokens.Space.group) {
             Button(model.needsHomeAccess ? "Or choose single folders…" : "Choose folders…") { showingFolderPopover.toggle() }
                 .roomLink(accent)
                 .accessibilityIdentifier("RoomDeveloperFolders")
@@ -596,6 +602,14 @@ struct RoomDeveloperView: View {
                     // As tall as the list, up to a height that fits the smallest window; beyond that it scrolls.
                     .frame(width: 380, height: min(folderListHeight, 460))
                 }
+            if canTick, !hide.masksNow, !model.keptDependencyProjects.isEmpty ||
+                model.projectScan?.projects.contains(where: RoomDeveloperBuildFolders.hasDependencies) == true {
+                Button("Keep by project…") { showingProjectKeeps = true }
+                    .roomLink(accent)
+                    .disabled(model.isScanning || model.checkingProjectKeeps)
+                    .accessibilityHint("Choose which projects always keep their dependencies")
+                    .accessibilityIdentifier("RoomDeveloperProjectKeeps")
+            }
         }
         .font(RoomTokens.Typography.caption)
         .lineLimit(1)

@@ -201,6 +201,9 @@ private struct RoomGeneralSettingsView: View {
     }
 
     private func suspendHistory(_ value: Bool) {
+        #if !ROOM_APP_STORE
+        RoomWeeklyCheckScheduler.shared.suspendHistory(value)
+        #endif
         insights.volumeHistory.suspendHistory(value)
         model.cachesCheckStore.suspendHistory(value)
         rooms.suspendSizeHistory(value)
@@ -277,32 +280,41 @@ struct RoomAlertSettingsView: View {
                 }
                 .disabled(growth.permissionPending)
                 .accessibilityIdentifier("RoomGrowthAlerts")
-                Toggle(isOn: Binding(get: { weeklyCheck.enabled || weeklyCheck.permissionPending }, set: { weeklyCheck.setEnabled($0) })) {
-                    Text("Tell me about my week")
-                    Text("Once a week: caches that grew, or free space that fell. Nothing when it was quiet.")
-                }
-                .disabled(weeklyCheck.permissionPending)
-                .accessibilityIdentifier("RoomWeeklyCachesCheck")
+            }
+            Section {
+                Toggle("Cache growth", isOn: weeklySwitch(.caches))
+                    .accessibilityIdentifier("RoomWeeklyCachesCheck")
+                Toggle("Free space lost", isOn: weeklySwitch(.space))
+                    .accessibilityIdentifier("RoomWeeklyFreeSpaceCheck")
                 if weeklyCheck.enabled {
-                    LabeledContent("By more than") {
+                    LabeledContent("At least") {
                         Stepper(value: Binding(get: { weeklyCheck.thresholdGB }, set: { weeklyCheck.thresholdGB = $0 }),
                                 in: RoomWeeklyCheck.thresholdRangeGB) {
                             Text(RoomFormat.gb(Int64(weeklyCheck.thresholdGB) * 1_000_000_000)).monospacedDigit()
                         }
                     }
                 }
+            } header: {
+                Text("Weekly while Room is open")
             } footer: {
                 Text(growth.permissionDenied || weeklyCheck.permissionDenied
                      ? "Notifications are off for Room in System Settings." : "Room only tells you. It never moves anything by itself.")
                     .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .disabled(weeklyCheck.permissionPending)
             #endif
         }
         .formStyle(.grouped).scrollDisabled(true)
         .fixedSize(horizontal: false, vertical: true)
         .animation(motion.animation(RoomTokens.Motion.standard, fallback: nil), value: goalEnabled)
     }
+
+    #if !ROOM_APP_STORE
+    private func weeklySwitch(_ topic: RoomWeeklyCheckScheduler.Topic) -> Binding<Bool> {
+        Binding(get: { weeklyCheck.isOn(topic) }, set: { weeklyCheck.setEnabled($0, for: topic) })
+    }
+    #endif
 
     private var incrementGoal: (() -> Void)? {
         guard goalBytes < RoomMenuBarSettings.maximumGoalBytes else { return nil }

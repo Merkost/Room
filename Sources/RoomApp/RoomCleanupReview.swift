@@ -79,6 +79,16 @@ nonisolated enum RoomMapCleanupAction: Equatable {
 }
 
 nonisolated struct RoomCleanupReview: Equatable, Sendable {
+    /// The selection behind the menu-bar button. Copy-on-write sets avoid building every
+    /// review row on each menu refresh. Nothing here survives a launch.
+    struct MenuTarget: Hashable, Sendable {
+        let reportID: UUID
+        let candidates: UUID
+        let selected: Set<String>
+        let excluded: Set<UUID>
+        let bytes: Int64
+    }
+
     struct CacheSnapshot: Equatable, Sendable {
         let reportID: UUID
         let rows: [Row]

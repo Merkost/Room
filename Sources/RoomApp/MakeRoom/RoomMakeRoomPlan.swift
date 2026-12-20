@@ -6,6 +6,7 @@ nonisolated struct RoomSpacePlanScan: Equatable, Sendable {
     let projects: Date?
     var volumeID: String?
     var device: UInt64?
+    var protectedProjects: RoomProjectKeeps = []
 
     func isOnCurrentDisk() async -> Bool {
         // Reviews created outside Make Room have no disk binding.
@@ -126,6 +127,10 @@ nonisolated struct RoomMakeRoomPlan: Equatable, Sendable {
     var freeNow: Int64? { disk?.freeBytes }
     var reviewGoal: RoomSpacePlanGoal? {
         RoomSpacePlanGoal(disk: disk, mode: mode, requestedBytes: requestedBytes, keepDependencies: keepDependencies)
+    }
+    var exceedsCapacity: Bool {
+        guard let disk else { return false }
+        return mode == .freeSpace ? requestedBytes > disk.capacityBytes : requestedBytes > disk.capacityBytes - disk.freeBytes
     }
     var alreadyEnough: Bool { mode == .freeSpace && freeNow != nil && target == 0 }
     /// Both the forecast and the ruler must stop at the same physical limit.
@@ -332,18 +337,8 @@ nonisolated struct RoomMakeRoomPlan: Equatable, Sendable {
         path.indices.dropFirst().compactMap { path[$0] == "/" ? String(path[..<$0]) : nil }
     }
 
-    /// The amount to ask for when the aim is a level of free space: all of it in "Have free", what is
-    /// still missing in "Free up", rounded up to a whole GB and kept on the ruler. Nil once free space covers it.
-    static func target(forFree wanted: Int64, freeNow: Int64?, mode: RoomSpacePlanMode) -> Int64? {
-        if let freeNow, freeNow >= wanted { return nil }
-        let amount = mode == .freeSpace ? wanted : wanted - (freeNow ?? 0)
-        let unit = RoomGoalRulerBridge.bytesPerGB
-        let whole = (amount + unit - 1) / unit * unit
-        return min(max(whole, unit), RoomGoalRulerBridge.maximumGoalBytes)
-    }
-
     static func initialTarget(remembered: Int64, goal: Int64?, freeNow: Int64?) -> Int64 {
-        if remembered >= 0 { return min(remembered, RoomGoalRulerBridge.maximumGoalBytes) }
+        if remembered >= 0 { return min(remembered, RoomGoalRulerBridge.maximumAmountBytes) }
         if let goal, let freeNow, goal > max(0, freeNow) { return goal - max(0, freeNow) }
         return startingAmount
     }

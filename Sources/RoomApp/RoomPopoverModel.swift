@@ -57,6 +57,13 @@ nonisolated struct RoomCachesCheck: Equatable, Codable, Sendable {
     var bytes: Int64
     var partial: Bool
 
+    static let freshness: TimeInterval = 86_400
+
+    func isCurrent(at now: Date, invalidatedAt: Date?) -> Bool {
+        bytes >= 0 && at <= now && now.timeIntervalSince(at) < Self.freshness
+            && (invalidatedAt.map { $0 < at } ?? true)
+    }
+
     func title(format: (Int64) -> String) -> String {
         if bytes <= 0 { return "No caches to clear" }
         return "\(partial ? "≥ " : "")\(format(bytes)) of caches can go"

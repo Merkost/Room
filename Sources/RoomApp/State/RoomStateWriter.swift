@@ -54,6 +54,16 @@ final class RoomStateWriter {
         }
     }
 
+    /// A notification can rely on its own saved baseline without flushing unrelated state.
+    func writeNow<Value: Codable & Sendable>(_ value: Value, to file: RoomStateFile) async -> Bool {
+        guard !Task.isCancelled, !isForgettingHistory || file.survivesForget else { return false }
+        var saved = false
+        submit(value, to: file) { saved = $0 }
+        let generation = generations[file.name]
+        await start(file.name)?.value
+        return saved && generations[file.name] == generation && (!isForgettingHistory || file.survivesForget)
+    }
+
     func discardPending(for file: RoomStateFile) {
         discardPending(named: file.name)
     }
@@ -103,15 +113,17 @@ final class RoomStateWriter {
         timeout.cancel()
     }
 
-    private func start(_ name: String) {
+    @discardableResult
+    private func start(_ name: String) -> Task<Void, Never>? {
         timers.removeValue(forKey: name)?.cancel()
-        guard let entry = pending.removeValue(forKey: name) else { return }
+        guard let entry = pending.removeValue(forKey: name) else { return nil }
         let id = UUID()
         let task = Task { [weak self] in
             await entry.write()
             self?.active[id] = nil
         }
         active[id] = Running(history: entry.history, task: task)
+        return task
     }
 }
 

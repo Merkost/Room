@@ -19,6 +19,8 @@ enum RoomDebugMainMenuProbe {
         var hasFullScreen: Bool { rows.contains { $0.title.contains("Full Screen") } }
     }
 
+    static let quitMarker = RoomStateFile(name: "main-menu-quit.json", schema: 1, maxBytes: 1_024, survivesForget: false)
+
     static func start() {
         guard let path = ProcessInfo.processInfo.environment["ROOM_MAIN_MENU_TEST_OUTPUT"] else { return }
         Task { @MainActor in
@@ -66,7 +68,9 @@ enum RoomDebugMainMenuProbe {
             if let data = try? JSONEncoder().encode(menus) {
                 try? data.write(to: URL(fileURLWithPath: path), options: .atomic)
             }
-            NSApp.terminate(nil)
+            // Leave one pending write in the test directory to exercise Quit's flush.
+            RoomStateWriter.shared.submit(true, to: quitMarker)
+            RoomApplicationDelegate.requestQuit()
         }
     }
 

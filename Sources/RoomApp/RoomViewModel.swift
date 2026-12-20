@@ -58,9 +58,10 @@ final class RoomViewModel {
     private(set) var scanLocationCount = 0
     /// This model's own move, restore or rule change.
     private(set) var working = false
-    /// Another engine (Disk Map folder moves) is moving files: one cleanup at a time across Room.
-    var externalCleanupBusy = false
-    var isWorking: Bool { working || externalCleanupBusy }
+    /// Folder moves, restores and sharing can outlive a window. Read the operation
+    /// directly so commands and Quit see it before the next SwiftUI update.
+    let folderTrash: RoomFolderTrashModel
+    var isWorking: Bool { working || folderTrash.isMoving }
     private(set) var scanProgress: Double?
     private(set) var lastScanned: Date?
     private(set) var inspectionConfiguration: CacheConfiguration?
@@ -83,8 +84,10 @@ final class RoomViewModel {
     @ObservationIgnored private var ignoredEntryIDs: Set<UUID> = []
     @ObservationIgnored private var mapCleanupPaths = RoomMapCleanupPathIndex([])
     @ObservationIgnored private(set) var cleanupCandidatesByID: [UUID: RoomCleanupCandidate] = [:]
+    private var candidateRevision = UUID()
     @ObservationIgnored private var candidateIndex: [String: CandidateIndex] = [:] {
         didSet {
+            candidateRevision = UUID()
             cleanupCandidatesByID = candidateIndex.values.reduce(into: [:]) { byID, index in
                 for item in index.items { byID[item.id] = item }
             }
@@ -252,6 +255,21 @@ final class RoomViewModel {
         guard canReviewCleanup, let report else { return nil }
         return .init(reportID: report.id, rows: cleanupRows, selected: selection)
     }
+    var menuReviewTarget: RoomCleanupReview.MenuTarget? {
+        guard canEditSelection, let report, !hasPartialMeasurements,
+              let check = cachesCheckStore.check, !check.partial, check.at == lastScanned,
+              check.isCurrent(at: Date(), invalidatedAt: cachesCheckStore.invalidatedAt) else { return nil }
+        let bytes = selectedBytes
+        guard bytes > 0 else { return nil }
+        return .init(reportID: report.id, candidates: candidateRevision, selected: selection,
+                     excluded: excludedEntryIDs, bytes: bytes)
+    }
+
+    func menuReview(matching target: RoomCleanupReview.MenuTarget) -> RoomCleanupReview.CacheSnapshot? {
+        guard target == menuReviewTarget else { return nil }
+        return cacheReviewSnapshot
+    }
+
     var cleanupRows: [RoomCleanupReview.Row] {
         sources.filter(\.isAvailable).map { source in
             cleanupRow(source.id, name: source.name, bytes: source.eligibleBytes,
@@ -297,7 +315,9 @@ final class RoomViewModel {
          ignoreStore: RoomIgnoreStore? = nil, mapStore: RoomTreeStore? = nil, sortKeeps: RoomSortStore? = nil,
          access: RoomFileAccess? = nil, beforeScanPublication: (@MainActor (ScanReport) async -> Void)? = nil,
          storePicker: (@MainActor (URL, Bool) async -> URL?)? = nil, descriptions: RoomDescribeModel? = nil,
-         findInstallers: (@Sendable () -> [OldInstaller])? = nil, regrowth: RoomRegrowthStore? = nil) {
+         findInstallers: (@Sendable () -> [OldInstaller])? = nil, regrowth: RoomRegrowthStore? = nil,
+         folderTrash: RoomFolderTrashModel? = nil) {
+        self.folderTrash = folderTrash ?? RoomFolderTrashModel()
         self.findInstallers = findInstallers
         self.regrowth = regrowth ?? .shared
         self.descriptions = descriptions ?? RoomDescribeModel(most: RoomDescribeModel.everyFolder)
@@ -319,6 +339,8 @@ final class RoomViewModel {
         self.engine = initialEngine
         recoveryEngine = initialEngine
         usesInjectedEngine = engine != nil
+        self.folderTrash.ignoreStore = ignoreStore
+        self.folderTrash.otherCleanupBusy = { [weak self] in self?.working == true }
     }
 
     func setScanScope(_ scope: RoomCacheScanScope) {
@@ -977,14 +999,15 @@ final class RoomViewModel {
         checkingWeekly = true
         defer { checkingWeekly = false }
         await ignoreStore?.load()
-        let report = await CacheEngine(configurationProvider: { .standard }).scan()
-        guard !report.cancelled else { return nil }
+        guard !isWorking, !isScanning, !Task.isCancelled,
+              let disk = try? RoomVolumeCapacity.read(), let volume = disk.volumeID else { return nil }
         let rules = ignoreStore?.rules ?? []
-        let bytes = report.groups.filter { !RoomIgnoreFilter.isIgnored(rootPath: $0.rootURL.path, rules: rules) }
-            .flatMap(\.eligibleEntries).filter { !RoomIgnoreFilter.keeps(path: $0.url.path, rules: rules) }
-            .reduce(Int64(0)) { $0 + $1.byteCount }
-        return RoomWeeklyCheckRecord(at: report.scannedAt, eligibleBytes: bytes, partial: report.isPartial, scope: "quick",
-                                     freeBytes: (try? RoomVolumeCapacity.read())??.freeBytes)
+        let report = await CacheEngine(configurationProvider: { .standard }).scan()
+        guard !isWorking, !isScanning, !Task.isCancelled, !report.isPartial,
+              let after = try? RoomVolumeCapacity.read(), after.volumeID == volume, after.device == disk.device else { return nil }
+        let record = await RoomWeeklyCheck.measure(report: report, rules: rules, volumeID: volume)
+        guard !isWorking, !isScanning, !Task.isCancelled, rules == (ignoreStore?.rules ?? []) else { return nil }
+        return record
     }
     #endif
 

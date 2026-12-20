@@ -1,4 +1,5 @@
 #if ROOM_APP_STORE
+import CryptoKit
 import Foundation
 import Synchronization
 import Testing
@@ -25,6 +26,51 @@ struct RoomStoreAccessTests {
         model.storeAccessChanged()
         #expect(model.hasReport && model.mapCleanupAction(at: added) == .check)
         #expect(model.mapCleanupAction(at: added, includesContents: false) == .check)
+    }
+
+    @Test func menuReviewRequestsOnlyTheParentsOfSelectedVerifiedDownloads() async throws {
+        let fixture = try StoreAccessFixture()
+        defer { fixture.remove() }
+        let npm = fixture.root.appendingPathComponent(".npm", isDirectory: true)
+        let base = npm.appendingPathComponent("_cacache/content-v2/sha512", isDirectory: true)
+        let defaults = try #require(UserDefaults(suiteName: roomTestSuite(fixture.root.lastPathComponent)))
+        defer { defaults.removePersistentDomain(forName: roomTestSuite(fixture.root.lastPathComponent)) }
+        let old = Date().addingTimeInterval(-45 * 86_400)
+        for value in [UInt8(41), 42, 43] {
+            let bytes = Data(repeating: value, count: 16_384)
+            let digest = SHA512.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+            let folder = base.appendingPathComponent(String(digest.prefix(2)), isDirectory: true)
+                .appendingPathComponent(String(digest.dropFirst(2).prefix(2)), isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appendingPathComponent(String(digest.dropFirst(4)))
+            try bytes.write(to: file)
+            try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: file.path)
+        }
+        let engine = CacheEngine(configuration: .store(approvedFolders: [npm], userHome: fixture.root),
+                                 activityDirectory: fixture.root.appendingPathComponent("activity"), processProvider: { [] })
+        let model = RoomViewModel(engine: engine, cachesCheckStore: RoomCachesCheckStore(defaults: defaults),
+                                  access: RoomFileAccess(defaults: defaults))
+        model.scan()
+        await model.scanTask?.value
+        model.selectRecommended()
+        let source = try #require(model.sources.first)
+        let items = model.cleanupCandidates(for: source.id)
+        try #require(items.count == 3)
+        model.toggleEntrySelection(id: items[0].id, sourceID: source.id)
+        let target = try #require(model.menuReviewTarget)
+        let snapshot = try #require(model.menuReview(matching: target))
+        let parents = Set(items.dropFirst().map { $0.url.deletingLastPathComponent().path })
+        #expect(parents.count == 2)
+        #expect(target.bytes == items[1].bytes + items[2].bytes)
+        #expect(snapshot.rows.first?.entryIDs == Set(items.dropFirst().map(\.id)))
+        #expect(snapshot.rows.first?.parentFolders == parents)
+        await model.prepareStoreCleanupReview()
+        #expect(model.errorMessage == nil)
+        #expect(Set(model.storeReviewLocations.map(\.path)) == parents)
+        #expect(model.storeGrantedPaths.isEmpty && !model.canRunStoreCleanup)
+        #expect(model.menuReview(matching: target) != nil)
+        model.discardStoreReview()
+        #expect(items.allSatisfy { FileManager.default.fileExists(atPath: $0.url.path) })
     }
 
     @Test func replacingAnEqualSizeItemNeedsFreshApprovalWhileNarrowingKeepsIt() async throws {

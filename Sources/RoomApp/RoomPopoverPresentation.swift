@@ -39,7 +39,7 @@ nonisolated struct RoomPopoverPresentation: Equatable, Sendable {
         let accessibilityLabel: String
     }
 
-    /// The popup's one next step. It opens Clean Up and starts nothing.
+    /// A live selection can go to review. A saved measurement can only open Clean Up.
     nonisolated struct Action: Equatable, Sendable {
         let title: String
         let caption: String
@@ -70,7 +70,8 @@ nonisolated struct RoomPopoverPresentation: Equatable, Sendable {
 
     static func make(input: RoomMenuBarInput, diskCapacityBytes: Int64,
                      swapBytes: Int64? = nil, showSwap: Bool = false,
-                     caches: RoomCachesCheck? = nil, room: RoomRoomsModel.State = .empty,
+                     caches: RoomCachesCheck? = nil, invalidatedAt: Date? = nil, selectedCacheBytes: Int64? = nil,
+                     room: RoomRoomsModel.State = .empty,
                      now: Date = Date(), calendar: Calendar = .current,
                      drop: RoomFreeSpaceTrend.Drop? = nil, weekChange: RoomVolumeChange = .tracking,
                      format: RoomMenuBarFormat, formatSize: (Int64) -> String) -> Self {
@@ -80,7 +81,8 @@ nonisolated struct RoomPopoverPresentation: Equatable, Sendable {
                         belowGoal: card.belowGoal, accessibilityLabel: "\(card.accessibilityLabel) \(line.text).", change: line)
         }
         return Self(disk: card,
-             action: action(caches, now: now, calendar: calendar, format: formatSize),
+             action: action(caches, invalidatedAt: invalidatedAt, selected: selectedCacheBytes,
+                            now: now, calendar: calendar, format: formatSize),
              memory: memory(input: input, swapBytes: swapBytes, showSwap: showSwap, format: format.memory),
              room: roomCard(room, now: now, calendar: calendar, format: formatSize))
     }
@@ -94,22 +96,31 @@ nonisolated struct RoomPopoverPresentation: Equatable, Sendable {
         return Change(text: text, urgent: false)
     }
 
-    private static func action(_ check: RoomCachesCheck?, now: Date, calendar: Calendar,
-                               format: (Int64) -> String) -> Action {
-        let title: String, caption: String
-        if let check, check.bytes > 0 {
-            title = "Review \(check.partial ? "≥ " : "")\(format(check.bytes)) of caches"
-            caption = check.caption(now: now, calendar: calendar)
-        } else if let check {
-            title = "Open Clean Up"
-            caption = "Nothing to clear · \(lowercasingFirst(check.caption(now: now, calendar: calendar)))"
-        } else {
-            title = "Find space to free"
-            caption = "Not scanned yet"
+    private static func action(_ check: RoomCachesCheck?, invalidatedAt: Date?, selected: Int64?,
+                               now: Date, calendar: Calendar, format: (Int64) -> String) -> Action {
+        guard let check else {
+            return Action(title: "Find space to free", caption: "Not scanned yet",
+                          accessibilityLabel: "Find space to free, not scanned yet. Opens Clean Up.")
         }
-        let spokenTitle = title.replacingOccurrences(of: "≥ ", with: "at least ")
-        return Action(title: title, caption: caption,
-                      accessibilityLabel: "\(spoken(spokenTitle)), \(lowercasingFirst(caption)). Opens Clean Up.")
+        guard check.isCurrent(at: now, invalidatedAt: invalidatedAt) else {
+            return Action(title: "Open Clean Up", caption: "Scan again for current sizes",
+                          accessibilityLabel: "Open Clean Up. Scan again for current sizes.")
+        }
+        let when = check.caption(now: now, calendar: calendar)
+        if !check.partial, let selected, selected > 0 {
+            let title = "Review \(format(selected)) of caches"
+            return Action(title: title, caption: when,
+                          accessibilityLabel: "\(spoken(title)), \(lowercasingFirst(when)). Opens the selected caches for review.")
+        }
+        let summary: String
+        if check.bytes > 0 {
+            summary = "\(check.partial ? "≥ " : "")\(format(check.bytes)) found"
+        } else {
+            summary = check.partial ? "Partial scan" : "Nothing to clear"
+        }
+        let said = summary.replacingOccurrences(of: "≥ ", with: "At least ")
+        return Action(title: "Open Clean Up", caption: "\(summary) · \(lowercasingFirst(when))",
+                      accessibilityLabel: "Open Clean Up. \(spoken(said)), \(lowercasingFirst(when)).")
     }
 
     private static func disk(input: RoomMenuBarInput, capacity: Int64, format: (Int64) -> String) -> Disk {

@@ -660,7 +660,8 @@ struct RoomDiskMapView: View {
                                 RoomListTab(title: "Untouched", isOn: showsOld) { showsUntouched = true }
                             ], things: things, ticks: ticksAvailable,
                             selection: model.ticks,
-                            toggle: { tick($0.room) }, open: { stepInside($0.id, from: .center) }, reveal: { reveal($0.id) },
+                            toggle: { tick($0.room) }, open: { stepInside($0.id, from: .center) },
+                            reveal: { reveal($0.id, expecting: $0.url) },
                             pin: rooms.map { rooms in { thing in if let url = thing.url { rooms.pin(url: url) } } }, glance: glance) {
             if let picked {
                 HStack(spacing: RoomTokens.Space.inner) {
@@ -1071,8 +1072,11 @@ struct RoomDiskMapView: View {
         return opened
     }
 
-    private func reveal(_ path: String) {
-        guard !hidden, let url = model.url(for: path), insights.approvedMapScope(for: url) != nil else { return }
+    private func reveal(_ path: String) { reveal(path, expecting: nil) }
+
+    private func reveal(_ path: String, expecting expected: URL?) {
+        guard !hidden, let url = model.url(for: path), expected == nil || expected == url,
+              insights.approvedMapScope(for: url) != nil else { return }
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 

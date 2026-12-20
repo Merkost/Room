@@ -50,6 +50,8 @@ struct RoomMakeRoomSheet: View {
     @State private var showsLargeFiles = false
     @State private var cloud: CloudDownloadFinder.Result?
     @State private var showsCloud = false
+    @State private var cloudRevision = 0
+    @State private var openedFinder = false
     @State private var dependencyOverride: Bool?
     private var keepDependencies: Bool { dependencyOverride ?? startsKeepingDependencies }
 
@@ -59,7 +61,7 @@ struct RoomMakeRoomSheet: View {
             ?? RoomMakeRoomPlan.plan(from: [], target: amount, disk: disk, mode: mode)
         let action = status.action(for: plan, changed: changed, masked: hide.masksNow, checking: checking)
         VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
-            RoomSheetHeading(title: "How much room do you need?", subtitle: lead(action))
+            RoomSheetHeading(title: "How much room do you need?", subtitle: lead(action, plan: plan))
                 .lineLimit(1)
             if status != .preparing && status != .scanning {
                 RoomGoalRulerView(value: $target, capacityBytes: disk?.capacityBytes ?? 0, forAmount: true,
@@ -87,20 +89,31 @@ struct RoomMakeRoomSheet: View {
         .foregroundStyle(RoomTokens.Ink.graphite)
         .onExitCommand(perform: close)
         .onChange(of: status) { _, _ in previewTarget = nil }
-        // Only a plan that falls short shows the iCloud line, so only then is iCloud Drive read, and once per opening.
-        .task(id: cloudLooksNeeded(plan)) {
-            guard cloudLooksNeeded(plan), cloud == nil, let cloudDrive,
-                  FileManager.default.fileExists(atPath: cloudDrive.path) else { return }
-            let found = await CloudDownloadFinder.find(in: cloudDrive)
-            if !Task.isCancelled { cloud = found }
+        .task(id: cloudRequest(plan)) {
+            showsCloud = false
+            cloud = nil
+            guard let request = cloudRequest(plan) else { return }
+            let found = await CloudDownloadFinder.find(in: request.drive)
+            if !Task.isCancelled, !RoomHideControl.shared.state.isOn { cloud = found }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if openedFinder {
+                openedFinder = false
+                cloudRevision += 1
+            }
         }
         .accessibilityIdentifier("RoomMakeRoomSheet")
     }
 
-    private func lead(_ action: Action) -> String {
+    private func lead(_ action: Action, plan: RoomMakeRoomPlan) -> String {
         if action == .done { return "Total free space you need this time." }
         if changed { return "Plan changed. Refresh before you review." }
         if action == .refresh { return "Checking this disk. Refresh to try again." }
+        if !hide.masksNow, plan.exceedsCapacity, let disk, status != .scanning, status != .preparing {
+            return mode == .freeSpace
+                ? "This disk holds \(RoomFormat.planFree(disk.capacityBytes)). Try a smaller target."
+                : "This disk uses \(RoomFormat.planAmount(disk.capacityBytes - disk.freeBytes)). Try a smaller target."
+        }
         return switch status {
         case .needsScan(let chooseFolder):
             chooseFolder ? "Choose a folder to check." : "Scan to see what you could free up."
@@ -136,8 +149,13 @@ struct RoomMakeRoomSheet: View {
             }
         }
         if !plan.alreadyEnough || previewTarget != nil || hide.masksNow {
-            VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
+            let tiers = VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
                 ForEach(plan.groups) { group in tierRow(group) }
+            }
+            // Keep the amount and actions in place on small windows.
+            ViewThatFits(in: .vertical) {
+                tiers.fixedSize(horizontal: false, vertical: true)
+                ScrollView { tiers }
             }
             breakdown(plan)
         } else if let disk {
@@ -189,18 +207,30 @@ struct RoomMakeRoomSheet: View {
         }
     }
 
-    private func cloudLooksNeeded(_ plan: RoomMakeRoomPlan) -> Bool {
-        cloudDrive != nil && status == .ready && !hide.masksNow && plan.shortfall > 0
+    private struct CloudRequest: Equatable {
+        var drive: URL
+        var revision: Int
+    }
+
+    private func cloudRequest(_ plan: RoomMakeRoomPlan) -> CloudRequest? {
+        guard let cloudDrive, status == .ready, !changed, !hide.isOn, plan.shortfall > 0 else { return nil }
+        return CloudRequest(drive: cloudDrive, revision: cloudRevision)
     }
 
     /// Only when the plan falls short: Finder can drop local copies iCloud already holds.
     @ViewBuilder private func cloudLine(_ plan: RoomMakeRoomPlan) -> some View {
-        if plan.shortfall > 0, !hide.masksNow, let cloud, cloud.bytes > 0 {
+        if cloudRequest(plan) != nil, let cloud, !cloud.files.isEmpty {
             Button(RoomCloudDownloads.line(cloud) + "…") { showsCloud = true }
                 .roomLink(accent)
                 .help("These files stay in iCloud. Finder removes only the copy on this Mac.")
                 .accessibilityIdentifier("RoomMakeRoomCloud")
-                .popover(isPresented: $showsCloud) { RoomCloudDownloads(result: cloud) }
+                .popover(isPresented: $showsCloud) {
+                    RoomCloudDownloads(result: cloud, reveal: { url in
+                        showsCloud = false
+                        openedFinder = true
+                        NSWorkspace.shared.activateFileViewerSelecting([url])
+                    }, refresh: { cloudRevision += 1 })
+                }
         }
     }
 
@@ -215,16 +245,23 @@ struct RoomMakeRoomSheet: View {
     struct ShareOffer {
         let bytes: Int64
         let place: String
-        let open: () -> Void
+        let open: (RoomSpacePlanGoal) -> Void
     }
 
     private func footer(_ plan: RoomMakeRoomPlan, action: Action) -> some View {
         HStack(spacing: RoomTokens.Space.row) {
-            if action == .review, !hide.masksNow, let shareSpace {
-                Button("Share space first · up to \(RoomFormat.planFree(shareSpace.bytes))", action: shareSpace.open)
+            if action == .review, !hide.masksNow, let shareSpace, let goal = plan.reviewGoal {
+                let title = "Share space first · up to \(RoomFormat.planFree(shareSpace.bytes))"
+                Button { shareSpace.open(goal) } label: {
+                    Text(title)
+                        .font(RoomTokens.Typography.caption)
+                        .lineLimit(1)
+                        .allowsTightening(true)
+                        .frame(minHeight: RoomTokens.Control.height, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
                     .roomLink(accent)
-                    .font(RoomTokens.Typography.caption)
-                    .fixedSize()
+                    .accessibilityLabel(title)
                     .help("Identical copies in \(shareSpace.place) can share storage and stay separate files. Nothing goes to Trash. You confirm first.")
                     .accessibilityHint("Reviews identical copies, then comes back to this plan")
                     .accessibilityIdentifier("RoomMakeRoomShare")

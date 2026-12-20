@@ -121,15 +121,16 @@ struct RoomRoomsModelTests {
         var log = RoomSizeLog()
         log.record(fixture.point, calendar: fixture.calendar)
         #expect(fixture.store.saveSizes([room.id.uuidString: log]))
-        var working = true
+        let working = RoomsWorkingState()
+        working.value = true
         var now = fixture.point.at.addingTimeInterval(3601)
         let gate = RoomsMeasurementGate()
         let model = RoomRoomsModel(store: fixture.store, access: fixture.access,
-            measurer: RoomRoomMeasurer(measure: { await gate.measure($0) }), isWorking: { working }, now: { now }, calendar: fixture.calendar)
+            measurer: RoomRoomMeasurer(measure: { await gate.measure($0) }), isWorking: { working.value }, now: { now }, calendar: fixture.calendar)
         model.measureIfNeeded()
         let count = await gate.count
         #expect(!model.isMeasuring && count == 0)
-        working = false
+        working.value = false
         now = fixture.point.at.addingTimeInterval(3599)
         model.measureIfNeeded()
         #expect(!model.isMeasuring)

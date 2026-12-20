@@ -15,6 +15,37 @@ nonisolated enum RoomSpacePlanMode: String, Sendable {
     }
 }
 
+/// An explicit free-space target is for this visit only. Both links and resumed reviews
+/// keep their original total, even if the disk changes while another sheet is open.
+nonisolated enum RoomSpacePlanRequest: Equatable, Sendable {
+    case standard
+    case free(Int64)
+    case resume(RoomSpacePlanGoal)
+
+    var previousGoal: RoomSpacePlanGoal? {
+        if case .resume(let goal) = self { return goal }
+        return nil
+    }
+
+    struct Opening: Equatable, Sendable {
+        let amount: Int64
+        let mode: RoomSpacePlanMode
+    }
+
+    func opening(on disk: RoomVolumeCapacity?, remembered: Int64, mode: RoomSpacePlanMode, goal: Int64?) -> Opening? {
+        switch self {
+        case .standard:
+            let amount = RoomMakeRoomPlan.initialTarget(remembered: remembered, goal: goal, freeNow: disk?.freeBytes)
+            return Opening(amount: amount, mode: mode)
+        case .free(let total):
+            return Opening(amount: max(0, total), mode: .freeSpace)
+        case .resume(let previous):
+            guard previous.matches(disk) else { return nil }
+            return Opening(amount: previous.freeTarget, mode: .freeSpace)
+        }
+    }
+}
+
 /// Anchor the request to the disk the user saw. Later measurements can revise the
 /// opportunity without changing what the person asked to have available.
 nonisolated struct RoomSpacePlanGoal: Equatable, Sendable {

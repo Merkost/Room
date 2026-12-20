@@ -1335,6 +1335,17 @@
         }
       }
     },
+    "weekly.body.source": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ grew by %2$@."
+          }
+        }
+      }
+    },
     "weekly.body.free": {
       "extractionState": "manual",
       "localizations": {

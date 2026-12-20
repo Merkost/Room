@@ -118,6 +118,43 @@ struct RoomCopySharingTests {
         #expect((try Data(contentsOf: second.id)) == Data("new".utf8))
     }
 
+    @Test func sharingBlocksOtherOperationsAndQuitWithoutAWindow() async throws {
+        let f = Fixture()
+        defer { f.remove() }
+        let (groups, folders) = try await f.setup()
+        let caches = RoomViewModel(engine: CacheEngine(configuration: .standard,
+            activityDirectory: f.home.appendingPathComponent("activity")), folderTrash: folders)
+        let delegate = RoomApplicationDelegate()
+        delegate.model = caches
+        #expect(!delegate.hasRunningFileOperation)
+
+        let review = try #require(await RoomCopySelection().sharingReview(groups: groups, root: f.root,
+                                                                        model: folders, protected: []))
+        let pair = try #require(review.plan.pairs.first)
+        let (progress, continuation) = AsyncStream<Void>.makeStream()
+        let finish = DispatchSemaphore(value: 0)
+        let task = Task {
+            defer { continuation.finish() }
+            return await folders.share(review.plan, selected: [pair.id], protected: []) { _ in
+                continuation.yield(())
+                _ = finish.wait(timeout: .now() + 10)
+            }
+        }
+
+        var events = progress.makeAsyncIterator()
+        let started = await events.next() != nil
+        #expect(started)
+        #expect(caches.isWorking && !caches.canScan && !caches.canReviewCleanup)
+        #expect(delegate.hasRunningFileOperation)
+        #expect(!folders.canMove)
+        let second = await folders.share(review.plan, selected: [pair.id], protected: [])
+        #expect(second == nil)
+        finish.signal()
+        let result = await task.value
+        #expect(result?.shared == 1)
+        #expect(!delegate.hasRunningFileOperation && !caches.isWorking && folders.canMove)
+    }
+
     @Test func sharingUsesCleanupLockAndHonorsNewProtectionsWithoutTrashOrHistory() async throws {
         let f = Fixture()
         defer { f.remove() }

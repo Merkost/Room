@@ -41,10 +41,10 @@ struct RoomPopoverPresentationTests {
 
     private func make(input: RoomMenuBarInput? = nil, capacity: Int64 = 994_000_000_000,
                       swap: Int64? = nil, showSwap: Bool = false,
-                      caches: RoomCachesCheck? = nil, room: RoomRoomsModel.State = .empty,
+                      caches: RoomCachesCheck? = nil, selected: Int64? = nil, room: RoomRoomsModel.State = .empty,
                       drop: RoomFreeSpaceTrend.Drop? = nil, week: RoomVolumeChange = .tracking) -> RoomPopoverPresentation {
         RoomPopoverPresentation.make(input: input ?? self.input, diskCapacityBytes: capacity,
-                                     swapBytes: swap, showSwap: showSwap, caches: caches, room: room,
+                                     swapBytes: swap, showSwap: showSwap, caches: caches, selectedCacheBytes: selected, room: room,
                                      now: now, calendar: calendar, drop: drop, weekChange: week,
                                      format: format, formatSize: size)
     }
@@ -82,8 +82,8 @@ struct RoomPopoverPresentationTests {
     @Test func theStringsReadInTheOrderThePopupShowsThem() {
         let history = log([(date(2026, 11, 15, 20), 71_100_000_000, false),
                            (date(2026, 11, 17, 9), 74_300_000_000, false)])
-        let output = make(caches: RoomCachesCheck(at: date(2026, 11, 16, 9), bytes: 8_400_000_000, partial: false),
-                          room: .measured(pinned, history))
+        let output = make(caches: RoomCachesCheck(at: date(2026, 11, 16, 13), bytes: 11_000_000_000, partial: false),
+                          selected: 8_400_000_000, room: .measured(pinned, history))
         #expect(output.strings == [
             "312 GB free", "of 994 GB", "Goal: keep 50 GB free",
             "Review 8.4 GB of caches", "Scanned yesterday",
@@ -95,11 +95,11 @@ struct RoomPopoverPresentationTests {
     @Test func fixtureCardsHaveTheSpecifiedSpokenLabels() {
         let history = log([(date(2026, 11, 15, 20), 71_100_000_000, false),
                            (date(2026, 11, 17, 9), 74_300_000_000, false)])
-        let output = make(caches: RoomCachesCheck(at: date(2026, 11, 16, 9), bytes: 8_400_000_000, partial: false),
-                          room: .measured(pinned, history))
+        let output = make(caches: RoomCachesCheck(at: date(2026, 11, 16, 13), bytes: 11_000_000_000, partial: false),
+                          selected: 8_400_000_000, room: .measured(pinned, history))
         #expect(output.disk.accessibilityLabel == "Free space, 312 gigabytes of 994, goal 50. Open Disk Map.")
         #expect(output.memory.accessibilityLabel == "Memory, 16.2 gigabytes of 32, Normal pressure. Open Memory.")
-        #expect(output.action.accessibilityLabel == "Review 8.4 gigabytes of caches, scanned yesterday. Opens Clean Up.")
+        #expect(output.action.accessibilityLabel == "Review 8.4 gigabytes of caches, scanned yesterday. Opens the selected caches for review.")
         #expect(output.room?.accessibilityLabel == "Work, 74.3 gigabytes, plus 3.2 gigabytes since Monday. Open in Disk Map.")
     }
 
@@ -201,9 +201,15 @@ struct RoomPopoverPresentationTests {
     @Test func thereIsAlwaysOneNextStepAndItSaysWhatRoomKnows() {
         let unchecked = make().action
         #expect(unchecked.title == "Find space to free" && unchecked.caption == "Not scanned yet")
-        let found = make(caches: RoomCachesCheck(at: now, bytes: 8_400_000_000, partial: true)).action
-        #expect(found.title == "Review ≥ 8.4 GB of caches" && found.caption == "Scanned just now")
-        #expect(found.accessibilityLabel == "Review at least 8.4 gigabytes of caches, scanned just now. Opens Clean Up.")
+        let found = make(caches: RoomCachesCheck(at: now, bytes: 8_400_000_000, partial: true), selected: gb).action
+        #expect(found.title == "Open Clean Up" && found.caption == "≥ 8.4 GB found · scanned just now")
+        #expect(found.accessibilityLabel == "Open Clean Up. At least 8.4 gigabytes found, scanned just now.")
+        let saved = make(caches: RoomCachesCheck(at: now, bytes: 8_400_000_000, partial: false)).action
+        #expect(saved.title == "Open Clean Up" && saved.caption == "8.4 GB found · scanned just now")
+        let incomplete = make(caches: RoomCachesCheck(at: now, bytes: 0, partial: true)).action
+        #expect(incomplete.caption == "Partial scan · scanned just now")
+        let old = make(caches: .init(at: now.addingTimeInterval(-86_400), bytes: gb, partial: false), selected: gb).action
+        #expect(old.title == "Open Clean Up" && old.caption == "Scan again for current sizes")
         let nothing = make(caches: RoomCachesCheck(at: now, bytes: 0, partial: false)).action
         #expect(nothing.title == "Open Clean Up" && nothing.caption == "Nothing to clear · scanned just now")
     }

@@ -39,7 +39,7 @@ enum RoomDeveloperLargest {
     /// Projects Room suggests clearing lead, so nothing ticked hides behind "N more"; ticking never reorders the list.
     static func projects(_ summary: RoomDevSummary?, scan: DeveloperProjectScan? = nil, now: Date = Date(),
                          suggestions: Set<String>? = nil, keepDependencies: Bool = false,
-                         keptProjects: Set<String> = []) -> [RoomDeveloperLargestRow] {
+                         keptProjects: RoomProjectKeeps = []) -> [RoomDeveloperLargestRow] {
         let suggested = suggestions ?? RoomDeveloperBuildFolders.suggested(scan, now: now)
         var rows: [String: RoomDeveloperLargestRow] = [:]
         for row in summary?.rows ?? [] where row.totalBytes > 0 {
@@ -56,9 +56,9 @@ enum RoomDeveloperLargest {
             let movable = RoomDeveloperBuildFolders.movable(project, keepingDependencies: keepDependencies, keptProjects: keptProjects)
             let choice = RoomDeveloperBuildFolders.sum(movable.map(\.bytes))
             let meta = if choice == 0 {
-                keeping && project.buildFolders.allSatisfy({ !$0.content.canRebuildOffline }) ? "Kept" : "Review in Finder"
-            } else if choice < project.buildBytes {
-                "\(RoomFormat.gb(choice)) builds · dependencies kept"
+                keeping && RoomDeveloperBuildFolders.hasDependencies(project) ? "Kept" : "Review in Finder"
+            } else if keeping && RoomDeveloperBuildFolders.hasDependencies(project) {
+                "\(RoomFormat.gb(choice)) builds only"
             } else {
                 RoomDeveloperBuildFolders.meta(project, now: now, alsoElsewhere: elsewhere > 0)
             }

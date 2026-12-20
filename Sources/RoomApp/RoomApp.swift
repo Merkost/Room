@@ -39,19 +39,23 @@ struct RoomApp: App {
                 canRestore: entry.stillInTrashBytes > 0)), from: .makeRoom)
         }
         #if DEBUG
-        let fixtureEngine = ProcessInfo.processInfo.environment["ROOM_MAIN_MENU_TEST_OUTPUT"].map { output in
-            let fixture = URL(fileURLWithPath: output).deletingLastPathComponent()
-            return CacheEngine(configuration: CacheConfiguration(roots: [], homeDirectory: fixture),
+        let fixtureRoot = ProcessInfo.processInfo.environment["ROOM_MAIN_MENU_TEST_OUTPUT"].map {
+            URL(fileURLWithPath: $0).deletingLastPathComponent()
+        }
+        let fixtureFolders = fixtureRoot.map { RoomFolderTrashModel(home: $0, directory: $0.appendingPathComponent("Folder receipts")) }
+        let fixtureEngine = fixtureRoot.map { fixture in
+            CacheEngine(configuration: CacheConfiguration(roots: [], homeDirectory: fixture),
                                activityDirectory: fixture.appendingPathComponent("Activity", isDirectory: true))
         }
         #else
         let fixtureEngine: CacheEngine? = nil
+        let fixtureFolders: RoomFolderTrashModel? = nil
         #endif
         let cacheModel = RoomViewModel(engine: fixtureEngine, cachesCheckStore: RoomCachesCheckStore(writer: .shared),
             makeRoomStore: ledger, activityCenter: activity, ignoreStore: RoomIgnoreStore(), mapStore: .shared,
             sortKeeps: RoomFolderTrashModel.isAvailable ? .shared : nil,
             descriptions: RoomDescribeModel(library: .shared, most: RoomDescribeModel.everyFolder),
-            findInstallers: Self.installerFinder(isFixture: fixtureEngine != nil))
+            findInstallers: Self.installerFinder(isFixture: fixtureEngine != nil), folderTrash: fixtureFolders)
         _model = State(initialValue: cacheModel)
         #if ROOM_APP_STORE
         _rooms = State(initialValue: RoomRoomsModel(isWorking: { cacheModel.isWorking }))
@@ -124,7 +128,14 @@ struct RoomApp: App {
                 .onAppear {
                     delegate.model = model
                     delegate.insights = insights
-                    delegate.openFolderWindow = openMainWindow
+                    delegate.configureOpenEvents(showWindow: openMainWindow) { route in
+                        switch route {
+                        case .open(let destination):
+                            navigation.select(destination)
+                        case .makeRoom(let freeBytes):
+                            insights.requestedSpacePlan = freeBytes.map(RoomSpacePlanRequest.free) ?? .standard
+                        }
+                    }
                     insights.recordCapacityOnLaunch()
                     #if !ROOM_APP_STORE
                     delegate.agentWork = agentWork
@@ -146,8 +157,7 @@ struct RoomApp: App {
                         openMainWindow()
                     }, openBuild: { wanted in
                         navigation.select(.overview)
-                        insights.requestedSpacePlanFree = wanted
-                        insights.requestedSpacePlan = true
+                        insights.requestedSpacePlan = wanted.map(RoomSpacePlanRequest.free) ?? .standard
                         openMainWindow()
                     })
                     #endif
@@ -168,17 +178,6 @@ struct RoomApp: App {
                     await model.ignoreStore?.load()
                     await model.refreshHistory()
                     await model.makeRoomStore?.checkNow()
-                }
-                .onOpenURL { url in
-                    guard let route = RoomURLRoute(url: url) else { return }
-                    switch route {
-                    case .open(let destination):
-                        navigation.select(destination)
-                    case .makeRoom(let freeBytes):
-                        insights.requestedSpacePlanFree = freeBytes
-                        insights.requestedSpacePlan = true
-                    }
-                    openMainWindow()
                 }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                     Task { await model.makeRoomStore?.checkNow() }
@@ -254,7 +253,9 @@ final class RoomApplicationDelegate: NSObject, NSApplicationDelegate {
     private(set) var statusMonitor: RoomStatusMonitor?
     let commandWindow = RoomCommandWindowContext()
     let folderDelivery = RoomDockFolderDelivery()
-    var openFolderWindow: (() -> Void)?
+    private var showWindow: (() -> Void)?
+    private var openLink: ((RoomURLRoute) -> Void)?
+    private var pendingLink: RoomURLRoute?
     private let quickLookKeys = RoomQuickLookKeys()
 
     func configureMonitor(insights: RoomInsightsModel, cacheModel: RoomViewModel,
@@ -305,10 +306,20 @@ final class RoomApplicationDelegate: NSObject, NSApplicationDelegate {
         RoomInlineConfirmCenter.shared.finishAll(prefix: prefix)
     }
 
+    /// Start AppKit termination outside the caller's main-actor task. A pending
+    /// save needs that actor to flush state and send the termination reply.
+    static func requestQuit() {
+        RunLoop.main.perform(inModes: [.common]) {
+            MainActor.assumeIsolated { NSApp.terminate(nil) }
+        }
+    }
+
+    var hasRunningFileOperation: Bool { model?.isWorking == true || isAgentOperationWorking }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         // Closing a window must not interrupt a move or its recovery receipt.
         let monitorEnabled = UserDefaults.standard.object(forKey: "RoomMenuBarEnabled") as? Bool ?? true
-        return !monitorEnabled && model?.isWorking != true && !isAgentOperationWorking
+        return !monitorEnabled && !hasRunningFileOperation
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -330,7 +341,7 @@ final class RoomApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if model?.isWorking == true || isAgentOperationWorking {
+        if hasRunningFileOperation {
             let alert = NSAlert()
             alert.messageText = "Room is finishing a file operation."
             alert.informativeText = "Keep Room open while its recovery record is saved. Files already moved remain in Trash."
@@ -352,9 +363,29 @@ final class RoomApplicationDelegate: NSObject, NSApplicationDelegate {
         return .terminateLater
     }
 
+    func configureOpenEvents(showWindow: @escaping () -> Void, openLink: @escaping (RoomURLRoute) -> Void) {
+        self.showWindow = showWindow
+        self.openLink = openLink
+        if let pendingLink {
+            self.pendingLink = nil
+            openLink(pendingLink)
+        }
+    }
+
+    // Keep a single receiver. SwiftUI's onOpenURL splits Finder batches and can leave an empty
+    // array for the app delegate after consuming a link. Neither case is a single folder drop.
     func application(_ application: NSApplication, open urls: [URL]) {
-        folderDelivery.receive(urls)
-        openFolderWindow?()
+        guard !urls.isEmpty else { return }
+        if urls.allSatisfy(\.isFileURL) {
+            folderDelivery.receive(urls)
+        } else {
+            guard urls.count == 1, let url = urls.first, let route = RoomURLRoute(url: url) else {
+                for url in urls where url.isFileURL { url.stopAccessingSecurityScopedResource() }
+                return
+            }
+            if let openLink { openLink(route) } else { pendingLink = route }
+        }
+        showWindow?()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

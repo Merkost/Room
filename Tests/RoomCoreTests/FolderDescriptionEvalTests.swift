@@ -10,7 +10,7 @@ import Testing
 ///     ROOM_EVAL_MODEL=1 swift test --filter FolderDescriptionEval
 ///
 /// The report goes to the test log and to `room-folder-eval.txt` in the temporary folder. `ROOM_EVAL_VARIANTS=default`
-/// leaves out the comparison runs.
+/// leaves out the comparison runs. Set `ROOM_EVAL_DIRECTORY` to keep reports from separate builds apart.
 @Suite("FolderDescriptionEval", .serialized,
        .enabled(if: ProcessInfo.processInfo.environment["ROOM_EVAL_MODEL"] == "1" && FolderModelAvailability.system == .ready,
                 "Set ROOM_EVAL_MODEL=1 on a Mac with Apple Intelligence ready."))
@@ -38,7 +38,9 @@ struct FolderDescriptionEval {
                         call: { try await Self.labelsFirst($0, model: SystemLanguageModel(useCase: .contentTagging)) }),
             ]
         }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("room-folder-eval.txt")
+        let directory = ProcessInfo.processInfo.environment["ROOM_EVAL_DIRECTORY"]
+            .map { URL(fileURLWithPath: $0, isDirectory: true) } ?? FileManager.default.temporaryDirectory
+        let file = directory.appendingPathComponent("room-folder-eval.txt")
         var shipped: Result?
         for variant in variants {
             let result = await Self.run(variant, rows: rows)
@@ -204,7 +206,7 @@ struct FolderDescriptionEval {
     }
 
     private static func options(_ folders: Int) -> GenerationOptions {
-        GenerationOptions(sampling: .greedy, maximumResponseTokens: StorageAIEngine.responseTokensPerFolder * folders)
+        StorageAIEngine.describeOptions(folders)
     }
 
     private static func shippedShape(_ inputs: [FolderModelInput], model: SystemLanguageModel) async throws -> [FolderModelAnswer] {
