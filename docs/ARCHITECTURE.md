@@ -22,7 +22,15 @@ Read approvals and temporary cleanup write approvals are distinct. Review grants
 
 An explicit scan runs on its engine actor and reports partial progress to the main-actor model. Models separate measured, eligible, and held bytes. Cleanup operates only on candidates minted by a completed scan and revalidates them before mutation.
 
-The folder check and Direct’s installed-app cache scan share the same personal file rules. A signing key, saved project state, SQL export, compressed database backup or local model file (`.gguf` or `.safetensors`) can block a whole folder, even below the first level. Room rechecks before a move. An earlier description or a cache tag cannot override this evidence.
+Clean Up searches the current report in memory. A match inside a cache uses the same entry ID and source key as the item picker. A query containing a slash checks individual paths even when several folders share a checkbox. Find preserves the selection. Search results expire when the query or measured items change.
+
+Review holds the exact cache entry IDs, subtotals and scan revision it opened with. Ticking a partial source again restores only those entries. The main list still lets the person select the whole source. A mixed review keeps the same IDs while it checks the other items.
+
+The folder’s scan identity follows the tick into Review. The evidence reader, review and move engine reject a different item under the same name. Clean Up and Sort through share the bounded metadata walk for old installers and large untouched files. It checks for newer descendants, skips cloud-only items and counts no recoverable bytes for hard-linked files. The review carries the observed timestamps into the final check. Age-based suggestions skip credentials, game saves and backups. A manual Disk Map move warns about them, including items inside a backup. Room checks the cautions again before moving anything.
+
+Folder layouts can identify cache contents, downloads, project output or saved state. A layout match alone never makes a folder eligible. The same decision supplies the reason shown in Clean Up.
+
+The folder check and Direct’s installed-app cache scan share the same personal file rules. A saved login, signing key, game save, project state, SQL export, compressed database backup or local model file (`.gguf` or `.safetensors`) can block a whole folder, even below the first level. Room rechecks before a move. An earlier description or a cache tag cannot override this evidence.
 
 Folder reviews also protect Xcode archives, tool settings and project work such as migrations, patches and experiment runs. Room checks the full set of file types observed during its bounded walk before shortening the list for display. A change in that evidence invalidates a saved answer. The same check runs again before a move.
 
@@ -56,7 +64,7 @@ Make room anchors its one-time goal to a volume and device. It can answer an alr
 
 Returning from sharing uses the original target and dependency choice with a new capacity reading. Shared file sizes cannot predict the change in free space. For iCloud downloads, Room checks File Provider status and file identity again before revealing a file in Finder. The handoff stops if Hide turns on, the file changes or the view closes.
 
-History uses observed free space and stops showing progress if a receipt is restored or the disk changes. Growth across a move is a general folder comparison. Attributing regrowth to a receipt requires a matching path in two complete scans after the move.
+History uses observed free space and stops showing progress if a receipt is restored or the disk changes. Growth across a move is a general folder comparison. Attributing regrowth to a receipt requires a matching path in two complete scans after the move. Room indexes eligible paths per source when it installs a scan, so drawing the selection and checking history can reuse the same paths. With no relevant receipts, the lookup skips the candidates entirely.
 
 Direct’s weekly cache and free-space alerts are independent. The first complete reading after opting in sets a baseline. Weekly history contains timestamps, byte counts, fixed cache categories and opaque comparison keys. The two readings must cover the same cache scope or volume. Room saves the relevant baselines before posting at most one combined notice per week.
 

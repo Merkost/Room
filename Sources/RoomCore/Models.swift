@@ -169,6 +169,12 @@ public struct FileIdentity: Codable, Equatable, Sendable {
 }
 
 extension FileIdentity {
+    /// Compare a measured file or folder without following links through its parents.
+    /// Foundation may give back /var even after resolving /private/var.
+    package static func scanRoot(_ url: URL) -> Self? {
+        Reclaim.rootStatus(url.roomWithoutSystemAliases).map(Self.init)
+    }
+
     package init(_ info: stat) {
         self.init(device: UInt64(UInt32(bitPattern: info.st_dev)), inode: info.st_ino,
                   modifiedSeconds: Int64(info.st_mtimespec.tv_sec), modifiedNanoseconds: Int64(info.st_mtimespec.tv_nsec),
@@ -438,15 +444,19 @@ package struct RoomProtectionPath: Hashable, Sendable {
 
     package init(_ path: String) {
         // Decomposed first, so folding sees the same marks in the same order however the name was stored.
-        var key = path.decomposedStringWithCanonicalMapping.folding(options: .caseInsensitive, locale: Self.locale)
+        let key = path.decomposedStringWithCanonicalMapping.folding(options: .caseInsensitive, locale: Self.locale)
             .precomposedStringWithCanonicalMapping
-        // Finder and Foundation interchange these macOS paths. Only fold the known system aliases, never
-        // resolve user symlinks or use this comparison key for opening files or granting access.
-        if key == "/tmp" || key.hasPrefix("/tmp/") || key == "/var" || key.hasPrefix("/var/")
-            || key == "/etc" || key.hasPrefix("/etc/") {
-            key = "/private" + key
+        folded = Self.expandingSystemAliases(key)
+    }
+
+    /// Finder and Foundation interchange these macOS paths. History needs the
+    /// same aliases while retaining the original case on case-sensitive disks.
+    package static func expandingSystemAliases(_ path: String) -> String {
+        if path == "/tmp" || path.hasPrefix("/tmp/") || path == "/var" || path.hasPrefix("/var/")
+            || path == "/etc" || path.hasPrefix("/etc/") {
+            return "/private" + path
         }
-        folded = key
+        return path
     }
 
     /// Comparison only. Use the original URL for every filesystem operation.

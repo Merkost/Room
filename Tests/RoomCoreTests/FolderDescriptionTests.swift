@@ -385,6 +385,30 @@ struct FolderDescriptionTests {
         #expect(!FolderCategory.mayOffer(checked, item))
     }
 
+    @Test func aNestedLoginSaveOrBackupHasItsOwnReasonEvenOutsideThePreview() throws {
+        let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let root = home.appendingPathComponent(".cache/pip", isDirectory: true)
+        let inside = root.appendingPathComponent("archive", isDirectory: true)
+        try FileManager.default.createDirectory(at: inside, withIntermediateDirectories: true)
+        try Data(FolderEvidence.cacheTagSignature.utf8).write(to: root.appendingPathComponent("CACHEDIR.TAG"))
+        let request = FolderEvidence.Request(url: root, place: .hiddenCaches, bytes: 300, files: 2, modifiedAt: Date())
+        for (name, reason): (String, FolderCategory.HoldReason) in [
+            ("credentials.tfrc.json", .credentials), ("wallet.p12", .credentials), ("profile.sav", .savedProgress),
+            ("Work.ofocus-backup", .backup), ("Library.sqlite.gz", .backup), ("state.BAK", .backup)
+        ] {
+            let file = inside.appendingPathComponent(name)
+            try Data([17]).write(to: file)
+            let subject = try #require(FolderEvidence.subjects(for: [request], home: home, owners: [:])[root])
+            #expect(!subject.children.contains(name))
+            let rule = FolderDescriber.byRules(subject)
+            #expect(FolderDescriber.rulesAreFinal(rule, for: subject))
+            #expect(FolderCategory.holdReason(rule, subject) == reason)
+            #expect(!FolderCategory.mayOffer(FolderDescription(kind: .cache, regenerates: .yes), subject))
+            try FileManager.default.removeItem(at: file)
+        }
+    }
+
     @Test func theLookInsideReadsNamesSizesAndOneTagOnly() throws {
         let home = URL(fileURLWithPath: "/private/tmp/RoomEvidence-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: home) }

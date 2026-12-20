@@ -148,30 +148,62 @@ struct InstalledApp: Equatable, Sendable {
 enum PersonalFile {
     /// Both the app cache walk and the folder check can encounter a person's only copy.
     /// Match whole names or specific suffixes, never a substring like "key".
-    private static let stateNames: Set<String> = [
+    private static let credentialNames: Set<String> = [
         ".ssh", ".gnupg", ".netrc", ".env", "authorized_keys", "known_hosts",
         "id_dsa", "id_ecdsa", "id_ecdsa_sk", "id_ed25519", "id_ed25519_sk", "id_rsa",
-        "credentials", "credentials.json", "wallet.dat", "adbkey"
+        "credentials", "credentials.json", "wallet.dat", "adbkey", ".npmrc", ".pypirc", ".git-credentials",
+        ".terraformrc", ".authinfo", "application_default_credentials.json"
     ]
-    private static let stateExtensions: Set<String> = [
+    private static let loginState: Set<String> = [
+        "credentials.db", "credentials.tfrc.json", "auth.json", "msal_token_cache.json", "access_tokens.db"
+    ]
+    private static let credentialExtensions: Set<String> = [
         "kdbx", "1pux", "keychain", "keychain-db", "wallet", "pem", "p8", "p12", "pfx", "gpg", "ppk",
-        "keystore", "jks", "dump", "sql", "swp", "swo", "xcarchive",
-        "har", "pcap", "pcapng", "trec", "vbox", "vdi", "vmdk", "qcow2"
+        "keystore", "jks", "agilekeychain", "opvault",
     ]
+    static let savedProgress: Set<String> = ["sav", "save", "savegame"]
+    /// Backups and archives can be packages, including when nested inside a cache.
+    private static let backups: Set<String> = ["backup", "bak", "ofocus-backup", "dump", "sql"]
+    private static let libraries: Set<String> = ["ofocus", "dtbase2"]
+    private static let stateExtensions = credentialExtensions.union(savedProgress).union(libraries).union(backups).union([
+        "swp", "swo", "xcarchive", "har", "pcap", "pcapng", "trec", "vbox", "vdi", "vmdk", "qcow2",
+    ])
+
+    /// Disk Map warns on an explicit choice. Age-based suggestions leave these alone.
+    static func isCredential(lowercased name: String, suffix: String) -> Bool {
+        credentialNames.contains(name) || loginState.contains(name) || name.hasPrefix(".env.")
+            || credentialExtensions.contains(suffix)
+    }
+
+    static func keepsFromAgeSuggestions(_ name: String, suffix: String? = nil) -> Bool {
+        let lower = name.lowercased()
+        let ext = suffix ?? (lower as NSString).pathExtension
+        return isCredential(lowercased: lower, suffix: ext) || isSavedWork(lowercased: lower, suffix: ext)
+    }
+
+    static func isSavedWork(lowercased name: String, suffix: String) -> Bool {
+        savedProgress.contains(suffix) || libraries.contains(suffix) || isBackup(lowercased: name, suffix: suffix)
+    }
 
     private static let compression: Set<String> = ["gz", "bz2", "xz", "zst", "zip", "lz4"]
-    private static let databaseBackups: Set<String> = ["sql", "dump", "db", "sqlite", "sqlite3"]
+    private static let archiveContents = backups.union(libraries).union(["db", "sqlite", "sqlite3"])
+
+    static func isBackup(lowercased name: String, suffix: String) -> Bool {
+        if backups.contains(suffix) { return true }
+        // Check the last two suffixes. A thumbnail or a partial download
+        // named after an archive is not enough to identify a backup.
+        guard compression.contains(suffix), let dot = name.lastIndex(of: "."),
+              let previous = name[..<dot].lastIndex(of: ".") else { return false }
+        return archiveContents.contains(String(name[name.index(after: previous)..<dot]))
+    }
 
     static func savedKind(lowercased name: String, matching types: Set<String> = stateExtensions) -> FolderKind? {
-        if name == "credentials.db" || name == "pg_version" || name == "dump.rdb"
+        if loginState.contains(name) || name == "pg_version" || name == "dump.rdb"
             || name.hasSuffix(".tfstate") || name.hasSuffix(".tfstate.d") { return .appState }
-        if stateNames.contains(name) || name.hasPrefix(".env.") || name.hasSuffix(".tfstate.backup") { return .userData }
+        if credentialNames.contains(name) || name.hasPrefix(".env.") || name.hasSuffix(".tfstate.backup") { return .userData }
         guard let dot = name.lastIndex(of: ".") else { return nil }
         let suffix = String(name[name.index(after: dot)...])
-        // A compressed database export may be the only surviving copy. Check
-        // both extensions so e.g. a thumbnail of an archive stays unrelated.
-        if compression.contains(suffix), let previous = name[..<dot].lastIndex(of: "."),
-           databaseBackups.contains(String(name[name.index(after: previous)..<dot])) { return .userData }
+        if isBackup(lowercased: name, suffix: suffix) { return .userData }
         return (dot == name.startIndex ? stateExtensions : types).contains(suffix) ? .userData : nil
     }
 
@@ -179,7 +211,7 @@ enum PersonalFile {
     private static let packages = stateExtensions.union([
         "cmproj", "utm", "pvm", "vmwarevm",
         "rtfd", "pages", "numbers", "key", "sketch", "photoslibrary", "musiclibrary", "tvlibrary", "fcpbundle", "logicx",
-        "band", "xcodeproj", "xcworkspace", "agilekeychain", "opvault",
+        "band", "xcodeproj", "xcworkspace",
     ])
     static let extensions = packages.union([
         "pdf", "rtf", "csv", "epub", "doc", "docx", "docm", "xls", "xlsx", "xlsm", "ppt", "pptx", "pptm", "odt", "ods",

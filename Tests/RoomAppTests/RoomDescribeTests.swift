@@ -26,6 +26,21 @@ struct RoomDescribeModelTests {
         #expect(RoomDescriptionCache.fingerprint(item, system: "test") != video)
     }
 
+    @Test func ownerAmbiguityAndFutureDatesInvalidateSavedExplanations() {
+        var item = FolderSubject(name: "Studio", path: "~/Library/Caches/Studio", place: .appCaches)
+        let key = RoomDescriptionCache.key(item)
+        let original = RoomDescriptionCache.fingerprint(item, system: "test")
+        let now = Date(timeIntervalSince1970: 1_817_000_000)
+        var saved = RoomDescriptionCache()
+        saved.entries[key] = .init(fingerprint: original, description: FolderDescription(owner: "Studio", kind: .cache),
+                                   describedAt: now, seenAt: now)
+        #expect(saved.fresh(key, fingerprint: original, now: now) != nil)
+        #expect(saved.fresh(key, fingerprint: original, now: now.addingTimeInterval(-10)) == nil)
+        item.conflictingOwnerIDs = ["org.first.Studio", "org.second.Studio"]
+        let changed = RoomDescriptionCache.fingerprint(item, system: "test")
+        #expect(saved.fresh(key, fingerprint: changed, now: now) == nil)
+    }
+
     @Test func aRareSourceFileInvalidatesAnOldAnswerEvenWhenTheDisplayedTypesStayTheSame() {
         var item = FolderSubject(name: "migrations", path: "~/site/migrations", place: .projectFolder,
                                  children: ["earlier"], types: ["other": 50], marks: [.cacheTag])

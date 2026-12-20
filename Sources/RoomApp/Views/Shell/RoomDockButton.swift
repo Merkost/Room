@@ -50,6 +50,7 @@ struct RoomDockButton: View {
             Text(action.title).font(RoomTokens.Dock.mainFont).contentTransition(.opacity)
             if let figure = action.figure {
                 Text(figure).font(RoomTokens.Dock.mainFigure).contentTransition(.numericText())
+                    .transition(.identity)
             }
         }
         .lineLimit(1)

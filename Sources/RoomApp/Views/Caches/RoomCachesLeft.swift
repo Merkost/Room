@@ -20,8 +20,16 @@ nonisolated enum RoomCachesLeftCopy {
         describing ? "described \(done) of \(total)" : "over 50 MB each"
     }
 
+    /// When a folder has no useful label, show the reason for keeping it once.
+    static func display(_ description: FolderDescription?, hold: RoomFoundHold?) -> FolderDescription? {
+        guard hold != .changed, let description else { return nil }
+        if hold != nil, description.kind == .unknown, description.owner == nil,
+           description.project == nil, description.explanation == nil, !description.marksDocuments { return nil }
+        return description
+    }
+
     static func source(fromModel: Bool, described: String?) -> String {
-        guard fromModel else { return "From the folder’s name and place." }
+        guard fromModel else { return "From names and location." }
         let day = described.map { ", \($0)" } ?? ""
         return "Described on this Mac from names, sizes and dates\(day). It can be wrong."
     }
@@ -33,8 +41,8 @@ struct RoomCachesLeft: View {
     let model: RoomViewModel
     /// Whether this is the first group on the page.
     var first = false
-    /// Nil in the App Store edition, which names the groups and offers no tick.
-    var folderTrash: RoomFolderTrashModel? = nil
+    let groups: [RoomFoundGroup]
+    var filtered = false
 
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomHide) private var hide
@@ -46,10 +54,7 @@ struct RoomCachesLeft: View {
 
     private var descriptions: RoomDescribeModel { model.descriptions }
 
-    private var groups: [RoomFoundGroup] { model.foundGroups(folderTrash) }
-
     var body: some View {
-        let groups = groups
         VStack(alignment: .leading, spacing: 2) {
             if !groups.isEmpty {
                 let junk = groups.filter { $0.category != nil }
@@ -66,17 +71,16 @@ struct RoomCachesLeft: View {
                 if let left = groups.first(where: { $0.category == nil }) {
                     section(left, first: first && junk.isEmpty)
                 }
-                footer
+                if !filtered { footer }
             }
         }
         .onAppear { descriptions.isOnScreen = true }
         .onDisappear { descriptions.isOnScreen = false }
-        .onChange(of: Set(groups.flatMap(\.rows).filter(\.tickable).map(\.id))) { _, tickable in model.found.keep(tickable) }
     }
 
     @ViewBuilder private func section(_ group: RoomFoundGroup, first: Bool) -> some View {
         let isLeft = group.category == nil
-        let expanded = showsAll.contains(group.id)
+        let expanded = filtered || showsAll.contains(group.id)
         // A ticked row never hides behind "and N more".
         let shown = expanded ? group.rows : group.rows.enumerated()
             .filter { $0.offset < Self.collapsedRows || model.found.isTicked($0.element) }.map(\.element)
@@ -84,7 +88,7 @@ struct RoomCachesLeft: View {
                        atLeast: group.rows.contains { $0.item.isPartial },
                        hint: hint(for: group), first: first)
         ForEach(shown) { row($0, isLeft: isLeft) }
-        if expanded ? group.rows.count > Self.collapsedRows : shown.count < group.rows.count {
+        if !filtered, expanded ? group.rows.count > Self.collapsedRows : shown.count < group.rows.count {
             Button(expanded ? "Show fewer" : "and \(group.rows.count - shown.count) more") {
                 if showsAll.remove(group.id) == nil { showsAll.insert(group.id) }
             }
@@ -97,6 +101,7 @@ struct RoomCachesLeft: View {
 
     private func hint(for group: RoomFoundGroup) -> String {
         if group.category == nil {
+            if filtered { return "" }
             return RoomCachesLeftCopy.hint(describing: descriptions.isDescribing, done: descriptions.done,
                                            total: descriptions.total)
         }
@@ -110,9 +115,12 @@ struct RoomCachesLeft: View {
         let previewURL = isInstaller ? item.url : nil
         let hidden = hide.masksNow
         let ticked = model.found.isTicked(found)
-        let words = found.openApp.map { "Quit \($0) to tick it" }
-            ?? (isInstaller ? item.reason
-                : descriptions.state(of: item) == .describing ? "Describing…" : descriptions.description(of: item)?.line)
+        let words: String?
+        if found.hold == .changed { words = found.hold?.line }
+        else if let app = found.openApp, found.hold == .inUse { words = "Quit \(app) to tick it" }
+        else if isInstaller { words = item.reason }
+        else if descriptions.state(of: item) == .describing { words = "Describing…" }
+        else { words = RoomCachesLeftCopy.display(descriptions.description(of: item), hold: found.hold)?.line ?? found.hold?.line }
         return HStack(spacing: RoomTokens.Space.row) {
             if found.tickable {
                 Button { model.found.toggle(found) } label: { RoomTick(on: ticked) }
@@ -138,7 +146,7 @@ struct RoomCachesLeft: View {
             .accessibilityHint(isLeft ? "Shows what Room knows about this folder. Room doesn’t remove it"
                                       : isInstaller ? "Shows it in Finder" : "Shows what Room knows about this folder")
             .popover(isPresented: Binding(get: { open == item.id }, set: { if !$0 { open = nil } }), arrowEdge: .bottom) {
-                details(item)
+                details(found)
             }
         }
         .roomQuickLook(previewURL, focusedRow: { $previewFocused.wrappedValue == item.id }) {
@@ -147,11 +155,12 @@ struct RoomCachesLeft: View {
         }
     }
 
-    private func details(_ item: RoomLeftItem) -> some View {
-        let said = descriptions.description(of: item)
+    private func details(_ row: RoomFoundRow) -> some View {
+        let item = row.item
+        let said = RoomCachesLeftCopy.display(descriptions.description(of: item), hold: row.hold)
         return RoomFolderDetails(item: item, description: said, described: descriptions.describedDate(of: item),
                                  loss: RoomLossLabel.of(said, descriptions.subject(of: item)), showsReclaim: true,
-                                 subject: descriptions.subject(of: item))
+                                 subject: row.hold == .changed ? nil : descriptions.subject(of: item), hold: row.hold)
     }
 
     @ViewBuilder private var footer: some View {
@@ -194,7 +203,7 @@ extension RoomViewModel {
                                        uniquingKeysWith: { first, _ in first }),
                      subjects: Dictionary(items.compactMap { item in descriptions.subject(of: item).map { (item.id, $0) } },
                                           uniquingKeysWith: { first, _ in first }),
-                     installers: installers, protected: protectedSources.map(\.path),
+                     installers: installers, protected: protectedCleanUpPaths,
                      trashed: folderTrash?.trashedPaths ?? [], running: RoomRunningApp.current(), folderTrash: folderTrash)
     }
 }

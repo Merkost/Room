@@ -106,6 +106,7 @@ public enum FolderEvidence {
         }
         var sizes: [(name: String, bytes: Int64)] = []
         subject.identity = "\(info.st_dev):\(info.st_ino)"
+        subject.observedIdentity = FileIdentity(info)
         let listed = names(of: descriptor, limit: 64)
         subject.listing = listed.names
         walk.isPartial = listed.truncated
@@ -206,6 +207,12 @@ public enum FolderEvidence {
             let lower = name.lowercased()
             if let mark = PersonalFile.mark(lowercased: lower, isDirectory: type == S_IFDIR) {
                 marks.insert(mark)
+                if mark == .hasPersonalFiles {
+                    let ext = (lower as NSString).pathExtension
+                    if PersonalFile.isCredential(lowercased: lower, suffix: ext) { marks.insert(.hasCredentials) }
+                    if PersonalFile.savedProgress.contains(ext) { marks.insert(.hasSavedProgress) }
+                    if PersonalFile.isBackup(lowercased: lower, suffix: ext) { marks.insert(.hasBackups) }
+                }
             }
             if type == S_IFDIR {
                 if lower == ".git" { marks.insert(.hasGit) }

@@ -31,6 +31,8 @@ public enum FolderMark: String, Codable, Sendable, CaseIterable {
     case hasOtherDatabase
     /// Locally trained or imported weights need not be available to download.
     case hasModelFiles
+    /// A nested file may be absent from both the preview and the most common extensions.
+    case hasCredentials, hasSavedProgress, hasBackups
 
     static func database(in lowercased: String) -> FolderMark? {
         if ["cache.db", "cache.db-wal", "cache.db-shm"].contains(lowercased) { return .hasDatabase }
@@ -61,6 +63,7 @@ public struct FolderSubject: Equatable, Sendable {
     var installedApp: InstalledFolderOwners.App?
     /// An uncertain match may hold a cache back, but cannot name or launch an app.
     var conflictingOwnerIDs: Set<String> = []
+    package var hasConflictingOwners: Bool { !conflictingOwnerIDs.isEmpty }
     /// Identifiers of embedded processes that can still be using this storage.
     /// Local to this review and excluded from descriptions, prompts and history.
     var activityBundleIDs: Set<String> = []
@@ -72,6 +75,8 @@ public struct FolderSubject: Equatable, Sendable {
     public var projectTools: [String] = []
     /// Which folder this is on disk, and its top-level names. Kept on the Mac to know when an answer has gone stale.
     public var identity = ""
+    /// Compared to the scan locally. Never part of the model prompt.
+    package var observedIdentity: FileIdentity?
     public var listing: [String] = []
     /// Whether some of the folder was left unread, so nothing may be promised about all of it.
     public var isPartial = false
@@ -100,6 +105,11 @@ extension FolderSubject {
     var savedKind: FolderKind? {
         let leaf = name.lowercased()
         if let kind = PersonalFile.savedKind(lowercased: leaf) { return kind }
+        if marks.contains(.hasCredentials) { return .appState }
+        if !marks.isDisjoint(with: [.hasSavedProgress, .hasBackups])
+            || PersonalFile.savedProgress.contains(where: { (types[$0] ?? 0) > 0 }) {
+            return .userData
+        }
         let names = listing.isEmpty ? children : listing
         for name in names {
             if let kind = PersonalFile.savedKind(lowercased: name.lowercased()) { return kind }
@@ -114,7 +124,7 @@ extension FolderSubject {
         if place == .temporary, Self.holdsSession(leaf: leaf, names: names) { return .appState }
 
         if [.homeData, .mapped, .approvedFolder].contains(place), leaf.hasPrefix("."), leaf != ".cache",
-           location == "~/" + leaf, Self.hasToolState(Set(names.map { $0.lowercased() })) { return .appState }
+           location == "~/" + leaf, Self.hasToolState(leaf: leaf, names: Set(names.map { $0.lowercased() })) { return .appState }
 
         if marks.contains(.hasProjectFiles) || hasProjectWork(at: path, types: types) { return .userData }
         return nil
@@ -129,7 +139,12 @@ extension FolderSubject {
     }
 
     /// A tool's home can contain downloads alongside configured environments and session history.
-    private static func hasToolState(_ names: Set<String>) -> Bool {
+    private static func hasToolState(leaf: String, names: Set<String>) -> Bool {
+        if leaf == ".cocoapods", names.contains("repos") { return true }
+        if leaf == ".swiftpm", names.isSuperset(of: ["configuration", "security"]) { return true }
+        if leaf == ".minikube", names.contains("certs"), !names.isDisjoint(with: ["machines", "profiles"]) { return true }
+        if leaf == ".pyenv", names.contains("versions"), !names.isDisjoint(with: ["plugins", "shims"]) { return true }
+        if leaf == ".nvm", names.contains("versions"), !names.isDisjoint(with: [".cache", "nvm.sh"]) { return true }
         let settings: Set<String> = [
             "config", "config.json", "config.yaml", "config.yml", "config.toml", "settings.json",
             "mcp.json", "state.json", "auth.json", "profiles.ini", "environments.txt", "history.jsonl",
@@ -317,7 +332,8 @@ public enum FolderDescriber {
     /// A cache tag can identify generated output elsewhere, but cannot speak for an entire tool home,
     /// a system service or someone's personal library.
     static func mayComeBack(_ subject: FolderSubject) -> Bool {
-        guard subject.place != .unknownProject, !subject.isPartial, !subject.marks.contains(.hasOtherDatabase),
+        guard !subject.name.allSatisfy(\.isWhitespace), subject.place != .unknownProject,
+              !subject.isPartial, !subject.marks.contains(.hasOtherDatabase),
               !subject.name.lowercased().hasPrefix("com.apple."),
               !readsAsInstruction(subject) else { return false }
         let cachePlace = isCachePlace(subject)
@@ -388,9 +404,14 @@ public enum FolderDescriber {
             description.regenerates = entry.regenerates
         } else if isLogs {
             description.kind = .logs
+        } else if let layout = subject.recognizedLayout {
+            description.kind = layout
         } else if subject.marks.contains(.cacheTag), mayComeBack(subject) {
             description.kind = .cache
             description.regenerates = .yes
+        }
+        if description.regenerates == .yes && !mayComeBack(subject) {
+            description.regenerates = .unsure
         }
         if !subject.marks.isDisjoint(with: [.hasGit, .hasPersonalFiles, .hasApps]),
            FolderCategory.of(description).isJunk {
@@ -414,8 +435,12 @@ public enum FolderDescriber {
 
     /// These answers cannot be refined by a model. Keep the same boundary before batching and after a reply.
     static func rulesAreFinal(_ rules: FolderDescription, for subject: FolderSubject) -> Bool {
-        rules.marksDocuments || readsAsInstruction(subject) || (rules.suggestsProtection && subject.savedKind != nil)
+        rules.marksDocuments || !subject.marks.isDisjoint(with: [.hasCredentials, .hasSavedProgress, .hasBackups])
+            || subject.name.allSatisfy(\.isWhitespace) || readsAsInstruction(subject)
+            || (rules.suggestsProtection && subject.savedKind != nil)
             || (rules.kind == .models && rules.regenerates != .yes)
+            || subject.recognizedLayout != nil
+            || (rules.kind == .unknown && subject.place != .unknownProject && subject.hasOnlyUnidentifiedFiles)
             || (rules.owner == nil && subject.name.lowercased().hasPrefix("com.apple."))
     }
 

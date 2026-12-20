@@ -13,6 +13,7 @@ public struct UntouchedItem: Equatable, Sendable, Identifiable {
     /// The kind most of it is, as the home map counted it.
     public let kind: String?
     package var scannedDevice: UInt64? = nil
+    package var stamp: FolderTrashStamp?
 
     public init(url: URL, bytes: Int64, changedAt: Date, isDirectory: Bool, fileCount: Int = 1, kind: String? = nil) {
         self.url = url; self.bytes = bytes; self.changedAt = changedAt; self.isDirectory = isDirectory
@@ -75,6 +76,25 @@ public enum UntouchedFinder {
         return false
     }
 
+    /// Use the same live measurements for Clean Up and Sort. The saved map is
+    /// a shortlist, never proof that an old size or an old selection is current.
+    package static func findForCleanUp(in tree: RoomTreeNode, root: URL, excluding: Set<String>, now: Date,
+                                       smallest: Int64 = Self.smallest, mostRead: Int = 100_000) -> [UntouchedItem] {
+        (try? withoutDatalessMaterialization {
+            var remaining = mostRead
+            let protected = Set(excluding.map(RoomProtectionPath.init))
+            let measured = findForSort(in: tree, root: root, excluding: protected, reinstating: [],
+                                       now: now, smallest: smallest, remaining: &remaining)
+            guard !Task.isCancelled else { return [] }
+            return measured.prefix(mostListed).map { item, stamp in
+                var current = item
+                current.scannedDevice = stamp.device
+                current.stamp = stamp
+                return current
+            }
+        }) ?? []
+    }
+
     /// Sort gets its facts from live metadata. The saved map only decides where to look and supplies the kind.
     package static func findForSort(in tree: RoomTreeNode, root: URL, excluding: Set<RoomProtectionPath>,
                                     reinstating: Set<String>, now: Date, smallest: Int64,
@@ -134,10 +154,11 @@ public enum UntouchedFinder {
 
     private enum Look { case untouched(Date), recent, project }
 
-    /// Media libraries and apps are one thing to the person, however many files they hold.
+    /// A folder can contain someone’s only login or saved progress, no matter its age.
     static func isKept(_ name: String) -> Bool {
         let ext = (name as NSString).pathExtension.lowercased()
         return FolderTrashEngine.libraryExtensions.contains(ext) || packageExtensions.contains(ext)
+            || PersonalFile.keepsFromAgeSuggestions(name, suffix: ext)
     }
 
     private static func look(at url: URL, now: Date, mostRead: Int) -> Look {

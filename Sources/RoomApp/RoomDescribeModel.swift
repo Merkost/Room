@@ -23,6 +23,8 @@ nonisolated struct RoomLeftItem: Identifiable, Equatable, Sendable {
     /// Whether a place Room lists on its own sits inside it.
     var holdsOtherPlaces = false
     var scannedDevice: UInt64?
+    var scannedIdentity: FileIdentity?
+    var stamp: FolderTrashStamp?
 }
 
 /// Saved answers, so a second check asks the model nothing. Keys and fingerprints are hashes: no path is written.
@@ -47,7 +49,7 @@ nonisolated struct RoomDescriptionCache: Codable, Equatable, Sendable {
 
     func fresh(_ key: String, fingerprint: String, now: Date) -> Entry? {
         guard let entry = entries[key], entry.fingerprint == fingerprint,
-              now.timeIntervalSince(entry.describedAt) < Self.lifetime(of: entry) else { return nil }
+              entry.describedAt <= now, now.timeIntervalSince(entry.describedAt) < Self.lifetime(of: entry) else { return nil }
         return entry
     }
 
@@ -74,7 +76,8 @@ nonisolated struct RoomDescriptionCache: Codable, Equatable, Sendable {
                      subject.ownerCandidates.joined(separator: "\u{0}"), subject.bundleOwner ?? "", subject.ownerBundleID ?? "",
                      subject.installedAppName ?? "", subject.allowsOwnerLookup ? "lookup" : "withheld",
                      subject.projectTools.joined(separator: ","), subject.isPartial ? "partial" : "complete",
-                     "prompt1", "checks7", system])
+                     subject.hasConflictingOwners ? "conflict" : "unambiguous",
+                     "prompt1", "checks8", system])
     }
 }
 

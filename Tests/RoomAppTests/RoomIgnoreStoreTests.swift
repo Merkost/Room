@@ -40,6 +40,9 @@ import Testing
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try Data(repeating: 1, count: 4096).write(to: folder.appendingPathComponent("item"))
         }
+        // An ignored file is newer, but it must not make the visible entry look recent.
+        let old = Date(timeIntervalSince1970: 1_650_000_000)
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: kept.appendingPathComponent("item").path)
         let state = RoomStateStore(directory: root.appendingPathComponent("State"))
         let store = RoomIgnoreStore(state: state)
         _ = try await store.add([(ignored, nil)])
@@ -57,11 +60,14 @@ import Testing
         let family = try #require(model.sources.first)
         #expect(family.id == "npm" && family.bytes == 8192)
         #expect(family.eligibleBytes == 4096 && check.check?.bytes == 4096)
+        #expect(model.newestChange(for: family.id) == old)
         #expect(family.heldReasons.first?.reason == "You asked Room not to suggest this")
 
         let added = await model.neverSuggest(family)
         #expect(added.count == 1 && model.clearableBytes == 0 && check.check?.bytes == 0)
+        #expect(model.newestChange(for: family.id) == nil)
         await model.removeIgnoreRules(added)
+        #expect(model.newestChange(for: family.id) == old)
         #expect(model.clearableBytes == 4096 && check.check?.bytes == 4096)
         #expect(store.rules.map(\.path) == [ignored.path])
         let raw = await engine.scan()

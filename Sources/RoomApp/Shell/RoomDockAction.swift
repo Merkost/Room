@@ -30,6 +30,13 @@ struct RoomDockAction: Equatable {
 
     var spoken: String { figure.map { "\(title) \($0)" } ?? title }
 
+    /// A screen preference may still carry its earlier amount when Hide changes.
+    func displayed(for hide: RoomHideState) -> Self {
+        var current = self
+        if hide.masksNow { current.figure = nil }
+        return current
+    }
+
     static func == (a: Self, b: Self) -> Bool {
         a.title == b.title && a.figure == b.figure && a.symbol == b.symbol && a.filled == b.filled
             && a.enabled == b.enabled && a.waiting == b.waiting && a.stops == b.stops

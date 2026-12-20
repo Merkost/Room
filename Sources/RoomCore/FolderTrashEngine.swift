@@ -28,11 +28,12 @@ public enum FolderProtection: Equatable, Sendable {
 /// Something a person should hear before a file or folder moves. Disk Map moves it only once each one is accepted.
 public enum FolderCaution: String, Codable, Sendable, CaseIterable {
     // The order they are read in, the costliest mistake first.
-    case secrets, synced, holdsLibrary, package, library, hidden, unread
+    case secrets, savedWork, synced, holdsLibrary, package, library, hidden, unread
 
     public var sentence: String {
         switch self {
         case .secrets: "Holds keys or passwords. Losing them can lock you out"
+        case .savedWork: "May contain your only copy of a backup or saved work"
         case .synced: "Synced, so it also leaves your other devices"
         case .holdsLibrary: "Holds a photo, music or project library"
         case .package: "Part of an app or a library, which may stop working"
@@ -76,6 +77,15 @@ public nonisolated struct FolderTrashStamp: Codable, Equatable, Sendable {
     public let changedAt: Time
     public let isDirectory: Bool
 
+    /// A quick check before Review. A directory stamp can be newer than its
+    /// root because it includes descendants. The full tree is checked at move.
+    package func matchesRoot(_ root: FileIdentity) -> Bool {
+        let modified = Time(seconds: Int(root.modifiedSeconds), nanoseconds: Int(root.modifiedNanoseconds))
+        let changed = Time(seconds: Int(root.changedSeconds), nanoseconds: Int(root.changedNanoseconds))
+        return root.device == device && root.inode == inode && (root.mode & S_IFMT == S_IFDIR) == isDirectory
+            && modifiedAt == modified && (isDirectory ? changed <= changedAt : changed == changedAt)
+    }
+
     public init(device: UInt64, inode: UInt64, modifiedAt: Time, changedAt: Time, isDirectory: Bool) {
         self.device = device
         self.inode = inode
@@ -98,6 +108,9 @@ public struct FolderTrashRequest: Equatable, Sendable {
     /// Set when Room offered the tick. Accepting a caution never accepts that the offer no longer holds.
     public let offer: FolderOffer?
     public let expectedStamp: FolderTrashStamp?
+    /// A measured Clean Up entry must still be the one seen at scan time.
+    package var scannedIdentity: FileIdentity?
+    package var chosenCategory: FolderCategory?
     #if !ROOM_APP_STORE
     package var copyKeeper: ExactCopyFile?
     #endif
@@ -182,8 +195,6 @@ public actor FolderTrashEngine {
     /// The most items Room looks through before it says it could not read everything.
     public static let walkLimit = 400_000
     private static let secretFolders: Set<String> = [".ssh", ".gnupg", ".aws", ".kube"]
-    private static let secretNames: Set<String> = [".ssh", ".gnupg", "id_rsa", "id_ed25519", "id_ecdsa"]
-    private static let secretExtensions: Set<String> = ["kdbx", "keychain", "keychain-db", "p12", "agilekeychain", "opvault"]
     /// How bundle identifiers start.
     private static let identifierRoots: Set<String> = ["com", "org", "net", "io", "co", "me", "dev", "app", "ai", "de",
                                                        "uk", "eu", "us", "jp", "cn", "fr", "ru", "ch", "nl", "se", "au"]
@@ -243,8 +254,9 @@ public actor FolderTrashEngine {
         let librarySection = first == "library" && inside.count > 1 ? inside[1] : nil
         var found: Set<FolderCaution> = []
         if librarySection != nil { found.insert(.library) }
-        if secretFolders.contains(first) || librarySection == "keychains" || isSecret(inside.last ?? "") {
-            found.insert(.secrets)
+        if secretFolders.contains(first) || librarySection == "keychains" { found.insert(.secrets) }
+        for name in inside {
+            if let caution = personalCaution(lowercased: name) { found.insert(caution) }
         }
         if inside.dropLast().contains(where: { libraryExtensions.contains(($0 as NSString).pathExtension) }) {
             found.insert(.holdsLibrary)
@@ -256,10 +268,11 @@ public actor FolderTrashEngine {
         return found
     }
 
-    /// A key or a password store by its name, wherever it sits.
-    private nonisolated static func isSecret(_ name: String) -> Bool {
-        let name = name.lowercased()
-        return secretNames.contains(name) || secretExtensions.contains((name as NSString).pathExtension)
+    /// Use the same whole-name and extension checks as the automatic suggestions.
+    private nonisolated static func personalCaution(lowercased name: String) -> FolderCaution? {
+        let ext = (name as NSString).pathExtension
+        if PersonalFile.isCredential(lowercased: name, suffix: ext) { return .secrets }
+        return PersonalFile.isSavedWork(lowercased: name, suffix: ext) ? .savedWork : nil
     }
 
     /// A picker can start below the package itself, outside an enumerator's descendant checks.
@@ -322,7 +335,7 @@ public actor FolderTrashEngine {
                 walker.skipDescendants()
             }
             if Self.libraryExtensions.contains(item.pathExtension.lowercased()) { found.insert(.holdsLibrary) }
-            if Self.isSecret(item.lastPathComponent) { found.insert(.secrets) }
+            if let caution = Self.personalCaution(lowercased: item.lastPathComponent.lowercased()) { found.insert(caution) }
         }
         if unread { found.insert(.unread) }
         return found
@@ -342,7 +355,7 @@ public actor FolderTrashEngine {
         guard lstat(url.path, &info) == 0, [S_IFDIR, S_IFREG].contains(info.st_mode & S_IFMT) else { return nil }
         var parent = stat()
         guard lstat(url.deletingLastPathComponent().path, &parent) == 0, parent.st_dev == info.st_dev else { return nil }
-        return (UInt64(info.st_dev), UInt64(info.st_ino))
+        return (UInt64(UInt32(bitPattern: info.st_dev)), UInt64(info.st_ino))
     }
 
     /// Metadata only. A bounded walk can spot edits inside a folder even when the folder's own date did not change.
@@ -399,7 +412,9 @@ public actor FolderTrashEngine {
         if let offering {
             switch offering {
             case .untouched where UntouchedFinder.isKept(path.lastPathComponent): return nil
-            case .installer where !OldInstallerFinder.extensions.contains(path.pathExtension.lowercased()): return nil
+            case .installer:
+                guard OldInstallerFinder.extensions.contains(path.pathExtension.lowercased()),
+                      !UntouchedFinder.isKept(path.deletingLastPathComponent().lastPathComponent) else { return nil }
             default: break
             }
             if !directory || offering == .installer { newest = max(newest, fileDate(info.st_mtimespec)) }
@@ -430,6 +445,8 @@ public actor FolderTrashEngine {
                         let name = url.lastPathComponent
                         guard !UntouchedFinder.isProjectSign(name), !UntouchedFinder.isKept(name) else { return nil }
                         if UntouchedFinder.ignoredNames.contains(name.lowercased()) { continue }
+                    } else if PersonalFile.keepsFromAgeSuggestions(url.lastPathComponent) {
+                        return nil
                     }
                     if type == S_IFREG {
                         files += 1
@@ -448,7 +465,7 @@ public actor FolderTrashEngine {
                   after.st_flags & UInt32(SF_DATALESS) == 0,
                   stampTime(after.st_ctimespec) == stampTime(info.st_ctimespec) else { return nil }
         }
-        let stamp = FolderTrashStamp(device: UInt64(info.st_dev), inode: UInt64(info.st_ino), modifiedAt: modified,
+        let stamp = FolderTrashStamp(device: UInt64(UInt32(bitPattern: info.st_dev)), inode: UInt64(info.st_ino), modifiedAt: modified,
                                     changedAt: max(changed, latestChildChange ?? changed), isDirectory: directory)
         return Observation(stamp: stamp, bytes: bytes, files: files, newest: newest, latestChildChange: latestChildChange)
     }
@@ -686,7 +703,8 @@ public actor FolderTrashEngine {
         switch request.offer {
         case .folder(let place) where !stillOfferable(resolved, place: place):
             return "Something changed inside it since the check, so it stays."
-        case .installer where !OldInstallerFinder.isStillOld(resolved, now: now()):
+        // Stamped requests check the package's age and descendants with the stamp below.
+        case .installer where request.expectedStamp == nil && !OldInstallerFinder.isStillOld(resolved, now: now()):
             return "It changed since the check, so it stays."
         case .untouched where !UntouchedFinder.isStillUntouched(resolved, now: now()):
             return "Something in it changed since the check, so it stays."
@@ -701,6 +719,9 @@ public actor FolderTrashEngine {
             return "Room could not check this, so it stays."
         }
         guard identity.device == request.device, identity.inode == request.inode else { return "It changed since the review. It stays." }
+        if let scanned = request.scannedIdentity, FileIdentity.scanRoot(resolved) != scanned {
+            return "It changed since the check, so it stays."
+        }
         if let expected = request.expectedStamp {
             let offer: SortOffer?
             let minimumAge: TimeInterval
@@ -714,7 +735,10 @@ public actor FolderTrashEngine {
             guard let observation = Self.observe(resolved, offering: offer, olderThan: cutoff,
                                                  under: home, remaining: &remaining),
                   observation.stamp == expected
-            else { return "It changed since you sorted it. It stays." }
+            else {
+                return request.scannedIdentity != nil ? "It changed since the check, so it stays."
+                    : "It changed since you sorted it. It stays."
+            }
         }
         #if !ROOM_APP_STORE
         if request.copyKeeper != nil, !ExactCopyScanner.stillMatches(request) {

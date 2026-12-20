@@ -684,7 +684,7 @@ struct RoomRootView: View {
                     folderMoved: { receipt in
                         if receipt.canRestore { showToast(RoomMadeToastState(receiptID: receipt.id, bytes: receipt.trashedBytes)) }
                     },
-                    untouched: Dictionary(cleanUp.untouched.map { ($0.url.standardizedFileURL.path, $0.changedAt) },
+                    untouched: Dictionary(cleanUp.availableUntouched(cache: model).map { ($0.url.standardizedFileURL.path, $0.changedAt) },
                                           uniquingKeysWith: { first, _ in first }))
             }
         case .developer:
@@ -854,7 +854,7 @@ struct RoomRootView: View {
     }
 
     private var untouchedRequest: UntouchedRequest {
-        UntouchedRequest(mapped: insights.homeTree?.scannedAt, listed: Set(model.installers.map(\.url.path)),
+        UntouchedRequest(mapped: insights.homeTree?.scannedAt, listed: model.untouchedExclusions,
                          trashed: folderTrash.trashedPaths)
     }
 

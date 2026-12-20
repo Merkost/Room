@@ -220,50 +220,69 @@ final class RoomFolderTrashModel {
         return Task.isCancelled ? [] : found
     }
 
-    /// Builds the review from ticked rooms, capturing each folder's identity now; rooms Room cannot verify drop out.
-    nonisolated func review(_ rooms: [(url: URL, name: String, bytes: Int64)], stamps: [String: FolderTrashStamp] = [:]) -> Review? {
+    private nonisolated struct ReviewEntry {
+        let url: URL
+        let name: String
+        let bytes: Int64
+        var offer: FolderOffer?
+        var category: FolderCategory?
+        var selectable = true
+        var identity: FileIdentity?
+        var stamp: FolderTrashStamp?
+    }
+
+    /// Disk Map gets its identity at review. Clean Up brings the scan's original
+    /// identity. Sort brings the observation behind the card the person saw.
+    private nonisolated func review(entries: [ReviewEntry], origin: String? = nil,
+                                    sorted: [String: FolderTrashStamp] = [:]) -> Review? {
         var requests: [FolderTrashRequest] = []
         var names: [String] = []
         var dropped: [String] = []
-        for room in rooms {
+        let counts = Dictionary(entries.map { ($0.url.standardizedFileURL.path, 1) }, uniquingKeysWith: +)
+        for entry in entries {
             guard !Task.isCancelled else { return nil }
-            let stamp = stamps[room.url.standardizedFileURL.path]
-            let identity = stamp.map { (device: $0.device, inode: $0.inode) } ?? FolderTrashEngine.identity(of: room.url)
-            guard protection(for: room.url) == nil, let identity else {
-                dropped.append(room.name)
+            let path = entry.url.standardizedFileURL.path
+            let card = sorted[path]
+            let identity = card.map { (device: $0.device, inode: $0.inode) } ?? FolderTrashEngine.identity(of: entry.url)
+            guard entry.selectable, counts[path] == 1, protection(for: entry.url) == nil, let identity else {
+                dropped.append(entry.name)
                 continue
             }
-            requests.append(FolderTrashRequest(url: room.url, bytes: room.bytes, device: identity.device,
-                                               inode: identity.inode, expectedStamp: stamp))
-            names.append(room.name)
+            let stamp = entry.stamp ?? card
+            var scanned = entry.identity
+            if entry.identity != nil || entry.stamp != nil {
+                guard let root = FileIdentity.scanRoot(entry.url), root.device == identity.device, root.inode == identity.inode,
+                      entry.identity.map({ $0 == root }) != false, entry.stamp?.matchesRoot(root) != false else {
+                    dropped.append(entry.name)
+                    continue
+                }
+                scanned = root
+            }
+            var request = FolderTrashRequest(url: entry.url, bytes: entry.bytes, device: identity.device, inode: identity.inode,
+                                             offer: entry.offer, expectedStamp: stamp)
+            request.scannedIdentity = scanned
+            request.chosenCategory = entry.category
+            requests.append(request)
+            names.append(entry.name)
         }
-        return requests.isEmpty ? nil : Review(requests: requests, names: names, dropped: dropped)
+        return requests.isEmpty ? nil : Review(requests: requests, names: names, dropped: dropped, origin: origin)
     }
 
-    /// Builds the review for what was ticked in the sorted groups: checked like anything chosen on the Disk Map, and
-    /// each is looked at again at the move for what made Room offer it.
+    nonisolated func review(_ rooms: [(url: URL, name: String, bytes: Int64)]) -> Review? {
+        review(entries: rooms.map { ReviewEntry(url: $0.url, name: $0.name, bytes: $0.bytes) })
+    }
+
     nonisolated func review(found rows: [RoomFoundRow], stamps: [String: FolderTrashStamp] = [:]) -> Review? {
-        guard var found = review(rows.map { (url: $0.item.url, name: $0.item.name, bytes: $0.item.bytes) }, stamps: stamps) else { return nil }
-        let offers = Dictionary(rows.map { row -> (String, FolderOffer) in
-            (row.item.url.path, row.category == .installers ? .installer : .folder(row.item.place))
-        }, uniquingKeysWith: { first, _ in first })
-        found.origin = Review.found
-        found.requests = found.requests.map { request in
-            FolderTrashRequest(url: request.url, bytes: request.bytes, device: request.device, inode: request.inode,
-                               accepted: request.accepted, offer: offers[request.url.path], expectedStamp: request.expectedStamp)
-        }
-        return found
+        review(entries: rows.map {
+            ReviewEntry(url: $0.item.url, name: $0.item.name, bytes: $0.item.bytes, offer: $0.offer,
+                        category: $0.category, selectable: $0.tickable, identity: $0.item.scannedIdentity, stamp: $0.item.stamp)
+        }, origin: Review.found, sorted: stamps)
     }
 
-    /// Builds the review for the person's own big files and folders. Each must still be untouched when it moves.
     nonisolated func review(untouched items: [UntouchedItem], stamps: [String: FolderTrashStamp] = [:]) -> Review? {
-        guard var own = review(items.map { (url: $0.url, name: $0.url.lastPathComponent, bytes: $0.bytes) }, stamps: stamps) else { return nil }
-        own.origin = Review.cleanUp
-        own.requests = own.requests.map {
-            FolderTrashRequest(url: $0.url, bytes: $0.bytes, device: $0.device, inode: $0.inode,
-                               accepted: $0.accepted, offer: .untouched, expectedStamp: $0.expectedStamp)
-        }
-        return own
+        review(entries: items.map {
+            ReviewEntry(url: $0.url, name: $0.url.lastPathComponent, bytes: $0.bytes, offer: .untouched, stamp: $0.stamp)
+        }, origin: Review.cleanUp, sorted: stamps)
     }
 
     /// Where the folders still in Trash came from.
@@ -298,7 +317,8 @@ final class RoomFolderTrashModel {
         }
         if let rules = ignoreStore?.rules,
            review.requests.contains(where: {
-               ($0.project != nil || review.origin == "copies") && RoomIgnoreFilter.keeps(path: $0.url.path, rules: rules)
+               ($0.offer != nil || $0.project != nil || review.origin == "copies")
+                   && RoomIgnoreFilter.keeps(path: $0.url.path, rules: rules)
            }) {
             message = "Your exclusions changed. Review the selection again."
             return nil

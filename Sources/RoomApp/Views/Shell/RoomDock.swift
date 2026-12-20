@@ -224,10 +224,16 @@ struct RoomDock: View {
             - (side == nil ? 0 : RoomTokens.Dock.sideSize + RoomTokens.Dock.sideGap)
         return HStack(spacing: RoomTokens.Dock.sideGap) {
             if let side { sideButton(side).transition(.opacity) }
-            if let main = actions?.main { mainButton(main, width: width).transition(.opacity) }
+            if let main = actions?.main { mainButton(main.displayed(for: hide), width: width).transition(.opacity) }
         }
         .frame(width: RoomTokens.Dock.slotWidth, height: RoomTokens.Dock.actionHeight, alignment: .trailing)
         .animation(motion.animation(RoomTokens.Motion.ui, fallback: RoomTokens.Motion.fade), value: actions)
+        .transaction(value: hide.masksNow) { transaction in
+            if hide.masksNow {
+                transaction.animation = nil
+                transaction.disablesAnimations = true
+            }
+        }
     }
 
     private func mainButton(_ action: RoomDockAction, width: CGFloat) -> some View {

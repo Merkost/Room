@@ -63,6 +63,43 @@ struct FolderRecheckTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: box.trash.path).isEmpty)
     }
 
+    @Test func scanIdentityAllowsOnlyMacOSAliasesAndNeverUserLinks() throws {
+        let base = URL(fileURLWithPath: "/tmp", isDirectory: true).appendingPathComponent("Alias-\(UUID())", isDirectory: true)
+        let real = base.appendingPathComponent("real", isDirectory: true)
+        let file = real.appendingPathComponent("example.bin")
+        let alias = base.appendingPathComponent("alias", isDirectory: true)
+        let manager = FileManager.default
+        try manager.createDirectory(at: real, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: base) }
+        try Data([1, 2, 3]).write(to: file)
+        try manager.createSymbolicLink(at: alias, withDestinationURL: real)
+        let result = try #require(FileIdentity.scanRoot(file))
+        #expect(FileIdentity.scanRoot(file.roomWithoutSystemAliases) == result)
+        #expect(FileIdentity.scanRoot(alias) == nil)
+        #expect(FileIdentity.scanRoot(alias.appendingPathComponent("example.bin")) == nil)
+    }
+
+    @Test func aNewLayoutCancelsAnEarlierOfferEvenWhenTheDirectoryIsTheSame() async throws {
+        let box = try Box()
+        defer { box.remove() }
+        let folder = try box.file("Library/Caches/org.swift.swiftpm/repositories/index.json")
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let query = FolderEvidence.Request(url: folder, place: .appCaches, bytes: 64, files: 1, modifiedAt: nil)
+        let before = try #require(FolderEvidence.subjects(for: [query], home: box.home, owners: [:])[folder])
+        let previous = FolderDescription(kind: .cache, regenerates: .yes)
+        #expect(FolderCategory.mayOffer(previous, before))
+        let request = try box.request(folder, .folder(.appCaches))
+        let extra = try box.file("Library/Caches/org.swift.swiftpm/manifests/entry.json")
+        let after = try #require(FolderEvidence.subjects(for: [query], home: box.home, owners: [:])[folder])
+        #expect(before.identity == after.identity)
+        #expect(FolderDescriber.byRules(after).kind == .downloads)
+        #expect(FolderCategory.holdReason(previous, after) == .uncertain)
+        let receipt = try await box.engine().move([request])
+        #expect(receipt.items.first?.status == .failed)
+        #expect(FileManager.default.fileExists(atPath: extra.path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: box.trash.path).isEmpty)
+    }
+
     @Test func aMigrationAddedAfterReviewBlocksTheMove() async throws {
         let box = try Box()
         defer { box.remove() }

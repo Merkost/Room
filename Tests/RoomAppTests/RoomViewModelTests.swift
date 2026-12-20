@@ -30,6 +30,61 @@ struct RoomViewModelTests {
         #expect(model.selectedEntryIDs == Set(items.map(\.id)))
     }
 
+    @Test func reviewRestoresOnlyTheNamedFilesAndRejectsAnOutdatedList() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        _ = try fixture.addOldCache(named: "second-cache")
+        _ = try fixture.addOldCache(named: "third-cache")
+        let engine = CacheEngine(configuration: fixture.configuration,
+                                 activityDirectory: fixture.directory.appendingPathComponent("activity"))
+        let model = RoomViewModel(engine: engine, cachesCheckStore: fixture.cachesCheckStore)
+        let report = await engine.scan()
+        model.debugInstall(report)
+        let source = try #require(model.sources.first)
+        let entries = model.cleanupCandidates(for: source.id)
+        try #require(entries.count == 3)
+
+        model.toggleEntrySelection(id: entries[2].id, sourceID: source.id)
+        let pair = try #require(model.cacheReviewSnapshot)
+        let both = try #require(pair.rows.first { $0.id == source.id })
+        #expect(both.name == "\(source.name) · 2 of 3")
+        #expect(both.selectedBytes == entries[0].bytes + entries[1].bytes)
+        try #require(model.setReviewSelection(in: pair, id: source.id, selected: false))
+        #expect(model.selectedEntryIDs.isEmpty)
+        try #require(model.setReviewSelection(in: pair, id: source.id, selected: true))
+        #expect(model.selectedEntryIDs == [entries[0].id, entries[1].id])
+
+        model.toggleEntrySelection(id: entries[1].id, sourceID: source.id)
+        let single = try #require(model.cacheReviewSnapshot)
+        let row = try #require(single.rows.first { $0.id == source.id })
+        #expect(row.name == "\(entries[0].name) · \(source.name)")
+        #expect(row.location == entries[0].url.path)
+        #expect(row.selectedBytes == entries[0].bytes)
+        #expect(row.entryIDs == [entries[0].id])
+        let review = RoomCleanupReview(rows: single.rows, selected: single.selected, store: false)
+        #expect(model.cleanupReviewIssue(in: single, review: review, hidden: false) == nil)
+        #expect(model.cleanupReviewIssue(in: single, review: review, hidden: true)?.contains("Show names") == true)
+        try #require(model.setReviewSelection(in: single, id: source.id, selected: false))
+        try #require(model.setReviewSelection(in: single, id: source.id, selected: true))
+        #expect(model.selectedEntryIDs == row.entryIDs && model.selectedBytes == row.selectedBytes)
+
+        // A mixed review keeps exactly this file if the rest of the list changes.
+        model.toggleSelection(id: source.id)
+        #expect(model.cleanupReviewIssue(in: single, review: review, hidden: false) != nil)
+        let mixed = try #require(single.reclaimRows(in: model).first)
+        #expect(mixed.isCurrent && mixed.url == entries[0].url)
+        #expect(mixed.entryIDs == row.entryIDs && mixed.bytes == row.selectedBytes)
+        #expect(mixed.name == row.name)
+        model.toggleEntrySelection(id: entries[0].id, sourceID: source.id)
+        #expect(single.reclaimRows(in: model).first?.isCurrent == false)
+        // Even a reinstalled report with the same identifier invalidates the old review.
+        model.debugInstall(report)
+        #expect(!model.isCurrentCleanupReview(single))
+        #expect(single.reclaimRows(in: model).first?.isCurrent == false)
+        #expect(!model.setReviewSelection(in: pair, id: source.id, selected: false))
+        #expect(model.selectedEntryIDs == Set(entries.map(\.id)))
+    }
+
     @Test func eligibleItemsCanBeSelectedIndividuallyAndCannotSurviveARescan() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
@@ -173,7 +228,13 @@ struct RoomViewModelTests {
         let source = try #require(model.sources.first)
         let item = try #require(model.cleanupCandidates(for: source.id).first { $0.url.path == excluded.path })
         model.toggleEntrySelection(id: item.id, sourceID: source.id)
-        await model.cleanSelected()
+        let snapshot = try #require(model.cacheReviewSnapshot)
+        let sheet = RoomCleanupReviewSheet(model: model, cacheSnapshot: snapshot)
+        try #require(model.setReviewSelection(in: snapshot, id: source.id, selected: false))
+        try #require(model.setReviewSelection(in: snapshot, id: source.id, selected: true))
+        let reviewed = RoomCleanupReview(rows: snapshot.rows, selected: model.selection, store: false)
+        let receipt = try #require(await sheet.moveCaches(reviewed))
+        #expect(receipt.trashedCount == 1)
         #expect(!model.isScanning)
         let retained = fixture.cache.appendingPathComponent("recent-cache")
         #expect(FileManager.default.fileExists(atPath: excluded.path))

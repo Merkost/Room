@@ -18,6 +18,21 @@ struct RoomReviewedCaches {
     let move: (Set<UUID>) async -> ActivityReceipt?
 }
 
+extension RoomCleanupReview.CacheSnapshot {
+    /// Keep the original rows visible if a rescan or an exclusion makes them stale.
+    @MainActor func reclaimRows(in model: RoomViewModel) -> [RoomReviewedCaches.Row] {
+        let current = model.isCurrentCleanupReview(self)
+        return rows.filter { selected.contains($0.id) && $0.selectedBytes > 0 }.map { row in
+            let named: [RoomCleanupCandidate] = current ? row.entryIDs.compactMap { id in
+                guard model.isEntrySelected(id, sourceID: row.id) else { return nil }
+                return model.cleanupCandidatesByID[id]
+            } : []
+            return .init(id: row.id, name: row.name, url: named.count == 1 ? named.first?.url : nil,
+                         bytes: row.selectedBytes, candidates: named, expectedIDs: row.entryIDs)
+        }
+    }
+}
+
 /// The review in front of every Disk Map move: "Move 102 GB to Trash?", previews of the chosen files, and the
 /// plain line that these are the person's own folders, not caches. Trash only; History keeps a receipt.
 /// Return never confirms here (Cancel is the default); the move needs a click on Move to Trash.
@@ -171,8 +186,10 @@ struct RoomFolderReviewSheet: View {
                     Button("Done") { close(outcome) }
                         .roomSecondary().keyboardShortcut(.defaultAction)
                 } else {
+                    // Keep a responder for Escape even when no row can take focus.
                     Button("Cancel") { dismiss() }
                         .roomSecondary().keyboardShortcut(.defaultAction)
+                        .focusable()
                         .disabled(phase == .moving)
                     Button(phase == .moving ? "Moving to Trash" : moveTitle(chosen), action: move)
                         .roomPrimary(accent)

@@ -716,7 +716,7 @@ private struct AgentWorkFeedback: View {
             }
             if let message = model.errorMessage, !message.isEmpty {
                 Label(RoomAgentWorkWords.errorMessage(message, hidden: hide.masksNow), systemImage: "exclamationmark.circle")
-                    .font(RoomTokens.Typography.body).foregroundStyle(.red)
+                    .font(RoomTokens.Typography.body).foregroundStyle(RoomTokens.Status.critical)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

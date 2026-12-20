@@ -35,6 +35,12 @@ struct OldInstallersTests {
         let found = OldInstallerFinder.find(in: [downloads], now: later)
         #expect(found.map(\.url.lastPathComponent) == ["Tool.dmg", "Setup.PKG", "Xcode.xip"], "largest first, installers only")
         #expect(found.allSatisfy { $0.bytes >= OldInstallerFinder.smallest })
+        for item in found {
+            let stamp = try #require(item.stamp)
+            let identity = try #require(FileIdentity.scanRoot(item.url))
+            #expect(stamp.matchesRoot(identity))
+            #expect(stamp.device == item.scannedDevice)
+        }
     }
 
     @Test func recentOnesAndLinksAreLeft() throws {
@@ -54,6 +60,43 @@ struct OldInstallersTests {
         let found = OldInstallerFinder.find(in: [downloads], now: later)
         #expect(found.map(\.url.lastPathComponent) == ["Suite.mpkg"])
         #expect((found.first?.bytes ?? 0) >= 11_000_000)
+    }
+
+    @Test func oneRecentChildKeepsAnOtherwiseOldPackage() throws {
+        let downloads = try folder()
+        defer { try? FileManager.default.removeItem(at: downloads) }
+        let child = try write("Suite.mpkg/Contents/Packages/one.bin", in: downloads, bytes: 11_000_000)
+        let package = downloads.appendingPathComponent("Suite.mpkg", isDirectory: true)
+        #expect(OldInstallerFinder.find(in: [downloads], now: later).count == 1)
+        #expect(OldInstallerFinder.isStillOld(package, now: later))
+        try FileManager.default.setAttributes([.modificationDate: later.addingTimeInterval(-86_400)],
+                                              ofItemAtPath: child.path)
+        #expect(OldInstallerFinder.find(in: [downloads], now: later).isEmpty)
+        #expect(!OldInstallerFinder.isStillOld(package, now: later))
+    }
+
+    @Test func aPackageNameCannotHideCredentialsGameProgressOrBackups() throws {
+        let downloads = try folder()
+        defer { try? FileManager.default.removeItem(at: downloads) }
+        try write("Archive.pkg/Contents/components/credentials.tfrc.json", in: downloads)
+        try write("Game.pkg/Saves/first.savegame", in: downloads)
+        try write("Tools.pkg/Contents/Tasks.ofocus-backup", in: downloads)
+        try write("Server.pkg/Contents/data.dump.zip", in: downloads)
+        let nested = try write("Personal.ofocus-backup/Archive.dmg", in: downloads)
+        #expect(!OldInstallerFinder.isStillOld(nested, now: later))
+        #expect(OldInstallerFinder.find(in: [downloads], now: later).isEmpty)
+    }
+
+    @Test func repeatedRootsAndHardLinksCannotInflateAnInstallerOffer() throws {
+        let downloads = try folder()
+        defer { try? FileManager.default.removeItem(at: downloads) }
+        let file = try write("Tool.dmg", in: downloads)
+        let measured = OldInstallerFinder.find(in: [downloads, downloads.roomWithoutSystemAliases], now: later)
+        #expect(measured.map { RoomProtectionPath($0.url.path) } == [RoomProtectionPath(file.path)])
+        let identity = try #require(FileIdentity.scanRoot(file))
+        #expect(measured.first?.stamp?.matchesRoot(identity) == true)
+        try FileManager.default.linkItem(at: file, to: downloads.appendingPathComponent("Same.dmg"))
+        #expect(OldInstallerFinder.find(in: [downloads], now: later).isEmpty)
     }
 
     @Test func aCrowdedSubfolderDoesNotHideTheInstallersBesideIt() throws {

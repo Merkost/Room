@@ -34,6 +34,20 @@ nonisolated struct RoomCleanUpItem: Identifiable, Equatable, Sendable {
     var scannedDevice: UInt64?
 
     var isTicked: Bool { goingBytes > 0 }
+    var isPartial: Bool { isTicked && goingBytes < bytes }
+
+    /// Review and VoiceOver keep the full source name.
+    var chartName: String {
+        if part == .caches && id == "npm-downloads" { return "npm downloads" }
+        return name
+    }
+
+    /// The chart separates neighbours, so give the actual date on hover and focus.
+    func detail(showDate: Bool) -> String {
+        guard showDate, let changedAt else { return note }
+        let date = changedAt.formatted(date: .abbreviated, time: .omitted)
+        return note.isEmpty ? date : "\(date) · \(note)"
+    }
 }
 
 nonisolated enum RoomCleanUpList {
@@ -42,8 +56,15 @@ nonisolated enum RoomCleanUpList {
         items.filter { $0.bytes > 0 }.sorted { $0.bytes == $1.bytes ? $0.id < $1.id : $0.bytes > $1.bytes }
     }
 
-    static func bytes(_ items: [RoomCleanUpItem]) -> Int64 { items.reduce(0) { $0 + $1.bytes } }
-    static func goingBytes(_ items: [RoomCleanUpItem]) -> Int64 { items.reduce(0) { $0 + $1.goingBytes } }
+    static func sum(_ bytes: some Sequence<Int64>) -> Int64 {
+        bytes.reduce(0) { total, next in
+            let result = total.addingReportingOverflow(max(0, next))
+            return result.overflow ? .max : result.partialValue
+        }
+    }
+
+    static func bytes(_ items: [RoomCleanUpItem]) -> Int64 { sum(items.lazy.map(\.bytes)) }
+    static func goingBytes(_ items: [RoomCleanUpItem]) -> Int64 { sum(items.lazy.map(\.goingBytes)) }
 
     struct Destinations: Equatable, Sendable {
         let room: Int64

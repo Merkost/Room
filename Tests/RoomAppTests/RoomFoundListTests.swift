@@ -52,6 +52,66 @@ struct RoomFoundListTests {
         #expect(outside.map(\.category) == [nil], "nothing the Trash would refuse is offered")
     }
 
+    @Test func eachHeldRowExplainsTheDecisionThatDisabledIt() throws {
+        let held = item("Held", gb: 2)
+        var parent = item("Parent", gb: 1)
+        parent.holdsOtherPlaces = true
+        let items = [held, parent, item("partial", gb: 2, partial: true), item("private", gb: 4),
+                     item("settings", gb: 3), item("unknown", gb: 2), item("unavailable", gb: 1)]
+        let groups = list(items, ["Held": .cache, "Parent": .cache, "private": .userData,
+                                  "settings": .appState, "unavailable": .cache],
+                          protected: [held.id.lowercased() + "/Child"], movable: { $0.lastPathComponent != "unavailable" })
+        #expect(groups.map(\.category) == [nil])
+        let rows = try #require(groups.last?.rows)
+        let reasons = Dictionary(uniqueKeysWithValues: rows.map { ($0.item.name, $0.hold) }).compactMapValues { $0 }
+        #expect(reasons["Held"] == .protectedLocation)
+        #expect(reasons["Parent"] == .containsPlace)
+        #expect(reasons["partial"] == .folder(.partial))
+        #expect(reasons["private"] == .folder(.personalFiles))
+        #expect(reasons["settings"] == .folder(.appData))
+        #expect(reasons["unknown"] == .folder(.unidentified))
+        #expect(reasons["unavailable"] == .unavailable)
+        #expect(rows.allSatisfy { !$0.tickable && $0.hold?.line.isEmpty == false })
+    }
+
+    @Test func anInstallerCannotBypassTheSameProtectionAsAFolder() throws {
+        let held = RoomLeftItem(url: URL(fileURLWithPath: "/tmp/Tools/Café/One.dmg"), place: .mapped,
+                                name: "One.dmg", bytes: 100_000_000, files: 1, reason: nil)
+        let other = RoomLeftItem(url: URL(fileURLWithPath: "/tmp/Tools/Café2/Two.dmg"), place: .mapped,
+                                 name: "Two.dmg", bytes: 200_000_000, files: 1, reason: nil)
+        let groups = RoomFoundList.make(items: [], words: { _ in nil }, subject: { _ in nil },
+                                       installers: [held, other], protected: ["/private/tmp/tools/Cafe\u{301}"],
+                                       running: [], canMove: true)
+        #expect(groups.flatMap(\.rows).filter(\.tickable).map(\.item.name) == ["Two.dmg"])
+        #expect(!RoomFoundList.stillTickable([held.url], in: groups))
+    }
+
+    @Test func theSourceOfAHoldIsSpecificWithoutExposingANameOrPath() throws {
+        let file = item("Personal Name", gb: 3)
+        for (marks, reason): (Set<FolderMark>, FolderCategory.HoldReason) in [
+            ([.hasGit], .project), ([.hasPersonalFiles], .personalFiles), ([.hasApps], .apps),
+            ([.hasOtherDatabase], .database), ([.hasModelFiles], .models),
+            ([.hasPersonalFiles, .hasCredentials], .credentials), ([.hasPersonalFiles, .hasSavedProgress], .savedProgress),
+            ([.hasPersonalFiles, .hasBackups], .backup)
+        ] {
+            let subject = FolderSubject(name: file.name, path: file.id, place: .appCaches, marks: marks)
+            let groups = RoomFoundList.make(items: [file], words: { _ in self.words(.cache) },
+                                            subject: { _ in subject }, protected: [], running: [], canMove: true)
+            let hold = try #require(groups.first?.rows.first?.hold)
+            #expect(hold == .folder(reason))
+            #expect(!hold.line.contains(file.name) && !hold.line.contains("/"))
+        }
+    }
+
+    @Test func holdExplainsAnUnknownFolderWithoutRepeatingThePlaceholder() {
+        let unknown = FolderDescription()
+        let known = FolderDescription(owner: "Studio", kind: .cache)
+        #expect(RoomCachesLeftCopy.display(unknown, hold: .folder(.project)) == nil)
+        #expect(RoomCachesLeftCopy.display(known, hold: .changed) == nil)
+        #expect(RoomCachesLeftCopy.display(known, hold: .folder(.database)) == known)
+        #expect(RoomCachesLeftCopy.display(unknown, hold: nil) == unknown)
+    }
+
     @Test func aMakersFolderWaitsForAnyOfItsApps() {
         let running = [RoomRunningApp(bundleID: "com.jetbrains.intellij", name: "IntelliJ IDEA")]
         let row = list([item("JetBrains", gb: 2)], ["JetBrains": .cache], running: running)[0].rows[0]
@@ -67,7 +127,10 @@ struct RoomFoundListTests {
             #expect(!RoomFoundList.stillTickable([folder.url], in: open))
             #expect(RoomFoundList.stillTickable([folder.url], in: list([folder], [name: .cache])))
         }
-        for name in ["md.compass.backup", "md.compass.Other", "NorthStars", "NorthStarNotes"] {
+        let backup = "md.compass.backup"
+        let held = list([item(backup, gb: 2)], [backup: .cache], running: running)[0].rows[0]
+        #expect(held.openApp == nil && !held.tickable, "A backup stays even when no app owns it")
+        for name in ["md.compass.backdrop", "md.compass.Other", "NorthStars", "NorthStarNotes"] {
             #expect(list([item(name, gb: 2)], [name: .cache], running: running)[0].rows[0].tickable, "\(name)")
         }
     }
@@ -170,6 +233,89 @@ struct RoomFoundListTests {
         #expect(selection.chosen(in: groups).map(\.item.name) == ["blob"])
         let later = list(items, ["blob": .userData])
         #expect(selection.chosen(in: later).isEmpty, "a folder that is no longer junk drops out")
+    }
+
+    @Test func aReplacementAtTheSamePathCannotInheritAnEarlierChoice() async throws {
+        #if !ROOM_APP_STORE
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("Found-\(UUID())").resolvingSymlinksInPath()
+        let home = base.appendingPathComponent("home", isDirectory: true)
+        let cache = home.appendingPathComponent("Library/Caches/blob", isDirectory: true)
+        let receipts = base.appendingPathComponent("receipts")
+        let trash = RoomFolderTrashModel(home: home, directory: receipts) { _ in
+            Issue.record("A changed folder must not reach the Trash")
+            throw CocoaError(.fileWriteUnknown)
+        }
+        let manager = FileManager.default
+        try manager.createDirectory(at: cache, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: base) }
+        func read() throws -> RoomLeftItem {
+            let identity = try #require(FileIdentity.scanRoot(cache))
+            return RoomLeftItem(url: cache, place: .appCaches, name: "blob", bytes: 100_000_000,
+                                files: 1, reason: nil, scannedIdentity: identity)
+        }
+        var selection = RoomFoundSelection()
+        let first = try read()
+        let oldRow = list([first], ["blob": .cache])[0].rows[0]
+        selection.toggle(oldRow)
+        let initial = try #require(trash.review(found: [oldRow]))
+        try manager.moveItem(at: cache, to: base.appendingPathComponent("previous"))
+        try manager.createDirectory(at: cache, withIntermediateDirectories: true)
+        let next = try read()
+        let groups = list([next], ["blob": .cache])
+        #expect(selection.chosen(in: groups).isEmpty)
+        #expect(!RoomFoundList.stillTickable(initial.requests, in: groups))
+        #expect(trash.review(found: [oldRow]) == nil)
+        let subject = try #require(FolderEvidence.subjects(for: [
+            .init(url: cache, place: .appCaches, bytes: 100_000_000, files: 1, modifiedAt: nil)
+        ], home: home, owners: [:])[cache])
+        let stale = RoomFoundList.make(items: [first], words: { _ in self.words(.cache) },
+                                       subject: { _ in subject }, protected: [], running: [], canMove: true)
+        #expect(stale.first?.rows.first?.hold == .changed)
+        let replacement = groups[0].rows[0]
+        selection.toggle(replacement)
+        #expect(selection.chosen(in: groups) == [replacement])
+        let current = try #require(trash.review(found: [replacement]))
+        #expect(RoomFoundList.stillTickable(current.requests, in: groups))
+        let extra = cache.appendingPathComponent("new.bin")
+        try Data([12, 34]).write(to: extra)
+        let result = try #require(await trash.move(current.accepting(await trash.cautions(for: current))))
+        #expect(result.items.first?.status == .failed)
+        #expect(manager.fileExists(atPath: extra.path))
+        #endif
+    }
+
+    @Test func installerReviewKeepsTheObservedContentsAndCategory() throws {
+        #if !ROOM_APP_STORE
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("Installer-\(UUID())")
+        let url = base.appendingPathComponent("Downloads/Suite.pkg", isDirectory: true)
+        let manager = FileManager.default
+        try manager.createDirectory(at: url, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: base) }
+        let part = url.appendingPathComponent("Contents.bin")
+        try Data(repeating: 42, count: 11_000_000).write(to: part)
+        let later = Date().addingTimeInterval(40 * 86_400)
+        let measured = try #require(OldInstallerFinder.find(in: [url.deletingLastPathComponent()], now: later).first)
+        let installer = RoomLeftItem(url: url, place: .mapped, name: "Suite.pkg", bytes: measured.bytes,
+                                     files: measured.fileCount, reason: nil, stamp: measured.stamp)
+        let row = RoomFoundRow(item: installer, category: .installers, tickable: true)
+        let trash = RoomFolderTrashModel(home: base, directory: base.appendingPathComponent("Receipts")) { _ in
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        let review = try #require(trash.review(found: [row]))
+        #expect(review.requests.first?.expectedStamp == measured.stamp)
+        #expect(review.requests.first?.offer == .installer)
+        #expect(RoomFoundList.stillTickable(review.requests, in: [.init(category: .installers, rows: [row])]))
+        try Data(repeating: 16, count: 11_000_000).write(to: part)
+        var replacement = installer
+        let updated = try #require(FolderTrashEngine.stamp(of: url))
+        #expect(updated != installer.stamp)
+        replacement.stamp = updated
+        let changed = RoomFoundRow(item: replacement, category: .installers, tickable: true)
+        #expect(!RoomFoundList.stillTickable(review.requests, in: [.init(category: .installers, rows: [changed])]))
+        var selection = RoomFoundSelection()
+        selection.toggle(row)
+        #expect(!selection.isTicked(changed))
+        #endif
     }
 
     @Test func ticksReviewAsFoundFoldersWithTheirOwnWords() async throws {
