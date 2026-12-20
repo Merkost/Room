@@ -108,11 +108,12 @@ nonisolated struct RoomCommandBar: Equatable, Sendable {
 
     /// Empty query: the six places and Settings. Typed: up to eight titles containing the text, case- and accent-insensitive.
     /// What is left of the list goes to files and folders by that name, biggest first.
-    func results(in items: [Item], home: RoomTreeNode? = nil, root: URL? = nil) -> [Item] {
+    /// While names are masked, no file or folder is offered, whatever the scan holds.
+    func results(in items: [Item], home: RoomTreeNode? = nil, root: URL? = nil, hide: RoomHideState = .off) -> [Item] {
         let text = query.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty else { return Array(items.prefix(Self.firstLook)) }
         let named = items.filter { Self.matches($0.title, text) }.prefix(Self.maxResults)
-        guard let home, let root, text.count > 1 else { return Array(named) }
+        guard !hide.masksNow, let home, let root, text.count > 1 else { return Array(named) }
         return named + RoomMapSearch.quickMatches(text, in: home, root: root.path, limit: Self.maxResults - named.count).map { node in
             Item(target: .thing(node.relativePath), title: node.name, glyph: node.isDirectory ? .folder : .doc,
                  value: .size(RoomFormat.gb(node.allocatedBytes)), place: RoomDiskBiggest.place(of: node.relativePath, in: ""),

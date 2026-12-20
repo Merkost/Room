@@ -124,7 +124,11 @@ struct RoomCommandBarTests {
         let found = bar.results(in: items, home: home, root: URL(fileURLWithPath: "/Users/me"))
         #expect(found.map(\.target) == [.thing("Movies/wedding raw"), .thing("Movies/Wedding.mov")])
         #expect(found.last?.url?.path == "/Users/me/Movies/Wedding.mov" && found.last?.place == "Movies")
-        #expect(bar.results(in: items).isEmpty, "no scan, or names hidden: no files")
+        #expect(bar.results(in: items).isEmpty, "no scan: no files")
+        let root = URL(fileURLWithPath: "/Users/me")
+        #expect(bar.results(in: items, home: home, root: root, hide: .init(isOn: true)).isEmpty, "names hidden: no files")
+        #expect(bar.results(in: items, home: home, root: root, hide: .init(isOn: true, isPeeking: true)).map(\.target)
+                == [.thing("Movies/wedding raw"), .thing("Movies/Wedding.mov")], "held to peek: names are shown")
         bar.type("m")
         #expect(!bar.results(in: items, home: home, root: URL(fileURLWithPath: "/")).contains { $0.url != nil }, "one letter says too little")
     }

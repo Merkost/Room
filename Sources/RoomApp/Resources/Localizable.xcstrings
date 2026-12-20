@@ -1297,7 +1297,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Room keeps sizes, dates and folder names, on this Mac only. It never stores what is in a file, and has no account or analytics."
+            "value": "Room keeps names, sizes and dates on this Mac only. It never stores what is in a file, and has no account or analytics."
           }
         }
       }

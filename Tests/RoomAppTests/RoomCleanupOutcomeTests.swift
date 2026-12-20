@@ -13,9 +13,16 @@ struct RoomCleanupOutcomeTests {
         #expect(!alert.title(hidden: true).contains("GB"))
     }
 
-    @Test func aTitleWithoutASizeIsTheSameWhenHidden() throws {
-        let outcome = RoomMoveOutcome(movedCount: 0, movedBytes: 0, failures: [.inUse: 2], withoutRecoveryInfo: 0)
-        let alert = try #require(outcome.alert(format: gb))
-        #expect(alert.title(hidden: true) == alert.title(hidden: false))
+    @Test func noAlertCarriesASizeWhileHideIsOn() throws {
+        let outcomes = [
+            RoomMoveOutcome(movedCount: 2, movedBytes: 5, failures: [:], withoutRecoveryInfo: 1),
+            RoomMoveOutcome(movedCount: 2, movedBytes: 5, failures: [.inUse: 1], withoutRecoveryInfo: 0),
+            RoomMoveOutcome(movedCount: 0, movedBytes: 0, failures: [.access: 2], withoutRecoveryInfo: 0)
+        ]
+        for outcome in outcomes {
+            let alert = try #require(outcome.alert(format: { _ in "SIZE" }))
+            #expect(!alert.title(hidden: true).contains("SIZE"))
+            #expect(!alert.message.contains("SIZE"))
+        }
     }
 }

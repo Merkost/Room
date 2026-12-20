@@ -127,10 +127,16 @@ struct RoomInlineUndoRows: View {
     @Environment(\.roomHide) private var hide
     private let center = RoomInlineConfirmCenter.shared
 
+    /// A line that names something is replaced while Hide is on, even when it was staged before Hide.
+    nonisolated static func line(_ text: String, hidden: Bool, hidesPrivateName: Bool, hiddenText: String?) -> String {
+        guard hidden else { return text }
+        return hiddenText ?? (hidesPrivateName ? "Room unpinned." : text)
+    }
+
     var body: some View {
         ForEach(center.stagedLines(prefix: prefix), id: \.id) { entry in
             HStack {
-                Text(hide.masksNow ? hiddenText ?? (hidesPrivateName ? "Room unpinned." : entry.text) : entry.text)
+                Text(Self.line(entry.text, hidden: hide.masksNow, hidesPrivateName: hidesPrivateName, hiddenText: hiddenText))
                     .font(RoomTokens.Typography.caption)
                 Button(String(localized: "confirm.undo", defaultValue: "Undo", bundle: RoomCopy.bundle)) {
                     center.undo(entry.id)

@@ -22,7 +22,7 @@ struct RoomCommandBarView: View {
     @Environment(\.roomHide) private var hide
 
     var body: some View {
-        let results = bar.results(in: items, home: hide.masksNow ? nil : home, root: root)
+        let results = bar.results(in: items, home: home, root: root, hide: hide)
         ZStack(alignment: .top) {
             RoomTokens.Surface.scrim
                 .ignoresSafeArea()

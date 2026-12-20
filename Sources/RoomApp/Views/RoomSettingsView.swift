@@ -107,7 +107,7 @@ private struct RoomGeneralSettingsView: View {
                 .pickerStyle(.segmented)
                 Picker("Open on", selection: $openOn) {
                     Text("Overview").tag(RoomOpenOn.overview.rawValue)
-                    Text("Last place I was").tag(RoomOpenOn.last.rawValue)
+                    Text("Last place").tag(RoomOpenOn.last.rawValue)
                 }
                 .pickerStyle(.segmented)
                 Toggle(isOn: Binding(get: { loginItem.enabled }, set: { loginItem.setEnabled($0) })) {
@@ -276,7 +276,7 @@ struct RoomAlertSettingsView: View {
             Section {
                 Toggle(isOn: Binding(get: { growth.enabled || growth.permissionPending }, set: { growth.setEnabled($0) })) {
                     Text("Tell me when the disk is filling")
-                    Text("And what grew, or when a measured build may not fit. Once a day at most, while Room is open.")
+                    Text("Also what grew, or a build that may not fit. At most daily, while Room is open.")
                 }
                 .disabled(growth.permissionPending)
                 .accessibilityIdentifier("RoomGrowthAlerts")

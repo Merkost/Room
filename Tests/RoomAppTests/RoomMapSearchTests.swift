@@ -116,13 +116,36 @@ struct RoomMapSearchTests {
         #expect(refreshed.items.map(\.bytes) == [10_000_000])
     }
 
+    /// A node whose name is set on its own, so the name checks decide rather than the path check.
+    private func named(_ name: String, path: String? = nil, _ mb: Int64 = 1) -> RoomTreeNode {
+        RoomTreeNode(name: name, relativePath: path ?? name, allocatedBytes: mb * 1_000_000, fileCount: 1, kindBytes: [:],
+                     isPartial: false, isDirectory: false, children: [], other: nil)
+    }
+
     @Test func invalidPathsAndEmptyItemsAreNeverOffered() async throws {
         let worker = RoomMapSearch.Worker()
         let invalid = node("", 10, [
             node("../escape", 1), node("wrong/parent", 1), node("a\0b", 1), node("", 1), node("empty", 0),
-            node("/bad", 1), node("valid", 5)
+            node("/bad", 1), node("valid", 5),
+            named(".."), named("."), named(""), named("a/b"), named("a\0b"), named("b.txt", path: "elsewhere/b.txt")
         ])
         let found = try #require(await worker.results(for: .init(source: source(), query: .init()), level: invalid))
         #expect(found.items.map(\.id) == ["valid"])
+    }
+
+    @Test func goToNeverOffersAnInvalidNameEither() {
+        let home = node("", 10, [named("a/b"), named("a\0b"), named("b..", path: "elsewhere/b.."), named("b.txt", 5)])
+        #expect(RoomMapSearch.quickMatches("b", in: home, root: "/Users/Alex", limit: 10).map(\.relativePath) == ["b.txt"])
+    }
+
+    @Test func theSizeFilterNamesItsSteps() {
+        #expect(RoomMapSearch.Minimum.allCases.map(\.title) == ["Any size", "100 MB+", "1 GB+", "10 GB+"])
+    }
+
+    @Test func aRoomOrAFilterCountsAsNarrowingButWordsDoNot() {
+        #expect(RoomMapSearch.Query(text: "atlas").narrowed == false)
+        #expect(RoomMapSearch.Query(tile: "Projects").narrowed)
+        #expect(RoomMapSearch.Query(minimum: .oneGB).narrowed)
+        #expect(RoomMapSearch.Query(content: .folders).narrowed)
     }
 }

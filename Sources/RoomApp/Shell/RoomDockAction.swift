@@ -24,7 +24,7 @@ struct RoomDockAction: Equatable {
     /// The last step to the space: Room never empties Trash itself.
     static func trash(_ perform: @escaping () -> Void) -> RoomDockAction {
         RoomDockAction(title: "Open Trash", symbol: "trash",
-                       hint: "Empty it in Finder to get the space. Finder can also do it by itself after 30 days: Finder > Settings > Advanced.",
+                       hint: "Empty Trash in Finder to get the space. Finder can also do it after 30 days: Finder > Settings > Advanced.",
                        identifier: "RoomOpenTrash", perform: perform)
     }
 

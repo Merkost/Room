@@ -243,6 +243,7 @@ struct RoomCleanUpSearchTests {
         find.text = "Private project"
         #expect(find.isOpen(for: id, hide: .off))
         #expect(!find.isOpen(for: id, hide: .init(isOn: true, isPeeking: true)))
+        #expect(!find.isOpen(for: id, hide: .init(isOn: true)))
         #expect(!find.isOpen(for: UUID(), hide: .off))
         #expect(!find.isOpen(for: nil, hide: .off))
         find.close()
@@ -277,10 +278,10 @@ struct RoomCleanUpSearchTests {
         await index.prepare(first)
         let result = try #require(await second.find("photo", using: index))
         #expect(result.entries.map(\.id) == [replacement.id])
-        let unrelated = [item("elsewhere", name: "Other", chosen: 20)]
-        var calls = 0
-        let outside = result.chosenOutside(unrelated) { _, _ in calls += 1; return true }
-        #expect(calls == 0 && outside == 20)
+        let items = [item("photos", name: "Library", chosen: 20)]
+        // Only the old entry was ticked: the replacement with the same name is not covered by that choice.
+        #expect(result.chosenOutside(items) { id, _ in id == original.id } == 20)
+        #expect(result.chosenOutside(items) { id, _ in id == replacement.id } == 8)
     }
 
     @Test func aCancelledLookupNeverPublishesPartOfAnAnswer() async {

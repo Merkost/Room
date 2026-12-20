@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Copy for the "Room leaves these" group.
 nonisolated enum RoomCachesLeftCopy {
-    static let offer = "Sort these on this Mac from their names and sizes."
+    static let offer = "Sort these on this Mac from their names, sizes and dates."
     static let foundNote = "Nothing here is ticked for you. Lines that start Likely or Possibly come from Apple’s on-device model and can be wrong."
 
     /// Why there is no offer to describe, or nil where it would only be noise.

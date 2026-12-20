@@ -198,6 +198,11 @@ final class RoomViewModel {
     var foundBytes: Int64 { clearableBytes + (recentRows + offeredRows + inUseRows).reduce(0) { $0 + $1.bytes } }
     /// While a scan runs: what each source will offer, as far as it was read.
     private(set) var foundSoFar: [String: Int64] = [:]
+    /// Partial results regroup everything found so far, so they are taken a few times a second, not on every report.
+    @ObservationIgnored private var lastPartialAt: ContinuousClock.Instant?
+    @ObservationIgnored private var partialFiles = 0
+    @ObservationIgnored private var partialBytes: Int64 = 0
+    private static let partialInterval = Duration.milliseconds(250)
     var recentBytes: Int64 { recentRows.reduce(0) { $0 + $1.bytes } }
     var offeredBytes: Int64 { offeredRows.reduce(0) { $0 + $1.bytes } }
     /// What the check measured and leaves where it is, with what Room can say about each folder.
@@ -481,6 +486,9 @@ final class RoomViewModel {
         isScanning = true
         isPartialScan = true
         foundSoFar = [:]
+        lastPartialAt = nil
+        partialFiles = 0
+        partialBytes = 0
         lastScanned = nil
         if let previous = report { apply(previous, selectInitially: false, allowsCleanup: false) }
         report = nil
@@ -543,16 +551,20 @@ final class RoomViewModel {
         scannedLocationCount = progress.completedRoots
         scanLocationCount = progress.totalRoots
         scanProgress = progress.totalRoots > 0 ? Double(progress.completedRoots) / Double(progress.totalRoots) : nil
-        if !progress.partialReport.groups.isEmpty {
+        let now = ContinuousClock.now
+        if !progress.partialReport.groups.isEmpty, lastPartialAt.map({ now - $0 >= Self.partialInterval }) ?? true {
+            lastPartialAt = now
             apply(progress.partialReport, selectInitially: false, allowsCleanup: false)
             count(progress.found)
+            partialFiles = progress.partialReport.groups.reduce(0) { $0 + $1.entries.reduce(0) { $0 + $1.fileCount } }
+            partialBytes = progress.partialReport.totalBytes
         }
+        // The place being measured is named on every report; only the totals behind it are as fresh as the last regroup.
         if !progress.currentPath.isEmpty {
             let name = progress.partialReport.groups.last(where: { $0.rootURL.path == progress.currentPath })?.title
                 ?? URL(fileURLWithPath: progress.currentPath).lastPathComponent
             let label = "\(name) · \(progress.completedRoots) of \(progress.totalRoots) places"
-            let files = progress.partialReport.groups.reduce(0) { $0 + $1.entries.reduce(0) { $0 + $1.fileCount } }
-            activityCenter?.reportScanLabel(.caches, label: label, files: files, bytes: progress.partialReport.totalBytes)
+            activityCenter?.reportScanLabel(.caches, label: label, files: partialFiles, bytes: partialBytes)
         }
     }
 

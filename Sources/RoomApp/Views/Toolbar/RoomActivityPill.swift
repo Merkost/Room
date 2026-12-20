@@ -170,44 +170,14 @@ struct RoomActivityPill: View {
         }
     }
 
-    private func rawLabel(_ state: RoomActivityPillState) -> String {
-        switch state {
-        case .idle(let bytes):
-            bytes.map { "\(RoomFormat.gb($0)) free" } ?? "Free space unavailable"
-        case .scanning(_, let location, _, _):
-            location.isEmpty ? "Scanning…" : location
-        case .needsAccess(let folders):
-            "Needs access · \(folders) \(folders == 1 ? "folder" : "folders")"
-        case .moved(let receipt), .made(let receipt):
-            receipt.sentence
-        case .ok(let sentence), .failed(let sentence):
-            sentence
-        case .stopped(let measured, let count):
-            "Scan stopped · \(measured) of \(count) places"
-        }
-    }
-
-    private func label(_ state: RoomActivityPillState) -> String {
-        guard hidden else { return rawLabel(state) }
-        if case .scanning = state { return "Scanning · details hidden" }
-        return RoomCachesVisibility.figure(rawLabel(state), hidden: hidden)
-    }
+    private func label(_ state: RoomActivityPillState) -> String { state.label(hidden: hidden) }
 
     private func toolbarLabel(_ state: RoomActivityPillState) -> String {
         if prefersQuietIdleLabel, case .scanning = state { return String(localized: "Working") }
         return label(state)
     }
 
-    private func spoken(_ state: RoomActivityPillState) -> String {
-        guard hidden else { return rawLabel(state) }
-        switch state {
-        case .idle: return "Free space hidden"
-        case .scanning: return "Scanning. Details hidden."
-        case .moved: return "Moved to Trash. Size hidden."
-        case .made: return "Made room. Size hidden."
-        default: return "Activity details hidden"
-        }
-    }
+    private func spoken(_ state: RoomActivityPillState) -> String { state.spoken(hidden: hidden) }
 }
 
 private struct RoomMadeMark: View {
@@ -228,5 +198,42 @@ private struct RoomMadeMark: View {
             .scaleEffect(visible ? 1 : 0.6)
             .animation(motion.animation(RoomTokens.Motion.success, fallback: nil), value: visible)
             .task { settled = true }
+    }
+}
+
+/// What the pill says, and what VoiceOver hears. While Hide is on neither carries a figure or a place name.
+extension RoomActivityPillState {
+    var plainLabel: String {
+        switch self {
+        case .idle(let bytes):
+            bytes.map { "\(RoomFormat.gb($0)) free" } ?? "Free space unavailable"
+        case .scanning(_, let location, _, _):
+            location.isEmpty ? "Scanning…" : location
+        case .needsAccess(let folders):
+            "Needs access · \(folders) \(folders == 1 ? "folder" : "folders")"
+        case .moved(let receipt), .made(let receipt):
+            receipt.sentence
+        case .ok(let sentence), .failed(let sentence):
+            sentence
+        case .stopped(let measured, let count):
+            "Scan stopped · \(measured) of \(count) places"
+        }
+    }
+
+    func label(hidden: Bool) -> String {
+        guard hidden else { return plainLabel }
+        if case .scanning = self { return "Scanning · details hidden" }
+        return RoomCachesVisibility.figure(plainLabel, hidden: hidden)
+    }
+
+    func spoken(hidden: Bool) -> String {
+        guard hidden else { return plainLabel }
+        switch self {
+        case .idle: return "Free space hidden"
+        case .scanning: return "Scanning. Details hidden."
+        case .moved: return "Moved to Trash. Size hidden."
+        case .made: return "Made room. Size hidden."
+        default: return "Activity details hidden"
+        }
     }
 }

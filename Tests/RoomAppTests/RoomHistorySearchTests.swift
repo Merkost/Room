@@ -139,6 +139,14 @@ struct RoomHistorySearchTests {
         #expect(rows.filter(RoomHistorySearch.Filter.waiting.includes).map(\.name) == ["ready", "occupied"])
         #expect(rows.filter(RoomHistorySearch.Filter.restored.includes).map(\.name) == ["finder", "restored"])
         #expect(rows.filter(RoomHistorySearch.Filter.unverified.includes).map(\.name) == ["permission", "occupied", "lost", "failed"])
+        #expect(rows.filter(RoomHistorySearch.Filter.recoverable.includes).map(\.name) == ["ready", "permission"])
+        #expect(rows.filter(RoomHistorySearch.Filter.emptied.includes).map(\.name) == ["gone"])
+    }
+
+    @Test func aSourceReadsAsTheScreenItCameFrom() {
+        let names = ["diskMap", "cleanup", "caches", "developer", "somethingNew"]
+            .map { item("/a", state: .ready, source: $0).sourceName }
+        #expect(names == ["Disk Map", "Clean Up", "Clean Up", "Developer", "somethingNew"])
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["ROOM_BENCHMARK"] == "1"))
