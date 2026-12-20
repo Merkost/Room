@@ -43,7 +43,7 @@ This page describes the source on `main`. Exact copies, Quick Refresh and weekly
 - **Find in Clean Up** opens with **⌘F** after a scan. Search for an app, project, folder or file. Choose individual matches and see how much you’ve selected outside the results. In Rooms and Age, click a group of smaller places to search just those items. Press **Esc** to return. **Exact copies** compares files in a folder you choose and has its own **⌘F** search.
 - **Developer** sizes build folders, simulators, Android images and tool storage. Pick a category and filter the list. The Direct edition also checks for identical worktree assets. **Details** shows each project's footprint: builds, dependencies, Xcode and Gradle storage, and what its worktrees could share. **Measure a build** compares folders before and after a build; Room remembers what it took and warns, in Developer and on Overview, when free space no longer covers it. In Direct, **Keep by project** lists projects whose dependencies you want to keep, including ones missing from the last scan. You can still clear their build outputs.
 - **Memory** plots usage over time. Point at a reading to see the time, memory in use and pressure.
-- **History** groups receipts by month and lets you filter by status. It checks what’s still in Trash, what can be restored, and how free space changed. **What grew back?** needs two complete scans of the same folder after the move. A receipt says **Back within N days** when a later complete scan found a cache back, and Make Room then tries it last.
+- **History** groups receipts by month. Press **⌘F** to find an item by name, original path or source. Restore one item or the eligible items on a receipt. If a newer file is in the way, choose **Location in use** to find the older copy in Trash. Click **Restored** to show a verified original in Finder. **What grew back?** needs two complete scans of the same folder after the move. A receipt says **Back within N days** when a later complete scan found a cache back, and Make Room then tries it last.
 - **Menu bar** shows free space or memory. Open **Review** to see the caches you selected in a current scan. If the scan is old or incomplete, the button opens Clean Up. Below your free-space goal, **Make room** opens a plan for that amount.
 - **Weekly alerts** in Direct are optional. In **Settings → Alerts**, choose **Cache growth**, **Free space lost**, or both. Choosing only free space skips the cache scan. The first check is silent.
 - **Links** open a screen or a plan from a script, Shortcut or launcher. Try `room://developer`, `room://clean-up`, `room://disk-map`, `room://memory`, `room://history` or `room://overview`. Use `room://make-room?free=20` to aim for 20 GB free once. It leaves your ongoing goal alone.
@@ -92,7 +92,7 @@ Close the files before sharing. APFS shares identical data until a copy changes.
 - Nothing moves without a review that names what will move and what it costs.
 - Room moves items to Trash and never empties it. Shared blocks, open files and snapshots can delay or reduce the space you get back.
 - Items are checked again immediately before they move, and anything newly risky is refused.
-- Restore checks the item and its original location first, and never overwrites.
+- Restore checks the item in Trash and its original location. A newer file stays in place. New folder receipts also record which Trash directory received the move.
 
 ## Build and test
 

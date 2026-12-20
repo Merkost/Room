@@ -64,7 +64,7 @@ nonisolated struct RoomHistoryPresentation: Equatable, Sendable {
         return receipts == 1 ? "What Room moved is gone or back in place" : "Everything Room moved is gone or back in place"
     }
 
-    var note: String? { waitingBytes > 0 ? "Restore needs a matching item and a free destination." : nil }
+    var note: String? { waitingBytes > 0 ? "Restore never replaces files." : nil }
 }
 
 /// A pair of scans bracketing a move describes general changes. Claim regrowth only
@@ -115,7 +115,7 @@ struct RoomHistoryScreen: View {
     let activity: [RoomActivity]
     let insights: RoomInsightsModel
     let folders: RoomFolderTrashModel
-    let restore: (RoomActivity) -> Void
+    let restore: (RoomRestorePlan) -> Void
     let cleanUp: () -> Void
     var planProgress: RoomSpacePlanProgress?
 
@@ -125,6 +125,8 @@ struct RoomHistoryScreen: View {
         let device: UInt64?
     }
 
+    @State private var find = RoomHistoryFindState()
+    @Environment(\.roomBehindSheet) private var covered
     @State private var filter = RoomHistoryPresentation.Filter.all
     @State private var openReceipt: UUID?
     @State private var growth: RoomReceiptGrowth?
@@ -133,6 +135,9 @@ struct RoomHistoryScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomHide) private var hide
+
+    private var finding: Bool { !hide.isOn && find.isOpen }
+    private var busy: Bool { covered || model.isScanning || model.isWorking || folders.isMoving }
 
     var body: some View {
         let presentation = RoomHistoryPresentation.make(activity, disk: disk)
@@ -143,10 +148,12 @@ struct RoomHistoryScreen: View {
         let selected = filters.contains(filter) ? filter : .all
         RoomScreenFrame(headline: presentation.headline, supporting: progress ?? presentation.supporting(freeBytes: disk?.freeBytes),
                         supportingMasked: presentation.receipts > 0, note: presentation.note,
-                        headlineAccessory: filters.count > 2 ? AnyView(filterMenu(filters, selected)) : nil,
+                        headlineAccessory: presentation.receipts > 0 ? AnyView(tools(filters, selected)) : nil,
                         compactHeader: true) {
             if presentation.receipts == 0 {
                 RoomEmptyReceipts()
+            } else if finding {
+                RoomHistoryResults(model: model, activity: activity, find: find, busy: busy, restore: restore)
             } else {
                 list(presentation.months, filter: selected)
                     .id(selected)
@@ -174,8 +181,33 @@ struct RoomHistoryScreen: View {
                                                       device: device, home: insights.suggestedHome)
             if !Task.isCancelled { growth = result }
         }
-        .onChange(of: hide.masksNow) { _, masked in if masked { activeGrowth = nil; openReceipt = nil } }
+        .onChange(of: hide.isOn) { _, hidden in if hidden { closeDetails() } }
+        .onChange(of: presentation.receipts) { if presentation.receipts == 0 { closeDetails() } }
+        .onDisappear { closeDetails() }
         .onChange(of: filters) { if !filters.contains(filter) { filter = .all } }
+    }
+
+    private func closeDetails() {
+        activeGrowth = nil
+        openReceipt = nil
+        find.close()
+    }
+
+    @ViewBuilder private func tools(_ filters: [RoomHistoryPresentation.Filter],
+                                   _ selected: RoomHistoryPresentation.Filter) -> some View {
+        if finding {
+            RoomHistoryFind(find: find, covered: covered)
+        } else {
+            HStack(spacing: RoomTokens.Space.row) {
+                if !hide.isOn {
+                    RoomFindButton(title: "Find in History", identifier: "RoomHistoryFind",
+                                   covered: covered || openReceipt != nil || activeGrowth != nil) {
+                        find.open(filter: .init(selected))
+                    }
+                }
+                if filters.count > 2 { filterMenu(filters, selected) }
+            }
+        }
     }
 
     private func dock(_ waiting: Int64) -> RoomDockAction {
@@ -212,14 +244,7 @@ struct RoomHistoryScreen: View {
                             .padding(.bottom, RoomTokens.Space.row)
                         ForEach(visible) { receipt in
                             HStack(alignment: .top, spacing: RoomTokens.Space.group) {
-                                VStack(alignment: .trailing, spacing: 2) {
-                                    Text(Self.when(receipt.date)).font(RoomTokens.Typography.bodyStrong)
-                                    Text(receipt.date, style: .time).font(RoomTokens.Typography.captionNumeric)
-                                        .foregroundStyle(RoomTokens.Ink.secondary)
-                                }
-                                .frame(width: 110, height: 52, alignment: .trailing)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.86)
+                                RoomReceiptDate(date: receipt.date)
                                 timelinePoint(receipt)
                                 explained(receipt)
                             }
@@ -326,11 +351,12 @@ struct RoomHistoryScreen: View {
                 .foregroundStyle(waiting > 0 ? RoomTokens.Ink.graphite : RoomTokens.Ink.secondary)
             }
             .buttonStyle(.plain)
-            .disabled(hide.masksNow)
+            .disabled(hide.isOn)
             .accessibilityHint("Show receipt details")
-            .popover(isPresented: Binding(get: { openReceipt == receipt.id && !hide.masksNow },
+            .accessibilityIdentifier("RoomHistoryReceipt")
+            .popover(isPresented: Binding(get: { openReceipt == receipt.id && !hide.isOn },
                                           set: { if !$0 { openReceipt = nil } })) {
-                if !hide.masksNow { receiptDetails(receipt) }
+                if !hide.isOn { receiptDetails(receipt) }
             }
             Spacer(minLength: 0)
             RoomMaskable(RoomFormat.gb(waiting > 0 ? waiting : receipt.bytes))
@@ -338,10 +364,16 @@ struct RoomHistoryScreen: View {
                 .foregroundStyle(waiting > 0 ? RoomTokens.Ink.graphite : RoomTokens.Ink.secondary)
                 .fixedSize()
             Group {
-                if let title = receipt.restoreTitle {
-                    Button(hide.masksNow ? "Review" : title) { restore(receipt) }
+                if model.activeRestore?.id == receipt.id && !hide.isOn {
+                    RoomHistoryRestoreProgress()
+                } else if let title = receipt.restoreTitle {
+                    Button(hide.isOn ? "Review" : title) {
+                        guard !hide.isOn, let plan = receipt.restorePlan else { return }
+                        restore(plan)
+                    }
                         .roomLink(accent)
-                        .disabled(hide.masksNow || model.isScanning || model.isWorking || folders.isMoving)
+                        .disabled(hide.isOn || busy)
+                        .accessibilityIdentifier("RoomHistoryRestoreReceipt")
                         .accessibilityLabel(hide.masksNow ? "Restore receipt" : "Restore \(receipt.title)")
                 } else {
                     Text(Self.settledWord(receipt)).foregroundStyle(RoomTokens.Ink.tertiary)
@@ -355,34 +387,56 @@ struct RoomHistoryScreen: View {
 
     private func receiptDetails(_ receipt: RoomActivity) -> some View {
         VStack(alignment: .leading, spacing: RoomTokens.Space.inner) {
-            Text(receipt.title).font(RoomTokens.Typography.section)
-            Text(receipt.date, format: .dateTime.day().month(.wide).year().hour().minute())
-                .foregroundStyle(RoomTokens.Ink.secondary)
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(receipt.title).font(RoomTokens.Typography.section).lineLimit(2).truncationMode(.middle)
+                    Text(receipt.date, format: .dateTime.day().month(.wide).year().hour().minute())
+                        .foregroundStyle(RoomTokens.Ink.secondary)
+                }
+                Spacer(minLength: 0)
+                if receipt.details.count > 1 {
+                    RoomFindButton(title: "Find in this receipt", identifier: "RoomHistoryFindInReceipt", covered: covered) {
+                        openReceipt = nil
+                        find.open(receiptID: receipt.id)
+                    }
+                }
+            }
             if !receipt.details.isEmpty {
                 Divider()
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: RoomTokens.Space.inner) {
-                        ForEach(receipt.details) { item in
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(item.name).font(RoomTokens.Typography.bodyStrong)
-                                Text(item.path).textSelection(.enabled).foregroundStyle(RoomTokens.Ink.secondary)
-                                if !item.message.isEmpty { Text(item.message) }
+                    LazyVStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
+                        ForEach(receipt.details.indices, id: \.self) { index in
+                            let item = receipt.details[index]
+                            RoomHistoryItemRow(model: model, receipt: receipt, item: item, busy: busy, expanded: true) { plan in
+                                openReceipt = nil
+                                restore(plan)
                             }
                         }
                     }
                 }
-                .frame(maxHeight: 260).fixedSize(horizontal: false, vertical: true)
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: 300).fixedSize(horizontal: false, vertical: true)
             }
             Divider()
             HStack {
-                Text(Self.settledWord(receipt))
+                let count = receipt.details.count
+                let restored = receipt.details.count(where: \.wasPutBack)
+                if restored > 0 {
+                    Text("\(restored) of \(count) restored")
+                } else {
+                    Text(count == 1 ? "1 item" : "\(count.formatted()) items")
+                }
                 Spacer()
-                Text("\(RoomFormat.gb(receipt.bytes)) moved").monospacedDigit()
+                if receipt.waitingBytes > 0 {
+                    RoomMaskable("\(RoomFormat.gb(receipt.waitingBytes)) in Trash")
+                } else {
+                    Text(Self.settledWord(receipt))
+                }
             }
         }
         .font(RoomTokens.Typography.caption)
         .padding(RoomTokens.Space.group)
-        .frame(width: 380, alignment: .leading)
+        .frame(width: 460, alignment: .leading)
     }
 
     static func settledWord(_ receipt: RoomActivity) -> String {

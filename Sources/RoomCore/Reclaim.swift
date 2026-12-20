@@ -20,7 +20,7 @@ public struct ReclaimEstimate: Equatable, Sendable {
 /// The space a file keeps to itself, measured from filesystem metadata.
 public enum Reclaim {
     public static func privateBytes(of url: URL) -> Int64? {
-        atRoot(url) { parent, name in
+        withParent(of: url) { parent, name in
             var directory = stat()
             guard !Task.isCancelled, fstat(parent, &directory) == 0,
                   let entry = status(parent, name), entry.st_dev == directory.st_dev,
@@ -61,7 +61,7 @@ public enum Reclaim {
     }
 
     package static func rootStatus(_ url: URL) -> stat? {
-        atRoot(url, status)
+        withParent(of: url, status)
     }
 
     package static func estimate(_ url: URL, limit: Int, matching expected: stat) -> ReclaimEstimate? {
@@ -71,7 +71,7 @@ public enum Reclaim {
     static func estimate(_ url: URL, limit: Int, matching expected: stat? = nil,
                          privateBytes: (Int32, UnsafePointer<CChar>) -> Int64?) -> ReclaimEstimate? {
         guard limit > 0, !Task.isCancelled else { return nil }
-        return atRoot(url) { parent, name in
+        return withParent(of: url) { parent, name in
             guard let root = status(parent, name), expected.map({ sameEntry($0, root) }) != false,
                   let privateSize = privateBytes(parent, name), !Task.isCancelled else { return nil }
             let estimate: ReclaimEstimate?
@@ -87,9 +87,11 @@ public enum Reclaim {
         }
     }
 
-    private static func atRoot<T>(_ url: URL, _ read: (Int32, UnsafePointer<CChar>) -> T?) -> T? {
+    /// The directory descriptor and leaf name are borrowed for this call only.
+    /// Both measurements and restores must reject links in any parent.
+    static func withParent<T>(of url: URL, _ read: (Int32, UnsafePointer<CChar>) -> T?) -> T? {
         let path = url.path
-        guard url.isFileURL, path.hasPrefix("/") else { return nil }
+        guard url.isFileURL, path.hasPrefix("/"), !path.utf8.contains(0) else { return nil }
         let components = path.split(separator: "/")
         guard !components.contains(where: { $0 == "." || $0 == ".." }) else { return nil }
         let flags = O_SEARCH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC

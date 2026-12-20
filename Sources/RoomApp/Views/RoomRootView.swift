@@ -313,7 +313,7 @@ struct RoomRootView: View {
             .overlay(alignment: .bottom) {
                 if let madeToast {
                     RoomMadeToast(state: madeToast,
-                                  canRestore: allActivity.first { $0.id == madeToast.receiptID }?.restoreTitle != nil
+                                  canRestore: !hide.isOn && allActivity.first { $0.id == madeToast.receiptID }?.restoreTitle != nil
                                     && !model.isWorking && !model.isScanning,
                                   restore: restoreFromToast)
                         .padding(.bottom, RoomTokens.Screen2.toastBottom)
@@ -326,7 +326,7 @@ struct RoomRootView: View {
         .accessibilityHidden(blocksBackground)
         .modifier(RoomFolderDropTarget(insights: insights, delivery: folderDelivery,
             windowContext: windowContext, isRoomBusy: { isRoomBusyForFolderDrop }))
-        .environment(\.roomBehindSheet, showsGoTo || review != nil || blocksBackground)
+        .environment(\.roomBehindSheet, showsGoTo || review != nil || sheet != nil || blocksBackground)
         .overlay {
             if showsGoTo {
                 RoomCommandBarView(items: commandItems, close: { closeGoTo(keyboard: true) }, run: runCommand,
@@ -365,7 +365,7 @@ struct RoomRootView: View {
             case .protectedSources: RoomWhatStaysSheet(model: model)
             case .sharePicture(let picture): RoomSharePictureSheet(picture: picture, date: .now)
             #if ROOM_APP_STORE
-            case .restore(let record): RoomStoreRestoreSheet(model: model, record: record)
+            case .restore(let plan): RoomStoreRestoreSheet(model: model, plan: plan)
             #endif
             }
         }
@@ -1102,11 +1102,8 @@ struct RoomRootView: View {
     }
 
     private func restoreFromCaches(_ record: RoomActivity) {
-        #if ROOM_APP_STORE
-        sheet = .restore(record)
-        #else
-        Task { await model.restore(record: record) }
-        #endif
+        guard let plan = record.restorePlan else { return }
+        restoreReceipt(plan)
     }
 
     /// Go to opens instantly from the keyboard and with the UI spring from the pointer.
@@ -1200,36 +1197,39 @@ struct RoomRootView: View {
 
     /// Restore routes by owner: Disk Map folder receipts go back through their own engine, cache receipts through
     /// the cache receipt engine (Store opens its exact-item restore sheet).
-    private func restoreReceipt(_ receipt: RoomActivity) {
-        Task { _ = await restoreAndDescribe(receipt) }
+    private func restoreReceipt(_ plan: RoomRestorePlan) {
+        guard !hide.isOn, !model.isWorking, !model.isScanning else { return }
+        Task { _ = await restoreAndDescribe(plan) }
     }
 
-    /// Restores through the receipt's own engine and says what actually happened. Store hands off to its restore
-    /// sheet (exact Trash-item approval), so there is no result to report yet.
-    private func restoreAndDescribe(_ receipt: RoomActivity) async -> String? {
-        if folderTrash.owns(receipt.id) { return await folderTrash.restore(receipt.id) }
+    private func restoreAndDescribe(_ plan: RoomRestorePlan) async -> String? {
+        guard !hide.isOn, !model.isWorking, !model.isScanning else { return "Check History to restore" }
         #if ROOM_APP_STORE
-        sheet = .restore(receipt)
+        guard case .caches = plan.items else { return "Check History to restore" }
+        sheet = .restore(plan)
         return nil
         #else
-        await model.restore(record: receipt)
-        guard let after = model.activity.first(where: { $0.id == receipt.id }) else { return nil }
-        return RoomMadeToastState.cacheOutcome(itemCount: after.itemCount, restoredCount: after.restoredCount,
-                                               stillRestorable: after.canRestore)
+        guard let result = await model.restore(plan: plan) else { return "Check History to restore" }
+        if result.restored > 0 { insights.refreshDiskCapacity() }
+        return RoomMadeToastState.cacheOutcome(itemCount: plan.count, restoredCount: result.restored,
+                                               stillRestorable: result.skippedCount > 0)
         #endif
     }
 
     private func restoreFromToast() {
         guard let toast = madeToast, let receipt = allActivity.first(where: { $0.id == toast.receiptID }),
-              receipt.canRestore, !toast.restored, !model.isScanning, !model.isWorking else { return }
+              let plan = receipt.restorePlan, !hide.isOn, !toast.restored, !model.isScanning, !model.isWorking else { return }
+        let other = allActivity.first(where: { $0.id == toast.alsoReceiptID })?.restorePlan
         var restoring = toast
         restoring.restored = true
         showToast(restoring)
         Task {
-            var outcome = await restoreAndDescribe(receipt)
-            if let also = allActivity.first(where: { $0.id == toast.alsoReceiptID && $0.canRestore }) {
-                let second = await restoreAndDescribe(also)
+            var outcome = await restoreAndDescribe(plan)
+            if let other {
+                let second = await restoreAndDescribe(other)
                 if outcome == "Put back" { outcome = second }
+            } else if toast.alsoReceiptID != nil, outcome == "Put back" {
+                outcome = "Check History for the other items"
             }
             var done = restoring
             done.outcome = outcome ?? "Review the restore to put it back"
@@ -1293,7 +1293,7 @@ private enum RoomSheet: Identifiable {
     case mapCleanup(RoomMapCleanupContext)
     case sharePicture(RoomSharePicture)
     #if ROOM_APP_STORE
-    case restore(RoomActivity)
+    case restore(RoomRestorePlan)
     #endif
     var id: String {
         switch self {

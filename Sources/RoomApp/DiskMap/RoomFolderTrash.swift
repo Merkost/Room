@@ -126,8 +126,8 @@ final class RoomFolderTrashModel {
     }
 
     private(set) var receipts: [FolderTrashReceipt] = []
-    private(set) var standings: [UUID: RoomTrashObservation] = [:]
-    private var recovery: [UUID: [String: RoomRestoreState]] = [:]
+    private(set) var activity: [RoomActivity] = []
+    @ObservationIgnored private var historyRevision: UInt64 = 0
     private(set) var isMoving = false
     private(set) var lastMovedID: UUID?
     private(set) var message: String?
@@ -151,22 +151,20 @@ final class RoomFolderTrashModel {
 
     func load() async {
         guard !isMoving else { return }
-        let history = await engine.history()
-        guard !isMoving, !Task.isCancelled else { return }
-        receipts = history
         await look()
     }
 
-    /// Looks at what is still in Trash.
+    /// Publish the same snapshot for the timeline, the dock and the next restore.
     func look() async {
-        guard Self.isAvailable, !receipts.isEmpty else { return }
-        let seen = await engine.standings()
-        var options: [UUID: [String: RoomRestoreState]] = [:]
-        for receipt in receipts where receipt.canRestore {
-            options[receipt.id] = await engine.recoveryOptions(receipt)
-        }
-        if options != recovery { recovery = options }
-        if seen != standings { standings = seen }
+        guard Self.isAvailable, !Task.isCancelled || isMoving else { return }
+        historyRevision &+= 1
+        let revision = historyRevision
+        let history = await engine.history()
+        guard revision == historyRevision else { return }
+        let rows = await Self.present(history, engine: engine)
+        guard revision == historyRevision, !Task.isCancelled || isMoving else { return }
+        if history != receipts { receipts = history }
+        if rows != activity { activity = rows }
     }
 
     var canMove: Bool { Self.isAvailable && !isMoving && !otherCleanupBusy() }
@@ -357,20 +355,25 @@ final class RoomFolderTrashModel {
     }
 
     /// What left its place and Room can't put back, or nil.
-    static func stranded(_ receipt: FolderTrashReceipt) -> String? {
+    nonisolated static func stranded(_ receipt: FolderTrashReceipt) -> String? {
         receipt.items.first { $0.status == .trashed && $0.trashPath == nil }?.message
     }
 
     /// Restores and says what happened: "Put back", or how many came back and why the rest stayed.
     @discardableResult
     func restore(_ id: UUID) async -> String {
-        guard canMove else { return "Room is busy. Try again in a moment." }
+        guard let plan = activity.first(where: { $0.id == id })?.restorePlan,
+              let updated = await restore(plan) else { return "Room couldn’t put these items back. Check History." }
+        return Self.restoreOutcome(updated)
+    }
+
+    func restore(_ plan: RoomRestorePlan) async -> FolderTrashReceipt? {
+        guard canMove, owns(plan.id), case .folders(let items) = plan.items, !items.isEmpty else { return nil }
         isMoving = true
         defer { isMoving = false }
-        guard let updated = await engine.restore(receiptID: id) else { return "Room could not read this receipt." }
-        if let index = receipts.firstIndex(where: { $0.id == id }) { receipts[index] = updated }
+        let updated = await engine.restore(receiptID: plan.id, scope: .only(items))
         await look()
-        return Self.restoreOutcome(updated)
+        return updated
     }
 
     static func restoreOutcome(_ receipt: FolderTrashReceipt) -> String {
@@ -381,28 +384,35 @@ final class RoomFolderTrashModel {
         return "\(back) of \(moved.count) put back. \(reason)"
     }
 
-    /// History shows folder receipts beside cache receipts.
-    var activity: [RoomActivity] {
-        // Only folders that actually moved count; a receipt where nothing moved is not shown as space made.
-        receipts.filter { $0.movedCount > 0 }.map { receipt in
-            RoomActivity(id: receipt.id, date: receipt.date, bytes: receipt.movedBytes,
-                         itemCount: receipt.movedCount, restoredCount: receipt.restoredCount, errorCount: receipt.failedCount,
-                         canRestore: receipt.canRestore, stranded: Self.stranded(receipt),
-                         seen: standings[receipt.id],
-                         title: Self.activityTitle(receipt), namesFiles: receipt.origin != Review.developer,
-                         details: receipt.items.filter { $0.status == .trashed || $0.status == .restored }.map { item in
-                             RoomActivityItem(id: UUID(), name: (item.originalPath as NSString).lastPathComponent,
-                                              path: item.originalPath, message: item.message ?? "", isRestored: item.status == .restored,
-                                              canRestore: item.status == .trashed && item.trashPath != nil, bytes: item.bytes,
-                                              source: receipt.origin ?? "diskMap", device: item.device,
-                                              restoreState: recovery[receipt.id]?[item.originalPath])
-                         })
+    /// Build the file list once per observation, away from the window's main thread.
+    @concurrent private static func present(_ records: [FolderTrashReceipt], engine: FolderTrashEngine) async -> [RoomActivity] {
+        var rows: [RoomActivity] = []
+        for receipt in records where receipt.movedCount > 0 {
+            let recovery = receipt.canRestore ? await engine.recoveryOptions(receipt) : [:]
+            let details = receipt.items.compactMap { item -> RoomActivityItem? in
+                guard item.status == .trashed || item.status == .restored else { return nil }
+                return RoomActivityItem(name: (item.originalPath as NSString).lastPathComponent,
+                    path: item.originalPath, message: item.message ?? "", isRestored: item.status == .restored,
+                    canRestore: item.status == .trashed && item.trashPath != nil, bytes: item.bytes,
+                    source: receipt.origin ?? "diskMap", device: item.device, restoreState: recovery[item.originalPath])
+            }
+            rows.append(RoomActivity(id: receipt.id, date: receipt.date, bytes: receipt.movedBytes,
+                itemCount: details.count, restoredCount: receipt.restoredCount, errorCount: receipt.failedCount,
+                canRestore: receipt.canRestore, stranded: stranded(receipt), seen: FolderTrashEngine.observation(receipt),
+                title: activityTitle(receipt), namesFiles: receipt.origin != Review.developer,
+                details: details, originals: .folders(receipt.items)))
         }
+        return rows
+    }
+
+    func verifiedTrashURL(receiptID: UUID, item: FolderTrashItem) async -> URL? {
+        guard Self.isAvailable, owns(receiptID), !isMoving else { return nil }
+        return await engine.verifiedTrashURL(receiptID: receiptID, item: item)
     }
 
     func owns(_ id: UUID) -> Bool { receipts.contains { $0.id == id } }
 
-    static func activityTitle(_ receipt: FolderTrashReceipt) -> String {
+    nonisolated static func activityTitle(_ receipt: FolderTrashReceipt) -> String {
         let count = receipt.movedCount
         // Build folders share a handful of names, so those say nothing.
         if receipt.origin == Review.developer { return count == 1 ? "1 build folder" : "\(count) build folders" }

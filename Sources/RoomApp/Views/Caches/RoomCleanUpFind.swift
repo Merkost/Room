@@ -4,46 +4,10 @@ import SwiftUI
 struct RoomCleanUpFindField: View {
     @Bindable var find: RoomCleanUpFindState
     let covered: Bool
-    @FocusState private var focused: Bool
-    @Environment(\.roomAccent) private var accent
-
-    private var title: String { find.inGroup ? "Find in this group" : "Find in Clean Up" }
 
     var body: some View {
-        HStack(spacing: RoomTokens.Space.row) {
-            HStack(spacing: RoomTokens.Space.tight) {
-                Button { focused = true } label: { Image(systemName: "magnifyingglass") }
-                    .keyboardShortcut(covered ? nil : KeyboardShortcut("f", modifiers: .command))
-                    .accessibilityLabel("Focus search")
-                TextField(title, text: $find.text)
-                    .textFieldStyle(.plain)
-                    .autocorrectionDisabled()
-                    .focused($focused)
-                    .onExitCommand { if !covered { find.close() } }
-                    .accessibilityLabel(title)
-                    .accessibilityIdentifier("RoomCleanUpFindField")
-                if !find.text.isEmpty {
-                    Button { find.text = ""; focused = true } label: { Image(systemName: "xmark.circle.fill") }
-                        .accessibilityLabel("Clear search")
-                        .accessibilityIdentifier("RoomCleanUpClear")
-                }
-            }
-            .buttonStyle(.plain)
-            .font(RoomTokens.Typography.body)
-            .padding(.horizontal, RoomTokens.Space.row)
-            .frame(width: RoomTokens.CleanUp.switchWidth, height: RoomTokens.Control.height)
-            .background(RoomTokens.Surface.group, in: Capsule())
-            .overlay { Capsule().strokeBorder(focused ? accent.text : RoomTokens.Surface.line) }
-            Button("Done", action: find.close)
-                .roomLink(accent)
-                .keyboardShortcut(covered ? nil : .cancelAction)
-                .accessibilityLabel("Close Find")
-                .accessibilityIdentifier("RoomCleanUpFindDone")
-        }
-        // Review and Go to own Escape until dismissed. Restore the same
-        // field when the person comes back, keeping their query in place.
-        .disabled(covered)
-        .onChange(of: covered, initial: true) { _, covered in focused = !covered }
+        RoomFindField(title: find.inGroup ? "Find in this group" : "Find in Clean Up",
+                      prefix: "RoomCleanUp", text: $find.text, covered: covered, close: find.close)
     }
 }
 

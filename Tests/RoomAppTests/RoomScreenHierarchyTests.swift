@@ -149,7 +149,7 @@ struct RoomScreenHierarchyTests {
         func receipt(_ device: UInt64?, _ state: RoomRestoreState) -> RoomActivity {
             RoomActivity(id: UUID(), date: .now, bytes: gb, itemCount: 1, restoredCount: 0, errorCount: 0, canRestore: true,
                 seen: RoomTrashObservation(presentBytes: gb, goneBytes: 0, restoredBytes: 0, canObserve: true),
-                title: "Cache", details: [.init(id: UUID(), name: "Cache", path: "/cache", message: "",
+                title: "Cache", details: [.init(name: "Cache", path: "/cache", message: "",
                     isRestored: false, canRestore: true, bytes: gb, device: device, restoreState: state)])
         }
         var offline = receipt(14, .unavailable)

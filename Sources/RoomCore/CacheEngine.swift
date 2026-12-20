@@ -1,6 +1,5 @@
 import Darwin
 import Foundation
-import Synchronization
 #if !ROOM_APP_STORE
 import AppKit
 #endif
@@ -8,10 +7,7 @@ import AppKit
 /// Serializes scan, Trash and restore work away from the UI actor.
 /// Cleanup accepts only IDs minted by the latest completed scan.
 public actor CacheEngine {
-    /// Receipt ids being written by any engine in this process. Direct builds make a fresh engine
-    /// per scan and recovery uses another, so one engine's `activeCleanup` cannot protect a receipt
-    /// that another engine is still writing; `history()` consults this set instead.
-    private static let inProgressReceipts = Mutex<Set<UUID>>([])
+    private static let session = RoomReceiptSession<ActivityReceipt>()
     private var resolvedConfiguration: CacheConfiguration?
     private let configurationProvider: (@Sendable () -> CacheConfiguration)?
     private var configuration: CacheConfiguration {
@@ -32,7 +28,6 @@ public actor CacheEngine {
     private var candidates: [UUID: Candidate] = [:]
     private var activeScan: UUID?
     private var activeCleanup: UUID?
-    private var receipts: [ActivityReceipt] = []
 
     /// Reuses the catalogue already resolved by a cache scan without discovering more paths.
     public func resolvedInspectionConfiguration() -> CacheConfiguration? {
@@ -320,12 +315,9 @@ public actor CacheEngine {
 
     /// Reconstruction uses the current approved catalogue, not arbitrary paths
     /// supplied by a receipt. Native approval is still required before Restore.
-    public func restoreAuthorizationLocations(receiptID: UUID) throws -> [URL] {
-        guard let receipt = history().first(where: { $0.id == receiptID }) else {
-            throw EngineError.message("The recovery receipt could not be found.")
-        }
+    public func restoreAuthorizationLocations(receiptID: UUID, scope: RoomRestoreScope<ActivityItem> = .all) throws -> [URL] {
         var locations: [String: URL] = [:]
-        for item in receipt.items where item.status == .trashed {
+        for item in try recoveryItems(receiptID: receiptID, scope: scope) {
             guard let root = configuration.roots.first(where: { $0.id == item.rootID }),
                   case .allowed = root.cleanupPolicy else {
                 throw EngineError.message("Approve the original cache folder before reviewing recovery access.")
@@ -340,13 +332,10 @@ public actor CacheEngine {
 
     /// Only exact moved items are returned. App UI may ask the user to select
     /// these individual files/folders when their saved Store scope is unusable.
-    public func restoreTrashAuthorizationLocations(receiptID: UUID) throws -> [URL] {
+    public func restoreTrashAuthorizationLocations(receiptID: UUID, scope: RoomRestoreScope<ActivityItem> = .all) throws -> [URL] {
         #if ROOM_APP_STORE
-        guard let receipt = history().first(where: { $0.id == receiptID }) else {
-            throw EngineError.message("The recovery receipt could not be found.")
-        }
         var locations: [String: URL] = [:]
-        for item in receipt.items where item.status == .trashed {
+        for item in try recoveryItems(receiptID: receiptID, scope: scope) {
             guard let url = item.trashURL else { continue }
             // Permission preflight must not stat an original parent whose
             // approval has been removed. Validate only the receipt's exact
@@ -392,16 +381,15 @@ public actor CacheEngine {
     /// still inside its age rule stays, and every other check applies to both.
     public func clean(entryIDs: Set<UUID>, includingRecent: Set<UUID> = [], progress: (@Sendable (UUID, ActivityStatus) async -> Void)? = nil) async -> ActivityReceipt {
         var receipt = ActivityReceipt(id: UUID(), date: Date(), items: [], issues: [])
-        guard activeCleanup == nil else {
+        guard activeCleanup == nil, Self.session.begin(receipt.id) else {
             receipt.issues.append(ScanIssue(url: activityDirectory, message: "Wait for the current cleanup to finish."))
             return receipt
         }
         activeCleanup = receipt.id
         let receiptID = receipt.id
-        Self.inProgressReceipts.withLock { _ = $0.insert(receiptID) }
         defer {
             activeCleanup = nil
-            Self.inProgressReceipts.withLock { _ = $0.remove(receiptID) }
+            Self.session.end(receiptID)
         }
         let contentBudget = NPMContentBudget(npmContentLimits)
         for id in entryIDs.sorted(by: { $0.uuidString < $1.uuidString }) {
@@ -466,9 +454,10 @@ public actor CacheEngine {
                 receipt.items[index].status = .trashed
                 receipt.items[index].message = "In Trash. If recovery recording is interrupted, restore this item from Finder’s Trash."
                 candidates.removeValue(forKey: id)
-                // Commit the returned location before any potentially long verification walk.
-                try persist(receipt)
-                // Once moved, always finish the receipt even when cancellation arrives.
+                // Try to save the location before the verification walk. Even on
+                // a full disk we need the identity, fingerprint and Store bookmark
+                // for this launch. The save below must succeed before another move.
+                try? persist(receipt)
                 try validateTrashLocation(trashURL, originalURL: candidate.entry.url)
                 #if ROOM_APP_STORE
                 receipt.items[index].trashAccessBookmark = try returnedTrashURL.bookmarkData(options: [.withSecurityScope],
@@ -514,34 +503,51 @@ public actor CacheEngine {
             }
         } catch {
             receipt.finalWriteFailed = true
-            upsert(receipt)
         }
+        Self.session.finish(receipt, in: activityDirectory, saved: !receipt.finalWriteFailed)
         return receipt
     }
 
     public func history() -> [ActivityReceipt] {
-        var byID = Dictionary(uniqueKeysWithValues: receipts.map { ($0.id, $0) })
+        var byID = Self.session.unsaved(in: activityDirectory)
         if (try? Self.validateAncestors(activityDirectory)) != nil,
            let files = try? FileManager.default.contentsOfDirectory(at: activityDirectory,
             includingPropertiesForKeys: nil) {
             for file in files where file.pathExtension == "json" {
-                guard let metadata = try? Self.metadata(file), metadata.isRegular,
-                      metadata.owner == getuid(), metadata.identity.byteCount < Self.maximumReceiptBytes,
-                      let data = try? Data(contentsOf: file),
-                      var receipt = try? JSONDecoder().decode(ActivityReceipt.self, from: data),
-                      file.lastPathComponent == "\(receipt.id.uuidString).json",
-                      receipt.id != activeCleanup,
-                      !Self.inProgressReceipts.withLock({ $0.contains(receipt.id) }) else { continue }
-                for index in receipt.items.indices where receipt.items[index].status == .pending {
-                    receipt.items[index].status = .failed
-                    receipt.items[index].failure = .other
-                    receipt.items[index].message = "An earlier cleanup was interrupted. Check the original location and Finder’s Trash before trying again."
-                }
-                if byID[receipt.id] == nil { byID[receipt.id] = receipt }
+                guard let receipt = readReceipt(file), byID[receipt.id] == nil else { continue }
+                byID[receipt.id] = receipt
             }
         }
-        receipts = byID.values.sorted { $0.date > $1.date }
-        return receipts
+        return byID.values.filter { !Self.session.isWriting($0.id) }.sorted { $0.date > $1.date }
+    }
+
+    private func readReceipt(_ file: URL) -> ActivityReceipt? {
+        guard let metadata = try? Self.metadata(file), metadata.isRegular, metadata.owner == getuid(),
+              metadata.identity.byteCount < Self.maximumReceiptBytes, let data = try? Data(contentsOf: file),
+              var receipt = try? JSONDecoder().decode(ActivityReceipt.self, from: data),
+              file.lastPathComponent == "\(receipt.id.uuidString).json" else { return nil }
+        for index in receipt.items.indices where receipt.items[index].status == .pending {
+            receipt.items[index].status = .failed
+            receipt.items[index].failure = .other
+            receipt.items[index].message = "An earlier cleanup was interrupted. Check the original location and Finder’s Trash before trying again."
+        }
+        return receipt
+    }
+
+    /// A different engine may already have put back a sibling. Only an unsaved
+    /// receipt from this launch can be more complete than the durable one.
+    private func currentReceipt(_ id: UUID) -> ActivityReceipt? {
+        if let unsaved = Self.session.unsaved(in: activityDirectory)[id] { return unsaved }
+        guard (try? Self.validateAncestors(activityDirectory)) != nil else { return nil }
+        return readReceipt(activityDirectory.appendingPathComponent(id.uuidString + ".json"))
+    }
+
+    package func recoveryItems(receiptID: UUID, scope: RoomRestoreScope<ActivityItem>) throws -> [ActivityItem] {
+        guard !Self.session.isWriting(receiptID),
+              let receipt = currentReceipt(receiptID), let indices = scope.indices(in: receipt) else {
+            throw EngineError.message("This receipt changed. Open History and choose the items again.")
+        }
+        return indices.map { receipt.items[$0] }
     }
 
     /// Cheap, read-only eligibility. Do not request write grants, scan whole cache trees or hash npm
@@ -550,9 +556,29 @@ public actor CacheEngine {
         var result: [UUID: RoomRestoreState] = [:]
         for item in receipt.items where item.status == .trashed {
             if Task.isCancelled { break }
-            result[item.id] = recoveryOption(item)
+            result[item.id] = recoveryOption(item).observing(RoomTrashProbe.state(of: item, home: configuration.homeDirectory))
         }
         return result
+    }
+
+    /// Reveal only a still-present item in this receipt. An occupied original
+    /// location prevents a restore but does not prevent finding the older file.
+    package func verifiedTrashURL(receiptID: UUID, item: ActivityItem) -> URL? {
+        guard !Task.isCancelled, (try? recoveryItems(receiptID: receiptID, scope: .only([item]))) != nil,
+              let url = item.trashURL, let saved = item.trashIdentity, Self.sameObject(saved, item.originalIdentity),
+              url.isFileURL, url.path == url.roomLexicallyNormalized.path, !url.path.utf8.contains(0) else { return nil }
+        #if ROOM_APP_STORE
+        guard let scope = try? restoreTrashAccess(item, approvedTrashItems: []) else { return nil }
+        defer { if scope.scoped { scope.url.stopAccessingSecurityScopedResource() } }
+        #endif
+        guard (try? validateTrashLocation(url, originalURL: item.originalURL)) != nil,
+              let current = Reclaim.rootStatus(url.roomWithoutSystemAliases), current.st_uid == getuid(),
+              Self.sameRecoveryRoot(FileIdentity(current), saved), !Task.isCancelled else { return nil }
+        #if ROOM_APP_STORE
+        return scope.url
+        #else
+        return url
+        #endif
     }
 
     private func recoveryOption(_ item: ActivityItem) -> RoomRestoreState {
@@ -597,23 +623,28 @@ public actor CacheEngine {
         return root
     }
 
-    public func restore(receiptID: UUID, approvedTrashItems: [URL] = []) async -> RestoreReport {
-        guard activeCleanup == nil else {
+    public func restore(receiptID: UUID, scope: RoomRestoreScope<ActivityItem> = .all,
+                        approvedTrashItems: [URL] = []) async -> RestoreReport {
+        guard activeCleanup == nil, Self.session.begin(receiptID) else {
             let issue = ScanIssue(url: activityDirectory, message: "Wait for the current cleanup to finish.")
             return RestoreReport(receipt: ActivityReceipt(id: receiptID, date: Date(), items: [], issues: [issue]),
                 restoredCount: 0, issues: [issue], skips: [.other: 1])
         }
-        let stored = history()
-        guard var receipt = stored.first(where: { $0.id == receiptID }) else {
+        defer { Self.session.end(receiptID) }
+        guard var receipt = currentReceipt(receiptID) else {
             let issue = ScanIssue(url: activityDirectory, message: "The activity receipt could not be found.")
             return RestoreReport(receipt: ActivityReceipt(id: receiptID, date: Date(), items: [], issues: [issue]),
                 restoredCount: 0, issues: [issue], skips: [.missing: 1])
+        }
+        guard let indices = scope.indices(in: receipt) else {
+            let issue = ScanIssue(url: activityDirectory, message: "This receipt changed. Open History and choose the items again.")
+            return RestoreReport(receipt: receipt, restoredCount: 0, issues: [issue], skips: [.changed: 1])
         }
         var issues: [ScanIssue] = []
         var restoredCount = 0
         var skips: [RoomRestoreSkip: Int] = [:]
         let contentBudget = NPMContentBudget(npmContentLimits)
-        for index in receipt.items.indices where receipt.items[index].status == .trashed {
+        for index in indices {
             if Task.isCancelled { break }
             let item = receipt.items[index]
             do {
@@ -659,9 +690,13 @@ public actor CacheEngine {
             }
         }
         receipt.issues.append(contentsOf: issues)
-        upsert(receipt)
+        receipt.finalWriteFailed = false
         do { try persist(receipt) }
-        catch { issues.append(ScanIssue(url: activityDirectory, message: "The restore receipt could not be saved. \(error.localizedDescription)")) }
+        catch {
+            receipt.finalWriteFailed = true
+            issues.append(ScanIssue(url: activityDirectory, message: "The restore receipt could not be saved. \(error.localizedDescription)"))
+        }
+        Self.session.finish(receipt, in: activityDirectory, saved: !receipt.finalWriteFailed)
         return RestoreReport(receipt: receipt, restoredCount: restoredCount, issues: issues, skips: skips)
     }
 
@@ -935,13 +970,12 @@ public actor CacheEngine {
         }
         try data.write(to: url, options: [.atomic])
         _ = chmod(url.path, 0o600)
-        upsert(receipt)
     }
+}
 
-    private func upsert(_ receipt: ActivityReceipt) {
-        receipts.removeAll { $0.id == receipt.id }
-        receipts.append(receipt)
-        receipts.sort { $0.date > $1.date }
+private extension RoomRestoreScope where Item == ActivityItem {
+    func indices(in receipt: ActivityReceipt) -> [Int]? {
+        indices(in: receipt.items, key: \.id, path: { $0.originalURL.path }, status: \.status)
     }
 }
 

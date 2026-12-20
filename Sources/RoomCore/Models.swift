@@ -202,7 +202,50 @@ public enum RoomMoveFailure: String, Codable, Sendable, CaseIterable {
 
 /// A read-only check for History. The move still performs all recovery checks again.
 package enum RoomRestoreState: Equatable, Sendable {
-    case ready, needsAccess, occupied, unavailable
+    case ready, needsAccess, occupied, unavailable, putBack, gone
+
+    /// Only an observation of this item can distinguish a Finder restore or
+    /// removal from an inaccessible item on a partly recovered receipt.
+    func observing(_ presence: @autoclosure () -> RoomTrashItemState) -> Self {
+        guard self != .ready else { return self }
+        switch presence() {
+        case .putBack: return .putBack
+        case .gone: return .gone
+        default: return self
+        }
+    }
+}
+
+/// A reviewed subset must match the saved items before any access request or move.
+/// Empty, duplicated or stale choices never mean "everything left".
+public enum RoomRestoreScope<Item: Equatable & Sendable>: Equatable, Sendable {
+    case all
+    case only([Item])
+
+    func indices<Key: Hashable>(in items: [Item], key: (Item) -> Key, path: (Item) -> String,
+                                status: (Item) -> ActivityStatus) -> [Int]? {
+        switch self {
+        case .all:
+            return items.indices.filter { status(items[$0]) == .trashed }
+        case .only(let selected):
+            guard !selected.isEmpty, selected.count <= items.count else { return nil }
+            var expected: [Key: Item] = [:]
+            var destinations: Set<String> = []
+            for item in selected {
+                guard status(item) == .trashed, destinations.insert(path(item)).inserted,
+                      expected.updateValue(item, forKey: key(item)) == nil else { return nil }
+            }
+            var indices: [Int] = []
+            var matched: Set<Key> = []
+            for (index, item) in items.enumerated() {
+                let id = key(item)
+                guard expected[id] != nil || destinations.contains(path(item)) else { continue }
+                guard expected[id] == item, matched.insert(id).inserted else { return nil }
+                indices.append(index)
+            }
+            return indices.count == expected.count ? indices : nil
+        }
+    }
 }
 
 public enum RoomRestoreSkip: String, Codable, Sendable, CaseIterable {
@@ -243,6 +286,13 @@ public struct ActivityReceipt: Identifiable, Codable, Equatable, Sendable {
     public internal(set) var finalWriteFailed = false
 
     private enum CodingKeys: String, CodingKey { case id, date, items, issues }
+    /// Original move totals stay constant as individual items return.
+    package var movedBytes: Int64 {
+        Int64(clamping: items.reduce(Int128(0)) { sum, item in
+            item.status == .trashed || item.status == .restored ? sum + Int128(max(0, item.byteCount)) : sum
+        })
+    }
+    package var movedCount: Int { items.count { $0.status == .trashed || $0.status == .restored } }
     public var trashedBytes: Int64 { items.filter { $0.status == .trashed }.reduce(0) { $0 + $1.byteCount } }
     public var trashedCount: Int { items.filter { $0.status == .trashed }.count }
     public var canRestore: Bool { items.contains { $0.status == .trashed } }

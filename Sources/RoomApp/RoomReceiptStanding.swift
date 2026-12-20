@@ -28,7 +28,7 @@ nonisolated extension RoomActivity {
 
     /// Only one known device may contribute to a forecast or a link to a later measurement.
     var receiptDevice: UInt64? {
-        let moved = details.filter { $0.canRestore || $0.isRestored }
+        let moved = details.lazy.filter { $0.canRestore || $0.isRestored }
         guard let disk = moved.first?.device, moved.allSatisfy({ $0.device == disk }) else { return nil }
         return disk
     }
@@ -68,6 +68,106 @@ nonisolated extension RoomActivity {
         copy.seen = RoomTrashObservation(presentBytes: [.inTrash, .partlyEmptied].contains(entry.stage) ? entry.stillInTrashBytes : 0,
                                          goneBytes: entry.goneBytes, restoredBytes: entry.restoredBytes, canObserve: true)
         return copy
+    }
+}
+
+/// An exact recovery request. Even the timeline action is limited to the
+/// items that were offered when it was pressed.
+nonisolated struct RoomRestorePlan: Equatable, Sendable, Identifiable {
+    enum Items: Equatable, Sendable {
+        case caches([ActivityItem])
+        case folders([FolderTrashItem])
+    }
+
+    let id: UUID
+    let items: Items
+
+    var count: Int {
+        switch items {
+        case .caches(let items): items.count
+        case .folders(let items): items.count
+        }
+    }
+}
+
+nonisolated extension RoomActivityItem {
+    var wasPutBack: Bool { isRestored || restoreState == .putBack }
+
+    var canShowInTrash: Bool {
+        canRestore && !wasPutBack && (restoreState == .ready || restoreState == .occupied)
+    }
+
+    var canRequestRestore: Bool {
+        canRestore && !wasPutBack && (restoreState == .ready || restoreState == .needsAccess)
+    }
+}
+
+nonisolated extension RoomActivity {
+    /// Finder can also put an item back. In both cases check the original
+    /// identity and parent without following links or downloading placeholders.
+    @concurrent func verifiedRestoredURL(for item: RoomActivityItem) async -> URL? {
+        guard item.wasPutBack, item.path.hasPrefix("/"), !item.path.utf8.contains(0), details.contains(item) else { return nil }
+        let device, inode: UInt64
+        let parent: UInt64?
+        let status: ActivityStatus
+        switch originals {
+        case .caches(let items):
+            let matches = items.filter { $0.id == item.cacheID && $0.originalURL.path == item.path && $0.originalURL.isFileURL }
+            guard matches.count == 1, let saved = matches.first else { return nil }
+            device = saved.originalIdentity.device
+            inode = saved.originalIdentity.inode
+            parent = saved.originalParentIdentity?.inode
+            status = saved.status
+        case .folders(let items):
+            let matches = items.filter { $0.originalPath == item.path }
+            guard matches.count == 1, let saved = matches.first else { return nil }
+            device = saved.device
+            inode = saved.inode
+            parent = saved.parentInode
+            status = saved.status
+        case nil: return nil
+        }
+        guard status == .restored || (status == .trashed && item.restoreState == .putBack) else { return nil }
+        let url = URL(fileURLWithPath: item.path, isDirectory: false)
+        return try? withoutDatalessMaterialization {
+            if let parent {
+                guard let folder = FileIdentity.scanRoot(url.deletingLastPathComponent()),
+                      folder.device == device, folder.inode == parent else { return nil }
+            }
+            guard let current = FileIdentity.scanRoot(url), current.device == device, current.inode == inode,
+                  !Task.isCancelled else { return nil }
+            return url
+        }
+    }
+
+    var restorePlan: RoomRestorePlan? {
+        plan(for: details.filter(\.canRequestRestore))
+    }
+
+    func restorePlan(for item: RoomActivityItem) -> RoomRestorePlan? {
+        guard item.canRequestRestore, let current = details.first(where: { $0.id == item.id }),
+              current.canRequestRestore, current.path == item.path, current.identity == item.identity else { return nil }
+        return plan(for: [current])
+    }
+
+    private func plan(for selected: [RoomActivityItem]) -> RoomRestorePlan? {
+        guard canRestore, !selected.isEmpty else { return nil }
+        let paths = Set(selected.map(\.path))
+        guard paths.count == selected.count else { return nil }
+        let targets: RoomRestorePlan.Items
+        switch originals {
+        case .caches(let originals):
+            let ids = Set(selected.compactMap(\.cacheID))
+            let chosen = originals.filter { ids.contains($0.id) && paths.contains($0.originalURL.path) && $0.status == .trashed }
+            guard ids.count == selected.count, chosen.count == selected.count else { return nil }
+            targets = .caches(chosen)
+        case .folders(let originals):
+            let chosen = originals.filter { paths.contains($0.originalPath) && $0.status == .trashed && $0.trashPath != nil }
+            guard chosen.count == selected.count else { return nil }
+            targets = .folders(chosen)
+        case nil: return nil
+        }
+        return RoomRestorePlan(id: id, items: targets)
     }
 }
 

@@ -264,16 +264,9 @@ struct RoomCachesView: View {
                 RoomCleanUpFindField(find: find, covered: coversFind)
             } else {
                 if let report {
-                    Button { find.open(report) } label: {
-                        Image(systemName: "magnifyingglass")
-                            .frame(width: RoomTokens.Control.height, height: RoomTokens.Control.height)
-                            .contentShape(Circle())
+                    RoomFindButton(title: "Find in Clean Up", identifier: "RoomCleanUpFind", covered: coversFind) {
+                        find.open(report)
                     }
-                    .buttonStyle(.plain)
-                    .keyboardShortcut(coversFind ? nil : KeyboardShortcut("f", modifiers: .command))
-                    .help("Find in Clean Up (⌘F)")
-                    .accessibilityLabel("Find in Clean Up")
-                    .accessibilityIdentifier("RoomCleanUpFind")
                 }
                 if hasItems { viewSwitch }
             }

@@ -133,6 +133,7 @@ public struct FolderTrashItem: Codable, Equatable, Sendable {
     /// Optional on receipts saved by earlier versions.
     package var parentInode: UInt64?
     package var trashModified: FolderTrashStamp.Time?
+    package var trashParentInode: UInt64?
 }
 
 /// A receipt for folders moved from the Disk Map. Saved before anything moves; Restore reads it back.
@@ -172,9 +173,9 @@ public actor FolderTrashEngine {
     /// Room's own folder: it, what is in it and what holds it never move.
     private let records: URL
     private let trash: @Sendable (URL) throws -> URL
+    private let usesSystemTrash: Bool
     private let now: @Sendable () -> Date
-    /// Receipts from this launch, so Restore works even when a write failed.
-    private var recent: [UUID: FolderTrashReceipt] = [:]
+    private static let session = RoomReceiptSession<FolderTrashReceipt>()
 
     public init(home: URL = FileManager.default.homeDirectoryForCurrentUser, directory: URL, records: URL? = nil,
                 trash: (@Sendable (URL) throws -> URL)? = nil, now: @escaping @Sendable () -> Date = Date.init) {
@@ -182,6 +183,7 @@ public actor FolderTrashEngine {
         self.home = home.standardizedFileURL.resolvingSymlinksInPath()
         self.directory = directory
         self.records = (records ?? directory).standardizedFileURL.resolvingSymlinksInPath()
+        self.usesSystemTrash = trash == nil
         self.trash = trash ?? { url in
             var result: NSURL?
             try FileManager.default.trashItem(at: url, resultingItemURL: &result)
@@ -510,6 +512,9 @@ public actor FolderTrashEngine {
             FolderTrashItem(originalPath: $0.url.standardizedFileURL.path, trashPath: nil, bytes: $0.bytes,
                             device: $0.device, inode: $0.inode, status: .pending, message: nil)
         }, origin: origin)
+        let id = receipt.id
+        guard Self.session.begin(id) else { throw FolderTrashError.receiptNotSaved }
+        defer { Self.session.end(id) }
         // The receipt exists before anything moves, so an interrupted move can still be traced. No receipt, no move.
         do { try save(receipt) } catch { throw FolderTrashError.receiptNotSaved }
         #if !ROOM_APP_STORE
@@ -549,6 +554,7 @@ public actor FolderTrashEngine {
             do {
                 receipt.items[index].parentInode = Self.identity(of: url.deletingLastPathComponent())?.inode
                 let destination = try trash(url)
+                receipt.items[index].trashParentInode = Reclaim.rootStatus(destination.deletingLastPathComponent().roomWithoutSystemAliases)?.st_ino
                 receipt.items[index].trashModified = readSortStat(destination.path).map { Self.stampTime($0.st_mtimespec) }
                 receipt.items[index].trashPath = destination.path
                 receipt.items[index].status = .trashed
@@ -561,26 +567,65 @@ public actor FolderTrashEngine {
             }
             do { try save(receipt) } catch { receipt.receiptWriteFailed = true }
         }
-        do { try save(receipt) } catch { receipt.receiptWriteFailed = true }
-        recent[receipt.id] = receipt
-        return receipt
+        return finish(receipt)
     }
 
     /// Puts trashed folders back when the Trash item is still the same folder and nothing has taken its place.
     package func recoveryOptions(_ receipt: FolderTrashReceipt) -> [String: RoomRestoreState] {
         var result: [String: RoomRestoreState] = [:]
         for item in receipt.items where item.status == .trashed {
-            result[item.originalPath] = recoveryOption(item)
+            if Task.isCancelled { break }
+            result[item.originalPath] = recoveryOption(item).observing(
+                item.trashPath.map { Self.presence(item, trashPath: $0) } ?? .unobservable)
         }
         return result
     }
 
+    private func currentReceipt(_ id: UUID) -> FolderTrashReceipt? {
+        Self.session.unsaved(in: directory)[id] ?? load(id).map(Self.interrupted)
+    }
+
+    package func verifiedTrashURL(receiptID: UUID, item: FolderTrashItem) -> URL? {
+        guard !Task.isCancelled, !Self.session.isWriting(receiptID), let receipt = currentReceipt(receiptID),
+              RoomRestoreScope.only([item]).indices(in: receipt.items, key: \.originalPath, path: \.originalPath,
+                                                     status: \.status) != nil else { return nil }
+        return verifiedSource(item)
+    }
+
+    private func verifiedSource(_ item: FolderTrashItem) -> URL? {
+        guard let path = item.trashPath, path.hasPrefix("/"), !path.utf8.contains(0) else { return nil }
+        let url = URL(fileURLWithPath: path, isDirectory: false)
+        guard url.roomLexicallyNormalized.path == path else { return nil }
+        if usesSystemTrash {
+            let bin = home.appendingPathComponent(".Trash", isDirectory: true).roomWithoutSystemAliases
+            guard url.deletingLastPathComponent().roomWithoutSystemAliases.path == bin.path else { return nil }
+        }
+        return Reclaim.withParent(of: url.roomWithoutSystemAliases) { parent, name in
+            Self.matchesSource(item, parent: parent, name: name) ? url : nil
+        }
+    }
+
+    private nonisolated static func matchesDirectory(_ fd: Int32, device: UInt64, inode: UInt64?) -> Bool {
+        var info = stat()
+        return fstat(fd, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR
+            && UInt64(UInt32(bitPattern: info.st_dev)) == device
+            && (inode == nil || info.st_ino == inode)
+    }
+
+    private nonisolated static func matchesSource(_ item: FolderTrashItem, parent: Int32, name: UnsafePointer<CChar>) -> Bool {
+        var info = stat()
+        return matchesDirectory(parent, device: item.device, inode: item.trashParentInode)
+            && fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) == 0
+            && (info.st_mode & S_IFMT == S_IFDIR || info.st_mode & S_IFMT == S_IFREG)
+            && info.st_flags & UInt32(SF_DATALESS) == 0 && info.st_uid == getuid()
+            && info.st_ino == item.inode && UInt64(UInt32(bitPattern: info.st_dev)) == item.device
+            && item.trashModified.map({ stampTime(info.st_mtimespec) == $0 }) != false
+    }
+
     private func recoveryOption(_ item: FolderTrashItem) -> RoomRestoreState {
-        guard let trash = item.trashPath,
-              let info = readSortStat(trash), info.st_ino == item.inode, UInt64(UInt32(bitPattern: info.st_dev)) == item.device,
-              info.st_mode & S_IFMT != S_IFLNK, info.st_flags & UInt32(SF_DATALESS) == 0,
-              item.trashModified.map({ Self.stampTime(info.st_mtimespec) == $0 }) != false else { return .unavailable }
-        let destination = URL(fileURLWithPath: item.originalPath)
+        guard verifiedSource(item) != nil, item.originalPath.hasPrefix("/"), !item.originalPath.utf8.contains(0) else { return .unavailable }
+        let destination = URL(fileURLWithPath: item.originalPath, isDirectory: false)
+        guard destination.roomLexicallyNormalized.path == item.originalPath else { return .unavailable }
         let parent = destination.deletingLastPathComponent().standardizedFileURL
         guard parent.resolvingSymlinksInPath().path == parent.path, Self.protection(for: parent, home: home) != .outsideHome,
               let current = readSortStat(parent.path), current.st_mode & S_IFMT == S_IFDIR,
@@ -591,13 +636,18 @@ public actor FolderTrashEngine {
         return errno == ENOENT ? .ready : .unavailable
     }
 
-    public func restore(receiptID: UUID) -> FolderTrashReceipt? {
-        guard var receipt = recent[receiptID] ?? load(receiptID).map(Self.interrupted) else { return nil }
-        for index in receipt.items.indices where receipt.items[index].status == .trashed {
+    public func restore(receiptID: UUID, scope: RoomRestoreScope<FolderTrashItem> = .all) -> FolderTrashReceipt? {
+        guard Self.session.begin(receiptID) else { return nil }
+        defer { Self.session.end(receiptID) }
+        guard var receipt = currentReceipt(receiptID),
+              let indices = scope.indices(in: receipt.items, key: \.originalPath, path: \.originalPath, status: \.status)
+        else { return nil }
+        for index in indices {
+            if Task.isCancelled { break }
             let item = receipt.items[index]
             guard let trashPath = item.trashPath else { continue }
-            let source = URL(fileURLWithPath: trashPath)
-            let destination = URL(fileURLWithPath: item.originalPath)
+            let source = URL(fileURLWithPath: trashPath, isDirectory: false)
+            let destination = URL(fileURLWithPath: item.originalPath, isDirectory: false)
             let option = recoveryOption(item)
             guard option == .ready else {
                 receipt.items[index].message = option == .occupied
@@ -605,35 +655,45 @@ public actor FolderTrashEngine {
                     : "The item or its original folder changed or is unavailable. Check Trash in Finder."
                 continue
             }
-            do {
-                try FileManager.default.moveItem(at: source, to: destination)
+            // Keep both checked parents open through the same-volume rename.
+            // A file arriving after the preview still wins the destination.
+            let moved = Reclaim.withParent(of: source.roomWithoutSystemAliases) { from, name in
+                Reclaim.withParent(of: destination.roomWithoutSystemAliases) { to, original in
+                    guard Self.matchesDirectory(to, device: item.device, inode: item.parentInode),
+                          Self.matchesSource(item, parent: from, name: name), !Task.isCancelled else { return false }
+                    return renameatx_np(from, name, to, original, UInt32(RENAME_EXCL)) == 0
+                }
+            }
+            if moved == true {
                 receipt.items[index].status = .restored
                 receipt.items[index].message = nil
-            } catch {
-                receipt.items[index].message = "Room could not put it back. It is still in Trash."
+            } else {
+                receipt.items[index].message = "Room could not put it back. Check Trash in Finder."
             }
         }
+        return finish(receipt)
+    }
+
+    private func finish(_ value: FolderTrashReceipt) -> FolderTrashReceipt {
+        var receipt = value
+        receipt.receiptWriteFailed = false
         do { try save(receipt) } catch { receipt.receiptWriteFailed = true }
-        recent[receipt.id] = receipt
+        Self.session.finish(receipt, in: directory, saved: !receipt.receiptWriteFailed)
         return receipt
     }
 
     public func history() -> [FolderTrashReceipt] {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-        let saved = files.filter { $0.pathExtension == "json" }
-            .compactMap { try? JSONDecoder().decode(FolderTrashReceipt.self, from: Data(contentsOf: $0)) }
-            .map(Self.interrupted)
-        let records = Dictionary(saved.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return records.merging(recent) { _, live in live }.values.sorted { $0.date > $1.date }
+        var records = Self.session.unsaved(in: directory)
+        for file in files where file.pathExtension == "json" {
+            guard let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent),
+                  records[id] == nil, let saved = load(id) else { continue }
+            records[id] = Self.interrupted(saved)
+        }
+        return records.values.filter { !Self.session.isWriting($0.id) }.sorted { $0.date > $1.date }
     }
 
-    /// Where each receipt's things are now. A receipt Room cannot be sure about is left out.
-    package func standings() -> [UUID: RoomTrashObservation] {
-        Dictionary(history().compactMap { receipt in Self.observation(receipt).map { (receipt.id, $0) } },
-                   uniquingKeysWith: { first, _ in first })
-    }
-
-    nonisolated static func observation(_ receipt: FolderTrashReceipt) -> RoomTrashObservation? {
+    package nonisolated static func observation(_ receipt: FolderTrashReceipt) -> RoomTrashObservation? {
         RoomTrashPresence.observation(receipt.items.compactMap { item in
             switch item.status {
             case .restored: return (item.bytes, .putBack)
@@ -644,13 +704,23 @@ public actor FolderTrashEngine {
     }
 
     private nonisolated static func presence(_ item: FolderTrashItem, trashPath: String) -> RoomTrashItemState {
-        switch RoomTrashProbe.stat(URL(fileURLWithPath: trashPath)) {
-        case .failed: return .unknown
-        case .object(let device, let inode, _) where device == item.device && inode == item.inode: return .present
-        case .object, .missing:
-            guard RoomTrashProbe.sameDisk(at: URL(fileURLWithPath: item.originalPath), device: item.device) else { return .unknown }
-            return isStillThere(item) ? .putBack : .gone
+        guard trashPath.hasPrefix("/"), !trashPath.utf8.contains(0) else { return .unknown }
+        let url = URL(fileURLWithPath: trashPath, isDirectory: false)
+        guard url.roomLexicallyNormalized.path == trashPath else { return .unknown }
+        let present: Bool? = Reclaim.withParent(of: url.roomWithoutSystemAliases) { parent, name in
+            guard matchesDirectory(parent, device: item.device, inode: item.trashParentInode) else { return nil }
+            var info = stat()
+            if fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) == 0 {
+                return info.st_ino == item.inode && UInt64(UInt32(bitPattern: info.st_dev)) == item.device
+            }
+            return errno == ENOENT ? false : nil
         }
+        guard let present else { return .unknown }
+        if present { return .present }
+        let original = URL(fileURLWithPath: item.originalPath, isDirectory: false)
+        guard RoomTrashProbe.sameDisk(at: original, device: item.device) else { return .unknown }
+        guard isStillThere(item) else { return .gone }
+        return FileIdentity.scanRoot(original)?.inode == item.inode ? .putBack : .unknown
     }
 
     /// An item still pending here was never answered for: Room quit during the move. Say what the disk shows.
@@ -786,6 +856,9 @@ public actor FolderTrashEngine {
 
     private func load(_ id: UUID) -> FolderTrashReceipt? {
         let url = directory.appendingPathComponent(id.uuidString + ".json")
-        return (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(FolderTrashReceipt.self, from: $0) }
+        guard let info = readSortStat(url.path), info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
+              let data = try? Data(contentsOf: url), let receipt = try? JSONDecoder().decode(FolderTrashReceipt.self, from: data),
+              receipt.id == id else { return nil }
+        return receipt
     }
 }

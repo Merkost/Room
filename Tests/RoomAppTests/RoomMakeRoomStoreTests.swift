@@ -167,6 +167,118 @@ import Testing
         #expect(reloaded.summary.badge == 0)
     }
 
+    @Test(arguments: [false, true])
+    func adoptingAPartialReceiptCountsOnlyTheBytesStillWaiting(previouslyAdopted: Bool) async throws {
+        let directory = Self.temp()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = directory.appendingPathComponent("cache", isDirectory: true)
+        let trash = directory.appendingPathComponent("fixture-trash", isDirectory: true)
+        for location in [cache, trash] { try FileManager.default.createDirectory(at: location, withIntermediateDirectories: true) }
+        for name in ["one", "two"] { try Data(repeating: 1, count: 4096).write(to: cache.appendingPathComponent(name)) }
+        let configuration = CacheConfiguration(roots: [.init(id: "fixture", title: "Fixture", subtitle: "", symbol: "archivebox",
+            category: "developer", url: cache, consequence: "Can rebuild", minimumAge: 0)], homeDirectory: directory)
+        let engine = CacheEngine(configuration: configuration, activityDirectory: directory.appendingPathComponent("activity"),
+            processProvider: { [] }, fixtureTrashDirectory: trash, trashProvider: { file in
+                let url = trash.appendingPathComponent(file.lastPathComponent)
+                try FileManager.default.moveItem(at: file, to: url)
+                return url
+            })
+        let scan = await engine.scan()
+        let move = await engine.clean(entryIDs: Set(scan.eligibleEntries.map(\.id)))
+        try #require(move.trashedCount == 2)
+        let result = await engine.restore(receiptID: move.id, scope: .only([move.items[0]]))
+        try #require(result.restoredCount == 1)
+        let partial = result.receipt
+        let state = RoomStateStore(directory: directory.appendingPathComponent("State"))
+        if previouslyAdopted {
+            let old = try #require(RoomMakeRoomEntry.adopted(receiptID: partial.id, movedAt: partial.date,
+                movedBytes: partial.trashedBytes, itemCount: partial.trashedCount))
+            try await state.write([old], to: .ledger, generation: 0)
+        }
+        let store = RoomMakeRoomStore(state: state, home: directory, sample: {
+            RoomCapacitySample(freeBytes: 100_000_000, device: 1, at: .now)
+        })
+        await store.updateReceipts([partial])
+        #expect(store.summary.stillInTrashBytes == 0)
+        await store.checkNow()
+        let entry = try #require(store.entry(for: partial.id))
+        #expect(entry.itemCount == 2 && entry.movedBytes == move.trashedBytes)
+        #expect(entry.stillInTrashBytes == partial.trashedBytes)
+        #expect(entry.restoredBytes + entry.stillInTrashBytes == move.trashedBytes)
+        #expect(store.summary.stillInTrashBytes == partial.trashedBytes && store.summary.madeBytes == 0)
+        let persisted = try #require(await state.load([RoomMakeRoomEntry].self, from: .ledger).value?.first)
+        #expect(persisted.id == entry.id && persisted.itemCount == entry.itemCount)
+        #expect(persisted.restoredBytes == entry.restoredBytes && persisted.stillInTrashBytes == entry.stillInTrashBytes)
+        let reopened = RoomMakeRoomStore(state: RoomStateStore(directory: directory.appendingPathComponent("State")),
+                                         home: directory, sample: { .init(freeBytes: 100_000_000, device: 1, at: .now) })
+        await reopened.updateReceipts([partial])
+        await reopened.checkNow()
+        #expect(reopened.summary.stillInTrashBytes == partial.trashedBytes)
+        await reopened.updateReceipts([])
+        #expect(reopened.summary.stillInTrashBytes == 0)
+        await reopened.checkNow()
+        #expect(reopened.summary.stillInTrashBytes == 0 && reopened.summary.madeBytes == 0)
+        #expect(reopened.entry(for: partial.id)?.stage == .unobservable)
+        #expect(reopened.entries.first?.stillInTrashBytes == partial.trashedBytes)
+        await reopened.updateReceipts([partial])
+        #expect(reopened.summary.stillInTrashBytes == 0)
+        await reopened.checkNow()
+        #expect(reopened.summary.stillInTrashBytes == partial.trashedBytes)
+    }
+
+    @Test func receiptLookupFollowsReplacementsReorderingAndRestores() async throws {
+        let directory = Self.temp()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RoomMakeRoomStore(state: RoomStateStore(directory: directory), home: directory, sample: {
+            RoomCapacitySample(freeBytes: 100_000_000, device: 1, at: .now)
+        })
+        let a = Self.receipt(bytes: 2_000_000), b = Self.receipt(bytes: 5_000_000)
+        #expect(store.entry(for: a.id) == nil)
+        await store.recordMove(receipt: a)
+        #expect(store.entry(for: a.id)?.movedBytes == a.movedBytes)
+        #expect(store.entry(for: b.id) == nil)
+        await store.recordMove(receipt: b)
+        #expect(store.entry(for: b.id)?.movedBytes == b.movedBytes)
+        var updated = Self.receipt(id: a.id, bytes: 7_000_000)
+        await store.recordMove(receipt: updated)
+        #expect(store.entries.map(\.id) == [b.id, a.id])
+        #expect(store.entry(for: a.id)?.movedBytes == updated.movedBytes)
+        #expect(store.entry(for: b.id)?.movedBytes == b.movedBytes)
+        updated.items[0].status = .restored
+        await store.updateReceipts([updated, b])
+        await store.checkNow()
+        #expect(store.entry(for: a.id)?.stage == .restored)
+        #expect(store.entry(for: b.id)?.movedBytes == b.movedBytes)
+    }
+
+    @Test func aReceiptChangeDuringAProbeFinishesWithFreshTotals() async throws {
+        let directory = Self.temp()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let calls = Mutex(0)
+        let stream = AsyncStream<Void>.makeStream()
+        let resume = AsyncStream<Void>.makeStream()
+        let store = RoomMakeRoomStore(state: RoomStateStore(directory: directory), home: directory, sample: {
+            let count = calls.withLock { $0 += 1; return $0 }
+            if count == 1 {
+                stream.continuation.yield(())
+                for await _ in resume.stream { break }
+            }
+            return RoomCapacitySample(freeBytes: 100_000_000, device: 1, at: .now)
+        })
+        var receipt = Self.receipt()
+        await store.updateReceipts([receipt])
+        let first = Task { await store.checkNow() }
+        for await _ in stream.stream { break }
+        receipt.items[0].status = .restored
+        await store.updateReceipts([receipt])
+        resume.continuation.finish()
+        await store.checkNow()
+        await first.value
+        #expect(store.latest?.stage == .restored)
+        #expect(store.latest?.stillInTrashBytes == 0)
+        #expect(calls.withLock { $0 } == 2)
+    }
+
     @Test func overlappingChecksTakeOnlyOneSample() async throws {
         let directory = Self.temp()
         defer { try? FileManager.default.removeItem(at: directory) }

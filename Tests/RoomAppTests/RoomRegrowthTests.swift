@@ -18,7 +18,7 @@ struct RoomRegrowthTests {
     private func seen(_ bytes: Int64, inode: UInt64 = 2) -> RoomRegrowth.Seen { .init(bytes: bytes, identity: identity(inode)) }
 
     private func receipt(_ path: String, bytes: Int64, at date: Date, restored: Bool = false) -> RoomActivity {
-        let item = RoomActivityItem(id: UUID(), name: "Cache", path: path, message: "", isRestored: restored,
+        let item = RoomActivityItem(name: "Cache", path: path, message: "", isRestored: restored,
                                     canRestore: true, bytes: bytes, identity: identity(1))
         return RoomActivity(id: UUID(), date: date, bytes: bytes, itemCount: 1, restoredCount: restored ? 1 : 0,
                             errorCount: 0, canRestore: true, title: "Caches", details: [item])
@@ -126,8 +126,8 @@ struct RoomRegrowthTests {
         let a = "/Users/example/Library/Caches/A", b = "/Users/example/Library/Caches/B"
         let first = RoomActivity(id: UUID(), date: start, bytes: 2 * gb, itemCount: 2, restoredCount: 0, errorCount: 0,
                                  canRestore: true, title: "Caches", details: [
-                                     RoomActivityItem(id: UUID(), name: "A", path: a, message: "", isRestored: false, canRestore: true, bytes: gb),
-                                     RoomActivityItem(id: UUID(), name: "B", path: b, message: "", isRestored: false, canRestore: true, bytes: gb)])
+                                     RoomActivityItem(name: "A", path: a, message: "", isRestored: false, canRestore: true, bytes: gb),
+                                     RoomActivityItem(name: "B", path: b, message: "", isRestored: false, canRestore: true, bytes: gb)])
         let later = start.addingTimeInterval(5 * 86_400)
         store.record([RoomRegrowth(path: b, movedAt: start, movedBytes: gb, seenAt: start.addingTimeInterval(3 * 86_400), seenBytes: gb),
                       RoomRegrowth(path: a, movedAt: later, movedBytes: gb, seenAt: later.addingTimeInterval(86_400), seenBytes: gb)],

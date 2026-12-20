@@ -209,6 +209,49 @@ struct StoreAnalysisRuntimeTests {
         #expect(try String(contentsOf: original, encoding: .utf8) == "fixture bytes remain identical")
     }
 
+    @Test func selectingOneItemRequestsOnlyItsParentAndExactTrashAccess() async throws {
+        let fixture = try StoreFixture()
+        defer { fixture.remove() }
+        let roots = try ["one", "two"].map { name in
+            CacheRoot(id: name, title: name, subtitle: "", symbol: "archivebox", category: "test",
+                      url: try fixture.directory(name), consequence: "Test", minimumAge: 0)
+        }
+        let first = try fixture.write("one/archive", "keep in Trash")
+        let second = try fixture.write("two/archive", "restore")
+        let trash = try fixture.directory("fixture-trash")
+        let activity = fixture.url("receipts")
+        func engine(_ roots: [CacheRoot]) -> CacheEngine {
+            CacheEngine(configuration: CacheConfiguration(roots: roots, homeDirectory: fixture.home),
+                activityDirectory: activity, processProvider: { [] }, fixtureTrashDirectory: trash,
+                trashProvider: { source in
+                    let destination = trash.appendingPathComponent(UUID().uuidString)
+                    try FileManager.default.moveItem(at: source, to: destination)
+                    return destination
+                })
+        }
+        let initial = engine(roots)
+        let scan = await initial.scan()
+        var receipt = await initial.clean(entryIDs: Set(scan.eligibleEntries.map(\.id)))
+        try #require(receipt.trashedCount == 2)
+        for index in receipt.items.indices { receipt.items[index].trashAccessBookmark = nil }
+        try JSONEncoder().encode(receipt).write(to: activity.appendingPathComponent(receipt.id.uuidString + ".json"), options: .atomic)
+        let selected = try #require(receipt.items.first { $0.originalURL.path == second.path })
+        let exact = try #require(selected.trashURL)
+        let other = try #require(receipt.items.first { $0.originalURL.path == first.path }?.trashURL)
+        let recovery = engine([roots[1]])
+        let scope = RoomRestoreScope.only([selected])
+        #expect(try await recovery.restoreAuthorizationLocations(receiptID: receipt.id, scope: scope).map(\.path) == [roots[1].url.path])
+        #expect(try await recovery.restoreTrashAuthorizationLocations(receiptID: receipt.id, scope: scope).map(\.path) == [exact.path])
+        let refused = await recovery.restore(receiptID: receipt.id, scope: scope, approvedTrashItems: [other])
+        #expect(refused.restoredCount == 0)
+        let retry = try #require(refused.receipt.items.first { $0.id == selected.id })
+        let restored = await recovery.restore(receiptID: receipt.id, scope: .only([retry]), approvedTrashItems: [exact])
+        #expect(restored.restoredCount == 1 && restored.receipt.trashedCount == 1)
+        #expect(try String(contentsOf: second, encoding: .utf8) == "restore")
+        #expect(try String(contentsOf: other, encoding: .utf8) == "keep in Trash")
+        #expect(!FileManager.default.fileExists(atPath: first.path))
+    }
+
     @Test("Trash approval preflight works after original-folder read access is removed")
     func trashPreflightWithoutOriginalAccess() async throws {
         let fixture = try StoreFixture()

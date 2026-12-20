@@ -361,7 +361,7 @@ struct RoomPlanningRegressionTests {
     @Test func receiptNeedsSameFolderAndAnAfterCleanupBaselineToClaimRegrowth() throws {
         let now = Date(timeIntervalSinceReferenceDate: 700_000_000)
         let home = URL(fileURLWithPath: "/Users/example", isDirectory: true)
-        let item = RoomActivityItem(id: UUID(), name: "Builds", path: "/Users/example/Builds", message: "",
+        let item = RoomActivityItem(name: "Builds", path: "/Users/example/Builds", message: "",
                                     isRestored: false, canRestore: true, bytes: 12 * gb, device: 14)
         func receipt(_ seconds: TimeInterval, restored: Bool = false) -> RoomActivity {
             .init(id: UUID(), date: now.addingTimeInterval(seconds), bytes: 12 * gb, itemCount: 1,

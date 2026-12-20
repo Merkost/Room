@@ -115,7 +115,7 @@ struct RoomProtectedSource: Identifiable, Sendable {
     let bytes: Int64
 }
 
-nonisolated struct RoomActivity: Identifiable, Sendable {
+nonisolated struct RoomActivity: Identifiable, Equatable, Sendable {
     let id: UUID
     let date: Date
     let bytes: Int64
@@ -131,10 +131,13 @@ nonisolated struct RoomActivity: Identifiable, Sendable {
     /// The title holds the person's own file names.
     var namesFiles = false
     let details: [RoomActivityItem]
+    /// Reuse the receipt's immutable array. A review never reconstructs an item from a label or a path.
+    var originals: RoomRestorePlan.Items?
 }
 
-nonisolated struct RoomActivityItem: Identifiable, Sendable {
-    let id: UUID
+nonisolated struct RoomActivityItem: Identifiable, Equatable, Sendable {
+    var cacheID: UUID?
+    var id: String { cacheID?.uuidString ?? path }
     let name: String
     let path: String
     let message: String

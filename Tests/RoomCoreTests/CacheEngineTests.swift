@@ -409,6 +409,161 @@ struct CacheEngineTests {
         #expect(try String(contentsOf: outside, encoding: .utf8) == "precious")
     }
 
+    @Test func restoringOneItemPreservesTheRestAcrossWindowsAndRelaunches() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let first = try fixture.write("cache/first", "first")
+        let second = try fixture.write("cache/second", "second")
+        _ = try fixture.write("cache/third", "third")
+        let window = fixture.engine()
+        let scan = await window.scan()
+        let receipt = await window.clean(entryIDs: Set(scan.eligibleEntries.map(\.id)))
+        try #require(receipt.trashedCount == 3)
+        let a = try #require(receipt.items.first { $0.originalURL.path == first.path })
+        let b = try #require(receipt.items.first { $0.originalURL.path == second.path })
+        let restored = await fixture.engine().restore(receiptID: receipt.id, scope: .only([a]))
+        #expect(restored.restoredCount == 1 && restored.skips.isEmpty)
+        #expect(try String(contentsOf: first, encoding: .utf8) == "first")
+        #expect(!FileManager.default.fileExists(atPath: second.path))
+        #expect(restored.receipt.items.first { $0.id == b.id } == b)
+        let later = await window.restore(receiptID: receipt.id, scope: .only([b]))
+        #expect(later.restoredCount == 1 && later.receipt.trashedCount == 1)
+        #expect(try String(contentsOf: second, encoding: .utf8) == "second")
+        let relaunched = fixture.engine()
+        let saved = try #require(await relaunched.history().first)
+        #expect(saved.items.filter { $0.status == .restored }.count == 2)
+        let repeatAttempt = await relaunched.restore(receiptID: receipt.id, scope: .only([a]))
+        #expect(repeatAttempt.restoredCount == 0 && !repeatAttempt.issues.isEmpty)
+        #expect(repeatAttempt.receipt.trashedCount == 1)
+        let rest = await relaunched.restore(receiptID: receipt.id)
+        #expect(rest.restoredCount == 1 && !rest.receipt.canRestore)
+    }
+
+    @Test func invalidOrAmbiguousSelectionsNeverBroadenOrChangeTheReceipt() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        _ = try fixture.write("cache/first", "first")
+        _ = try fixture.write("cache/second", "second")
+        let engine = fixture.engine()
+        let scan = await engine.scan()
+        let receipt = await engine.clean(entryIDs: Set(scan.eligibleEntries.map(\.id)))
+        try #require(receipt.trashedCount == 2)
+        let item = receipt.items[0]
+        var substituted = item
+        substituted.trashURL = receipt.items[1].trashURL
+        for selection in [[], [item, item], [substituted], [receipt.items[1], substituted]] {
+            let report = await engine.restore(receiptID: receipt.id, scope: .only(selection))
+            #expect(report.restoredCount == 0 && !report.issues.isEmpty)
+            #expect(report.receipt.items == receipt.items)
+            await #expect(throws: (any Error).self) {
+                try await engine.restoreAuthorizationLocations(receiptID: receipt.id, scope: .only(selection))
+            }
+        }
+        try fixture.tamper(receipt.id) { items in items.append(items[0]) }
+        let replayed = await engine.restore(receiptID: receipt.id, scope: .only([item]))
+        #expect(replayed.restoredCount == 0)
+        #expect(!FileManager.default.fileExists(atPath: item.originalURL.path))
+    }
+
+    @Test func failedFinalWriteSurvivesSwitchingFromScanToRecoveryEngine() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        _ = try fixture.write("cache/first", "cached")
+        _ = try fixture.write("cache/second", "cached")
+        let blocked = URL(fileURLWithPath: fixture.activity.path, isDirectory: false)
+        let scanner = CacheEngine(configuration: .init(roots: [fixture.root()], homeDirectory: fixture.base),
+            activityDirectory: fixture.activity, processProvider: { [] }, fixtureTrashDirectory: fixture.trash,
+            trashProvider: { url in
+                let destination = fixture.trash.appendingPathComponent(url.lastPathComponent)
+                try FileManager.default.moveItem(at: url, to: destination)
+                try FileManager.default.moveItem(at: fixture.activity, to: fixture.base.appendingPathComponent("parked"))
+                try Data("unwritable".utf8).write(to: blocked)
+                return destination
+            })
+        let ids = Set(await scanner.scan().eligibleEntries.map(\.id))
+        let receipt = await scanner.clean(entryIDs: ids)
+        try #require(receipt.finalWriteFailed && receipt.trashedCount == 1)
+        let moved = try #require(receipt.items.first { $0.status == .trashed })
+        let untouched = try #require(receipt.items.first { $0.failure == .receiptNotSaved })
+        #expect(try String(contentsOf: untouched.originalURL, encoding: .utf8) == "cached")
+        #expect(moved.trashFingerprint != nil && moved.trashIdentity != nil)
+        let recovery = fixture.engine()
+        #expect(await recovery.history() == [receipt])
+        #expect(await fixture.engine(activityDirectory: fixture.base.appendingPathComponent("elsewhere")).history().isEmpty)
+        try FileManager.default.removeItem(at: blocked)
+        let result = await recovery.restore(receiptID: receipt.id, scope: .only([moved]))
+        try #require(result.restoredCount == 1 && !result.receipt.finalWriteFailed)
+        #expect(try String(contentsOf: moved.originalURL, encoding: .utf8) == "cached")
+        #expect(await scanner.history().first?.items.first?.status == .restored)
+        try FileManager.default.removeItem(at: fixture.activity)
+        #expect(await scanner.history().isEmpty)
+    }
+
+    @Test func missingOrUnreadableHistoryNeverOffersAnOldRestore() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let file = try fixture.write("cache/first", "cached")
+        let engine = fixture.engine()
+        let ids = Set(await engine.scan().eligibleEntries.map(\.id))
+        let receipt = await engine.clean(entryIDs: ids)
+        let item = try #require(receipt.items.first)
+        let trash = try #require(item.trashURL)
+        let record = fixture.activity.appendingPathComponent(receipt.id.uuidString + ".json")
+        let saved = try Data(contentsOf: record)
+        #expect(await engine.history().map(\.id) == [receipt.id])
+        try FileManager.default.removeItem(at: record)
+        #expect(await engine.history().isEmpty)
+        #expect(await engine.restore(receiptID: receipt.id, scope: .only([item])).restoredCount == 0)
+        try saved.write(to: record)
+        #expect(await engine.history().map(\.id) == [receipt.id])
+        try Data("{".utf8).write(to: record, options: .atomic)
+        #expect(await engine.history().isEmpty)
+        #expect(await engine.restore(receiptID: receipt.id, scope: .only([item])).restoredCount == 0)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(try String(contentsOf: trash, encoding: .utf8) == "cached")
+    }
+
+    @Test func historyDistinguishesFinderRestoresFromMissingFiles() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        _ = try fixture.write("cache/first", "first")
+        _ = try fixture.write("cache/second", "second")
+        _ = try fixture.write("cache/third", "third")
+        let engine = fixture.engine()
+        let scan = await engine.scan()
+        let receipt = await engine.clean(entryIDs: Set(scan.eligibleEntries.map(\.id)))
+        try #require(receipt.trashedCount == 3)
+        let a = receipt.items[0], b = receipt.items[1], c = receipt.items[2]
+        try FileManager.default.moveItem(at: #require(a.trashURL), to: a.originalURL)
+        try FileManager.default.removeItem(at: #require(b.trashURL))
+        let options = await engine.recoveryOptions(receipt)
+        #expect(options[a.id] == .putBack)
+        #if ROOM_APP_STORE
+        // The sandbox may report a stale bookmark as inaccessible.
+        #expect(options[b.id] == .gone || options[b.id] == .unavailable || options[b.id] == .needsAccess)
+        #else
+        #expect(options[b.id] == .gone)
+        #endif
+        #expect(options[c.id] == .ready)
+    }
+
+    @Test func aSelectedCollisionDoesNotTryAnotherFile() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let first = try fixture.write("cache/first", "first")
+        let second = try fixture.write("cache/second", "second")
+        let engine = fixture.engine()
+        let scan = await engine.scan()
+        let receipt = await engine.clean(entryIDs: Set(scan.eligibleEntries.map(\.id)))
+        let item = try #require(receipt.items.first { $0.originalURL.path == first.path })
+        _ = try fixture.write("cache/first", "replacement")
+        let result = await engine.restore(receiptID: receipt.id, scope: .only([item]))
+        #expect(result.restoredCount == 0 && result.skips == [.occupied: 1])
+        #expect(try String(contentsOf: first, encoding: .utf8) == "replacement")
+        #expect(!FileManager.default.fileExists(atPath: second.path))
+        #expect(result.receipt.items.filter { $0.message != nil }.map(\.id) == [item.id])
+    }
+
     @Test("Receipts persist, restore protects new files, and retry restores the previous item")
     func persistenceAndRestoreCollision() async throws {
         let fixture = try Fixture()

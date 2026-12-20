@@ -45,6 +45,7 @@ final class RoomViewModel {
     private(set) var protectedSources: [RoomProtectedSource] = []
     private(set) var selection: Set<String> = []
     private(set) var activity: [RoomActivity] = []
+    @ObservationIgnored private var historyRevision: UInt64 = 0
     /// Sources the person put something back to lately. Room stops ticking them; they can still be ticked by hand.
     private(set) var putBack: Set<String> = []
     private(set) var isAfterRestore = false
@@ -60,6 +61,7 @@ final class RoomViewModel {
     private(set) var scanLocationCount = 0
     /// This model's own move, restore or rule change.
     private(set) var working = false
+    private(set) var activeRestore: (id: UUID, paths: Set<String>)?
     /// Folder moves, restores and sharing can outlive a window. Read the operation
     /// directly so commands and Quit see it before the next SwiftUI update.
     let folderTrash: RoomFolderTrashModel
@@ -154,7 +156,7 @@ final class RoomViewModel {
     private(set) var lastStoreMoveCompleted = false
     private(set) var lastStoreRestoreCompleted = false
 
-    private enum StoreReviewKey: Equatable { case cleanup(UUID, Set<UUID>), restore(UUID) }
+    private enum StoreReviewKey: Equatable { case cleanup(UUID, Set<UUID>), restore(RoomRestorePlan) }
     var approvedStoreFolderCount: Int { fileAccess.folders.count }
     var storeAccessRevision: [String] { fileAccess.folders.map { $0.id + ":" + $0.url.path }.sorted() }
     var npmBatch: NPMDiscoveryCoverage? { lastScanned != nil ? report?.npmDiscovery : nil }
@@ -175,9 +177,8 @@ final class RoomViewModel {
         return storeReviewKey == .cleanup(report.id, entryIDs) && storeReview.allGranted
             && !isWorking && !isScanning && !isPreparingStoreReview
     }
-    var canRunStoreRestore: Bool {
-        guard let key = storeReviewKey, case .restore = key else { return false }
-        return storeReview.allGranted && !isWorking && !isScanning && !isPreparingStoreReview
+    func canRunStoreRestore(_ plan: RoomRestorePlan) -> Bool {
+        storeReviewKey == .restore(plan) && storeReview.allGranted && !isWorking && !isScanning && !isPreparingStoreReview
     }
     #endif
 
@@ -938,13 +939,34 @@ final class RoomViewModel {
     }
 
     func restore(record: RoomActivity) async {
-        guard !isWorking, !isScanning, record.canRestore else { return }
+        guard let plan = record.restorePlan else { return }
+        await restore(plan: plan)
+    }
+
+    @discardableResult
+    func restore(plan: RoomRestorePlan) async -> RoomRestoreOutcome? {
+        guard !isWorking, !isScanning, plan.count > 0 else { return nil }
+        // Avoid flashing a spinner for a fast rename. Verifying a large cache
+        // can take longer, so mark only the rows the person asked to put back.
+        let progress = Task {
+            try await Task.sleep(for: .milliseconds(220))
+            try Task.checkCancellation()
+            let paths: Set<String> = switch plan.items {
+            case .caches(let items): Set(items.map(\.originalURL.path))
+            case .folders(let items): Set(items.map(\.originalPath))
+            }
+            activeRestore = (plan.id, paths)
+        }
+        defer { progress.cancel(); activeRestore = nil }
+        errorMessage = nil
         operationAlert = nil
+        guard case .caches(let requested) = plan.items else { return await restoreFolders(plan) }
+        let scope = RoomRestoreScope.only(requested)
         #if ROOM_APP_STORE
         lastStoreRestoreCompleted = false
-        guard storeReviewKey == .restore(record.id), canRunStoreRestore else {
+        guard canRunStoreRestore(plan) else {
             errorMessage = RoomStoreAccessError.approvalRequired.localizedDescription
-            return
+            return nil
         }
         let scopes = beginStoreReadAccess()
         #endif
@@ -963,29 +985,32 @@ final class RoomViewModel {
             let originalParents = storeReview.locations.filter { !storeReview.trashPaths.contains($0.path) }
             operationEngine = usesInjectedEngine ? recoveryEngine : Self.makeStoreEngine(
                 approvedFolders: fileAccess.folders.map(\.url), restoreParents: originalParents)
-            let parents = try await operationEngine.restoreAuthorizationLocations(receiptID: record.id)
-            let fallbackItems = try await operationEngine.restoreTrashAuthorizationLocations(receiptID: record.id)
+            let parents = try await operationEngine.restoreAuthorizationLocations(receiptID: plan.id, scope: scope)
+            let fallbackItems = try await operationEngine.restoreTrashAuthorizationLocations(receiptID: plan.id, scope: scope)
             guard Set(fallbackItems.map(\.path)).isSubset(of: storeReview.trashPaths) else { throw RoomStoreAccessError.reviewChanged }
             let reviewedTrash = storeReview.locations.filter { storeReview.trashPaths.contains($0.path) }
             try storeReview.validate(exactly: parents + reviewedTrash)
-        } catch { errorMessage = error.localizedDescription; return }
+        } catch {
+            errorMessage = error.localizedDescription
+            await refreshHistory()
+            return nil
+        }
         await cachesCheckStore.invalidateBeforeFileChange(at: Date())
-        let result = await operationEngine.restore(receiptID: record.id, approvedTrashItems: storeReview.approvedTrashItems)
+        let result = await operationEngine.restore(receiptID: plan.id, scope: scope, approvedTrashItems: storeReview.approvedTrashItems)
         lastStoreRestoreCompleted = result.restoredCount > 0
         #else
         await cachesCheckStore.invalidateBeforeFileChange(at: Date())
-        let result = await recoveryEngine.restore(receiptID: record.id)
+        let result = await recoveryEngine.restore(receiptID: plan.id, scope: scope)
         #endif
         let outcome = RoomRestoreOutcome(restored: result.restoredCount, skipped: result.skips)
-        if let toast = outcome.toast {
-            activityCenter?.clear(.makeRoom)
-            activityCenter?.post(.ok(sentence: toast), from: .restore)
-        }
-        operationAlert = outcome.alert
+        reportRestore(outcome)
         if result.restoredCount == 0 && !result.issues.isEmpty {
             errorMessage = result.issues.prefix(4).map(\.message).joined(separator: "\n\n")
         }
         if result.restoredCount > 0 {
+            if result.receipt.finalWriteFailed {
+                errorMessage = "Room couldn’t save the updated receipt. Check History before you quit."
+            }
             report = nil
             selection = []
             excludedEntryIDs = []
@@ -994,12 +1019,83 @@ final class RoomViewModel {
             isAfterRestore = true
         }
         await refreshHistory()
-        let previouslyRestored = Set(record.details.filter(\.isRestored).map(\.id))
-        let restoredAt = Date.now
-        for item in result.receipt.items where item.status == .restored && !previouslyRestored.contains(item.id) {
-            await mapStore?.markChanged(under: item.originalURL, at: restoredAt)
+        if result.restoredCount > 0 {
+            let ids = Set(requested.map(\.id))
+            let restoredAt = Date.now
+            for item in result.receipt.items where item.status == .restored && ids.contains(item.id) {
+                await mapStore?.markChanged(under: item.originalURL, at: restoredAt)
+            }
         }
         await makeRoomStore?.checkNow()
+        return outcome
+    }
+
+    private func restoreFolders(_ plan: RoomRestorePlan) async -> RoomRestoreOutcome? {
+        guard case .folders(let targets) = plan.items, folderTrash.canMove else { return nil }
+        guard let result = await folderTrash.restore(plan) else {
+            errorMessage = "This receipt changed. Open History and choose the items again."
+            return nil
+        }
+        let paths = Set(targets.map(\.originalPath))
+        let restored = result.items.filter { $0.status == .restored && paths.contains($0.originalPath) }
+        let skipped = targets.count - restored.count
+        let outcome = RoomRestoreOutcome(restored: restored.count, skipped: skipped > 0 ? [.other: skipped] : [:])
+        reportRestore(outcome)
+        if restored.isEmpty {
+            operationAlert = nil
+            errorMessage = result.items.first { paths.contains($0.originalPath) }?.message
+                ?? "Room couldn’t put these items back. Check Trash in Finder."
+        } else if result.receiptWriteFailed {
+            errorMessage = "Room couldn’t save the updated receipt. Check History before you quit."
+        }
+        let restoredAt = Date.now
+        for item in restored {
+            await mapStore?.markChanged(under: URL(fileURLWithPath: item.originalPath), at: restoredAt)
+        }
+        return outcome
+    }
+
+    private func reportRestore(_ outcome: RoomRestoreOutcome) {
+        if let toast = outcome.toast {
+            activityCenter?.clear(.makeRoom)
+            activityCenter?.post(.ok(sentence: toast), from: .restore)
+        }
+        operationAlert = outcome.alert
+    }
+
+    func revealHistoryItem(_ item: RoomActivityItem, in receipt: RoomActivity,
+                           hidden: () -> Bool = { RoomHideControl.shared.state.isOn },
+                           show: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }) async -> Bool {
+        guard !hidden(), !isWorking, !Task.isCancelled else { return false }
+        #if ROOM_APP_STORE
+        let scopes = fileAccess.folders.compactMap { folder -> (URL, Bool)? in
+            guard item.path.hasPrefix(folder.url.path + "/") else { return nil }
+            return (folder.url, folder.url.startAccessingSecurityScopedResource())
+        }
+        defer { Self.endStoreReadAccess(scopes) }
+        #endif
+        let verified: URL?
+        if item.wasPutBack {
+            verified = await receipt.verifiedRestoredURL(for: item)
+        } else {
+            guard item.canShowInTrash, receipt.details.contains(item) else { return false }
+            switch receipt.originals {
+            case .caches(let items):
+                guard let saved = items.first(where: { $0.id == item.cacheID && $0.originalURL.path == item.path }) else { return false }
+                verified = await recoveryEngine.verifiedTrashURL(receiptID: receipt.id, item: saved)
+            case .folders(let items):
+                guard let saved = items.first(where: { $0.originalPath == item.path }) else { return false }
+                verified = await folderTrash.verifiedTrashURL(receiptID: receipt.id, item: saved)
+            case nil: return false
+            }
+        }
+        guard let url = verified, !hidden(), !isWorking, !Task.isCancelled else { return false }
+        #if ROOM_APP_STORE
+        let scoped = !item.wasPutBack && url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        #endif
+        show(url)
+        return true
     }
 
     func reveal(source: RoomSource) {
@@ -1343,17 +1439,15 @@ final class RoomViewModel {
     }
     #endif
 
-    private static func receiptTitle(_ receipt: ActivityReceipt) -> String {
-        let moved = receipt.items.filter { $0.status == .trashed || $0.status == .restored }
-        return RoomReceiptName.make(moved.map { (name: source($0), bytes: $0.byteCount) }) ?? "Cleanup needs review"
-    }
-
-    private static func source(_ item: ActivityItem) -> String {
+    nonisolated private static func source(_ item: ActivityItem) -> String {
         familyTitle(familyID(item.rootID), fallback: item.rootID.hasPrefix(CacheRoot.appCachePrefix)
             ? item.originalURL.lastPathComponent : item.originalURL.deletingLastPathComponent().lastPathComponent)
     }
 
     func refreshHistory() async {
+        guard !Task.isCancelled else { return }
+        historyRevision &+= 1
+        let revision = historyRevision
         #if DEBUG
         if let debugActivity { activity = debugActivity; return }
         #endif
@@ -1362,32 +1456,43 @@ final class RoomViewModel {
         let scopes = beginStoreReadAccess()
         defer { Self.endStoreReadAccess(scopes) }
         #endif
-        let receipts = await recoveryEngine.history()
+        let current = recoveryEngine
+        let receipts = await current.history()
+        guard revision == historyRevision, !Task.isCancelled else { return }
         await makeRoomStore?.updateReceipts(receipts)
-        var availability: [UUID: RoomRestoreState] = [:]
-        for receipt in receipts where receipt.canRestore {
-            guard !Task.isCancelled else { return }
-            let options = await recoveryEngine.recoveryOptions(receipt)
-            availability.merge(options, uniquingKeysWith: { _, next in next })
+        guard revision == historyRevision, let rows = await Self.present(receipts, engine: current),
+              revision == historyRevision, !Task.isCancelled else { return }
+        activity = rows
+    }
+
+    @concurrent private static func present(_ receipts: [ActivityReceipt], engine: CacheEngine) async -> [RoomActivity]? {
+        var rows: [RoomActivity] = []
+        for receipt in receipts {
+            guard !Task.isCancelled else { return nil }
+            let availability = receipt.canRestore ? await engine.recoveryOptions(receipt) : [:]
+            var restored = 0, failed = 0
+            var moved: [(name: String, bytes: Int64)] = []
+            var details: [RoomActivityItem] = []
+            details.reserveCapacity(receipt.items.count)
+            for item in receipt.items {
+                guard !Task.isCancelled else { return nil }
+                let source = Self.source(item)
+                if item.status == .trashed || item.status == .restored {
+                    moved.append((source, item.byteCount))
+                    if item.status == .restored { restored += 1 }
+                } else { failed += 1 }
+                details.append(RoomActivityItem(cacheID: item.id, name: item.originalURL.lastPathComponent, path: item.originalURL.path,
+                    message: item.message ?? (item.status == .trashed ? "In Trash" : item.status == .restored ? "Restored" : "Not moved"),
+                    isRestored: item.status == .restored, canRestore: item.status == .trashed, bytes: item.byteCount,
+                    source: source, device: item.originalIdentity.device, restoreState: availability[item.id],
+                    identity: item.originalIdentity))
+            }
+            rows.append(RoomActivity(id: receipt.id, date: receipt.date, bytes: receipt.movedBytes,
+                itemCount: receipt.items.count, restoredCount: restored, errorCount: max(failed, receipt.issues.count),
+                canRestore: receipt.canRestore, title: RoomReceiptName.make(moved) ?? "Cleanup needs review",
+                details: details, originals: .caches(receipt.items)))
         }
-        activity = receipts.map { receipt in
-            let restored = receipt.items.filter { $0.status == .restored }.count
-            let failed = receipt.items.filter { $0.status == .failed || $0.status == .pending }.count
-            return RoomActivity(
-                id: receipt.id, date: receipt.date,
-                bytes: receipt.items.filter { $0.status == .trashed || $0.status == .restored }.reduce(0) { $0 + $1.byteCount },
-                itemCount: receipt.items.count, restoredCount: restored,
-                errorCount: max(failed, receipt.issues.count), canRestore: receipt.canRestore,
-                title: Self.receiptTitle(receipt),
-                details: receipt.items.map {
-                    RoomActivityItem(id: $0.id, name: $0.originalURL.lastPathComponent, path: $0.originalURL.path,
-                        message: $0.message ?? ($0.status == .trashed ? "In Trash" : $0.status == .restored ? "Restored" : "Not moved"),
-                        isRestored: $0.status == .restored, canRestore: $0.status == .trashed, bytes: $0.byteCount,
-                        source: Self.source($0), device: $0.originalIdentity.device, restoreState: availability[$0.id],
-                        identity: $0.originalIdentity)
-                }
-            )
-        }
+        return rows
     }
 
     #if ROOM_APP_STORE
@@ -1524,8 +1629,10 @@ final class RoomViewModel {
         postStoreApprovalNeeds()
     }
 
-    func prepareStoreRestoreReview(_ record: RoomActivity) async {
-        guard !isWorking, !isScanning, !isPreparingStoreReview, record.canRestore else { return }
+    func prepareStoreRestoreReview(_ plan: RoomRestorePlan) async {
+        guard !isWorking, !isScanning, !isPreparingStoreReview,
+              case .caches(let selected) = plan.items, !selected.isEmpty else { return }
+        let scope = RoomRestoreScope.only(selected)
         discardStoreReview()
         errorMessage = nil
         lastStoreRestoreCompleted = false
@@ -1535,14 +1642,13 @@ final class RoomViewModel {
         defer { Self.endStoreReadAccess(scopes); if token == storeReviewGeneration { isPreparingStoreReview = false } }
         if !usesInjectedEngine { recoveryEngine = Self.makeStoreEngine(approvedFolders: fileAccess.folders.map(\.url)) }
         do {
-            guard let receipt = await recoveryEngine.history().first(where: { $0.id == record.id }) else { throw RoomStoreAccessError.reviewChanged }
-            let items = receipt.items.filter { $0.status == .trashed }
+            let items = try await recoveryEngine.recoveryItems(receiptID: plan.id, scope: scope)
             let recordedParents = items.compactMap { item -> (url: URL, identity: FileIdentity)? in
                 guard let identity = item.originalParentIdentity else { return nil }
                 return (item.originalURL.deletingLastPathComponent(), identity)
             }
             let parentsWithoutIdentity = items.filter { $0.originalParentIdentity == nil }.map { $0.originalURL.deletingLastPathComponent() }
-            let fallbackURLs = try await recoveryEngine.restoreTrashAuthorizationLocations(receiptID: record.id)
+            let fallbackURLs = try await recoveryEngine.restoreTrashAuthorizationLocations(receiptID: plan.id, scope: scope)
             var fallback: [(url: URL, identity: FileIdentity)] = []
             for url in fallbackURLs {
                 guard let item = items.first(where: { $0.trashURL?.path == url.path }), let identity = item.trashIdentity else {
@@ -1552,7 +1658,7 @@ final class RoomViewModel {
             }
             guard token == storeReviewGeneration else { return }
             try storeReview.prepare(parentsWithoutIdentity, recordedDirectories: recordedParents, trashItems: fallback)
-            storeReviewKey = .restore(record.id)
+            storeReviewKey = .restore(plan)
         } catch { if token == storeReviewGeneration { errorMessage = error.localizedDescription } }
     }
 
@@ -1621,7 +1727,7 @@ final class RoomViewModel {
             .filter { $0.status == .restored }.map { familyID($0.rootID) })
     }
 
-    private static func familyID(_ id: String) -> String {
+    nonisolated private static func familyID(_ id: String) -> String {
         if id.hasPrefix(CacheRoot.appCachePrefix) { return id }
         if id.hasPrefix("store-npm-sha512-") { return "npm-downloads" }
         if id.hasPrefix("lmstudio-models") { return "lmstudio-models" }
@@ -1647,16 +1753,18 @@ final class RoomViewModel {
         return id
     }
 
-    private static func familyTitle(_ id: String, fallback: String) -> String {
+    nonisolated private static func familyTitle(_ id: String, fallback: String) -> String {
         if id == "npm-downloads" { return "Verified npm downloads" }
         if let managed = Self.managedFamilies[id] { return managed.title }
-        return ["codex": "Codex", "claude": "Claude", "xcode": "Xcode", "gradle": "Gradle", "npm": "npm", "yarn": "Yarn", "pip": "Python packages", "homebrew": "Homebrew",
+        return familyTitles[id] ?? fallback
+    }
+
+    nonisolated private static let familyTitles = ["codex": "Codex", "claude": "Claude", "xcode": "Xcode", "gradle": "Gradle", "npm": "npm", "yarn": "Yarn", "pip": "Python packages", "homebrew": "Homebrew",
          "cursor": "Cursor", "vscode": "VS Code", "antigravity": "Antigravity", "swiftpm": "Swift packages", "androidstudio": "Android Studio",
          "jetbrains": "JetBrains", "deno": "Deno", "go": "Go", "cargo": "Rust packages", "slack": "Slack", "discord": "Discord",
          "notion": "Notion", "figma": "Figma", "obsidian": "Obsidian", "postman": "Postman", "insomnia": "Insomnia",
          "lmstudio-render": "LM Studio interface", "xcode-device-support": "Device support",
-         "xcode-previews": "SwiftUI previews", "xcode-playground-devices": "Playground simulators", "poetry": "Poetry"][id] ?? fallback
-    }
+         "xcode-previews": "SwiftUI previews", "xcode-playground-devices": "Playground simulators", "poetry": "Poetry"]
 
     private func familySubtitle(_ id: String, fallback: String? = nil) -> String {
         if id == "npm-downloads" { return "Verified objects in the current batch" }
@@ -1697,7 +1805,7 @@ final class RoomViewModel {
          "discovered-user-cache": "Per-user macOS caches · inspect only"][id] ?? fallback.flatMap { $0.isEmpty ? nil : $0 } ?? "Measured cache data"
     }
 
-    private static let managedFamilies: [String: (title: String, subtitle: String)] = [
+    nonisolated private static let managedFamilies: [String: (title: String, subtitle: String)] = [
         "pnpm-store": ("pnpm store", "Managed package store · inspect only"),
         "cargo-sources": ("Rust package sources", "Unpacked dependencies · inspect only"),
         "cargo-checkouts": ("Rust Git checkouts", "Dependency working trees · inspect only"),

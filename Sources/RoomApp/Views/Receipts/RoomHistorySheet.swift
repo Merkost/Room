@@ -7,7 +7,7 @@ struct RoomHistorySheet: View {
     let model: RoomViewModel
     @Environment(\.dismiss) private var dismiss
     #if ROOM_APP_STORE
-    @State private var review: RoomActivity?
+    @State private var review: RoomRestorePlan?
     #endif
 
     private var days: [(date: Date, receipts: [RoomActivity])] {
@@ -50,7 +50,7 @@ struct RoomHistorySheet: View {
         .frame(width: 560)
         .task { await model.refreshHistory() }
         #if ROOM_APP_STORE
-        .sheet(item: $review) { receipt in RoomStoreRestoreSheet(model: model, record: receipt) }
+        .sheet(item: $review) { plan in RoomStoreRestoreSheet(model: model, plan: plan) }
         #endif
     }
 
@@ -71,7 +71,7 @@ struct RoomHistorySheet: View {
 
     private func restore(_ receipt: RoomActivity) {
         #if ROOM_APP_STORE
-        review = receipt
+        review = receipt.restorePlan
         #else
         Task { await model.restore(record: receipt) }
         #endif

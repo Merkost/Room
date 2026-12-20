@@ -156,6 +156,140 @@ struct FolderTrashEngineTests {
         #expect(!restored.canRestore)
     }
 
+    @Test func interruptedFolderReceiptRemainsRecoverableUntilSaved() async throws {
+        let box = try sandbox()
+        defer { try? FileManager.default.removeItem(at: box.root) }
+        let original = try folder("Build", in: box.home)
+        let blocked = URL(fileURLWithPath: box.receipts.path, isDirectory: false)
+        let mover = FolderTrashEngine(home: box.home, directory: box.receipts) { source in
+            let destination = box.trash.appendingPathComponent("Build")
+            try FileManager.default.moveItem(at: source, to: destination)
+            try FileManager.default.moveItem(at: box.receipts, to: box.root.appendingPathComponent("parked"))
+            try Data("unwritable".utf8).write(to: blocked)
+            return destination
+        }
+        let receipt = try await mover.move([try request(original)])
+        try #require(receipt.receiptWriteFailed && receipt.movedCount == 1)
+        let recovery = engine(box)
+        #expect(await recovery.history() == [receipt])
+        try FileManager.default.removeItem(at: blocked)
+        let saved = try #require(await recovery.restore(receiptID: receipt.id, scope: .only(receipt.items)))
+        #expect(saved.restoredCount == 1 && !saved.receiptWriteFailed)
+        #expect(FileManager.default.fileExists(atPath: original.path))
+        #expect(await mover.history().first?.restoredCount == 1)
+        try FileManager.default.removeItem(at: box.receipts)
+        #expect(await mover.history().isEmpty)
+    }
+
+    @Test func vanishedOrDamagedReceiptsDoNotLeaveDeadRestoreLinks() async throws {
+        let box = try sandbox()
+        defer { try? FileManager.default.removeItem(at: box.root) }
+        let original = try folder("Build", in: box.home)
+        let window = engine(box)
+        let receipt = try await window.move([try request(original)])
+        let item = try #require(receipt.items.first)
+        let trash = try #require(item.trashPath)
+        let record = box.receipts.appendingPathComponent(receipt.id.uuidString + ".json")
+        let saved = try Data(contentsOf: record)
+        #expect(await window.history().map(\.id) == [receipt.id])
+        try FileManager.default.removeItem(at: record)
+        #expect(await window.history().isEmpty)
+        #expect(await window.restore(receiptID: receipt.id, scope: .only([item])) == nil)
+        try saved.write(to: record)
+        #expect(await window.history().map(\.id) == [receipt.id])
+        try Data("{".utf8).write(to: record, options: .atomic)
+        #expect(await window.history().isEmpty)
+        #expect(await window.restore(receiptID: receipt.id, scope: .only([item])) == nil)
+        #expect(!FileManager.default.fileExists(atPath: original.path))
+        #expect(FileManager.default.fileExists(atPath: trash))
+    }
+
+    @Test(arguments: [false, true])
+    func refusesChangedTrashParentEvenWhenTheSameItemIsAtTheSamePath(link: Bool) async throws {
+        let box = try sandbox()
+        defer { try? FileManager.default.removeItem(at: box.root) }
+        let bin = box.home.appendingPathComponent(".Trash", isDirectory: true)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: false)
+        let source = try folder("Export", in: box.home)
+        let inTrash = bin.appendingPathComponent("Export", isDirectory: true)
+        let mover = FolderTrashEngine(home: box.home, directory: box.receipts) {
+            try FileManager.default.moveItem(at: $0, to: inTrash)
+            return inTrash
+        }
+        let receipt = try await mover.move([try request(source)])
+        let item = try #require(receipt.items.first)
+        try #require(item.trashParentInode != nil)
+        let reader = FolderTrashEngine(home: box.home, directory: box.receipts)
+        #expect(await reader.recoveryOptions(receipt)[item.originalPath] == .ready)
+        let archive = box.root.appendingPathComponent("Archive", isDirectory: true)
+        try FileManager.default.moveItem(at: bin, to: archive)
+        if link {
+            try FileManager.default.createSymbolicLink(at: bin, withDestinationURL: archive)
+        } else {
+            try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: false)
+            try FileManager.default.moveItem(at: archive.appendingPathComponent("Export"), to: inTrash)
+        }
+        #expect(FolderTrashEngine.observation(receipt) == nil)
+        #expect(await reader.verifiedTrashURL(receiptID: receipt.id, item: item) == nil)
+        #expect(await reader.recoveryOptions(receipt)[item.originalPath] == .unavailable)
+        let attempt = try #require(await reader.restore(receiptID: receipt.id, scope: .only([item])))
+        #expect(attempt.restoredCount == 0)
+        #expect(FileManager.default.fileExists(atPath: inTrash.appendingPathComponent("file").path))
+        #expect(!FileManager.default.fileExists(atPath: source.path))
+    }
+
+    @Test func olderHomeTrashReceiptsRestoreButAnUnrelatedDirectoryIsNeverTrash() async throws {
+        let box = try sandbox()
+        defer { try? FileManager.default.removeItem(at: box.root) }
+        let source = try folder("Export", in: box.home)
+        var receipt = try await engine(box).move([try request(source)])
+        let file = box.receipts.appendingPathComponent(receipt.id.uuidString + ".json")
+        receipt.items[0].trashParentInode = nil
+        let misplaced = try #require(receipt.items.first?.trashPath)
+        let reader = FolderTrashEngine(home: box.home, directory: box.receipts)
+        try JSONEncoder().encode(receipt).write(to: file, options: .atomic)
+        let wrong = try #require(await reader.restore(receiptID: receipt.id, scope: .only(receipt.items)))
+        #expect(wrong.restoredCount == 0)
+        #expect(FileManager.default.fileExists(atPath: misplaced))
+        let bin = box.home.appendingPathComponent(".Trash", isDirectory: true)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: false)
+        let moved = bin.appendingPathComponent("Export", isDirectory: true)
+        try FileManager.default.moveItem(at: URL(fileURLWithPath: misplaced), to: moved)
+        receipt.items[0].trashPath = moved.path
+        let data = try JSONEncoder().encode(receipt)
+        #expect(!String(decoding: data, as: UTF8.self).contains("trashParentInode"))
+        try data.write(to: file, options: .atomic)
+        let restored = try #require(await reader.restore(receiptID: receipt.id, scope: .only(receipt.items)))
+        #expect(restored.restoredCount == 1)
+        #expect(FileManager.default.fileExists(atPath: source.appendingPathComponent("file").path))
+    }
+
+    @Test func chosenFolderUsesItsFullPathAndSurvivesAnotherRestore() async throws {
+        let box = try sandbox()
+        defer { try? FileManager.default.removeItem(at: box.root) }
+        let a = try folder("Build", in: box.home.appendingPathComponent("First"))
+        let b = try folder("Build", in: box.home.appendingPathComponent("Second"))
+        let window = engine(box)
+        let receipt = try await window.move([try request(a), try request(b)])
+        try #require(receipt.movedCount == 2)
+        let first = try #require(receipt.items.first { $0.originalPath == a.path })
+        let second = try #require(receipt.items.first { $0.originalPath == b.path })
+        var wrong = second
+        wrong.trashPath = first.trashPath
+        for selection in [[], [second, second], [wrong], [first, wrong]] {
+            #expect(await window.restore(receiptID: receipt.id, scope: .only(selection)) == nil)
+        }
+        let restored = try #require(await engine(box).restore(receiptID: receipt.id, scope: .only([second])))
+        #expect(!FileManager.default.fileExists(atPath: a.path))
+        #expect(FileManager.default.fileExists(atPath: b.path))
+        #expect(restored.items.first { $0.originalPath == a.path } == first)
+        #expect(restored.restoredCount == 1 && restored.canRestore)
+        #expect(await window.restore(receiptID: receipt.id, scope: .only([second])) == nil)
+        let both = try #require(await window.restore(receiptID: receipt.id, scope: .only([first])))
+        #expect(both.restoredCount == 2 && !both.canRestore)
+        #expect(await engine(box).history().first?.restoredCount == 2)
+    }
+
     @Test func refusesAFolderThatChangedSinceTheReview() async throws {
         let box = try sandbox()
         defer { try? FileManager.default.removeItem(at: box.root) }

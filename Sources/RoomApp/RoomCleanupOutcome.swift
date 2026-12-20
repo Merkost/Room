@@ -10,7 +10,7 @@ nonisolated struct RoomActionAlert: Equatable, Sendable {
         case showSkipped = "Show Skipped"
         case reviewAgain = "Review Again"
         case showWhy = "Show Why"
-        case showInTrash = "Show in Trash"
+        case showInTrash = "Open Trash"
     }
 
     var primary: Primary
@@ -79,20 +79,32 @@ nonisolated struct RoomRestoreOutcome: Equatable, Sendable {
         if skippedCount == 0 { return "Put \(restored) \(restored == 1 ? "item" : "items") back where \(restored == 1 ? "it was" : "they were")." }
         let head = "Put \(restored) \(restored == 1 ? "item" : "items") back. \(skippedCount) "
         switch skipped.count == 1 ? skipped.keys.first : nil {
-        case .occupied?: return head + "stayed in Trash because something new is in their place."
+        case .occupied?: return head + "stayed in Trash to keep newer files in place."
         case .missing?: return head + (skippedCount == 1 ? "is" : "are") + " no longer in Trash."
-        default: return head + (skippedCount == 1 ? "wasn't" : "weren't") + " put back. Show why lists each item."
+        default: return head + (skippedCount == 1 ? "needs review in History." : "need review in History.")
         }
     }
 
     var alert: RoomActionAlert? {
         guard restored == 0, skippedCount > 0 else { return nil }
-        let title = "Couldn't restore \(skippedCount) \(skippedCount == 1 ? "item" : "items")"
+        let single = skippedCount == 1
+        let title = single ? "Couldn’t restore this item" : "Couldn’t restore \(skippedCount) items"
         switch skipped.count == 1 ? skipped.keys.first : nil {
-        case .occupied?: return RoomActionAlert(title: title, message: "Something new is in their place. They stay in Trash.", primary: .showInTrash, secondary: "OK")
-        case .missing?: return RoomActionAlert(title: title, message: "They're no longer in Trash.", primary: .ok, secondary: nil)
-        case .access?: return RoomActionAlert(title: title, message: "Room needs your approval for their folders. Nothing moved.", primary: .reviewAgain, secondary: "Cancel")
-        default: return RoomActionAlert(title: title, message: "They stay in Trash. Show why lists each item.", primary: .showWhy, secondary: "OK")
+        case .occupied?:
+            return RoomActionAlert(title: title, message: single
+                ? "The original location is in use. Nothing was replaced."
+                : "The original locations are in use. Nothing was replaced.", primary: .showInTrash, secondary: "OK")
+        case .missing?:
+            return RoomActionAlert(title: title, message: single
+                ? "Room couldn’t find this item in Trash." : "Room couldn’t find these items in Trash.", primary: .ok, secondary: nil)
+        case .access?:
+            return RoomActionAlert(title: title, message: "Room needs access to restore. Check the receipt in History.",
+                                   primary: .ok, secondary: nil)
+        case .changed?:
+            return RoomActionAlert(title: title, message: "The item or its original location changed. Nothing moved.",
+                                   primary: .ok, secondary: nil)
+        default:
+            return RoomActionAlert(title: title, message: "Check the receipt in History before trying again.", primary: .ok, secondary: nil)
         }
     }
 }

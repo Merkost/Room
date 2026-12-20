@@ -1109,7 +1109,7 @@ struct StoreScreenshotFixture: View {
                 seen: RoomTrashObservation(presentBytes: daysAgo > 20 ? 0 : gb(size), goneBytes: daysAgo > 20 ? gb(size) : 0,
                                            restoredBytes: 0, canObserve: true),
                 title: title, namesFiles: source == "diskMap",
-                details: [RoomActivityItem(id: UUID(), name: title, path: "/", message: "", isRestored: false,
+                details: [RoomActivityItem(name: title, path: "/", message: "", isRestored: false,
                     canRestore: true, bytes: gb(size), source: source, device: Self.sampleDevice,
                     restoreState: daysAgo > 20 ? .unavailable : .ready)])
         }
