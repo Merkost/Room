@@ -56,7 +56,7 @@ public enum FolderCategory: String, CaseIterable, Sendable {
     /// What on disk withdraws a tick whatever the words said. Asked at the check and again just before a move.
     public static func vetoes(_ subject: FolderSubject) -> Bool {
         guard !subject.isPartial, subject.place != .unknownProject,
-              subject.marks.isDisjoint(with: [.hasGit, .hasPersonalFiles, .mostlyDocuments, .hasApps, .hasOtherDatabase]),
+              subject.marks.isDisjoint(with: [.hasGit, .hasPersonalFiles, .mostlyDocuments, .hasApps, .hasOtherDatabase, .hasModelFiles]),
               !FolderDescriber.readsAsInstruction(subject) else { return true }
         // A previously valid tick can outlive the tag or the location that supported it.
         guard FolderDescriber.isLogsPlace(subject) || FolderDescriber.mayComeBack(subject) else { return true }

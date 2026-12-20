@@ -146,6 +146,7 @@ struct FolderDescriptionTests {
     @Test func privateKeysRecoveryFilesAndBackupsBlockEvenSavedOrTaggedClaims() {
         let stale = FolderDescription(kind: .cache, regenerates: .yes, certainty: .likely, fromModel: true)
         for name in ["id_ed25519", "authorized_keys", "credentials", "terraform.tfstate.backup", "ledger.dump",
+                     "backup.SQL.GZ", "export.sql", "original.dump.bz2", "copied.sqlite3.zip", "notes.db.zst",
                      "report.md.swp", "wallet.dat", "Production.xcarchive", "workspace.kdbx", ".env.local",
                      "production.p8", "release.jks", "upload.keystore", "id_ed25519_sk", "id_ecdsa_sk"] {
             var item = subject("tmp", marks: [.cacheTag, .noBackup], children: [name])
@@ -165,6 +166,27 @@ struct FolderDescriptionTests {
         #expect(!FolderCategory.mayOffer(stale, login))
         let cache = subject("normal", marks: [.cacheTag], children: ["cache.db", "id_ed25519.png", "environment"])
         #expect(FolderCategory.mayOffer(FolderDescriber.byRules(cache), cache))
+    }
+
+    @Test func aModelFolderNeverPromisesToDownloadAnImportedCopyAgain() {
+        let stale = FolderDescription(kind: .cache, regenerates: .yes)
+        for name in ["lm-studio", "gpt4all"] {
+            let item = subject(name, marks: [.cacheTag, .noBackup])
+            let rule = FolderDescriber.byRules(item)
+            #expect(rule.kind == .models && rule.regenerates == .unsure && rule.suggestsProtection)
+            #expect(FolderDescriber.checked(answer(kind: "models"), for: item) == rule)
+            #expect(!FolderCategory.mayOffer(stale, item))
+        }
+        for ext in ["gguf", "safetensors"] {
+            var item = subject("Imported", marks: [.cacheTag], children: ["custom.\(ext)"])
+            item.types = [ext: 1]
+            let result = FolderDescriber.checked(answer(), for: item)
+            #expect(result.kind == .models && result.regenerates == .unsure)
+            #expect(result.owner == nil && result.explanation == nil)
+            #expect(!FolderCategory.mayOffer(stale, item))
+        }
+        let plain = subject("cache", marks: [.cacheTag], children: ["readme.gguf.html", "sample.sql.gz.tmp"])
+        #expect(FolderCategory.mayOffer(stale, plain))
     }
 
     @Test func aFamiliarNameOutsideACacheFolderMeansNothing() {

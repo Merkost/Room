@@ -29,6 +29,8 @@ public enum FolderMark: String, Codable, Sendable, CaseIterable {
     case cacheTag, noBackup, hasDatabase, hasApps, hasGit, hasPersonalFiles, mostlyDocuments, hasProjectFiles
     /// A database other than the conventional Cache.db, possibly below the previewed names.
     case hasOtherDatabase
+    /// Locally trained or imported weights need not be available to download.
+    case hasModelFiles
 
     static func database(in lowercased: String) -> FolderMark? {
         if ["cache.db", "cache.db-wal", "cache.db-shm"].contains(lowercased) { return .hasDatabase }
@@ -204,6 +206,7 @@ public struct FolderDescription: Codable, Equatable, Sendable {
     /// Whether these words point at someone's work or an app's state, which is a reason to keep the folder.
     public var suggestsProtection: Bool {
         kind == .userData || kind == .appState || regenerates == .no || marksDocuments || project != nil
+            || (kind == .models && regenerates != .yes)
     }
 
     /// The one line people read. Room writes it from the fields, so the wording never depends on the model.
@@ -233,7 +236,7 @@ public struct FolderDescription: Codable, Equatable, Sendable {
         case .buildOutput:
             words = of("build output", unowned: "build output") + (regenerates == .yes ? " · built again when needed" : "")
         case .models:
-            words = "downloaded models" + (owner.map { " (\($0))" } ?? "")
+            words = (regenerates == .yes ? "downloaded models" : "model files") + (owner.map { " (\($0))" } ?? "")
                 + (regenerates == .yes ? " · downloads again, can be large" : "")
         case .appState:
             words = of("saved data", unowned: "an app’s saved data")
@@ -289,6 +292,7 @@ public enum FolderDescriber {
     static let known: [String: (owner: String, kind: FolderKind, regenerates: FolderRegenerates)] = [
         "huggingface": ("Hugging Face", .models, .yes), "torch": ("PyTorch", .models, .yes),
         "whisper": ("Whisper", .models, .yes), "lm-studio": ("LM Studio", .models, .unsure),
+        "gpt4all": ("GPT4All", .models, .unsure),
         "uv": ("uv", .cache, .yes), "pip": ("pip", .cache, .yes), "typescript": ("TypeScript", .downloads, .yes),
         "node-gyp": ("node-gyp", .downloads, .yes), "puppeteer": ("Puppeteer", .downloads, .yes),
         "ms-playwright": ("Playwright", .downloads, .yes), "selenium": ("Selenium", .downloads, .yes),
@@ -373,7 +377,13 @@ public enum FolderDescriber {
         }
         let isLogs = isLogsPlace(subject)
         // Under the logs folder a familiar name says who wrote the logs, not that they are that tool's downloads.
-        if let entry, !isLogs || entry.kind == .logs {
+        // The walk keeps a separate mark even if weights are nested, rare or
+        // too long for the extension summary. Never promise a second download.
+        if subject.marks.contains(.hasModelFiles) || (subject.types["gguf"] ?? 0) > 0
+            || (subject.types["safetensors"] ?? 0) > 0 {
+            description.kind = .models
+            description.regenerates = .unsure
+        } else if let entry, !isLogs || entry.kind == .logs {
             description.kind = entry.kind
             description.regenerates = entry.regenerates
         } else if isLogs {
@@ -405,6 +415,7 @@ public enum FolderDescriber {
     /// These answers cannot be refined by a model. Keep the same boundary before batching and after a reply.
     static func rulesAreFinal(_ rules: FolderDescription, for subject: FolderSubject) -> Bool {
         rules.marksDocuments || readsAsInstruction(subject) || (rules.suggestsProtection && subject.savedKind != nil)
+            || (rules.kind == .models && rules.regenerates != .yes)
             || (rules.owner == nil && subject.name.lowercased().hasPrefix("com.apple."))
     }
 

@@ -83,7 +83,8 @@ struct AppCacheRuleTests {
                       "work/terraform.tfstate.backup", "Build/App.xcarchive/Info.plist", "Keys/auth.p8",
                       "Keys/release.jks", "Keys/upload.keystore", "Keys/id_ed25519_sk", "Auth/adbkey",
                       "Diagnostics/trace.HAR", "Network/capture.pcapng", "VM/Linux.utm/config.plist",
-                      "Screen/Recording.cmproj/Media/take.trec"])
+                      "Screen/Recording.cmproj/Media/take.trec", "Snapshots/site.sql.gz", "DB/export.DUMP.xz",
+                      "Tables/source.SQL", "Models/user.GGUF", "Adapters/trained.safetensors"])
     func savedDataKeepsAnOldAppCacheOutOfCleanup(path: String) async throws {
         let home = try AppCacheHome()
         defer { home.remove() }
@@ -176,7 +177,7 @@ struct AppCacheRuleTests {
     @Test func picturesAndPlainTextAreOrdinaryCacheContents() {
         for name in ["thumb.jpg", "LICENSE.txt", "README.md", "cdn.example.ai", "release.jks.png", "credential-icon",
                      "id_ed25519.svg", "environment", "credentials.json.download", "adbkey.png", "example.har.tmp",
-                     "tracking.utm.js", "capture.pcapng.icon"] {
+                     "tracking.utm.js", "capture.pcapng.icon", "backup.sql.gz.tmp", "export.db.png", "example.gguf.json"] {
             #expect(!PersonalFile.matches(name, isDirectory: name == "cdn.example.ai"), "\(name)")
         }
     }

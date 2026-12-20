@@ -204,8 +204,8 @@ public enum FolderEvidence {
             }
             let type = info.st_mode & S_IFMT
             let lower = name.lowercased()
-            if PersonalFile.matches(lowercased: lower, isDirectory: type == S_IFDIR) {
-                marks.insert(.hasPersonalFiles)
+            if let mark = PersonalFile.mark(lowercased: lower, isDirectory: type == S_IFDIR) {
+                marks.insert(mark)
             }
             if type == S_IFDIR {
                 if lower == ".git" { marks.insert(.hasGit) }

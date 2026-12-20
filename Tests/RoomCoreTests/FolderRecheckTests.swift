@@ -44,6 +44,8 @@ struct FolderRecheckTests {
 
     @Test(arguments: ["tool/work/.git/HEAD", "tool/Thesis.docx", "tool/Made.app/Contents/Info.plist",
                       "tool/work/terraform.tfstate.backup", "tool/.ssh/id_ed25519", "tool/recovery/report.md.swp",
+                      "tool/exports/data.sql.ZST", "tool/user/notes.db.zip", "tool/schema.sql",
+                      "tool/local/model.GGUF", "tool/work/adapter.safetensors",
                       "tool/credentials", "tool/work/.env.local", "tool/Archives/Build.xcarchive/Info.plist",
                       "tool/deploy/key.p8", "tool/android/release.keystore", "tool/android/old.jks", "tool/id_ecdsa_sk"])
     func aFolderThatGainedSomeonesWorkStays(_ added: String) async throws {

@@ -155,9 +155,12 @@ enum PersonalFile {
     ]
     private static let stateExtensions: Set<String> = [
         "kdbx", "1pux", "keychain", "keychain-db", "wallet", "pem", "p8", "p12", "pfx", "gpg", "ppk",
-        "keystore", "jks", "dump", "swp", "swo", "xcarchive",
+        "keystore", "jks", "dump", "sql", "swp", "swo", "xcarchive",
         "har", "pcap", "pcapng", "trec", "vbox", "vdi", "vmdk", "qcow2"
     ]
+
+    private static let compression: Set<String> = ["gz", "bz2", "xz", "zst", "zip", "lz4"]
+    private static let databaseBackups: Set<String> = ["sql", "dump", "db", "sqlite", "sqlite3"]
 
     static func savedKind(lowercased name: String, matching types: Set<String> = stateExtensions) -> FolderKind? {
         if name == "credentials.db" || name == "pg_version" || name == "dump.rdb"
@@ -165,6 +168,10 @@ enum PersonalFile {
         if stateNames.contains(name) || name.hasPrefix(".env.") || name.hasSuffix(".tfstate.backup") { return .userData }
         guard let dot = name.lastIndex(of: ".") else { return nil }
         let suffix = String(name[name.index(after: dot)...])
+        // A compressed database export may be the only surviving copy. Check
+        // both extensions so e.g. a thumbnail of an archive stays unrelated.
+        if compression.contains(suffix), let previous = name[..<dot].lastIndex(of: "."),
+           databaseBackups.contains(String(name[name.index(after: previous)..<dot])) { return .userData }
         return (dot == name.startIndex ? stateExtensions : types).contains(suffix) ? .userData : nil
     }
 
@@ -180,11 +187,15 @@ enum PersonalFile {
     ])
 
     static func matches(_ name: String, isDirectory: Bool) -> Bool {
-        matches(lowercased: name.lowercased(), isDirectory: isDirectory)
+        mark(lowercased: name.lowercased(), isDirectory: isDirectory) != nil
     }
 
-    static func matches(lowercased name: String, isDirectory: Bool) -> Bool {
+    static func mark(lowercased name: String, isDirectory: Bool) -> FolderMark? {
+        if !isDirectory, name.hasSuffix(".gguf") || name.hasSuffix(".safetensors") { return .hasModelFiles }
         // Git uses both a directory and a file for its metadata.
-        name == ".git" || savedKind(lowercased: name, matching: isDirectory ? packages : extensions) != nil
+        if name == ".git" || savedKind(lowercased: name, matching: isDirectory ? packages : extensions) != nil {
+            return .hasPersonalFiles
+        }
+        return nil
     }
 }
