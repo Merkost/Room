@@ -10,9 +10,11 @@ struct MemoryQuitReviewSheet: View {
     @Environment(\.roomAccent) private var accent
 
     var body: some View {
-        let apps = review.count == 1 ? "1 app" : "\(review.count) apps"
+        let apps = review.count == 1 ? "1 item" : "\(review.count) items"
         VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
-            RoomSheetHeading(title: "Quit \(apps)?", subtitle: "Each may ask you to save first. Nothing is forced to close.")
+            RoomSheetHeading(title: "Quit \(apps)?", subtitle: review.background.isEmpty
+                ? "Each may ask you to save first. Nothing is forced to close."
+                : "Each is asked to stop, and unsaved work may be lost. Nothing is forced to close.")
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(review.applications) { application in
@@ -21,6 +23,17 @@ struct MemoryQuitReviewSheet: View {
                             RoomMaskable(application.name, kind: .name)
                             Spacer()
                             RoomMaskable(application.residentBytes.map(RoomFormat.memory) ?? "Not measured")
+                                .monospacedDigit().foregroundStyle(RoomTokens.Ink.secondary)
+                        }
+                        .frame(minHeight: RoomTokens.Screen2.listRow)
+                        .accessibilityElement(children: .combine)
+                    }
+                    ForEach(review.background) { process in
+                        HStack(spacing: RoomTokens.Space.row) {
+                            RoomProcessIcon(pid: process.id, name: process.name)
+                            RoomMaskable(process.name, kind: .name)
+                            Spacer()
+                            RoomMaskable(process.residentBytes.map(RoomFormat.memory) ?? "Not measured")
                                 .monospacedDigit().foregroundStyle(RoomTokens.Ink.secondary)
                         }
                         .frame(minHeight: RoomTokens.Screen2.listRow)

@@ -162,6 +162,162 @@ struct MemoryActionsModelTests {
     }
 }
 
+@Suite("Reviewed background process quit requests") @MainActor
+struct MemoryBackgroundQuitTests {
+    @Test("Only the user's own tools outside apps and the system are offered")
+    func eligibility() {
+        let report = fixtureMemoryReport(processes: (1...12).map { MemoryProcess(id: Int32($0) + 100, name: "p\($0)", residentBytes: Int64($0) * 1_000) })
+        let running = [
+            fixtureProcess(101, "/Users/me/tools/devserver"),
+            fixtureProcess(102, "/Users/me/tools/other", owner: 0),
+            fixtureProcess(103, "/System/Library/CoreServices/Thing"),
+            fixtureProcess(104, "/usr/libexec/daemon"),
+            fixtureProcess(105, "/Applications/Chrome.app/Contents/Frameworks/Helper"),
+            fixtureProcess(106, nil),
+            fixtureProcess(107, "/Users/me/tools/self"),
+            fixtureProcess(108, "/Users/me/tools/regular-app"),
+            fixtureProcess(109, "/Users/me/bin/zsh"),
+            fixtureProcess(110, "/opt/homebrew/bin/postgres"),
+            fixtureProcess(111, "/usr/local/bin/node"),
+            fixtureProcess(112, "/Users/me/tools/late", start: 500),
+            fixtureProcess(1, "/Users/me/tools/init")
+        ]
+        let eligible = MemoryActionsModel.eligibleBackground(running, report: report, excluding: [108],
+            currentPID: 107, currentUID: 501)
+        // 112 started after the reading, so its name and size may belong to an earlier process; 109 is a shell.
+        #expect(Set(eligible.map(\.id)) == [101, 110, 111])
+        #expect(eligible.first { $0.id == 101 }?.residentBytes == 1_000)
+        #expect(eligible.map(\.id).first == 111)
+        #expect(MemoryActionsModel.eligibleBackground(running, report: nil, excluding: [], currentPID: 107, currentUID: 501).isEmpty)
+    }
+
+    @Test("Ticks join the apps in one count, review and quit")
+    func selectsReviewsAndQuits() async {
+        let state = BackgroundFixtureState([fixtureProcess(101, "/Users/me/tools/devserver")])
+        let model = state.model()
+        let report = fixtureMemoryReport(processes: [MemoryProcess(id: 101, name: "devserver", residentBytes: 5_000)])
+        model.refresh(from: report)
+        #expect(model.background.map(\.id) == [101])
+        model.toggleBackground(id: 101)
+        model.toggleBackground(id: 999)
+        #expect(model.selectedCount == 1)
+        #expect(model.selectedResidentBytes == 5_000)
+        #expect(model.selectionStamp == "b101")
+        guard let review = model.review() else { Issue.record("expected a review"); return }
+        #expect(review.count == 1)
+        #expect(review.background.map(\.name) == ["devserver"])
+        await model.apply(review: review)
+        #expect(state.requests.map(\.pid) == [101])
+        #expect(model.results.map(\.status) == [.pending])
+        #expect(model.selectedCount == 0)
+    }
+
+    @Test("A process that restarted or vanished is never signalled")
+    func changedProcessIsNotSignalled() async {
+        let state = BackgroundFixtureState([fixtureProcess(101, "/Users/me/tools/devserver")])
+        let model = state.model()
+        let report = fixtureMemoryReport(processes: [MemoryProcess(id: 101, name: "devserver", residentBytes: 5_000)])
+        model.refresh(from: report)
+        model.toggleBackground(id: 101)
+        guard let review = model.review() else { Issue.record("expected a review"); return }
+        state.running = [fixtureProcess(101, "/Users/me/tools/devserver", start: 20)]
+        await model.apply(review: review)
+        #expect(state.requests.isEmpty)
+        #expect(model.results.map(\.status) == [.changed])
+    }
+
+    @Test("A reused process number clears the tick, and a changed tick set voids the review")
+    func staleTicks() async {
+        let state = BackgroundFixtureState([fixtureProcess(101, "/Users/me/tools/devserver")])
+        let model = state.model()
+        let report = fixtureMemoryReport(processes: [MemoryProcess(id: 101, name: "devserver", residentBytes: 5_000)])
+        model.refresh(from: report)
+        model.toggleBackground(id: 101)
+        guard let review = model.review() else { Issue.record("expected a review"); return }
+        model.toggleBackground(id: 101)
+        await model.apply(review: review)
+        #expect(state.requests.isEmpty)
+        model.toggleBackground(id: 101)
+        state.running = [fixtureProcess(101, "/Users/me/tools/devserver", start: 20)]
+        model.refresh(from: report)
+        #expect(model.backgroundSelection.isEmpty)
+        model.clearSelection()
+        #expect(model.selectedCount == 0)
+    }
+
+    @Test("A finished process is reported closed after the request")
+    func closedAfterRequest() async {
+        let state = BackgroundFixtureState([fixtureProcess(101, "/Users/me/tools/devserver")])
+        state.removeAfterRequest = true
+        let model = state.model()
+        model.refresh(from: fixtureMemoryReport(processes: [MemoryProcess(id: 101, name: "devserver", residentBytes: 5_000)]))
+        model.toggleBackground(id: 101)
+        guard let review = model.review() else { Issue.record("expected a review"); return }
+        await model.apply(review: review)
+        #expect(model.results.map(\.status) == [.closed])
+    }
+
+    @Test("A real process gets one normal stop request and nothing else")
+    func realProcess() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("RoomBackground-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let tool = directory.appendingPathComponent("roomsleeper")
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/sleep"), to: tool)
+        // A copied system binary is killed at launch until it carries its own signature.
+        let signer = Process()
+        signer.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        signer.arguments = ["-s", "-", "--force", tool.path]
+        signer.standardError = FileHandle.nullDevice
+        signer.standardOutput = FileHandle.nullDevice
+        guard (try? signer.run()) != nil else { return }
+        signer.waitUntilExit()
+        guard signer.terminationStatus == 0 else { return }
+        let child = Process()
+        child.executableURL = tool
+        child.arguments = ["600"]
+        try child.run()
+        defer { if child.isRunning { kill(child.processIdentifier, SIGKILL); child.waitUntilExit() } }
+        let pid = child.processIdentifier
+        let model = MemoryActionsModel()
+        let report = MemoryReport(id: UUID(), scannedAt: Date().addingTimeInterval(5), totalBytes: 16_000_000,
+            usedBytes: 8_000_000, availableBytes: 8_000_000, compressedBytes: 0, swapUsedBytes: 0, pressure: .normal,
+            processes: [MemoryProcess(id: pid, name: "roomsleeper", residentBytes: 1_000)], recommendations: [], issues: [])
+        model.refresh(from: report)
+        #expect(model.background.map(\.id) == [pid])
+        model.toggleBackground(id: pid)
+        guard let review = model.review() else { Issue.record("expected a review"); return }
+        await model.apply(review: review)
+        child.waitUntilExit()
+        #expect(child.terminationReason == .uncaughtSignal)
+        #expect(child.terminationStatus == SIGTERM)
+        #expect(model.results.map(\.status) == [.closed])
+    }
+}
+
+@MainActor
+private final class BackgroundFixtureState {
+    var running: [MemoryRunningProcess]
+    var requests: [MemoryBackgroundIdentity] = []
+    var removeAfterRequest = false
+    init(_ running: [MemoryRunningProcess]) { self.running = running }
+
+    func model() -> MemoryActionsModel {
+        MemoryActionsModel(applicationProvider: { [] }, quitRequester: { _ in .changed },
+            currentPID: 99, processProvider: { pids in self.running.filter { pids.contains($0.pid) } },
+            terminator: { identity in
+                self.requests.append(identity)
+                if self.removeAfterRequest { self.running.removeAll { $0.pid == identity.pid } }
+                return .accepted
+            }, currentUID: 501)
+    }
+}
+
+private func fixtureProcess(_ pid: Int32, _ path: String?, owner: UInt32 = 501, start: Int64 = 10) -> MemoryRunningProcess {
+    MemoryRunningProcess(pid: pid, path: path, owner: owner, startSeconds: start, startMicroseconds: 0)
+}
+
+
 @MainActor
 private final class QuitFixtureState {
     var running: [MemoryRunningApplication]

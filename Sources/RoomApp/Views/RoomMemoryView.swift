@@ -71,11 +71,11 @@ struct RoomMemoryView: View {
                               identifier: "RoomMemoryRefresh", perform: insights.scanMemory)
         #else
         let count = memoryActions.selectedCount
-        return RoomDockAction(title: count == 0 ? "Tick apps to quit" : "Quit \(count) \(count == 1 ? "app" : "apps")",
+        return RoomDockAction(title: count == 0 ? "Tick to quit" : "Quit \(count) \(count == 1 ? "item" : "items")",
                               enabled: !memoryActions.isApplying, waiting: count == 0,
                               hint: count == 0 ? nil : "Opens a review. Nothing is forced to close",
                               identifier: "RoomMemoryQuit",
-                              stamp: memoryActions.selection.sorted().map(String.init).joined(separator: ",")) {
+                              stamp: memoryActions.selectionStamp) {
             quitReview = memoryActions.review()
         }
         #endif
@@ -135,7 +135,7 @@ struct RoomMemoryView: View {
                 caption("App sizes count the main process only.")
             }
             RoomListPane(title: "In the background") { activityMonitor } rows: {
-                processes(RoomMemoryPage.background(report.processes, apps: Set(memoryActions.applications.map(\.id))))
+                backgroundRows(RoomMemoryPage.background(report.processes, apps: Set(memoryActions.applications.map(\.id))))
                 notes(report)
             }
         }
@@ -186,6 +186,35 @@ struct RoomMemoryView: View {
     }
 
     #if !ROOM_APP_STORE
+    /// Your own tools and servers can be ticked; an app's helpers and anything from macOS cannot.
+    @ViewBuilder private func backgroundRows(_ processes: [MemoryProcess]) -> some View {
+        let tickable = Dictionary(memoryActions.background.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        ForEach(processes.prefix(RoomMemoryPage.backgroundRows)) { process in
+            if let item = tickable[process.id] {
+                let selected = memoryActions.backgroundSelection.contains(item.id)
+                Button { memoryActions.toggleBackground(id: item.id) } label: {
+                    row(process.name, bytes: process.residentBytes) {
+                        HStack(spacing: RoomTokens.Space.row) {
+                            RoomTick(on: selected)
+                            RoomProcessIcon(pid: process.id, name: process.name)
+                        }
+                    }
+                }
+                .buttonStyle(RoomHoverButtonStyle(cornerRadius: RoomTokens.Radius.row))
+                .padding(.horizontal, -RoomTokens.Space.row)
+                .disabled(memoryActions.isApplying)
+                .accessibilityLabel(RoomMemoryPage.processLabel(process.name, selected: selected, hidden: hide.masksNow))
+                .accessibilityValue(RoomMemoryPage.appValue(process.residentBytes, hidden: hide.masksNow))
+                .accessibilityAddTraits(selected ? [.isSelected] : [])
+            } else {
+                row(process.name, bytes: process.residentBytes) { RoomProcessIcon(pid: process.id, name: process.name) }
+                    .padding(.horizontal, -RoomTokens.Space.row)
+            }
+        }
+        if processes.isEmpty { caption("No process sizes were measured.") }
+        else if !memoryActions.background.isEmpty { caption("Ticks mark your own tools. An app’s helpers close with the app.") }
+    }
+
     @ViewBuilder private var applications: some View {
         ForEach(memoryActions.applications) { application in
             let selected = memoryActions.selection.contains(application.id)

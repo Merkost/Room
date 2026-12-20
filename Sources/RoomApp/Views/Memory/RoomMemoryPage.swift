@@ -92,6 +92,11 @@ nonisolated enum RoomMemoryPage {
         "\(selected ? "Deselect" : "Select") \(hidden ? "app, name hidden" : name)"
     }
 
+    /// The same for a background process.
+    static func processLabel(_ name: String, selected: Bool, hidden: Bool) -> String {
+        "\(selected ? "Deselect" : "Select") \(hidden ? "process, name hidden" : name)"
+    }
+
     static func appValue(_ residentBytes: Int64?, hidden: Bool) -> String {
         guard let residentBytes else { return "Not measured" }
         return hidden ? "size hidden" : RoomFormat.memory(residentBytes)
