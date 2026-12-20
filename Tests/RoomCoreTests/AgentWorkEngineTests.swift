@@ -98,6 +98,33 @@ struct AgentWorkEngineTests {
         #expect(!FileManager.default.fileExists(atPath: marker.path))
     }
 
+    @Test func replacedWorktreeTrashKeepsTheBranchLockedUntilRecoveryIsSafe() async throws {
+        let fixture = try await AgentFixture()
+        defer { fixture.remove() }
+        let engine = fixture.engine()
+        let report = await engine.scan(approvedProjectRoots: [fixture.project])
+        let item = try #require(report.items.first { $0.url.path == fixture.worktree.path })
+        let receipt = try await engine.clean(worktreeID: item.id, confirmsFinished: true)
+        let source = try #require(receipt.trashURL)
+        let lock = receipt.adminURL.appendingPathComponent("locked")
+        let fm = FileManager.default
+        let archive = fixture.home.appendingPathComponent("old-trash", isDirectory: true)
+        let parked = archive.appendingPathComponent(source.lastPathComponent)
+        try fm.moveItem(at: fixture.trash, to: archive)
+        try fm.createDirectory(at: fixture.trash, withIntermediateDirectories: false)
+        try fm.moveItem(at: parked, to: source)
+        await #expect(throws: (any Error).self) { try await fixture.engine().restore(receiptID: receipt.id) }
+        #expect(fm.fileExists(atPath: lock.path))
+        #expect(!fm.fileExists(atPath: fixture.worktree.path))
+        try #require(fm.fileExists(atPath: source.appendingPathComponent("tracked.txt").path))
+        try fm.moveItem(at: source, to: parked)
+        try fm.removeItem(at: fixture.trash)
+        try fm.moveItem(at: archive, to: fixture.trash)
+        let result = try await fixture.engine().restore(receiptID: receipt.id)
+        #expect(result.status == .restored && !result.lockAcquired)
+        #expect(!fm.fileExists(atPath: lock.path))
+    }
+
     @Test("Restore never overwrites new work or follows a replaced parent")
     func restoreCollisionAndSymlink() async throws {
         let fixture = try await AgentFixture()

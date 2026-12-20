@@ -92,7 +92,7 @@ Close the files before sharing. APFS shares identical data until a copy changes.
 - Nothing moves without a review that names what will move and what it costs.
 - Room moves items to Trash and never empties it. Shared blocks, open files and snapshots can delay or reduce the space you get back.
 - Items are checked again immediately before they move, and anything newly risky is refused.
-- Restore checks the item in Trash and its original location. A newer file stays in place. New folder receipts also record which Trash directory received the move.
+- Restore checks the item in Trash and both folders. A newer file stays in place. New cache, folder and worktree receipts record which Trash directory received the move. If that folder changes, Room leaves the item alone and keeps any worktree recovery lock.
 
 ## Build and test
 

@@ -13,6 +13,7 @@ package nonisolated enum RoomTrashProbe {
     }
 
     package static func state(of item: ActivityItem, home: URL) -> RoomTrashItemState {
+        guard item.restoreSource?.matchesRecordedParent != false else { return .unknown }
         #if ROOM_APP_STORE
         let result = RoomTrashPresence.store(bookmark(item.trashAccessBookmark), trashPath: item.trashURL?.path,
             originalPath: item.originalURL.path, trashDirectories: [home.appendingPathComponent(".Trash").path])

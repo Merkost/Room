@@ -499,6 +499,102 @@ struct CacheEngineTests {
         #expect(await scanner.history().isEmpty)
     }
 
+    @Test(arguments: [false, true])
+    func cacheRecoveryNeedsTheOriginalTrashDirectory(isFolder: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let fm = FileManager.default
+        let original = try fixture.write(isFolder ? "cache/sample/content" : "cache/sample", "only copy")
+        let scanner = fixture.engine()
+        let ids = Set(await scanner.scan().eligibleEntries.map(\.id))
+        let receipt = await scanner.clean(entryIDs: ids)
+        let item = try #require(receipt.items.first)
+        let sample = try #require(item.trashURL)
+        let archive = fixture.base.appendingPathComponent("old-trash", isDirectory: true)
+        try fm.moveItem(at: fixture.trash, to: archive)
+        try fm.createDirectory(at: fixture.trash, withIntermediateDirectories: false)
+        let parked = archive.appendingPathComponent(sample.lastPathComponent)
+        let reader = fixture.engine()
+        // An empty replacement is not evidence that the user emptied Trash.
+        #expect(RoomTrashProbe.state(of: item, home: fixture.base) == .unknown)
+        try fm.moveItem(at: parked, to: sample)
+        #expect(RoomTrashProbe.state(of: item, home: fixture.base) == .unknown)
+        #expect(await reader.verifiedTrashURL(receiptID: receipt.id, item: item) == nil)
+        #expect(await reader.recoveryOptions(receipt)[item.id] == .unavailable)
+        try Data("new".utf8).write(to: item.originalURL, options: .withoutOverwriting)
+        #expect(await reader.recoveryOptions(receipt)[item.id] == .unavailable)
+        try fm.removeItem(at: item.originalURL)
+        let report = await reader.restore(receiptID: receipt.id, scope: .only([item]))
+        #expect(report.restoredCount == 0 && report.skips[.changed] == 1)
+        #expect(!fm.fileExists(atPath: original.path))
+        let file = isFolder ? sample.appendingPathComponent("content") : sample
+        try #require(try String(contentsOf: file, encoding: .utf8) == "only copy")
+        try fm.moveItem(at: sample, to: parked)
+        try fm.removeItem(at: fixture.trash)
+        try fm.moveItem(at: archive, to: fixture.trash)
+        let retry = await fixture.engine().restore(receiptID: receipt.id)
+        #expect(retry.restoredCount == 1)
+        #expect(try String(contentsOf: original, encoding: .utf8) == "only copy")
+    }
+
+    @Test func cacheRestoreWorksWithSearchAndWriteAccessButNoDirectoryListing() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let original = try fixture.write("cache/sample", "selected")
+        let engine = fixture.engine()
+        let ids = Set(await engine.scan().eligibleEntries.map(\.id))
+        let receipt = await engine.clean(entryIDs: ids)
+        let item = try #require(receipt.items.first)
+        let moved = try #require(item.trashURL)
+        try #require(chmod(fixture.trash.path, 0o300) == 0)
+        defer { _ = chmod(fixture.trash.path, 0o700) }
+        #expect(await engine.verifiedTrashURL(receiptID: receipt.id, item: item)?.path == moved.path)
+        let outcome = await engine.restore(receiptID: receipt.id, scope: .only([item]), approvedTrashItems: [moved])
+        #expect(outcome.restoredCount == 1)
+        #expect(try String(contentsOf: original, encoding: .utf8) == "selected")
+    }
+
+    @Test func aNewFileArrivingAtTheFinalCheckWinsTheDestination() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let original = try fixture.write("cache/archive", "older")
+        let arrivals = Mutex(false)
+        let engine = fixture.engine(root: fixture.root(processes: ["fixturetool"]), processes: {
+            let insert = arrivals.withLock { pending in
+                defer { pending = false }
+                return pending
+            }
+            if insert {
+                try Data("newer".utf8).write(to: original, options: .withoutOverwriting)
+            }
+            return []
+        })
+        let ids = Set(await engine.scan().eligibleEntries.map(\.id))
+        let receipt = await engine.clean(entryIDs: ids)
+        let moved = try #require(receipt.items.first?.trashURL)
+        arrivals.withLock { $0 = true }
+        let report = await engine.restore(receiptID: receipt.id)
+        #expect(report.restoredCount == 0 && report.skips[.occupied] == 1)
+        #expect(try String(contentsOf: moved, encoding: .utf8) == "older")
+        #expect(try String(contentsOf: original, encoding: .utf8) == "newer")
+    }
+
+    @Test func olderCacheReceiptsStillRestoreToAnUnoccupiedPath() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let url = try fixture.write("cache/sample", "cache")
+        let engine = fixture.engine()
+        let ids = Set(await engine.scan().eligibleEntries.map(\.id))
+        let receipt = await engine.clean(entryIDs: ids)
+        try fixture.tamper(receipt.id) { items in
+            items[0].removeValue(forKey: "trashParentInode")
+            items[0].removeValue(forKey: "originalParentIdentity")
+        }
+        let restored = await fixture.engine().restore(receiptID: receipt.id)
+        #expect(restored.restoredCount == 1)
+        #expect(try String(contentsOf: url, encoding: .utf8) == "cache")
+    }
+
     @Test func missingOrUnreadableHistoryNeverOffersAnOldRestore() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

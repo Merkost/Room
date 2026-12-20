@@ -600,26 +600,12 @@ public actor FolderTrashEngine {
             let bin = home.appendingPathComponent(".Trash", isDirectory: true).roomWithoutSystemAliases
             guard url.deletingLastPathComponent().roomWithoutSystemAliases.path == bin.path else { return nil }
         }
-        return Reclaim.withParent(of: url.roomWithoutSystemAliases) { parent, name in
-            Self.matchesSource(item, parent: parent, name: name) ? url : nil
-        }
+        let source = RoomRestoreSource(url: url, device: item.device, inode: item.inode, parentInode: item.trashParentInode)
+        return source.verified { Self.matchesModification(item, $0) } ? url : nil
     }
 
-    private nonisolated static func matchesDirectory(_ fd: Int32, device: UInt64, inode: UInt64?) -> Bool {
-        var info = stat()
-        return fstat(fd, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR
-            && UInt64(UInt32(bitPattern: info.st_dev)) == device
-            && (inode == nil || info.st_ino == inode)
-    }
-
-    private nonisolated static func matchesSource(_ item: FolderTrashItem, parent: Int32, name: UnsafePointer<CChar>) -> Bool {
-        var info = stat()
-        return matchesDirectory(parent, device: item.device, inode: item.trashParentInode)
-            && fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) == 0
-            && (info.st_mode & S_IFMT == S_IFDIR || info.st_mode & S_IFMT == S_IFREG)
-            && info.st_flags & UInt32(SF_DATALESS) == 0 && info.st_uid == getuid()
-            && info.st_ino == item.inode && UInt64(UInt32(bitPattern: info.st_dev)) == item.device
-            && item.trashModified.map({ stampTime(info.st_mtimespec) == $0 }) != false
+    private nonisolated static func matchesModification(_ item: FolderTrashItem, _ info: stat) -> Bool {
+        item.trashModified.map { stampTime(info.st_mtimespec) == $0 } != false
     }
 
     private func recoveryOption(_ item: FolderTrashItem) -> RoomRestoreState {
@@ -655,16 +641,9 @@ public actor FolderTrashEngine {
                     : "The item or its original folder changed or is unavailable. Check Trash in Finder."
                 continue
             }
-            // Keep both checked parents open through the same-volume rename.
-            // A file arriving after the preview still wins the destination.
-            let moved = Reclaim.withParent(of: source.roomWithoutSystemAliases) { from, name in
-                Reclaim.withParent(of: destination.roomWithoutSystemAliases) { to, original in
-                    guard Self.matchesDirectory(to, device: item.device, inode: item.parentInode),
-                          Self.matchesSource(item, parent: from, name: name), !Task.isCancelled else { return false }
-                    return renameatx_np(from, name, to, original, UInt32(RENAME_EXCL)) == 0
-                }
-            }
-            if moved == true {
+            let location = RoomRestoreSource(url: source, device: item.device, inode: item.inode, parentInode: item.trashParentInode)
+            let outcome = location.restore(to: destination, parentInode: item.parentInode) { Self.matchesModification(item, $0) }
+            if outcome == .moved {
                 receipt.items[index].status = .restored
                 receipt.items[index].message = nil
             } else {
@@ -708,7 +687,7 @@ public actor FolderTrashEngine {
         let url = URL(fileURLWithPath: trashPath, isDirectory: false)
         guard url.roomLexicallyNormalized.path == trashPath else { return .unknown }
         let present: Bool? = Reclaim.withParent(of: url.roomWithoutSystemAliases) { parent, name in
-            guard matchesDirectory(parent, device: item.device, inode: item.trashParentInode) else { return nil }
+            guard RoomRestoreSource.matchesDirectory(parent, device: item.device, inode: item.trashParentInode) else { return nil }
             var info = stat()
             if fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) == 0 {
                 return info.st_ino == item.inode && UInt64(UInt32(bitPattern: info.st_dev)) == item.device

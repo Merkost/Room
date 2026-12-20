@@ -271,6 +271,7 @@ public struct ActivityItem: Identifiable, Codable, Equatable, Sendable {
     public var message: String?
     /// Optional for backward-compatible recovery of receipts created before nested units.
     public var originalParentIdentity: FileIdentity? = nil
+    package var trashParentInode: UInt64? = nil
     /// Store receipts retain OS-granted access to the exact moved item, never
     /// broad access to the user's Trash. Older/direct receipts decode as nil.
     public var trashAccessBookmark: Data? = nil

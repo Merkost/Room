@@ -301,7 +301,7 @@ public actor AgentWorkEngine {
             receipt.detail = "In Trash. The branch and locked Git entry remain for recovery. Restore with Room."
             // Save returned Trash location before any additional filesystem work.
             try persist(receipt)
-            try validateTrash(destination, original: receipt.originalURL)
+            receipt.trashParentInode = try validateTrash(destination).inode
             receipt.trashIdentity = try AgentFilesystem.identity(destination, directory: true, direct: fixtureTrash == nil)
             try persist(receipt)
             candidates.removeValue(forKey: worktreeID)
@@ -354,7 +354,10 @@ public actor AgentWorkEngine {
         var retried = false
         while true {
             try Task.checkCancellation()
-            try validateTrash(source, original: receipt.originalURL)
+            let trashParent = try validateTrash(source)
+            guard receipt.trashParentInode.map({ $0 == trashParent.inode }) != false else {
+                throw AgentWorkError.message("The Trash folder changed. The worktree stays locked.")
+            }
             let parent = try AgentFilesystem.identity(parentURL, directory: true)
             guard AgentFilesystem.sameNode(parent, receipt.parentIdentity), !AgentFilesystem.exists(receipt.originalURL) else {
                 throw AgentWorkError.message("The original location changed or is occupied. Room will not overwrite files.")
@@ -380,14 +383,23 @@ public actor AgentWorkEngine {
                   AgentFilesystem.sameTrashRoot(current, measured.identity) else {
                 throw AgentWorkError.message("A recovery location changed. Nothing was overwritten.")
             }
-            if current == measured.identity { break }
+            if current == measured.identity {
+                try Task.checkCancellation()
+                let location = RoomRestoreSource(url: source, device: UInt64(UInt32(truncatingIfNeeded: current.device)),
+                    inode: current.inode, parentInode: trashParent.inode)
+                let outcome = location.restore(to: receipt.originalURL, parentInode: parent.inode) {
+                    AgentFilesystem.identity($0) == current
+                }
+                guard outcome == .moved else {
+                    throw AgentWorkError.message("Room could not put the worktree back. Check both locations. The worktree stays locked.")
+                }
+                break
+            }
             // Finder can finish attaching Trash metadata after the move. Allow
             // one fresh validation of the entire tree, lock, HEAD and activity.
             guard !retried else { throw AgentWorkError.message("The item in Trash is still changing. Try again later.") }
             retried = true
         }
-        try Task.checkCancellation()
-        try FileManager.default.moveItem(at: source, to: receipt.originalURL)
         receipt.status = .restored; receipt.detail = "Worktree restored to its original location."
         try persist(receipt)
         do { try await unlockOwned(receipt); receipt.lockAcquired = false; try persist(receipt) }
@@ -559,15 +571,14 @@ public actor AgentWorkEngine {
         try await validateReceiptHEAD(receipt)
         _ = try await git(["--git-dir=" + receipt.commonURL.path, "worktree", "unlock", "--", receipt.originalURL.path], at: URL(fileURLWithPath: "/var/empty", isDirectory: true))
     }
-    private func validateTrash(_ url: URL, original: URL) throws {
+    private func validateTrash(_ url: URL) throws -> FileIdentity {
         if let fixtureTrash {
             guard url.deletingLastPathComponent().path == fixtureTrash.path else { throw AgentWorkError.message("Unexpected recovery location.") }
-            _ = try AgentFilesystem.identity(fixtureTrash, directory: true)
-            return
+            return try AgentFilesystem.identity(fixtureTrash, directory: true)
         }
         let known = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash", isDirectory: true)
         guard url.deletingLastPathComponent().path == known.path else { throw AgentWorkError.message("Automatic restore is unavailable for this volume. Restore this item through Finder.") }
-        _ = try AgentFilesystem.identity(known, directory: true, direct: true)
+        return try AgentFilesystem.identity(known, directory: true, direct: true)
     }
     private func persist(_ receipt: AgentWorkReceipt) throws {
         try AgentFilesystem.ensureDirectory(activityDirectory)

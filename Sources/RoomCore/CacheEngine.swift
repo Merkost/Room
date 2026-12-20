@@ -464,6 +464,7 @@ public actor CacheEngine {
                     includingResourceValuesForKeys: nil, relativeTo: nil)
                 #endif
                 try Self.validateAncestors(trashURL)
+                receipt.items[index].trashParentInode = try Self.metadata(trashURL.deletingLastPathComponent()).identity.inode
                 let trashed = try Self.snapshot(trashURL, checkCancellation: false, exactTrashItem: true)
                 guard trashed.issues.isEmpty, !trashed.hasSymbolicLink, !trashed.hasUnsupportedType else {
                     throw EngineError.message("In Trash. Automatic recovery information is incomplete; restore this item from Finder’s Trash.")
@@ -572,8 +573,9 @@ public actor CacheEngine {
         defer { if scope.scoped { scope.url.stopAccessingSecurityScopedResource() } }
         #endif
         guard (try? validateTrashLocation(url, originalURL: item.originalURL)) != nil,
-              let current = Reclaim.rootStatus(url.roomWithoutSystemAliases), current.st_uid == getuid(),
-              Self.sameRecoveryRoot(FileIdentity(current), saved), !Task.isCancelled else { return nil }
+              let source = item.restoreSource,
+              source.verified(ifUnchanged: { Self.sameRecoveryRoot(FileIdentity($0), saved) }),
+              !Task.isCancelled else { return nil }
         #if ROOM_APP_STORE
         return scope.url
         #else
@@ -582,22 +584,30 @@ public actor CacheEngine {
     }
 
     private func recoveryOption(_ item: ActivityItem) -> RoomRestoreState {
-        guard let url = item.trashURL, let identity = item.trashIdentity, item.trashFingerprint != nil,
+        guard let source = item.restoreSource, let identity = item.trashIdentity, item.trashFingerprint != nil,
               Self.sameObject(identity, item.originalIdentity) else { return .unavailable }
+        let url = source.url
         do {
-            _ = try restoreDestination(for: item)
+            // "Location in use" is a Finder action. Only offer it if the
+            // older copy is still in its recorded Trash folder.
+            let occupied: Bool
+            do {
+                _ = try restoreDestination(for: item)
+                occupied = false
+            } catch EngineError.restore(.occupied, _) {
+                occupied = true
+            }
             #if ROOM_APP_STORE
             guard let scope = try? restoreTrashAccess(item, approvedTrashItems: []) else {
-                return RoomTrashProbe.bookmark(item.trashAccessBookmark) == .noSuchFile ? .unavailable : .needsAccess
+                return occupied || RoomTrashProbe.bookmark(item.trashAccessBookmark) == .noSuchFile ? .unavailable : .needsAccess
             }
             defer { if scope.scoped { scope.url.stopAccessingSecurityScopedResource() } }
             #endif
             try validateTrashLocation(url, originalURL: item.originalURL)
             try Self.validateAncestors(url)
-            let found = try Self.metadata(url)
-            return found.owner == getuid() && Self.sameRecoveryRoot(found.identity, identity) ? .ready : .unavailable
+            guard source.verified(ifUnchanged: { Self.sameRecoveryRoot(FileIdentity($0), identity) }) else { return .unavailable }
+            return occupied ? .occupied : .ready
         } catch {
-            if Self.restoreSkip(error) == .occupied { return .occupied }
             #if ROOM_APP_STORE
             if Self.restoreSkip(error) == .access { return .needsAccess }
             #endif
@@ -659,6 +669,11 @@ public actor CacheEngine {
                 }
                 try validateTrashLocation(trashURL, originalURL: item.originalURL)
                 try Self.validateAncestors(trashURL)
+                let parent = try Self.metadata(trashURL.deletingLastPathComponent())
+                guard parent.isDirectory, parent.identity.device == identity.device,
+                      item.trashParentInode.map({ $0 == parent.identity.inode }) != false else {
+                    throw EngineError.restore(.changed, "The Trash folder changed. Check Trash in Finder.")
+                }
                 let current = try Self.snapshot(trashURL, exactTrashItem: true, recordedTrashRootIdentity: identity)
                 guard Self.sameRecoveryRoot(current.identity, identity), current.fingerprint == fingerprint,
                       current.issues.isEmpty, !current.measurementLimited, !current.hasSymbolicLink,
@@ -671,14 +686,19 @@ public actor CacheEngine {
                     try NPMContentPolicy.verify(source: trashURL, originalURL: item.originalURL,
                         root: root, identity: current.identity, budget: contentBudget, exactTrashItem: true)
                 }
-                // Revalidate every parent component immediately before the move.
                 try validateRestoreParent(item)
-                try Self.validateAncestors(trashURL)
-                guard try Self.metadata(trashURL).identity == current.identity else {
-                    throw EngineError.restore(.changed, "The item in Trash changed during recovery. Nothing moved.")
+                let source = RoomRestoreSource(url: trashURL, device: identity.device, inode: identity.inode,
+                    parentInode: parent.identity.inode)
+                let result = source.restore(to: item.originalURL, parentInode: item.originalParentIdentity?.inode) {
+                    FileIdentity($0) == current.identity
                 }
-                // moveItem fails if a new destination appears; it never overwrites it.
-                try FileManager.default.moveItem(at: trashURL, to: item.originalURL)
+                switch result {
+                case .moved: break
+                case .changed:
+                    throw EngineError.restore(.changed, "The item or a folder changed during recovery. Nothing moved.")
+                case .failed(let code):
+                    throw EngineError.file(code, "Room could not restore this item. Check Trash in Finder.")
+                }
                 receipt.items[index].status = .restored
                 receipt.items[index].message = nil
                 restoredCount += 1

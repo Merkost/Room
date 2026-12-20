@@ -83,4 +83,5 @@ public struct AgentWorkReceipt: Identifiable, Codable, Equatable, Sendable {
     public let dotGitIdentity: FileIdentity
     public var lockAcquired: Bool
     public var trashIdentity: FileIdentity?
+    package var trashParentInode: UInt64? = nil
 }
