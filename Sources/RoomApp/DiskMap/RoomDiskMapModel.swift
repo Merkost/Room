@@ -15,7 +15,7 @@ nonisolated struct RoomMapCleanupTarget: Equatable {
 /// Navigation reads the bounded result of the last walk. Only explicit map actions call the engine.
 @Observable @MainActor
 final class RoomDiskMapModel {
-    private var revision = UUID()
+    private(set) var revision = UUID()
     private(set) var current: RoomStoredTree? {
         didSet {
             ticks.shows(map: current?.rootID)
@@ -177,6 +177,7 @@ final class RoomDiskMapModel {
     }
 
     func removeCurrent() {
+        revision = UUID()
         if let current { catalog.forget(current.rootID) }
         current = nil
         rootURL = nil

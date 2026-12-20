@@ -27,6 +27,8 @@ struct RoomFindField: View {
     @Binding var text: String
     let covered: Bool
     let close: () -> Void
+    var move: ((Int) -> Bool)?
+    var submit: (() -> Void)?
     @FocusState private var focused: Bool
     @Environment(\.roomAccent) private var accent
 
@@ -41,6 +43,12 @@ struct RoomFindField: View {
                     .autocorrectionDisabled()
                     .focused($focused)
                     .onExitCommand { if !covered { close() } }
+                    .onSubmit { if !covered { submit?() } }
+                    .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { key in
+                        guard !covered, let move,
+                              key.modifiers.isDisjoint(with: [.command, .option, .control, .shift]) else { return .ignored }
+                        return move(key.key == .upArrow ? -1 : 1) ? .handled : .ignored
+                    }
                     .accessibilityLabel(title)
                     .accessibilityIdentifier(prefix + "FindField")
                 if !text.isEmpty {

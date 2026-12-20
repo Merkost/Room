@@ -88,6 +88,31 @@ struct RoomCommandBarTests {
                                                "Choose a folder to scan…", "Apps you haven't opened"]))
     }
 
+    @Test func goToFindsNamesInTheRightFolderAndKeepsPackagesWhole() {
+        func entry(_ path: String, _ size: Int64, _ children: [RoomTreeNode] = []) -> RoomTreeNode {
+            RoomTreeNode(name: path.split(separator: "/").last.map(String.init) ?? "Home",
+                relativePath: path, allocatedBytes: size, fileCount: 1, kindBytes: [:],
+                isPartial: false, isDirectory: !children.isEmpty, children: children, other: nil)
+        }
+        let home = entry("", 80, [
+            entry("Photos.photoslibrary", 40, [entry("Photos.photoslibrary/Atlas.mov", 40)]),
+            entry("Archives", 30, [entry("Archives/Final.mov", 30)]),
+            entry("Café", 10, [entry("Café/Final.mov", 10)])
+        ])
+        let root = URL(fileURLWithPath: "/Users/me", isDirectory: true)
+        var bar = RoomCommandBar()
+        func matches(_ query: String) -> [String] {
+            bar.type(query)
+            return bar.results(in: items, home: home, root: root).compactMap { $0.url?.path }
+        }
+        #expect(matches("final café") == ["/Users/me/Café/Final.mov"])
+        #expect(matches("~/cafe/final.mov") == ["/Users/me/Café/Final.mov"])
+        #expect(matches("Atlas.mov").isEmpty)
+        #expect(matches("final.mov") == ["/Users/me/Archives/Final.mov", "/Users/me/Café/Final.mov"])
+        #expect(matches("photoslibrary") == ["/Users/me/Photos.photoslibrary"])
+        #expect(matches("archives") == ["/Users/me/Archives"])
+    }
+
     @Test func typingAlsoFindsBigThingsBiggestFirst() {
         func node(_ path: String, _ gb: Int64, _ children: [RoomTreeNode] = []) -> RoomTreeNode {
             RoomTreeNode(name: path.split(separator: "/").last.map(String.init) ?? "", relativePath: path, allocatedBytes: gb * 1_000_000_000,

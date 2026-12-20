@@ -113,23 +113,11 @@ nonisolated struct RoomCommandBar: Equatable, Sendable {
         guard !text.isEmpty else { return Array(items.prefix(Self.firstLook)) }
         let named = items.filter { Self.matches($0.title, text) }.prefix(Self.maxResults)
         guard let home, let root, text.count > 1 else { return Array(named) }
-        return named + Self.things(text, in: home, limit: Self.maxResults - named.count).map { node in
+        return named + RoomMapSearch.quickMatches(text, in: home, root: root.path, limit: Self.maxResults - named.count).map { node in
             Item(target: .thing(node.relativePath), title: node.name, glyph: node.isDirectory ? .folder : .doc,
                  value: .size(RoomFormat.gb(node.allocatedBytes)), place: RoomDiskBiggest.place(of: node.relativePath, in: ""),
                  url: root.appendingPathComponent(node.relativePath))
         }
-    }
-
-    private static func things(_ text: String, in home: RoomTreeNode, limit: Int) -> [RoomTreeNode] {
-        var found: [RoomTreeNode] = []
-        func look(_ node: RoomTreeNode) {
-            for child in node.children {
-                if matches(child.name, text) { found.append(child) }
-                look(child)
-            }
-        }
-        look(home)
-        return Array(found.sorted { $0.allocatedBytes > $1.allocatedBytes }.prefix(max(0, limit)))
     }
 
     private static func matches(_ name: String, _ text: String) -> Bool {

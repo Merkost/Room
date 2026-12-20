@@ -119,6 +119,8 @@ struct RoomDiskRoomsView: View {
     let transition: AnyTransition
     let rooms: [RoomDiskRoom]
     let picked: String?
+    /// A list result can point to a tile without changing which one a click opens.
+    var spotlight: String?
     let selection: RoomMapSelection
     /// How much of each room is ticked, where something inside it is.
     let going: [String: Int64]
@@ -263,7 +265,7 @@ struct RoomDiskRoomsView: View {
             }
             if isTicked {
                 shape.strokeBorder(accent.text, lineWidth: 2)
-            } else if isPicked {
+            } else if isPicked || spotlight == room.id {
                 shape.strokeBorder(RoomTokens.Ink.secondary, lineWidth: contrast == .increased ? 2 : 1.5)
             }
             label(room, small: small)
