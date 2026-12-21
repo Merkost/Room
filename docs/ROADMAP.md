@@ -1,6 +1,6 @@
 # Roadmap
 
-Updated 21 December 2026. Order is the plan; dates are not promises. The reasoning behind 1.5.0 and 2.0.0 is in `docs/research/next-version-2026-12.md`; the 1.5.0 design is `docs/superpowers/specs/2026-12-21-room-1.5-design.md`.
+Updated 21 December 2026. Order is the plan; dates are not promises.
 
 ## Shipped
 
