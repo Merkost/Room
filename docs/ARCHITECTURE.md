@@ -10,7 +10,7 @@ Room is a Swift package with an executable and two test targets.
 | `Tests/RoomAppTests` | Selection, permission, cancellation, and action boundaries |
 | `Resources` | Application metadata, icon, and Store entitlements |
 | `scripts` | Local build and packaging |
-| `website` | Static public marketing, support, and privacy pages |
+| `Sources/RoomWidget` | The App Store edition's free-space widget (built by `project.yml`, not SwiftPM) |
 
 ## Editions
 
