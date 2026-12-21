@@ -13,12 +13,12 @@ Updated 21 December 2026. Order is the plan; dates are not promises.
 2. **The Store edition moves what you pick.** Done: Disk Map ticks and Exact copies, with per-review folder approval, receipts and Put Back. Everything Room suggests stays direct-only.
 3. **System Data and Apple Intelligence explained.** Done, read-only.
 4. **Shortcuts actions.** Done: free space, Make room for N GB, open a screen. Nothing moves from them.
-   **Widget.** Not started: it needs an app extension and an App Group for Hide, which changes signing for both editions.
+   **Widget.** Done for the App Store edition: free space, following Hide sizes through a team App Group. The direct download has no widget yet (it would need the extension built and notarized outside Xcode).
 5. **macOS 27.3 Full Disk Access.** Done: Room checks protected places folder by folder and names the ones it can't see.
 6. **Housekeeping.** Done: unused views deleted (about 1,700 lines), CI builds and tests both editions. Kept: the three route types, which do different jobs (a screen, a saved place, a menu-bar request). Later: split the largest files; decide on models now used only by tests (`RoomOverviewModel`, `RoomOverviewPlanPresentation`) and the Disk Map zoom step nothing draws.
 7. **Launch.** A Show HN and r/macapps post built on "where did my 30 GB of Apple Intelligence go?", a System Data guide page on the site, an AlternativeTo listing.
 
-Before release, on a real Mac: the Store build against a test folder (Disk Map move and Put Back, Exact copies), Full Disk Access with only some folders allowed, the Shortcuts actions in the Shortcuts app.
+Before release, on a real Mac: the Store build against a test folder (Disk Map move and Put Back, Exact copies), Full Disk Access with only some folders allowed, the Shortcuts actions in the Shortcuts app, the widget with Hide sizes on and off, and a signed archive passing `scripts/verify-store.sh`.
 
 ## 2.0.0 "Room for AI and developers"
 

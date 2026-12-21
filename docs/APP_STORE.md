@@ -51,11 +51,24 @@ CLEAN WITH A WAY BACK
 KEEP MEMORY IN VIEW
 • Memory pressure, compression, swap and what uses the most.
 • Free space or memory in your menu bar. Room never quits your apps.
+• A Free Space widget, and Shortcuts actions for free space and Make room.
 
 PRIVATE BY DESIGN
 No account, no ads, no in-app purchases, and no data collected. On a Mac with Apple Intelligence ready, an optional on-device model can describe large folders. It sees names, sizes, dates and file types, never file contents.
 
 Requires a Mac with Apple silicon running macOS 26 or later. In English.
+
+## What’s New in 1.5.0
+
+Pick it, review it, put it back.
+
+• Tick files and folders on the Disk Map and move them to Trash after a review.
+• Keep one exact copy and move the others to Trash.
+• Put moved items back from History.
+• Where is my space now names Apple Intelligence models and simulator runtimes.
+• A Free Space widget that follows Hide sizes.
+• Shortcuts: ask how much space is free, or open Make room with a goal.
+• Room checks that what it moves is still what it scanned.
 
 ## What’s New in 1.4.0
 
@@ -105,8 +118,8 @@ Primary category **Utilities**. Secondary category **Developer Tools**.
 | Subtitle | 30 | 30 characters |
 | Keywords | 96 | 100 UTF-8 bytes |
 | Promotional text | 148 | 170 characters |
-| Description | 1,753 | 4,000 characters |
-| What’s New | 575 | 4,000 characters |
+| Description | 2,053 | 4,000 characters |
+| What’s New | 457 | 4,000 characters |
 
 [App Store search](https://developer.apple.com/app-store/search/) · [Product page](https://developer.apple.com/app-store/product-page/) · [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/#accurate-metadata)
 

@@ -1,6 +1,11 @@
 import AppKit
 import Observation
+import Security
+import RoomCore
 import SwiftUI
+#if ROOM_APP_STORE
+import WidgetKit
+#endif
 
 @Observable @MainActor
 final class RoomHideControl {
@@ -11,15 +16,41 @@ final class RoomHideControl {
     @ObservationIgnored private var hold = RoomHidePeek()
     @ObservationIgnored private var timer: Task<Void, Never>?
 
-    init(defaults: UserDefaults = .standard) {
+    /// Tells the widget, which can't read Room's own settings. Tests pass their own.
+    @ObservationIgnored private let share: (Bool) -> Void
+
+    init(defaults: UserDefaults = .standard, share: @escaping (Bool) -> Void = RoomHideControl.shareWithWidget) {
         self.defaults = defaults
+        self.share = share
         state = RoomHideState(isOn: defaults.bool(forKey: Self.preferenceKey))
+        share(state.isOn)
     }
 
     func toggle() {
         cancelPeek()
         state.isOn.toggle()
         defaults.set(state.isOn, forKey: Self.preferenceKey)
+        share(state.isOn)
+    }
+
+    /// The App Store edition's widget reads Hide sizes from the shared App Group. The direct download has no widget,
+    /// and writing there without the entitlement would make macOS ask the person about another app's data.
+    /// Only a build signed with the App Group may touch it. Unsigned test and local builds would make macOS ask
+    /// the person about another app's data, so they skip the widget entirely.
+    nonisolated static let sharesWithWidget: Bool = {
+        guard let task = SecTaskCreateFromSelf(nil),
+              let groups = SecTaskCopyValueForEntitlement(task, "com.apple.security.application-groups" as CFString, nil)
+                as? [String] else { return false }
+        return groups.contains(Glance.appGroup)
+    }()
+
+    nonisolated static func shareWithWidget(_ isOn: Bool) {
+        #if ROOM_APP_STORE
+        guard sharesWithWidget, let shared = UserDefaults(suiteName: Glance.appGroup) else { return }
+        guard shared.object(forKey: Glance.hideKey) as? Bool != isOn else { return }
+        shared.set(isOn, forKey: Glance.hideKey)
+        WidgetCenter.shared.reloadAllTimelines()
+        #endif
     }
 
     func beginPress() {

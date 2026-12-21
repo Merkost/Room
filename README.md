@@ -49,6 +49,7 @@ This page describes Room 1.4.0, the [latest Direct download](https://github.com/
 - **Weekly alerts** in Direct are optional. In **Settings → Alerts**, choose **Cache growth**, **Free space lost**, or both. Choosing only free space skips the cache scan. The first check is silent.
 - **Links** open a screen or a plan from a script, Shortcut or launcher. Try `room://developer`, `room://clean-up`, `room://disk-map`, `room://memory`, `room://history` or `room://overview`. Use `room://make-room?free=20` to aim for 20 GB free once. It leaves your ongoing goal alone.
 - **Shortcuts actions** let you ask Room how much space is free, open Make room with a goal, or open a screen. Find them under Room in the Shortcuts app, or ask Siri “How much space is free in Room”. While Hide sizes is on, it doesn’t say any sizes.
+- **Free Space widget** (App Store edition) shows free space on the desktop or in Notification Center and opens Room when clicked. It follows Hide sizes.
 - **Make room** lets you **Free up** an amount or choose how much to **Have free**. Click the number to type or paste a size in MB, GB or TB. You can finish without scanning if you already have enough space. In Direct, **Share space first** returns to the same goal with a fresh disk reading. If a plan falls short, Room can show large iCloud downloads. Room checks each copy again before showing it in Finder. Only Finder’s **Remove Download** removes the local copy.
 - **In the direct edition**, Sort through lets you work through big files one at a time. Apps you haven't opened shows apps macOS last recorded opening at least six months ago, or has no record of opening.
 
@@ -155,4 +156,4 @@ Report bugs and ideas in [GitHub issues](https://github.com/Merkost/Room/issues)
 
 The code is under the [MIT License](LICENSE). Built by Merkost.
 
-The license does not cover the Room name, the app icon and mark (`Room.icon`, `Room.icns`, `Room-1024.png`, `RoomIcon.svg`, `RoomMark.svg` and `RoomPreview.png` in `Resources`), or the screenshots. Please don't use them for your own app. The Mac App Store badge belongs to Apple, and [Sparkle](https://github.com/sparkle-project/Sparkle) keeps its own license.
+The license does not cover the Room name, the app icon and mark (`Room.icon`, `Room.icns`, `Room-1024.png` and `RoomMark.svg` in `Resources`), or the screenshots. Please don't use them for your own app. The Mac App Store badge belongs to Apple, and [Sparkle](https://github.com/sparkle-project/Sparkle) keeps its own license.
