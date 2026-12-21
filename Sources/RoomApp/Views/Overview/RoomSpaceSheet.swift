@@ -414,6 +414,11 @@ struct RoomSpaceSheet: View {
             }
             Text("Protected folders, other accounts and snapshots can leave space unexplained.")
                 .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+            #if !ROOM_APP_STORE
+            if let cantSee = RoomFullDiskAccessWords.cantSee(RoomFullDiskAccess.shared.locked) {
+                Text(cantSee).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+            }
+            #endif
             HStack {
                 Button("Choose a folder…") {
                     showsCoverage = false

@@ -49,6 +49,10 @@ struct RoomFullDiskAccessSettingsRow: View {
                 Text(RoomFullDiskAccessWords.detail(access.step))
                     .font(RoomTokens.Typography.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if access.step == .some, let cantSee = RoomFullDiskAccessWords.cantSee(access.locked) {
+                    Text(cantSee).font(RoomTokens.Typography.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer(minLength: 0)
             if access.step == .reopen {

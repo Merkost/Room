@@ -10,7 +10,7 @@ struct RoomApp: App {
         #if ROOM_APP_STORE
         false
         #else
-        RoomFullDiskAccess.status() == .granted
+        RoomFullDiskAccess.reading().status == .granted
         #endif
     }, volumeHistory: .shared, pressureWriter: .shared, activityCenter: .shared,
         mapDescriptions: RoomDescribeModel(library: .shared, automatic: false))
