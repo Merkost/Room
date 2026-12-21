@@ -118,21 +118,15 @@ struct RoomDiskMapRoomsTests {
         #expect(RoomDiskRoomsLayout.neighbour(of: 3, in: [], toward: .right) == 3)
     }
 
-    @Test func protectionsComeFromTheEngineAndStoreHasNoTicks() {
+    @Test func protectionsComeFromTheEngineInBothEditions() {
         let model = RoomFolderTrashModel(home: URL(fileURLWithPath: "/Users/someone", isDirectory: true),
                                          directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
-        #if ROOM_APP_STORE
-        #expect(!RoomFolderTrashModel.isAvailable)
-        #expect(model.protection(for: URL(fileURLWithPath: "/Users/someone/Movies/Old renders")) == .unverified, "Store never offers the tick")
-        #else
-        #expect(RoomFolderTrashModel.isAvailable)
         #expect(model.protection(for: URL(fileURLWithPath: "/Users/someone/Movies/Old renders")) == nil)
         #expect(model.protection(for: URL(fileURLWithPath: "/Users/someone/Movies")) == .standardFolder)
         #expect(model.protection(for: URL(fileURLWithPath: "/Users/someone/Library")) == .standardFolder)
         #expect(model.protection(for: URL(fileURLWithPath: "/Users/someone/Library/Caches/com.example")) == nil)
         #expect(model.protection(for: URL(fileURLWithPath: "/Users/someone/.gradle")) == nil)
         #expect(model.protection(for: URL(fileURLWithPath: "/Users/someone/Downloads/setup.dmg")) == nil)
-        #endif
         #expect(model.protection(for: nil) == .unverified, "a room Room cannot locate is not movable")
     }
 
@@ -247,7 +241,7 @@ struct RoomDiskMapRoomsTests {
             FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)), folderTrash: folders)
         #expect(caches.folderTrash === folders)
         #expect(!caches.isWorking)
-        #expect(folders.canMove == RoomFolderTrashModel.isAvailable)
+        #expect(folders.canMove, "picked items move in both editions")
         folders.otherCleanupBusy = { true }
         #expect(!folders.canMove, "a cache move or restore blocks folder moves")
     }

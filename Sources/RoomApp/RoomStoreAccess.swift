@@ -8,7 +8,7 @@ import RoomCore
 /// Account metadata identifies the real home; it never grants access to it.
 @MainActor
 enum RoomStoreEnvironment {
-    static var userHome: URL? {
+    nonisolated static var userHome: URL? {
         guard let record = getpwuid(getuid()), let value = record.pointee.pw_dir else { return nil }
         let path = String(cString: value)
         guard path.hasPrefix("/"), path != "/" else { return nil }
@@ -20,6 +20,18 @@ enum RoomStoreEnvironment {
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
         return support.appendingPathComponent("Room/Activity", isDirectory: true)
     }
+}
+
+/// What the folder access part of a review shows and asks: the cache review and the folder review both have one.
+@MainActor
+protocol RoomStoreApprovalSource: AnyObject, Observable {
+    var isPreparingStoreReview: Bool { get }
+    var storeReviewLocations: [URL] { get }
+    var storeGrantedPaths: Set<String> { get }
+    var storeTrashPaths: Set<String> { get }
+    var isWorking: Bool { get }
+    var isScanning: Bool { get }
+    func allowStoreReviewLocation(_ url: URL) async
 }
 
 /// A native write approval is bound to an exact physical directory and one review.
@@ -159,6 +171,9 @@ final class RoomStoreFolderReview {
         return DirectoryIdentity(device: info.st_dev, inode: info.st_ino, owner: info.st_uid, mode: info.st_mode)
     }
 }
+
+extension RoomViewModel: RoomStoreApprovalSource {}
+extension RoomFolderTrashModel: RoomStoreApprovalSource {}
 
 enum RoomStoreAccessError: LocalizedError {
     case approvalRequired, exactFolderRequired, reviewChanged, homeUnavailable

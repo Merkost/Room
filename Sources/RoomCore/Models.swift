@@ -175,6 +175,12 @@ extension FileIdentity {
         Reclaim.rootStatus(url.roomWithoutSystemAliases).map(Self.init)
     }
 
+    /// What a receipt kept of an item: enough to ask for that exact item again, nothing about its dates or size.
+    package static func recorded(device: UInt64, inode: UInt64, mode: UInt16) -> Self {
+        Self(device: device, inode: inode, modifiedSeconds: 0, modifiedNanoseconds: 0, changedSeconds: 0,
+             changedNanoseconds: 0, byteCount: 0, mode: mode)
+    }
+
     package init(_ info: stat) {
         self.init(device: UInt64(UInt32(bitPattern: info.st_dev)), inode: info.st_ino,
                   modifiedSeconds: Int64(info.st_mtimespec.tv_sec), modifiedNanoseconds: Int64(info.st_mtimespec.tv_nsec),

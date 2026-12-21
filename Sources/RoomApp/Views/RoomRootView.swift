@@ -365,7 +365,12 @@ struct RoomRootView: View {
             case .protectedSources: RoomWhatStaysSheet(model: model)
             case .sharePicture(let picture): RoomSharePictureSheet(picture: picture, date: .now)
             #if ROOM_APP_STORE
-            case .restore(let plan): RoomStoreRestoreSheet(model: model, plan: plan)
+            case .restore(let plan):
+                if case .folders = plan.items {
+                    RoomStoreFolderRestoreSheet(model: folderTrash, plan: plan) { _ in insights.refreshDiskCapacity() }
+                } else {
+                    RoomStoreRestoreSheet(model: model, plan: plan)
+                }
             #endif
             }
         }
@@ -680,7 +685,7 @@ struct RoomRootView: View {
                     canInspectCacheSource: { cacheSource(for: $0) != nil },
                     inspectCacheSource: inspectCacheSource, cleanupAction: mapCleanupAction,
                     activateCleanup: activateMapCleanup,
-                    folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil,
+                    folderTrash: RoomFolderTrashModel.movesPicked ? folderTrash : nil,
                     folderMoved: { receipt in
                         if receipt.canRestore { showToast(RoomMadeToastState(receiptID: receipt.id, bytes: receipt.trashedBytes)) }
                     },
@@ -818,7 +823,7 @@ struct RoomRootView: View {
             #endif
         }
             .task {
-            if RoomFolderTrashModel.isAvailable { await folderTrash.load() }
+            if RoomFolderTrashModel.movesPicked { await folderTrash.load() }
             #if !ROOM_APP_STORE
             if RoomFolderTrashModel.isAvailable { await folderTrash.clearInterruptedShares() }
             #endif
@@ -1205,7 +1210,6 @@ struct RoomRootView: View {
     private func restoreAndDescribe(_ plan: RoomRestorePlan) async -> String? {
         guard !hide.isOn, !model.isWorking, !model.isScanning else { return "Check History to restore" }
         #if ROOM_APP_STORE
-        guard case .caches = plan.items else { return "Check History to restore" }
         sheet = .restore(plan)
         return nil
         #else

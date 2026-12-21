@@ -134,6 +134,10 @@ public struct FolderTrashItem: Codable, Equatable, Sendable {
     package var parentInode: UInt64?
     package var trashModified: FolderTrashStamp.Time?
     package var trashParentInode: UInt64?
+    /// The item's mode as it reached Trash. The App Store edition needs it to ask macOS for that exact item.
+    package var trashMode: UInt16?
+    /// App Store edition: access to this exact item in Trash, so History can check it and Put Back can reach it.
+    package var trashAccessBookmark: Data?
 }
 
 /// A receipt for folders moved from the Disk Map. Saved before anything moves; Restore reads it back.
@@ -555,10 +559,18 @@ public actor FolderTrashEngine {
                 receipt.items[index].parentInode = Self.identity(of: url.deletingLastPathComponent())?.inode
                 let destination = try trash(url)
                 receipt.items[index].trashParentInode = Reclaim.rootStatus(destination.deletingLastPathComponent().roomWithoutSystemAliases)?.st_ino
-                receipt.items[index].trashModified = readSortStat(destination.path).map { Self.stampTime($0.st_mtimespec) }
+                let reached = readSortStat(destination.path)
+                receipt.items[index].trashModified = reached.map { Self.stampTime($0.st_mtimespec) }
+                receipt.items[index].trashMode = reached?.st_mode
                 receipt.items[index].trashPath = destination.path
                 receipt.items[index].status = .trashed
                 landed(&receipt.items[index], at: destination, from: url)
+                #if ROOM_APP_STORE
+                if receipt.items[index].trashPath != nil {
+                    receipt.items[index].trashAccessBookmark = try? destination.bookmarkData(options: [.withSecurityScope],
+                        includingResourceValuesForKeys: nil, relativeTo: nil)
+                }
+                #endif
             } catch where Self.isStillThere(item) {
                 receipt.items[index].status = .failed
                 receipt.items[index].message = "macOS did not let this move. It is where it was."
@@ -583,6 +595,8 @@ public actor FolderTrashEngine {
             item.trashPath = nil
             item.trashParentInode = nil
             item.trashModified = nil
+            item.trashMode = nil
+            item.trashAccessBookmark = nil
             item.message = "Something took its place just before it moved. Room put that back and moved nothing."
         } else {
             item.device = device
@@ -596,8 +610,9 @@ public actor FolderTrashEngine {
         var result: [String: RoomRestoreState] = [:]
         for item in receipt.items where item.status == .trashed {
             if Task.isCancelled { break }
-            result[item.originalPath] = recoveryOption(item).observing(
-                item.trashPath.map { Self.presence(item, trashPath: $0) } ?? .unobservable)
+            result[item.originalPath] = Self.withTrashAccess(item) {
+                recoveryOption(item).observing(item.trashPath.map { Self.presence(item, trashPath: $0) } ?? .unobservable)
+            }
         }
         return result
     }
@@ -606,11 +621,25 @@ public actor FolderTrashEngine {
         Self.session.unsaved(in: directory)[id] ?? load(id).map(Self.interrupted)
     }
 
+    /// Runs `body` with the saved access to the item's place in Trash. Only the App Store edition needs it.
+    private nonisolated static func withTrashAccess<T>(_ item: FolderTrashItem, _ body: () -> T) -> T {
+        #if ROOM_APP_STORE
+        guard let bookmark = item.trashAccessBookmark else { return body() }
+        var stale = false
+        guard let url = try? URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope, .withoutUI],
+                                 relativeTo: nil, bookmarkDataIsStale: &stale),
+              url.roomLexicallyNormalized.path == item.trashPath.map({ URL(fileURLWithPath: $0).roomLexicallyNormalized.path }),
+              url.startAccessingSecurityScopedResource() else { return body() }
+        defer { url.stopAccessingSecurityScopedResource() }
+        #endif
+        return body()
+    }
+
     package func verifiedTrashURL(receiptID: UUID, item: FolderTrashItem) -> URL? {
         guard !Task.isCancelled, !Self.session.isWriting(receiptID), let receipt = currentReceipt(receiptID),
               RoomRestoreScope.only([item]).indices(in: receipt.items, key: \.originalPath, path: \.originalPath,
                                                      status: \.status) != nil else { return nil }
-        return verifiedSource(item)
+        return Self.withTrashAccess(item) { verifiedSource(item) }
     }
 
     private func verifiedSource(_ item: FolderTrashItem) -> URL? {
@@ -655,15 +684,18 @@ public actor FolderTrashEngine {
             guard let trashPath = item.trashPath else { continue }
             let source = URL(fileURLWithPath: trashPath, isDirectory: false)
             let destination = URL(fileURLWithPath: item.originalPath, isDirectory: false)
-            let option = recoveryOption(item)
-            guard option == .ready else {
+            let (option, outcome) = Self.withTrashAccess(item) { () -> (RoomRestoreState, RoomRestoreSource.Outcome?) in
+                let option = recoveryOption(item)
+                guard option == .ready else { return (option, nil) }
+                let location = RoomRestoreSource(url: source, device: item.device, inode: item.inode, parentInode: item.trashParentInode)
+                return (option, location.restore(to: destination, parentInode: item.parentInode) { Self.matchesModification(item, $0) })
+            }
+            guard let outcome else {
                 receipt.items[index].message = option == .occupied
                     ? "Something else is at the original place now. It stays in Trash."
                     : "The item or its original folder changed or is unavailable. Check Trash in Finder."
                 continue
             }
-            let location = RoomRestoreSource(url: source, device: item.device, inode: item.inode, parentInode: item.trashParentInode)
-            let outcome = location.restore(to: destination, parentInode: item.parentInode) { Self.matchesModification(item, $0) }
             if outcome == .moved {
                 receipt.items[index].status = .restored
                 receipt.items[index].message = nil

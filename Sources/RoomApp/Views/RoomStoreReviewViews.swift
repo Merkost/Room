@@ -1,4 +1,5 @@
 #if ROOM_APP_STORE
+import RoomCore
 import SwiftUI
 
 struct RoomStoreRestoreSheet: View {
@@ -69,9 +70,74 @@ struct RoomStoreRestoreSheet: View {
     }
 }
 
+/// Put Back for items moved from the Disk Map: macOS is asked for each original folder and each item in Trash.
+struct RoomStoreFolderRestoreSheet: View {
+    let model: RoomFolderTrashModel
+    let plan: RoomRestorePlan
+    var restored: (FolderTrashReceipt) -> Void = { _ in }
+    @State private var outcome: String?
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.roomAccent) private var accent
+    @Environment(\.roomHide) private var hide
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
+            RoomSheetHeading(title: hide.isOn ? "Restore items?" : plan.count == 1 ? "Restore this item?" : "Restore \(plan.count) items?",
+                subtitle: hide.isOn ? "Show names to review and restore." : "Original locations only. Nothing is replaced.")
+            if !hide.isOn, case .folders(let items) = plan.items, items.count == 1, let item = items.first {
+                Text((item.originalPath as NSString).lastPathComponent)
+                    .font(RoomTokens.Typography.bodyStrong).lineLimit(2).truncationMode(.middle)
+                    .help(item.originalPath)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
+                    RoomStorePermissionSection(model: model, retry: { model.prepareStoreRestore(plan) })
+                    if !model.storeTrashPaths.isEmpty {
+                        note("For items in Trash, choose only the item shown. Room doesn't need the whole Trash folder.")
+                    }
+                    if let message = RoomReviewPrivacy.error(outcome ?? model.message, hidden: hide.masksNow) {
+                        note(message, color: RoomTokens.Status.critical)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxHeight: 320)
+            .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: RoomTokens.Space.row) {
+                if model.isMoving { ProgressView().controlSize(.small) }
+                Spacer()
+                Button("Cancel") { dismiss() }.roomSecondary().keyboardShortcut(.cancelAction)
+                    .disabled(model.isMoving)
+                Button("Restore") {
+                    Task {
+                        guard !hide.isOn, let receipt = await model.restore(plan) else { return }
+                        if receipt.restoredCount > 0 { restored(receipt) }
+                        let said = RoomFolderTrashModel.restoreOutcome(receipt)
+                        if said == "Put back" { dismiss() } else { outcome = said }
+                    }
+                }
+                .roomPrimary(accent).keyboardShortcut(.defaultAction)
+                .disabled(hide.isOn || outcome != nil || model.isMoving || model.isPreparingStoreReview || !model.storeAllowsRestore(plan))
+                .accessibilityIdentifier("RoomStoreFolderRestoreButton")
+            }
+        }
+        .font(RoomTokens.Typography.body)
+        .padding(RoomTokens.Space.breath1)
+        .frame(width: RoomTokens.Screen2.sheetWidth)
+        .interactiveDismissDisabled(model.isMoving)
+        .task(id: plan) { model.prepareStoreRestore(plan) }
+        .onDisappear { model.discardStoreReview() }
+    }
+
+    private func note(_ text: String, color: Color = RoomTokens.Ink.secondary) -> some View {
+        Text(text).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 /// The folders macOS has to be asked for before anything in them can move.
-struct RoomStorePermissionSection: View {
-    @Bindable var model: RoomViewModel
+struct RoomStorePermissionSection<Source: RoomStoreApprovalSource>: View {
+    var model: Source
     let retry: () -> Void
     var canApprove: () -> Bool = { true }
     @Environment(\.roomAccent) private var accent
