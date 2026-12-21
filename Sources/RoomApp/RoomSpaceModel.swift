@@ -37,6 +37,19 @@ nonisolated enum RoomSpaceReader {
         #endif
     }
 
+    /// macOS's downloads, folder by folder: Apple Intelligence and Siri models, simulator runtimes and the rest.
+    static func assets(at root: URL = URL(fileURLWithPath: "/System/Library/AssetsV2", isDirectory: true)) -> [SpacePlace] {
+        let deadline = Date().addingTimeInterval(20)
+        let children = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        var folders: [(name: String, bytes: Int64, complete: Bool)] = []
+        for child in children {
+            guard !Task.isCancelled else { return [] }
+            let measured = FolderSizer.allocated(child, deadline: deadline, isCancelled: { Task.isCancelled })
+            folders.append((child.lastPathComponent, measured.bytes, measured.complete))
+        }
+        return MacAssetKind.places(folders)
+    }
+
     #if !ROOM_APP_STORE
     /// Folders outside home that commonly take space. `/Users/Shared` is the one people may have put files in.
     static let places: [(id: String, path: String, title: String, note: String)] = [
@@ -48,7 +61,6 @@ nonisolated enum RoomSpaceReader {
          "Work files tools and coding agents leave. macOS removes old ones; a tool still running may need its own."),
         ("homebrew", "/opt/homebrew", "Homebrew", "Installed packages. Remove them with Homebrew."),
         ("shared", "/Users/Shared", "Shared folder", "Files any user of this Mac can see."),
-        ("assets", "/System/Library/AssetsV2", "macOS downloads", "Voices, dictionaries and language models macOS fetched."),
     ]
 
     static func volumes() -> VolumeSpace? {
@@ -151,6 +163,10 @@ final class RoomSpaceModel {
             }
         }
         #endif
+        // Readable in both editions: a folder the sandbox refuses only counts as unmeasured.
+        let assets = RoomSpaceReader.assets()
+        if Task.isCancelled { return }
+        reading.places += assets
         await publish(reading)
     }
 }

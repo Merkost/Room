@@ -133,7 +133,7 @@ public struct SpaceReport: Equatable, Sendable {
         let shown = parts.reduce(Int64(0)) { $0 + $1.bytes }
         if used > shown {
             parts.append(SpacePart(id: unexplainedID, title: "Room can’t see",
-                note: "Folders macOS protects, other people’s files, snapshots, Apple Intelligence models, and changes since the scan.",
+                note: "Folders macOS protects, other people’s files, snapshots, locked Apple Intelligence models, and changes since the scan.",
                 bytes: used - shown))
         }
         return SpaceReport(capacity: capacity, free: free, purgeable: max(0, min(used, importantFree - free)),
@@ -214,5 +214,56 @@ public struct SpaceReport: Equatable, Sendable {
         parts.append(SpacePart(id: "otherHome", title: "Other folders in your home", note: "Open the Disk Map to see them.",
                                bytes: max(0, otherHome), atLeast: home.isPartial, isHome: true))
         return parts
+    }
+}
+
+/// What one of macOS's downloaded asset folders (`/System/Library/AssetsV2`) is for, by its name.
+/// Apple does not document these names, so anything unrecognised stays "macOS downloads".
+public enum MacAssetKind: String, CaseIterable, Sendable {
+    case intelligence, simulators, other
+
+    public static func of(folder name: String) -> MacAssetKind {
+        if name.contains("SimulatorRuntime") { return .simulators }
+        if name.hasPrefix("com_apple_MobileAsset_UAF_") { return .intelligence }
+        return .other
+    }
+
+    public var placeID: String {
+        switch self {
+        case .intelligence: "intelligence"
+        case .simulators: "simulators"
+        case .other: "assets"
+        }
+    }
+
+    public var title: String {
+        switch self {
+        case .intelligence: "Apple Intelligence and Siri"
+        case .simulators: "Simulator runtimes"
+        case .other: "macOS downloads"
+        }
+    }
+
+    /// `locked` is how many of its folders macOS would not let Room read.
+    public func note(locked: Int) -> String {
+        switch self {
+        case .intelligence:
+            locked > 0 ? "Models macOS keeps for Apple Intelligence, Siri and dictation. macOS doesn’t let apps measure all of them, so they take more."
+                : "Models macOS keeps for Apple Intelligence, Siri and dictation."
+        case .simulators: "Downloaded by Xcode. Remove unused ones in Xcode > Settings > Components."
+        case .other: "Voices, dictionaries, fonts and updates macOS fetched."
+        }
+    }
+
+    /// Sums measured folders into one place per kind. A folder that could not be read whole makes its place "at least".
+    public static func places(_ folders: [(name: String, bytes: Int64, complete: Bool)]) -> [SpacePlace] {
+        allCases.compactMap { kind in
+            let mine = folders.filter { of(folder: $0.name) == kind }
+            let bytes = mine.reduce(Int64(0)) { $0 + $1.bytes }
+            guard bytes > 0 else { return nil }
+            let locked = mine.count(where: { !$0.complete })
+            return SpacePlace(id: kind.placeID, title: kind.title, note: kind.note(locked: locked), bytes: bytes,
+                              atLeast: locked > 0)
+        }
     }
 }
