@@ -222,29 +222,6 @@ struct RoomGroupLabel: View {
     }
 }
 
-/// A designed empty state for a list: a quiet glyph tile and one plain sentence, never a blank area.
-struct RoomEmptyLine: View {
-    let glyph: RoomGlyph
-    let text: String
-    var detail: String? = nil
-
-    var body: some View {
-        HStack(alignment: .top, spacing: RoomTokens.Space.row) {
-            RoomQuietTile(glyph: glyph)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(text).font(RoomTokens.Screen2.listName).foregroundStyle(RoomTokens.Ink.graphite)
-                if let detail {
-                    Text(detail).font(RoomTokens.Typography.body).foregroundStyle(RoomTokens.Ink.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .padding(.top, 4)
-        }
-        .frame(maxWidth: .infinity, minHeight: RoomTokens.Screen2.listRow, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-}
-
 /// The list row hover (mockup `.li:hover`): a quiet wash in a 10 pt rounded rectangle, 120 ms.
 private struct RoomRowHover: ViewModifier {
     @State private var hovering = false
@@ -257,33 +234,4 @@ private struct RoomRowHover: ViewModifier {
 
 extension View {
     func roomRowHover() -> some View { modifier(RoomRowHover()) }
-}
-
-/// The mockup's switch (`.sw`): a 36 x 22 track, quiet when off and the accent when on, with a white knob that travels
-/// on the UI spring. Works the same in a key or a background window.
-struct RoomSwitchStyle: ToggleStyle {
-    @Environment(\.roomAccent) private var accent
-    @Environment(\.roomMotion) private var motion
-    @Environment(\.isEnabled) private var enabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        let on = configuration.isOn
-        Button {
-            configuration.isOn.toggle()
-        } label: {
-            ZStack(alignment: on ? .trailing : .leading) {
-                Capsule().fill(on ? accent.fill : RoomTokens.Surface.tile)
-                    .overlay(Capsule().strokeBorder(RoomTokens.Surface.line, lineWidth: 0.5))
-                Circle().fill(RoomTokens.Surface.onTile)
-                    .shadow(color: RoomTokens.Surface.tileShadow, radius: 1.5, y: 1)
-                    .padding(2)
-            }
-            .frame(width: RoomTokens.Screen2.switchWidth, height: RoomTokens.Screen2.switchHeight)
-            .animation(motion.animation(RoomTokens.Motion.ui, fallback: RoomTokens.Motion.fade), value: on)
-            .opacity(enabled ? 1 : 0.5)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
-    }
 }

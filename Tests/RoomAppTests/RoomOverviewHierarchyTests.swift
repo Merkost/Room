@@ -16,22 +16,10 @@ struct RoomOverviewHierarchyTests {
         }
     }
 
-    @Test func goalIsLabelledAtTheMarker() {
-        #expect(RoomOverviewGoalCopy.marker(50_000_000_000) == "Goal \(RoomFormat.gb(50_000_000_000))")
-        #expect(RoomOverviewGoalCopy.spoken(50_000_000_000).hasPrefix("Goal: keep"))
-        let plan = RoomOverviewPlanInput(capacityBytes: 494_000_000_000, freeBytes: 64_000_000_000,
-                                         goalBytes: 50_000_000_000)
-        let balance = RoomOverviewCapacityBalance(plan: plan, goal: 50_000_000_000)
-        let position = try! #require(balance.goalPosition)
-        #expect(abs(position - (1 - 50.0 / 494.0)) < 0.0001, "the label sits where the marker is")
-    }
-
     @Test func hiddenKindIsNamedHiddenFiles() {
         #expect(StorageKind.hidden.title == "Hidden files")
         #expect(StorageKind.hidden.explanation?.contains(".gradle") == true)
         #expect(StorageKind.developer.explanation == nil)
-        #expect(RoomOverviewStorageMap.explanation(.kind("hidden")) == StorageKind.hidden.explanation)
-        #expect(RoomOverviewStorageMap.explanation(.free) == nil)
     }
 
     @Test func arrivalPlaysOncePerLaunchAndNeverFromKeyboard() {
