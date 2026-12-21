@@ -43,6 +43,8 @@ struct RoomCachesLeft: View {
     var first = false
     let groups: [RoomFoundGroup]
     var filtered = false
+    /// Where this edition ticks what it lists here.
+    var showOnMap: (URL) -> Void = { _ in }
 
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomHide) private var hide
@@ -112,6 +114,7 @@ struct RoomCachesLeft: View {
         let item = found.item
         // An installer was found by its name and age, so there is nothing more to describe: pressing it shows it.
         let isInstaller = found.category == .installers
+        let onMap = found.hold == .readOnly
         let previewURL = isInstaller ? item.url : nil
         let hidden = hide.masksNow
         let ticked = model.found.isTicked(found)
@@ -133,7 +136,7 @@ struct RoomCachesLeft: View {
                 Color.clear.frame(width: RoomTokens.Screen2.tick, height: RoomTokens.Screen2.tick)
             }
             Button {
-                if isInstaller { reveal(item) } else { open = item.id }
+                if !isInstaller { open = item.id } else if onMap { showOnMap(item.url) } else { reveal(item) }
             } label: {
                 RoomEvidenceRow(name: item.name, meta: hidden ? "Details hidden" : words, bytes: item.bytes,
                                 dimmed: !ticked, stacked: true, showsBar: false) {
@@ -144,13 +147,15 @@ struct RoomCachesLeft: View {
             .buttonStyle(.plain)
             .focused($previewFocused, equals: item.id)
             .accessibilityHint(isLeft ? "Shows what Room knows about this folder. Room doesn’t remove it"
-                                      : isInstaller ? "Shows it in Finder" : "Shows what Room knows about this folder")
+                                      : !isInstaller ? "Shows what Room knows about this folder"
+                                      : onMap ? "Shows it on the Disk Map" : "Shows it in Finder")
             .popover(isPresented: Binding(get: { open == item.id }, set: { if !$0 { open = nil } }), arrowEdge: .bottom) {
                 details(found)
             }
         }
         .roomQuickLook(previewURL, focusedRow: { $previewFocused.wrappedValue == item.id }) {
             if !isInstaller { Button("Show Details…") { open = item.id } }
+            if onMap { Button("Show on the Disk Map") { showOnMap(item.url) } }
             Button("Show in Finder") { reveal(item) }
         }
     }
@@ -160,7 +165,8 @@ struct RoomCachesLeft: View {
         let said = RoomCachesLeftCopy.display(descriptions.description(of: item), hold: row.hold)
         return RoomFolderDetails(item: item, description: said, described: descriptions.describedDate(of: item),
                                  loss: RoomLossLabel.of(said, descriptions.subject(of: item)), showsReclaim: true,
-                                 subject: row.hold == .changed ? nil : descriptions.subject(of: item), hold: row.hold)
+                                 subject: row.hold == .changed ? nil : descriptions.subject(of: item), hold: row.hold,
+                                 showOnMap: row.hold == .readOnly ? { open = nil; showOnMap(item.url) } : nil)
     }
 
     @ViewBuilder private var footer: some View {

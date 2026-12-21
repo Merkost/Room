@@ -27,7 +27,7 @@ nonisolated struct RoomCleanUpItem: Identifiable, Equatable, Sendable {
     var goingBytes: Int64 = 0
     let kind: StorageKind
     var changedAt: Date?
-    /// False where this edition can only show the thing in Finder.
+    /// False where this edition ticks it on the Disk Map instead.
     var tickable = true
     /// Whether the list already shows it among the folders Clean Up sorted.
     var isFound = false
@@ -66,35 +66,31 @@ nonisolated enum RoomCleanUpList {
     static func bytes(_ items: [RoomCleanUpItem]) -> Int64 { sum(items.lazy.map(\.bytes)) }
     static func goingBytes(_ items: [RoomCleanUpItem]) -> Int64 { sum(items.lazy.map(\.goingBytes)) }
 
+    /// What can be ticked in Clean Up, and what this edition ticks on the Disk Map.
     struct Destinations: Equatable, Sendable {
-        let room: Int64
-        let finder: Int64
+        let here: Int64
+        let map: Int64
 
-        var finderOnly: Bool { room == 0 && finder > 0 }
+        var mapOnly: Bool { here == 0 && map > 0 }
         var selectionHint: String {
-            if finderOnly { return "Arrows open Finder." }
-            if finder > 0 { return "Circles select. Arrows open Finder." }
+            if mapOnly { return "Arrows open the Disk Map." }
+            if map > 0 { return "Circles select. Arrows open the Disk Map." }
             return "Click to select or deselect."
-        }
-
-        var title: String {
-            [room > 0 ? "\(RoomFormat.gb(room)) in Room" : nil, finder > 0 ? "\(RoomFormat.gb(finder)) in Finder" : nil]
-                .compactMap { $0 }.joined(separator: " · ")
         }
 
         /// Overview's figure: everything there is to look at, said as work to review rather than space already won.
         var reviewTitle: String {
-            String(localized: "overview.more.review", defaultValue: "\(RoomFormat.gb(room + finder)) to review")
+            String(localized: "overview.more.review", defaultValue: "\(RoomFormat.gb(here + map)) to review")
         }
         var reviewAccessibility: String {
             String(localized: "overview.more.review.a11y",
-                   defaultValue: "\(RoomFormat.gb(room + finder)) to review in Clean Up. Not free yet.")
+                   defaultValue: "\(RoomFormat.gb(here + map)) to review in Clean Up. Not free yet.")
         }
     }
 
     static func destinations(_ items: [RoomCleanUpItem]) -> Destinations {
-        Destinations(room: RoomDeveloperBuildFolders.sum(items.filter(\.tickable).map(\.bytes)),
-                     finder: RoomDeveloperBuildFolders.sum(items.filter { !$0.tickable }.map(\.bytes)))
+        Destinations(here: RoomDeveloperBuildFolders.sum(items.filter(\.tickable).map(\.bytes)),
+                     map: RoomDeveloperBuildFolders.sum(items.filter { !$0.tickable }.map(\.bytes)))
     }
 
     static func commonDevice(_ devices: some Sequence<UInt64?>) -> UInt64? {

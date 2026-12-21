@@ -79,6 +79,7 @@ struct RoomStorePickedMovesTests {
         #expect(model.storeAllows(review))
         let receipt = try #require(await model.move(review))
         #expect(receipt.movedCount == 1)
+        #expect(model.lastMoved?.movedBytes == 64, "a rating may be asked for after a picked move too")
         #expect(!FileManager.default.fileExists(atPath: box.folder.path))
         #expect(model.storeReviewLocations.isEmpty, "approvals end with the review")
 

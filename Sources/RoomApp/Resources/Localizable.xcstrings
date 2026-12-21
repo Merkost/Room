@@ -1031,7 +1031,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Only verified npm downloads can move after review."
+            "value": "Old npm downloads. You review before anything moves."
           }
         }
       }

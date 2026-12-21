@@ -2,7 +2,7 @@ import Foundation
 import StoreKit
 import SwiftUI
 
-/// When Room asks for an App Store rating: only right after a cleanup moved something to Trash, once per version,
+/// When Room asks for an App Store rating: only right after a review moved something to Trash, once per version,
 /// never twice within 120 days, and never on the day Room was first opened. macOS also caps the prompt itself
 /// (three times a year) and lets people turn it off.
 nonisolated struct RoomReviewAsk: Equatable, Codable, Sendable {
@@ -39,11 +39,10 @@ nonisolated struct RoomReviewAsk: Equatable, Codable, Sendable {
     }
 }
 
-/// Watches for a finished cleanup and, when `RoomReviewAsk` allows it, asks for a rating a moment later,
-/// after the receipt has appeared.
+/// Watches for a finished move, of caches or of what the person picked, and, when `RoomReviewAsk` allows it, asks for
+/// a rating a moment later, after the receipt has appeared.
 struct RoomReviewAskRoot: ViewModifier {
-    let movedReceiptID: UUID?
-    let movedBytes: Int64
+    let model: RoomViewModel
     var defaults: UserDefaults = .standard
     @Environment(\.requestReview) private var requestReview
 
@@ -54,16 +53,17 @@ struct RoomReviewAskRoot: ViewModifier {
                 ask.noteOpened(now: Date())
                 ask.save(defaults)
             }
-            .task(id: movedReceiptID) {
-                guard movedReceiptID != nil else { return }
-                let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
-                var ask = RoomReviewAsk.load(defaults)
-                guard ask.shouldAsk(afterMovingBytes: movedBytes, version: version, now: Date(), calendar: .current) else { return }
-                try? await Task.sleep(for: .seconds(2))
-                guard !Task.isCancelled else { return }
-                ask.noteAsked(version: version, now: Date())
-                ask.save(defaults)
-                requestReview()
-            }
+            .task(id: model.movedReceiptID) { await ask(afterMoving: model.movedReceipt?.bytes ?? 0) }
+            .task(id: model.folderTrash.lastMovedID) { await ask(afterMoving: model.folderTrash.lastMoved?.movedBytes ?? 0) }
+    }
+
+    private func ask(afterMoving bytes: Int64) async {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        var ask = RoomReviewAsk.load(defaults)
+        guard ask.shouldAsk(afterMovingBytes: bytes, version: version, now: Date(), calendar: .current) else { return }
+        do { try await Task.sleep(for: .seconds(2)) } catch { return }
+        ask.noteAsked(version: version, now: Date())
+        ask.save(defaults)
+        requestReview()
     }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 @testable import RoomCore
 import Testing
 @testable import RoomApp
@@ -377,6 +378,33 @@ struct RoomViewModelTests {
         #expect(!model.canCleanMapSelection(review, entryIDs: selected))
     }
 
+    /// The "Moved … to Trash" message and the rating prompt look the receipt up as soon as they hear of the move.
+    @Test func theReceiptIsInHistoryByTheTimeTheMoveIsAnnounced() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let trash = fixture.directory.appendingPathComponent("fixture-trash", isDirectory: true)
+        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: false)
+        let engine = CacheEngine(configuration: fixture.configuration,
+            activityDirectory: fixture.directory.appendingPathComponent("activity"), processProvider: { [] },
+            fixtureTrashDirectory: trash, trashProvider: { item in
+                let destination = trash.appendingPathComponent(item.lastPathComponent)
+                try FileManager.default.moveItem(at: item, to: destination)
+                return destination
+            })
+        let model = RoomViewModel(engine: engine, cachesCheckStore: fixture.cachesCheckStore)
+        model.scan()
+        try await waitForScan(model)
+        let review = try #require(model.makeMapCleanup(at: fixture.cache))
+        let seen = MovedReceipts()
+        withObservationTracking { _ = model.movedReceiptID } onChange: {
+            Task { @MainActor in seen.bytes.append(model.movedReceipt?.bytes ?? 0) }
+        }
+        await model.cleanMapSelection(review, entryIDs: Set(review.rows.flatMap(\.entryIDs)))
+
+        #expect(await RoomTestWait.until { !seen.bytes.isEmpty })
+        #expect(seen.bytes.allSatisfy { $0 > 0 })
+    }
+
     @Test func onlySelectedItemsMoveAndRestoreDoesNotRescan() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
@@ -624,6 +652,10 @@ struct RoomViewModelTests {
         while model.isScanning && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
         #expect(!model.isScanning)
     }
+}
+
+@MainActor private final class MovedReceipts {
+    var bytes: [Int64] = []
 }
 
 private struct Fixture {

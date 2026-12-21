@@ -155,6 +155,7 @@ struct RoomDiskMapRoomsTests {
         #expect(model.activity.first?.standing == .waiting(88_000_000_000))
         #expect(model.activity.first?.details.first?.source == "diskMap")
         #expect(model.lastMovedID == receipt.id)
+        #expect(model.lastMoved?.movedBytes == 88_000_000_000)
         await model.restore(receipt.id)
         #expect(FileManager.default.fileExists(atPath: movies.path))
         #endif

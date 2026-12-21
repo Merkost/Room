@@ -23,10 +23,10 @@ struct RoomCleanUpTests {
         #expect(item("npm-downloads", gb: 1, part: .untouched).chartName == "npm-downloads")
     }
 
-    @Test func selectionUsesOnlyChosenBytesAndOmitsFinderOnlyPlaces() {
-        var finder = item("Finder", gb: 12, going: 12, part: .untouched)
-        finder.tickable = false
-        let plan = RoomCleanUpSelection([finder, item("Some", gb: 9, going: 2), item("None", gb: 12),
+    @Test func selectionUsesOnlyChosenBytesAndOmitsWhatIsPickedOnTheMap() {
+        var elsewhere = item("Elsewhere", gb: 12, going: 12, part: .untouched)
+        elsewhere.tickable = false
+        let plan = RoomCleanUpSelection([elsewhere, item("Some", gb: 9, going: 2), item("None", gb: 12),
                                         item("Build", gb: 3, going: 3, part: .builds)])
         #expect(plan.bytes == 5 * gb && plan.count == 2)
         #expect(plan.groups.map(\.part) == [.caches, .builds])
@@ -53,23 +53,21 @@ struct RoomCleanUpTests {
         #expect(!review.onlyVerifiedNPM)
     }
 
-    @Test func distinguishesRoomReviewFromFinderWithoutCountingTheSelectionTwice() {
+    @Test func whatCannotBeTickedHereIsPickedOnTheDiskMap() {
         var build = item("build", gb: 11, part: .builds)
         var movie = item("movie", gb: 33, part: .untouched)
         build.tickable = false
         movie.tickable = false
-        let finder = RoomCleanUpList.destinations([build, movie])
-        #expect(finder.title == "44 GB in Finder")
-        #expect(finder.finderOnly)
-        #expect(finder.selectionHint == "Arrows open Finder.")
+        let map = RoomCleanUpList.destinations([build, movie])
+        #expect(map.mapOnly)
+        #expect(map.selectionHint == "Arrows open the Disk Map.")
         let mixed = RoomCleanUpList.destinations([build, movie, item("cache", gb: 0.503, going: 0.2)])
-        #expect(mixed.title == "503 MB in Room · 44 GB in Finder")
         #expect(mixed.reviewTitle == "45 GB to review")
         #expect(mixed.reviewAccessibility == "45 GB to review in Clean Up. Not free yet.")
-        #expect(!mixed.finderOnly)
-        #expect(mixed.selectionHint == "Circles select. Arrows open Finder.")
+        #expect(!mixed.mapOnly)
+        #expect(mixed.selectionHint == "Circles select. Arrows open the Disk Map.")
         #expect(RoomCleanUpList.destinations([item("cache", gb: 1)]).selectionHint == "Click to select or deselect.")
-        #expect(RoomCleanUpList.destinations([]).title.isEmpty)
+        #expect(!RoomCleanUpList.destinations([]).mapOnly)
     }
 
     @Test func approvalQueueOnlyNamesTheNextRequiredPath() {
@@ -186,13 +184,13 @@ struct RoomCleanUpTests {
         #expect(total / unit <= RoomCleanUpStage.mostDots)
     }
 
-    @Test func ageReservesAButtonForTheActionEvenOnTinyFinderItems() throws {
+    @Test func ageReservesAButtonForTheActionEvenOnTinyItems() throws {
         let small = item("download", gb: 0.5, going: 0.25, months: 1)
-        var finder = item("picture", gb: 0.025, months: 22, part: .untouched)
-        finder.tickable = false
+        var picture = item("picture", gb: 0.025, months: 22, part: .untouched)
+        picture.tickable = false
         let full = item("project", gb: 22, going: 22)
-        #expect(small.isPartial && !finder.isPartial && !full.isPartial)
-        let stage = RoomCleanUpStage.make(items: [small, finder, full], mode: .age, size: size, now: now)
+        #expect(small.isPartial && !picture.isPartial && !full.isPartial)
+        let stage = RoomCleanUpStage.make(items: [small, picture, full], mode: .age, size: size, now: now)
         #expect(stage.showsActions)
         #expect(stage.tiles.count == 3 && stage.extraIDs.isEmpty)
         let axis = try #require(stage.axisY)

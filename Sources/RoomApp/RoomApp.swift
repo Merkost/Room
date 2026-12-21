@@ -122,7 +122,7 @@ struct RoomApp: App {
                 .modifier(RoomAccentRoot())
                 .modifier(RoomHideRoot())
                 #if ROOM_APP_STORE
-                .modifier(RoomReviewAskRoot(movedReceiptID: model.movedReceiptID, movedBytes: model.movedReceipt?.bytes ?? 0))
+                .modifier(RoomReviewAskRoot(model: model))
                 #endif
                 .background(RoomWindowConfigurator())
                 .onAppear {

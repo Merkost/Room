@@ -205,7 +205,7 @@ struct RoomOnboardingFlowTests {
 
     @Test func onc26_MapContextSaysWhyInOneThought() {
         #expect(RoomOnboardingCopy.mapContext == "Maps your storage. Nothing moves.")
-        #expect(RoomOnboardingCopy.cachesDetail(edition: .store) == "Only verified npm downloads can move after review.")
+        #expect(RoomOnboardingCopy.cachesDetail(edition: .store) == "Old npm downloads. You review before anything moves.")
     }
 
     @Test func downloadsChoiceIsScopedAndReturnStillMapsHome() {

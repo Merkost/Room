@@ -293,7 +293,7 @@ nonisolated enum RoomOnboardingCopy {
 
     static func cachesDetail(edition: RoomOnboardingEdition) -> String {
         edition == .store
-            ? T.string("onboarding.v3.caches.detail.store", "Only verified npm downloads can move after review.")
+            ? T.string("onboarding.v3.caches.detail.store", "Old npm downloads. You review before anything moves.")
             : T.string("onboarding.v3.caches.detail", "Files apps can make again. You review before anything moves.")
     }
 

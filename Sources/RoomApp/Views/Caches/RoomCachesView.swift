@@ -170,7 +170,7 @@ struct RoomCachesView: View {
                     #endif
                     RoomCleanUpStageView(items: shown, mode: model.isScanning ? .rooms : mode, pointer: pointer, enabled: model.canEditSelection,
                                          left: model.isScanning ? max(0, model.scanLocationCount - model.scannedLocationCount) : nil,
-                                         toggle: { toggle($0) }, showList: { ids in
+                                         toggle: { toggle($0) }, showOnMap: showOnMap, showList: { ids in
                                              guard !model.isScanning else { return }
                                              if let report { find.open(report, only: ids) } else { mode = .list }
                                          })
@@ -383,7 +383,7 @@ struct RoomCachesView: View {
                          neverSuggest: model.ignoreStore != nil ? { neverSuggest($0) } : nil,
                          groups: matches?.groups(in: groups) ?? groups, matches: matches,
                          others: items.filter { $0.part != .caches && !$0.isFound },
-                         toggle: { toggle($0) })
+                         toggle: { toggle($0) }, showOnMap: showOnMap)
             .opacity(model.isAfterRestore ? 0.6 : 1)
     }
 
@@ -419,6 +419,11 @@ struct RoomCachesView: View {
 
     private func toggle(_ item: RoomCleanUpItem) {
         cleanUp.toggle(item, cache: model, developer: developer, folderTrash: folderTrash)
+    }
+
+    /// The map covers the home folder. Anything elsewhere is shown in Finder.
+    private func showOnMap(_ url: URL, inside: Bool) {
+        if !insights.showOnDiskMap(url, inside: inside) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
     }
 
     /// Caches alone keep their own review, where single items can be unticked. Anything else joins one review.

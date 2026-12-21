@@ -135,6 +135,7 @@ final class RoomFolderTrashModel {
     @ObservationIgnored private var historyRevision: UInt64 = 0
     private(set) var isMoving = false
     private(set) var lastMovedID: UUID?
+    var lastMoved: FolderTrashReceipt? { receipts.first { $0.id == lastMovedID } }
     private(set) var message: String?
     /// Cache cleanups and restores in progress elsewhere: one cleanup at a time across Room.
     @ObservationIgnored weak var ignoreStore: RoomIgnoreStore?

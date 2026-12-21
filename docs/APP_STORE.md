@@ -1,6 +1,6 @@
 # Mac App Store listing
 
-Draft for version 1.4.0. Name, subtitle, keywords, description and screenshots change only with a new version; **promotional text can change at any time**.
+Draft for version 1.5.0. Name, subtitle, keywords, description and screenshots change only with a new version; **promotional text can change at any time**.
 
 ## Name
 
@@ -62,7 +62,7 @@ Requires a Mac with Apple silicon running macOS 26 or later. In English.
 
 Pick it, review it, put it back.
 
-• Tick files and folders on the Disk Map and move them to Trash after a review.
+• Tick files and folders on the Disk Map and move them to Trash after a review. Clean Up takes you there.
 • Keep one exact copy and move the others to Trash.
 • Put moved items back from History.
 • Where is my space now names Apple Intelligence models and simulator runtimes.

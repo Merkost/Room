@@ -278,6 +278,48 @@ struct RoomHomeRescanTests {
         await insights.treeStore.flush()
     }
 
+    @Test func whatCleanUpFoundOpensOnTheMapWhereItCanBeTicked() async throws {
+        let fixture = try HomeMapFixture()
+        defer { fixture.remove() }
+        let renders = fixture.home.appendingPathComponent("Movies/Renders", isDirectory: true)
+        try FileManager.default.createDirectory(at: renders, withIntermediateDirectories: true)
+        let clip = renders.appendingPathComponent("clip.mov")
+        try Data(repeating: 42, count: 8192).write(to: clip)
+        let insights = fixture.model()
+        try await fixture.mapHome(insights)
+
+        #expect(insights.showOnDiskMap(clip))
+        #expect(await RoomTestWait.until { insights.diskMap.selectedPath == "Movies/Renders/clip.mov" })
+        #expect(insights.diskMap.levelPath == "Movies/Renders" && insights.requestedDestination == .disk)
+        // A folder is chosen in the folder it is in, where it can be ticked whole. A project opens, to show its builds.
+        #expect(insights.showOnDiskMap(renders))
+        #expect(await RoomTestWait.until { insights.diskMap.selectedPath == "Movies/Renders" })
+        #expect(insights.diskMap.levelPath == "Movies")
+        #expect(insights.showOnDiskMap(fixture.projects, inside: true))
+        #expect(await RoomTestWait.until { insights.diskMap.levelPath == "Projects" })
+        #expect(insights.diskMap.selectedPath == nil)
+        #expect(!insights.showOnDiskMap(fixture.directory), "outside home there is no map to open")
+        #expect(!insights.showOnDiskMap(fixture.home))
+        await insights.treeStore.flush()
+    }
+
+    @Test func whatTheHomeMapDoesNotNameIsScannedInTheFolderItIsIn() async throws {
+        let fixture = try HomeMapFixture()
+        defer { fixture.remove() }
+        let insights = fixture.model()
+        try await fixture.mapHome(insights)
+        let installer = fixture.home.appendingPathComponent("Downloads/Setup.dmg")
+        try FileManager.default.createDirectory(at: installer.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(repeating: 42, count: 8192).write(to: installer)
+
+        #expect(insights.showOnDiskMap(installer))
+        #expect(insights.isScanningDisk && insights.requestedDestination == .disk)
+        #expect(await RoomTestWait.until(timeout: .seconds(10)) { !insights.isScanningDisk })
+        #expect(insights.diskMap.rootURL?.lastPathComponent == "Downloads")
+        #expect(insights.diskMap.current?.tree.descendant(at: "Setup.dmg") != nil)
+        await insights.treeStore.flush()
+    }
+
     @Test func quickRefreshDropsItsRememberedFoldersOnRevocationOrForgetHistory() async throws {
         for removeAccess in [false, true] {
             let f = try HomeMapFixture()

@@ -29,17 +29,23 @@ nonisolated extension RoomOwnerApp {
     }
 }
 
-/// Where to go from a folder Room leaves alone: Finder, or the app that made it. Neither changes anything.
+/// Where to go from a folder Room leaves alone: the Disk Map where it can be ticked there, else Finder, and the app that
+/// made it. None of them changes anything.
 struct RoomFolderActions: View {
     let url: URL
     let subject: FolderSubject?
+    var showOnMap: (() -> Void)?
     @Environment(\.roomAccent) private var accent
     @State private var owner: RoomOwnerApp?
 
     var body: some View {
         HStack(spacing: RoomTokens.Space.group) {
-            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-                .roomLink(accent)
+            if let showOnMap {
+                Button("Show on the Disk Map", action: showOnMap).roomLink(accent)
+            } else {
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                    .roomLink(accent)
+            }
             if let owner {
                 Button("Open \(owner.name)") {
                     Task {

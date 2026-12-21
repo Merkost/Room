@@ -946,9 +946,27 @@ final class RoomInsightsModel {
         NSWorkspace.shared.open(url)
     }
 
+    /// Opens the Disk Map at something Clean Up found, where it can be ticked: in the folder it is in, or `inside` it
+    /// when its contents are what to pick. False when it is outside the home folder.
+    @discardableResult
+    func showOnDiskMap(_ url: URL, inside: Bool = false) -> Bool {
+        let home = suggestedHome
+        guard RoomFileAccess.contains(parent: home, child: url) else { return false }
+        let path = String(RoomFileAccess.lexicalPath(url).dropFirst(RoomFileAccess.lexicalPath(home).count + 1))
+        guard !path.isEmpty else { return false }
+        if canChooseDiskLocation, homeTree?.tree.descendant(at: path) != nil {
+            openHomeLocation(path, inside: inside)
+        } else {
+            // The home map groups small things, so scan the folder to name them. During a scan this only goes there.
+            requestedDestination = .disk
+            scanDisk(url: inside ? url : url.deletingLastPathComponent())
+        }
+        return true
+    }
+
     /// Restore the measured Home map even if the last open map was for another folder.
     /// When a grant has expired, ask for only the requested folder.
-    func openHomeLocation(_ path: String) {
+    func openHomeLocation(_ path: String, inside: Bool = true) {
         let home = suggestedHome
         guard canChooseDiskLocation,
               let target = RoomTreeLocation(approvalID: "", relativePath: path).resolve(under: home) else { return }
@@ -963,7 +981,7 @@ final class RoomInsightsModel {
             return
         }
         if diskMap.current == measured, diskMap.rootURL?.standardizedFileURL == home.standardizedFileURL {
-            diskMap.show(path)
+            diskMap.show(path, inside: inside)
             requestedDestination = .disk
             return
         }
@@ -975,7 +993,7 @@ final class RoomInsightsModel {
             if let saved, saved.current.rootID == measured.rootID, saved.current.volumeUUID == measured.volumeUUID,
                saved.current.tree.descendant(at: path) != nil {
                 showStored(saved)
-                diskMap.show(path)
+                diskMap.show(path, inside: inside)
                 requestedDestination = .disk
                 await treeStore.open(saved.current.rootID)
             } else {

@@ -19,6 +19,9 @@ nonisolated enum RoomFoundHold: Equatable, Sendable {
     case folder(FolderCategory.HoldReason)
     case containsPlace, protectedLocation, unavailable, changed, inUse, readOnly
 
+    /// What the line answers.
+    var title: String { self == .readOnly ? "If you don’t need it" : "Why it stays" }
+
     var line: String {
         switch self {
         case .folder(.partial): "Room couldn’t check the whole folder."
@@ -40,7 +43,7 @@ nonisolated enum RoomFoundHold: Equatable, Sendable {
         case .unavailable: "Room can’t move this folder to the Trash."
         case .changed: "It changed since the scan. Scan again to check it."
         case .inUse: "Quit the app using this folder to choose it."
-        case .readOnly: "This edition lists these folders for inspection only."
+        case .readOnly: "Pick it on the Disk Map to move it."
         }
     }
 }
@@ -112,7 +115,8 @@ nonisolated enum RoomFoundList {
     }
 
     /// Sorts the leftovers into the junk groups, in a fixed order, and what Room leaves last. `canMove` is false in the
-    /// App Store edition, which names the groups and offers no tick. `movable` says whether the Trash would take it.
+    /// App Store edition, which names the groups and leaves the ticks to the Disk Map. `movable` says whether the Trash
+    /// would take it.
     static func make(items: [RoomLeftItem], words: (RoomLeftItem) -> FolderDescription?,
                      subject: (RoomLeftItem) -> FolderSubject?, installers: [RoomLeftItem] = [], protected: [String],
                      running: [RoomRunningApp],
