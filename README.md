@@ -35,7 +35,7 @@ Found something that could be better? [Open an issue](https://github.com/Merkost
 
 ## What it does
 
-This page describes the source on `main`. Exact copies, Quick Refresh and weekly folder changes are in development for 1.4.0. The [latest Direct download](https://github.com/Merkost/Room/releases/latest) is still 1.3.0.
+This page describes Room 1.4.0, the [latest Direct download](https://github.com/Merkost/Room/releases/latest).
 
 - **Overview** shows free space, what you can review in Room or Finder, and any folders the scan missed. Open the change line to see which folders grew between complete scans of the same disk. With disk-filling alerts on, the growth line lists what grew when free space dropped. When free space falls by 2 GB or more within the hour, Overview says so right away and links to Disk Map.
 - **Disk Map** previews each folder’s largest contents and lists the biggest items. Rows say in words when a file is in iCloud and downloaded. **Expand map** gives the whole window to the map. **Scan again** can verify and reuse unchanged folders on repeat scans. **Folders → Full Scan** always measures everything again. [How refresh works](docs/MAP-REFRESH.md).
