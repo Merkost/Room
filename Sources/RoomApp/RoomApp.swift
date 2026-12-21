@@ -388,6 +388,12 @@ final class RoomApplicationDelegate: NSObject, NSApplicationDelegate {
         showWindow?()
     }
 
+    /// The same as a `room://` link: opens a place or a sheet, nothing more. Used by Shortcuts actions.
+    func open(_ route: RoomURLRoute) {
+        if let openLink { openLink(route) } else { pendingLink = route }
+        showWindow?()
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag {
             sender.windows.first { $0.identifier == Self.primaryWindowID }?.makeKeyAndOrderFront(nil)
