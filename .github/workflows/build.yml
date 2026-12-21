@@ -23,7 +23,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Toolchain
-        run: swift --version
+        # Releases are built with the newest Xcode; older compilers time out type-checking some views.
+        run: |
+          newest="$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+          sudo xcode-select -s "$newest"
+          xcodebuild -version
+          swift --version
       - name: Build
         run: swift build
       - name: Test

@@ -51,6 +51,8 @@ struct RoomScanningPlanTests {
         let plan = RoomScanningPlan.make(scan)
         #expect(plan.tiles.count <= RoomDiskRoomsLayout.maxRooms)
         #expect(plan.tiles.last?.folded == 20 - plan.tiles.count + 1)
-        #expect(plan.tiles.reduce(0) { $0 + $1.bytes } == (1...20).reduce(Int64(0)) { $0 + Int64($1 * $1 * $1) })
+        let drawn: Int64 = plan.tiles.map(\.bytes).reduce(0, +)
+        let scanned: Int64 = (1...20).map { Int64($0 * $0 * $0) }.reduce(0, +)
+        #expect(drawn == scanned)
     }
 }
