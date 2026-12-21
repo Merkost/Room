@@ -6,6 +6,24 @@ import Testing
 
 @MainActor
 struct RoomDiskMapRoomsTests {
+    @Test func folderPreviewShowsMeasuredChildrenAndAccountsForTheTail() {
+        func node(_ name: String, _ size: Int64, _ children: [RoomTreeNode] = []) -> RoomTreeNode {
+            RoomTreeNode(name: name, relativePath: name, allocatedBytes: size, fileCount: 1, kindBytes: [:],
+                         isPartial: false, isDirectory: true, children: children, other: nil)
+        }
+        let children = [node("Tiny", 3), node("Photos", 49), node("Files", 42)]
+        let parts = RoomDiskPreview.parts(of: node("Home", 100, children))
+        #expect(parts.map(\.name) == ["Photos", "Files", nil])
+        #expect(parts.map(\.bytes) == [49, 42, 9])
+        let afterMove = RoomDiskPreview.parts(of: node("Home", 100, children)) { $0 == "Photos" }
+        #expect(afterMove.map(\.name) == ["Files", nil])
+        #expect(afterMove.map(\.bytes) == [42, 58])
+        #expect(RoomDiskPreview.parts(of: node("Empty", 0)).isEmpty)
+        #expect(RoomDiskPreview.parts(of: node("Uncertain", 50, children)).isEmpty)
+        let many = RoomDiskPreview.parts(of: node("More", 90, (1...9).map { node("Folder \($0)", 10) }))
+        #expect(many.count == 6 && many.last?.bytes == 40)
+    }
+
     private func room(_ path: String, _ gb: Int64, _ protection: FolderProtection? = nil) -> RoomMapSelection.Room {
         .init(path: path, name: path, bytes: gb * 1_000_000_000, protection: protection)
     }
@@ -225,17 +243,13 @@ struct RoomDiskMapRoomsTests {
     @Test func oneCleanupAtATime() {
         let folders = RoomFolderTrashModel(home: URL(fileURLWithPath: "/Users/someone", isDirectory: true),
                                            directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
-        var cacheBusy = true
-        folders.otherCleanupBusy = { cacheBusy }
-        #expect(!folders.canMove, "a cache move or restore blocks folder moves")
-        cacheBusy = false
-        #expect(folders.canMove == RoomFolderTrashModel.isAvailable)
         let caches = RoomViewModel(engine: CacheEngine(configuration: .standard, activityDirectory:
-            FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
+            FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)), folderTrash: folders)
+        #expect(caches.folderTrash === folders)
         #expect(!caches.isWorking)
-        caches.externalCleanupBusy = true
-        #expect(caches.isWorking, "a folder move blocks cache cleanups, restores and the menu bar")
-        #expect(!caches.canReviewCleanup)
+        #expect(folders.canMove == RoomFolderTrashModel.isAvailable)
+        folders.otherCleanupBusy = { true }
+        #expect(!folders.canMove, "a cache move or restore blocks folder moves")
     }
 }
 

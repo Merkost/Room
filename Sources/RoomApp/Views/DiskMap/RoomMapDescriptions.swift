@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Copy for describing a map's large folders.
 nonisolated enum RoomMapDescribeCopy {
-    static let fromModel = "Described on this Mac from names and sizes. It can be wrong."
+    static let fromModel = "Described on this Mac from names, sizes and dates. It can be wrong."
     static let fromRules = "From the folder’s name and place."
     static let changesNothing = "Descriptions change nothing you can move or remove."
     static let failed = "Couldn’t describe this"

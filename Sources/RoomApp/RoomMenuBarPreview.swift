@@ -53,7 +53,7 @@ struct RoomMenuBarPreview {
             // so the item is laid out here with the same 13 pt medium digits, 16 pt icon and 5 pt gap the real item has.
             let dark = appearance == .darkAqua
             let background = Self.surface(for: appearance)
-            let ink = dark ? Self.darkInk : Self.lightInk
+            let ink = dark ? RoomTokens.MenuBarPreview.darkInk : RoomTokens.MenuBarPreview.lightInk
             if layers != .itemOnly {
                 background.setFill()
                 NSBezierPath(rect: NSRect(origin: .zero, size: size)).fill()
@@ -96,7 +96,7 @@ struct RoomMenuBarPreview {
 
     /// The menu-bar surface behind a strip, for the layered Settings grid.
     static func surface(for appearance: NSAppearance.Name) -> NSColor {
-        appearance == .darkAqua ? darkSurface : lightSurface
+        appearance == .darkAqua ? RoomTokens.MenuBarPreview.darkSurface : RoomTokens.MenuBarPreview.lightSurface
     }
 
     private static func textAttributes(ink: NSColor) -> [NSAttributedString.Key: Any] {
@@ -137,15 +137,9 @@ struct RoomMenuBarPreview {
         }
     }
 
-    /// Board `.mbstrip`: 24 pt high; `--mb-light` #DCE3E7 with ink #222527, `--mb-dark` #1E2224 with ink #F3F5F6.
     static let stripHeight: CGFloat = 24
     static let clockText = "11:04"
     static let iconPoints: CGFloat = 16
-    private static let lightSurface = NSColor(srgbRed: 0xDC / 255, green: 0xE3 / 255, blue: 0xE7 / 255, alpha: 1)
-    private static let darkSurface = NSColor(srgbRed: 0x1E / 255, green: 0x22 / 255, blue: 0x24 / 255, alpha: 1)
-    private static let lightInk = NSColor(srgbRed: 0x22 / 255, green: 0x25 / 255, blue: 0x27 / 255, alpha: 1)
-    private static let darkInk = NSColor(srgbRed: 0xF3 / 255, green: 0xF5 / 255, blue: 0xF6 / 255, alpha: 1)
-
     /// Right-aligned like the board: 12 pt edge, clock, 14 pt gap, then the item (6 pt inside its pill), icon + 5 pt + title.
     nonisolated struct ItemLayout: Equatable, Sendable {
         static let edge: CGFloat = 12, gap: CGFloat = 14, itemInset: CGFloat = 6, iconGap: CGFloat = 5

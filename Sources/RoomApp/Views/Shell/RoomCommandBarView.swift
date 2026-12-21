@@ -22,7 +22,7 @@ struct RoomCommandBarView: View {
     @Environment(\.roomHide) private var hide
 
     var body: some View {
-        let results = bar.results(in: items, home: hide.masksNow ? nil : home, root: root)
+        let results = bar.results(in: items, home: home, root: root, hide: hide)
         ZStack(alignment: .top) {
             RoomTokens.Surface.scrim
                 .ignoresSafeArea()
@@ -35,8 +35,8 @@ struct RoomCommandBarView: View {
                     .padding(.horizontal, RoomTokens.Space.row)
                     .frame(height: 40)
                     .focused($fieldFocused)
-                    .onKeyPress(.downArrow) { bar.move(1, count: results.count); return .handled }
-                    .onKeyPress(.upArrow) { bar.move(-1, count: results.count); return .handled }
+                    .onKeyPress(.downArrow) { step(1, in: results); return .handled }
+                    .onKeyPress(.upArrow) { step(-1, in: results); return .handled }
                     .onKeyPress(.escape) { close(); return .handled }
                     .onSubmit { if let item = bar.chosen(in: results) { run(item, true) } }
                     .accessibilityLabel("Go to")
@@ -76,6 +76,9 @@ struct RoomCommandBarView: View {
             .accessibilityAddTraits(.isModal)
             .accessibilityLabel("Go to")
         }
+        .onChange(of: results.count) { _, count in
+            AccessibilityNotification.Announcement(count == 0 ? "Nothing by that name" : count == 1 ? "1 result" : "\(count) results").post()
+        }
         .onAppear {
             fieldFocused = true
             if animated {
@@ -84,6 +87,14 @@ struct RoomCommandBarView: View {
                 arrived = true
             }
         }
+    }
+
+    /// The highlight is only visual while focus stays in the field, so say which row it is on.
+    private func step(_ delta: Int, in results: [RoomCommandBar.Item]) {
+        bar.move(delta, count: results.count)
+        guard results.indices.contains(bar.highlight) else { return }
+        let item = results[bar.highlight]
+        AccessibilityNotification.Announcement([item.title, item.place].compactMap { $0 }.joined(separator: ", ")).post()
     }
 
     private func row(_ item: RoomCommandBar.Item, highlighted: Bool) -> some View {
@@ -112,7 +123,8 @@ struct RoomCommandBarView: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(item.title)
-        .accessibilityValue(RoomDock.spokenValue(item.value, hidden: hide.masksNow))
+        .accessibilityValue([RoomDock.spokenValue(item.value, hidden: hide.masksNow), item.place ?? ""]
+            .filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityAddTraits(highlighted ? [.isButton, .isSelected] : [.isButton])
         .accessibilityAction { run(item, false) }
     }

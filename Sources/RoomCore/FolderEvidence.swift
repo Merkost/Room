@@ -44,11 +44,31 @@ public enum FolderEvidence {
 
     /// Installed apps' names by bundle identifier, read from the Applications folders.
     public static func installedOwners(home: URL) -> [String: String] {
-        Dictionary(InstalledApp.all(in: InstalledApp.standardFolders(home: home)).map { ($0.bundleID, $0.name) },
-                   uniquingKeysWith: { first, _ in first })
+        installedOwners(in: applicationFolders(home: home))
+    }
+
+    public static func installedIndex(home: URL) -> InstalledFolderOwners {
+        let apps = InstalledApp.all(in: applicationFolders(home: home))
+        return InstalledFolderOwners(bundles: Dictionary(grouping: apps, by: \.bundleID))
+    }
+
+    private static func applicationFolders(home: URL) -> [URL] {
+        InstalledApp.standardFolders(home: home) + [URL(fileURLWithPath: "/System/Applications", isDirectory: true)]
+    }
+
+    static func installedOwners(in folders: [URL]) -> [String: String] {
+        InstalledApp.titles(in: Dictionary(grouping: InstalledApp.all(in: folders), by: \.bundleID))
     }
 
     public static func subjects(for requests: [Request], home: URL, owners: [String: String], now: Date = Date(),
+                                nodesPerFolder: Int = 2_000, secondsPerFolder: TimeInterval = 1,
+                                secondsInAll: TimeInterval = 10,
+                                isCancelled: @Sendable @escaping () -> Bool = { false }) -> [URL: FolderSubject] {
+        subjects(for: requests, home: home, index: InstalledFolderOwners(owners), now: now, nodesPerFolder: nodesPerFolder,
+                 secondsPerFolder: secondsPerFolder, secondsInAll: secondsInAll, isCancelled: isCancelled)
+    }
+
+    public static func subjects(for requests: [Request], home: URL, index: InstalledFolderOwners, now: Date = Date(),
                                 nodesPerFolder: Int = 2_000, secondsPerFolder: TimeInterval = 1,
                                 secondsInAll: TimeInterval = 10,
                                 isCancelled: @Sendable @escaping () -> Bool = { false }) -> [URL: FolderSubject] {
@@ -57,27 +77,24 @@ public enum FolderEvidence {
         for request in requests.sorted(by: { $0.bytes > $1.bytes }) {
             if Task.isCancelled || isCancelled() { break }
             let deadline = min(end, Date().addingTimeInterval(secondsPerFolder))
-            result[request.url] = subject(for: request, home: home, owners: owners, now: now,
+            result[request.url] = subject(for: request, home: home, index: index, now: now,
                                           nodes: nodesPerFolder, deadline: deadline, isCancelled: isCancelled)
         }
         return result
     }
 
     /// Nil when the folder can't be opened as this person's own: a name alone is not enough to describe it.
-    static func subject(for request: Request, home: URL, owners: [String: String], now: Date, nodes: Int, deadline: Date,
+    static func subject(for request: Request, home: URL, index: InstalledFolderOwners, now: Date, nodes: Int, deadline: Date,
                         isCancelled: @Sendable @escaping () -> Bool = { false }) -> FolderSubject? {
         let url = request.url.roomLexicallyNormalized
         let name = url.lastPathComponent
-        var subject = FolderSubject(name: String(name.prefix(80)), path: relative(url, home: home), place: request.place,
+        let path = relativePath(url, home: home)
+        var subject = FolderSubject(name: String(name.prefix(80)), path: String(path.prefix(160)), place: request.place,
                                     bytes: request.bytes, files: request.files,
                                     daysUnchanged: request.modifiedAt.map { max(0, Int(now.timeIntervalSince($0) / 86_400)) },
                                     projectTools: request.tools)
-        let owner = owner(of: name, in: owners)
-        subject.bundleOwner = owner.exact
-        subject.ownerCandidates = owner.candidates
-
         var walk = Walk(nodes: nodes, deadline: deadline, isCancelled: isCancelled)
-        let descriptor = open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        let descriptor = open(url.roomWithoutSystemAliases.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
         guard descriptor >= 0 else { return nil }
         defer { close(descriptor) }
         var info = stat()
@@ -89,6 +106,7 @@ public enum FolderEvidence {
         }
         var sizes: [(name: String, bytes: Int64)] = []
         subject.identity = "\(info.st_dev):\(info.st_ino)"
+        subject.observedIdentity = FileIdentity(info)
         let listed = names(of: descriptor, limit: 64)
         subject.listing = listed.names
         walk.isPartial = listed.truncated
@@ -99,6 +117,8 @@ public enum FolderEvidence {
         }
         subject.children = sizes.sorted { $0.bytes == $1.bytes ? $0.name < $1.name : $0.bytes > $1.bytes }
             .prefix(8).map { String($0.name.prefix(40)) }
+        // A single migration or patch may be missing from the six most frequent file types.
+        if subject.hasProjectWork(at: path, types: walk.types) { subject.marks.insert(.hasProjectFiles) }
         let ranked = walk.types.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
         var types = Dictionary(uniqueKeysWithValues: ranked.prefix(6).map { ($0.key, $0.value) })
         let rest = ranked.dropFirst(6).reduce(0) { $0 + $1.value }
@@ -107,27 +127,24 @@ public enum FolderEvidence {
         subject.marks.formUnion(walk.marks)
         if walk.files > 0, walk.documents * 10 >= walk.files * 3 { subject.marks.insert(.mostlyDocuments) }
         subject.isPartial = walk.isPartial
+        index.identify(&subject, folder: name, storagePath: path)
         return subject
     }
 
-    /// An exact bundle identifier first; failing that, trailing parts are dropped down to three ("…VSCode.ShipIt").
+    /// For callers matching a single folder. A full pass builds the index once.
     static func owner(of name: String, in owners: [String: String]) -> (exact: String?, candidates: [String]) {
-        if let exact = owners[name] { return (exact, [exact]) }
-        var parts = name.split(separator: ".").map(String.init)
-        while parts.count > 3 {
-            parts.removeLast()
-            if let found = owners[parts.joined(separator: ".")] { return (found, [found]) }
-        }
-        let key = CacheConfiguration.appKey(name)
-        guard !key.isEmpty else { return (nil, []) }
-        return (nil, Array(Set(owners.values.filter { CacheConfiguration.appKey($0) == key })).sorted())
+        let match = InstalledFolderOwners(owners).match(name)
+        return (match.exact, match.candidates)
     }
 
     static func relative(_ url: URL, home: URL) -> String {
+        String(relativePath(url, home: home).prefix(160))
+    }
+
+    private static func relativePath(_ url: URL, home: URL) -> String {
         let prefix = home.roomLexicallyNormalized.path + "/"
         // A folder outside home is named by itself: an absolute path can carry an account or a volume's name.
-        let path = url.path.hasPrefix(prefix) ? "~/" + url.path.dropFirst(prefix.count) : "…/" + url.lastPathComponent
-        return String(path.prefix(160))
+        return url.path.hasPrefix(prefix) ? "~/" + url.path.dropFirst(prefix.count) : "…/" + url.lastPathComponent
     }
 
     private static func hasCacheTag(in descriptor: Int32) -> Bool {
@@ -188,7 +205,15 @@ public enum FolderEvidence {
             }
             let type = info.st_mode & S_IFMT
             let lower = name.lowercased()
-            if PersonalFile.matches(name, isDirectory: type == S_IFDIR) { marks.insert(.hasPersonalFiles) }
+            if let mark = PersonalFile.mark(lowercased: lower, isDirectory: type == S_IFDIR) {
+                marks.insert(mark)
+                if mark == .hasPersonalFiles {
+                    let ext = (lower as NSString).pathExtension
+                    if PersonalFile.isCredential(lowercased: lower, suffix: ext) { marks.insert(.hasCredentials) }
+                    if PersonalFile.savedProgress.contains(ext) { marks.insert(.hasSavedProgress) }
+                    if PersonalFile.isBackup(lowercased: lower, suffix: ext) { marks.insert(.hasBackups) }
+                }
+            }
             if type == S_IFDIR {
                 if lower == ".git" { marks.insert(.hasGit) }
                 if lower.hasSuffix(".app") { marks.insert(.hasApps) }
@@ -200,11 +225,16 @@ public enum FolderEvidence {
                 for next in inside.names { visit(next, in: child, depth: depth + 1) }
                 return
             }
+            // Active IPC endpoints are not ordinary files, even if their parent carries a cache tag.
+            if type == S_IFSOCK || type == S_IFIFO { isPartial = true; return }
             guard type == S_IFREG else { return }
             files += 1
             bytes += max(0, Int64(info.st_blocks) * 512)
             let ext = lower.split(separator: ".").count > 1 ? String(lower.split(separator: ".").last ?? "") : ""
-            if ["db", "sqlite", "sqlite3"].contains(ext) || lower.hasSuffix("-wal") { marks.insert(.hasDatabase) }
+            if let database = FolderMark.database(in: lower) {
+                marks.insert(.hasDatabase)
+                marks.insert(database)
+            }
             if Self.documentTypes.contains(ext) { documents += 1 }
             types[ext.isEmpty || ext.count > 8 ? "other" : ext, default: 0] += 1
         }

@@ -63,7 +63,7 @@ struct RoomOverviewRoutingTests {
         let expected: RoomDestination = switch request {
         case .disk: .disk
         case .memory: .memory
-        case .clean: .clean
+        case .clean, .reviewCaches: .clean
         case .overview: .overview
         }
         #expect(opened == 1 && fixture.navigation.destination == expected)

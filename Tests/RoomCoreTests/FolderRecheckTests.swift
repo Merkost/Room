@@ -42,7 +42,12 @@ struct FolderRecheckTests {
         }
     }
 
-    @Test(arguments: ["tool/work/.git/HEAD", "tool/Thesis.docx", "tool/Made.app/Contents/Info.plist"])
+    @Test(arguments: ["tool/work/.git/HEAD", "tool/Thesis.docx", "tool/Made.app/Contents/Info.plist",
+                      "tool/work/terraform.tfstate.backup", "tool/.ssh/id_ed25519", "tool/recovery/report.md.swp",
+                      "tool/exports/data.sql.ZST", "tool/user/notes.db.zip", "tool/schema.sql",
+                      "tool/local/model.GGUF", "tool/work/adapter.safetensors",
+                      "tool/credentials", "tool/work/.env.local", "tool/Archives/Build.xcarchive/Info.plist",
+                      "tool/deploy/key.p8", "tool/android/release.keystore", "tool/android/old.jks", "tool/id_ecdsa_sk"])
     func aFolderThatGainedSomeonesWorkStays(_ added: String) async throws {
         let box = try Box()
         defer { box.remove() }
@@ -54,6 +59,106 @@ struct FolderRecheckTests {
         #expect(receipt.items.first?.status == .failed, "accepting the review's cautions does not accept this")
         #expect(receipt.items.first?.message == "Something changed inside it since the check, so it stays.")
         #expect(FileManager.default.fileExists(atPath: folder.path))
+        #expect(FileManager.default.fileExists(atPath: box.home.appendingPathComponent("Library/Caches/" + added).path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: box.trash.path).isEmpty)
+    }
+
+    @Test func scanIdentityAllowsOnlyMacOSAliasesAndNeverUserLinks() throws {
+        let base = URL(fileURLWithPath: "/tmp", isDirectory: true).appendingPathComponent("Alias-\(UUID())", isDirectory: true)
+        let real = base.appendingPathComponent("real", isDirectory: true)
+        let file = real.appendingPathComponent("example.bin")
+        let alias = base.appendingPathComponent("alias", isDirectory: true)
+        let manager = FileManager.default
+        try manager.createDirectory(at: real, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: base) }
+        try Data([1, 2, 3]).write(to: file)
+        try manager.createSymbolicLink(at: alias, withDestinationURL: real)
+        let result = try #require(FileIdentity.scanRoot(file))
+        #expect(FileIdentity.scanRoot(file.roomWithoutSystemAliases) == result)
+        #expect(FileIdentity.scanRoot(alias) == nil)
+        #expect(FileIdentity.scanRoot(alias.appendingPathComponent("example.bin")) == nil)
+    }
+
+    @Test func aNewLayoutCancelsAnEarlierOfferEvenWhenTheDirectoryIsTheSame() async throws {
+        let box = try Box()
+        defer { box.remove() }
+        let folder = try box.file("Library/Caches/org.swift.swiftpm/repositories/index.json")
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let query = FolderEvidence.Request(url: folder, place: .appCaches, bytes: 64, files: 1, modifiedAt: nil)
+        let before = try #require(FolderEvidence.subjects(for: [query], home: box.home, owners: [:])[folder])
+        let previous = FolderDescription(kind: .cache, regenerates: .yes)
+        #expect(FolderCategory.mayOffer(previous, before))
+        let request = try box.request(folder, .folder(.appCaches))
+        let extra = try box.file("Library/Caches/org.swift.swiftpm/manifests/entry.json")
+        let after = try #require(FolderEvidence.subjects(for: [query], home: box.home, owners: [:])[folder])
+        #expect(before.identity == after.identity)
+        #expect(FolderDescriber.byRules(after).kind == .downloads)
+        #expect(FolderCategory.holdReason(previous, after) == .uncertain)
+        let receipt = try await box.engine().move([request])
+        #expect(receipt.items.first?.status == .failed)
+        #expect(FileManager.default.fileExists(atPath: extra.path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: box.trash.path).isEmpty)
+    }
+
+    @Test func aMigrationAddedAfterReviewBlocksTheMove() async throws {
+        let box = try Box()
+        defer { box.remove() }
+        let tag = try box.file("Code/API/migrations/CACHEDIR.TAG")
+        try Data(FolderEvidence.cacheTagSignature.utf8).write(to: tag)
+        // Keep the actual script outside both the first-level names and the six reported file types.
+        for ext in ["aaa", "bbb", "ccc", "ddd", "eee", "fff"] {
+            for index in 1...2 { try box.file("Code/API/migrations/older/\(index).\(ext)") }
+        }
+        let folder = tag.deletingLastPathComponent()
+        let check = FolderEvidence.Request(url: folder, place: .projectFolder, bytes: 64, files: 1, modifiedAt: nil)
+        let before = try #require(FolderEvidence.subjects(for: [check], home: box.home, owners: [:])[folder])
+        #expect(FolderCategory.mayOffer(FolderDescriber.byRules(before), before))
+        let request = try box.request(folder, .folder(.projectFolder))
+        let script = try box.file("Code/API/migrations/20261125_profiles/migration.sql")
+        let after = try #require(FolderEvidence.subjects(for: [check], home: box.home, owners: [:])[folder])
+        #expect(after.types["sql"] == nil)
+        #expect(FolderDescriber.byRules(after).kind == .userData)
+        let receipt = try await box.engine().move([request])
+        #expect(receipt.items.first?.status == .failed)
+        #expect(receipt.items.first?.message == "Something changed inside it since the check, so it stays.")
+        #expect(FileManager.default.fileExists(atPath: script.path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: box.trash.path).isEmpty)
+    }
+
+    @Test func losingTheOnlyCacheTagAfterReviewCancelsTheMove() async throws {
+        let box = try Box()
+        defer { box.remove() }
+        let tag = try box.file("Code/site/out/CACHEDIR.TAG")
+        try Data(FolderEvidence.cacheTagSignature.utf8).write(to: tag)
+        let folder = tag.deletingLastPathComponent()
+        let request = try box.request(folder, .folder(.projectFolder))
+        try FileManager.default.removeItem(at: tag)
+        let file = try box.file("Code/site/out/data.bin")
+        let receipt = try await box.engine().move([request])
+        #expect(receipt.items.first?.status == .failed)
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: box.trash.path).isEmpty)
+    }
+
+    @Test(arguments: ["nested/notes.sqlite", "nested/data.db-wal", "worker.pipe"])
+    func newDatabaseOrCommunicationChannelBlocksATaggedCache(_ added: String) async throws {
+        let box = try Box()
+        defer { box.remove() }
+        let base = "Library/Caches/Example"
+        let tag = try box.file(base + "/CACHEDIR.TAG")
+        try Data(FolderEvidence.cacheTagSignature.utf8).write(to: tag)
+        let folder = tag.deletingLastPathComponent()
+        let request = try box.request(folder, .folder(.appCaches))
+        let file = folder.appendingPathComponent(added)
+        if added.hasSuffix(".pipe") {
+            try #require(mkfifo(file.path, 0o600) == 0)
+        } else {
+            try box.file(base + "/" + added)
+        }
+        let receipt = try await box.engine().move([request])
+        #expect(receipt.items.first?.status == .failed)
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: box.trash.path).isEmpty)
     }
 
     @Test func anUnchangedFolderStillMoves() async throws {

@@ -39,9 +39,9 @@ final class RoomInsightsModel {
     private(set) var isScanningDisk = false
     private(set) var diskProgress: DiskScanProgress?
     private(set) var diskURL: URL?
-    private var refreshSeed: DiskRefreshSeed?
+    private var rescanState = RoomDiskRescan()
     private(set) var quickRefreshNote: String?
-    var quickRefreshReady: Bool { refreshSeed != nil }
+    var quickRefreshReady: Bool { rescanState.seed != nil && rescanApprovalMatches }
 
     private(set) var diskInspectorRequest = 0
     private(set) var diskInspectorVisible = false
@@ -75,6 +75,8 @@ final class RoomInsightsModel {
     }
     let volumeHistory: RoomVolumeHistory
     private(set) var volumeCapacity: RoomVolumeCapacity?
+    /// The last hour of readings, in memory only, to notice a fast fall as it happens.
+    private(set) var freeSpaceTrend = RoomFreeSpaceTrend()
     private(set) var diskCapacitySampledAt: Date?
     var diskAvailableBytes: Int64 { volumeCapacity?.freeBytes ?? 0 }
     var diskCapacityBytes: Int64 { volumeCapacity?.capacityBytes ?? 0 }
@@ -85,12 +87,12 @@ final class RoomInsightsModel {
     var requestedWelcome = false
     /// A disk-filling notice was opened: Overview shows where the space is.
     var requestedSpace = false
-    var requestedSpacePlan = false
+    var requestedSpacePlan: RoomSpacePlanRequest?
 
-    func takeSpacePlanRequest(whenAvailable available: Bool) -> Bool {
-        guard requestedSpacePlan, available else { return false }
-        requestedSpacePlan = false
-        return true
+    func takeSpacePlanRequest(whenAvailable available: Bool) -> RoomSpacePlanRequest? {
+        guard available else { return nil }
+        defer { requestedSpacePlan = nil }
+        return requestedSpacePlan
     }
 
     @ObservationIgnored private let readMemory: @MainActor () async -> MemoryReport
@@ -126,6 +128,7 @@ final class RoomInsightsModel {
     @ObservationIgnored private var overviewActive = false
     @ObservationIgnored private var didSampleAtLaunch = false
     @ObservationIgnored private let capacityReader: @MainActor () throws -> RoomVolumeCapacity?
+    @ObservationIgnored var onFreeSpaceSample: (@MainActor (RoomVolumeCapacity) -> Void)?
     @ObservationIgnored private let waitForCapacityTick: @MainActor () async throws -> Void
     @ObservationIgnored private let injectedHome: URL?
 
@@ -253,7 +256,11 @@ final class RoomInsightsModel {
     private func sampleDiskCapacity(trigger: RoomVolumeTrigger = .monitorTick) {
         volumeCapacity = try? capacityReader()
         diskCapacitySampledAt = Date()
-        if let capacity = volumeCapacity { volumeHistory.record(capacity, volumeID: capacity.volumeID, trigger: trigger) }
+        if let capacity = volumeCapacity {
+            freeSpaceTrend.record(free: capacity.freeBytes, volume: capacity.volumeID, at: diskCapacitySampledAt ?? Date())
+            volumeHistory.record(capacity, volumeID: capacity.volumeID, trigger: trigger)
+            onFreeSpaceSample?(capacity)
+        }
     }
 
     private func restartCapacityMonitoring(sampleImmediately: Bool) {
@@ -559,7 +566,10 @@ final class RoomInsightsModel {
     private struct RefreshRequest: Sendable {
         let volume: String
         let device: UInt64
-        let seed: DiskRefreshSeed?
+        let mode: DiskRefreshMode
+        let previous: RoomDiskRescan
+        let reset: Bool
+        var seed: DiskRefreshSeed? { mode == .full ? nil : previous.seed }
     }
 
     private func scanAuthorizedDisk(url: URL, scope: URL, spliceAt: String? = nil, scopePreopened: Bool = false,
@@ -627,7 +637,8 @@ final class RoomInsightsModel {
             let mapped: DiskTreeReport
             if let refresh {
                 let result = await diskEngine.refreshTree(url: url, policy: policy, volumeID: refresh.volume,
-                                                          device: refresh.device, using: refresh.seed, progress: update)
+                    device: refresh.device, using: refresh.seed, mode: refresh.mode,
+                    expecting: refresh.previous.identity, progress: update)
                 guard let self, self.diskGeneration == generation else { return }
                 guard let result, !Task.isCancelled, self.mappingScope(for: url) == scope,
                       self.diskLocation(url: url, scope: scope) == location else {
@@ -636,13 +647,18 @@ final class RoomInsightsModel {
                     self.diskMap.beginSplice()
                     self.finishDiskScan()
                     self.activityCenter?.clear(.diskMap)
-                    self.quickRefreshNote = Task.isCancelled ? "Refresh stopped" : "Check access and run Scan again"
+                    self.rescanState = refresh.previous
+                    self.rescanState.invalidate()
+                    self.quickRefreshNote = Task.isCancelled ? "Refresh stopped" : "Check access or choose the folder again"
                     return
                 }
                 mapped = result.map
-                self.refreshSeed = result.seed
-                if result.seed == nil { self.quickRefreshNote = "Use Scan again for this folder" }
-                else if refresh.seed == nil { self.quickRefreshNote = "Quick Refresh is ready" }
+                self.rescanState = RoomDiskRescan(mapped, location: location, previous: refresh.reset ? nil : refresh.previous,
+                                                  mode: refresh.mode, prepared: result.seed)
+                if refresh.mode == .manual {
+                    if result.seed == nil { self.quickRefreshNote = "Use Scan again for this folder" }
+                    else if refresh.seed == nil { self.quickRefreshNote = "Quick Refresh is ready" }
+                }
             } else {
                 mapped = await diskEngine.scanTree(url: url, policy: policy, progress: update)
             }
@@ -669,6 +685,7 @@ final class RoomInsightsModel {
                 self.diskTask = nil
                 return
             }
+            if refresh == nil { self.rescanState = RoomDiskRescan(mapped, location: location) }
             self.diskMap.record(mapped, rootID: rootID, displayPath: displayPath, isHome: isHome)
             self.diskReport = result
             self.isReviewingCompletedDiskScan = !result.cancelled
@@ -1183,12 +1200,25 @@ final class RoomInsightsModel {
     }
 
     private func discardQuickRefresh() {
-        refreshSeed = nil
+        rescanState = RoomDiskRescan()
         quickRefreshNote = nil
     }
 
+    private var rescanApprovalMatches: Bool {
+        guard let location = rescanState.location else { return true }
+        guard let diskURL, let scope = mappingScope(for: diskURL) else { return false }
+        return diskLocation(url: diskURL, scope: scope) == location
+    }
+
     var canQuickRefresh: Bool {
-        guard canRescanDisk, let diskURL, let current = diskMap.current, !current.isPartial,
+        canVerifyRoot && rescanApprovalMatches && diskMap.current?.isPartial == false && rescanState.local
+    }
+
+    var offersQuickRefresh: Bool { canQuickRefresh && (quickRefreshReady || rescanAction == .prepare) }
+    var rescanAction: RoomDiskRescan.Action { canQuickRefresh ? rescanState.next : .full }
+
+    private var canVerifyRoot: Bool {
+        guard canRescanDisk, let diskURL, let current = diskMap.current,
               current.volumeUUID?.isEmpty == false, current.tree.scannedDevice != nil,
               let scope = mappingScope(for: diskURL), diskLocation(url: diskURL, scope: scope) != nil,
               diskMap.rootURL?.standardizedFileURL.path == diskURL.standardizedFileURL.path else { return false }
@@ -1196,9 +1226,22 @@ final class RoomInsightsModel {
     }
 
     func quickRefreshDisk() {
-        guard canQuickRefresh, let url = diskURL, let scope = mappingScope(for: url),
+        guard canQuickRefresh else { return }
+        rescan(.manual)
+    }
+
+    private func rescan(_ mode: DiskRefreshMode, reset: Bool = false) {
+        guard canRescanDisk, let url = diskURL else { return }
+        guard rescanApprovalMatches else {
+            rescanState.invalidate()
+            quickRefreshNote = "Access changed. Choose the folder again."
+            return
+        }
+        guard canVerifyRoot else { scanDisk(url: url); return }
+        guard let scope = mappingScope(for: url),
               let volume = diskMap.current?.volumeUUID, let device = diskMap.current?.tree.scannedDevice else { return }
-        scanAuthorizedDisk(url: url, scope: scope, refresh: .init(volume: volume, device: device, seed: refreshSeed))
+        scanAuthorizedDisk(url: url, scope: scope, refresh: .init(volume: volume, device: device, mode: mode,
+                                                                 previous: rescanState, reset: reset))
     }
 
     var canRescanDisk: Bool {
@@ -1207,9 +1250,10 @@ final class RoomInsightsModel {
     }
 
     func rescanDisk() {
-        guard canRescanDisk, let diskURL else { return }
-        scanDisk(url: diskURL)
+        rescan(rescanAction == .full ? .full : .automatic)
     }
+
+    func fullRescanDisk() { rescan(.full, reset: true) }
 
     var canGoUpInApprovedMap: Bool { diskMap.canStepOut }
 

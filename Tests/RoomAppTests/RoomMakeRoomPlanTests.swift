@@ -121,8 +121,8 @@ struct RoomMakeRoomPlanTests {
                      item("redownload", 7, .cache(.init(loss: .downloadsAgain, proof: .rule))),
                      item("small rebuild", 2), item("large rebuild", 5)]
         let plan = RoomMakeRoomPlan.plan(from: input, target: 23 * gb)
-        #expect(plan.groups.map(\.tier) == [.rebuilds, .downloadsAgain, .oldInstallers, .oldBuilds])
-        #expect(plan.groups.map { $0.items.map(\.id) } == [["large rebuild", "small rebuild"], ["redownload"], ["installer"], []])
+        #expect(plan.groups.map(\.tier) == [.rebuilds, .downloadsAgain, .oldInstallers, .oldBuilds, .growsBack])
+        #expect(plan.groups.map { $0.items.map(\.id) } == [["large rebuild", "small rebuild"], ["redownload"], ["installer"], [], []])
         #expect(plan.total == 23 * gb)
     }
 
@@ -385,12 +385,12 @@ struct RoomMakeRoomPlanTests {
 
     @Test @MainActor func menuRequestStaysPendingUntilTheSheetCloses() {
         let insights = RoomInsightsModel()
-        insights.requestedSpacePlan = true
-        #expect(!insights.takeSpacePlanRequest(whenAvailable: false))
-        #expect(insights.requestedSpacePlan)
-        #expect(insights.takeSpacePlanRequest(whenAvailable: true))
-        #expect(!insights.requestedSpacePlan)
-        #expect(!insights.takeSpacePlanRequest(whenAvailable: true))
+        insights.requestedSpacePlan = .free(20_000_000_000)
+        #expect(insights.takeSpacePlanRequest(whenAvailable: false) == nil)
+        #expect(insights.requestedSpacePlan == .free(20_000_000_000))
+        #expect(insights.takeSpacePlanRequest(whenAvailable: true) == .free(20_000_000_000))
+        #expect(insights.requestedSpacePlan == nil)
+        #expect(insights.takeSpacePlanRequest(whenAvailable: true) == nil)
     }
 
     @Test @MainActor func menuRequestWaitsForTheCleanUpScanAndTheOverviewBoard() {
@@ -408,17 +408,17 @@ struct RoomMakeRoomPlanTests {
                          rooms: RoomRoomsModel(), navigation: RoomWindowNavigation(), agentWork: AgentWorkModel())
             #endif
         }
-        insights.requestedSpacePlan = true
+        insights.requestedSpacePlan = .standard
         let busy = RoomViewModel()
         busy.debugScanning(done: 1, total: 2)
         #expect(!window(busy).canPresentSpacePlan)
         let idle = window(RoomViewModel())
         board.start()
         #expect(board.isPresented && !board.isRunning)
-        #expect(!insights.takeSpacePlanRequest(whenAvailable: idle.canPresentSpacePlan))
-        #expect(insights.requestedSpacePlan)
+        #expect(insights.takeSpacePlanRequest(whenAvailable: idle.canPresentSpacePlan) == nil)
+        #expect(insights.requestedSpacePlan == .standard)
         board.dismiss()
-        #expect(insights.takeSpacePlanRequest(whenAvailable: idle.canPresentSpacePlan))
+        #expect(insights.takeSpacePlanRequest(whenAvailable: idle.canPresentSpacePlan) == .standard)
     }
 
     #if !ROOM_APP_STORE
@@ -501,9 +501,15 @@ struct RoomMakeRoomPlanTests {
             return destination
         })
         let review = try #require(folders.review([(found, found.lastPathComponent, gb)]))
-        let sheet = RoomFolderReviewSheet(review: review, model: folders, caches: RoomReviewedCaches(rows: []) {
-            await model.cleanSelected(reviewedIDs: ids, showsAlert: false)
-        }, stillAllowed: {
+        let rows: [RoomReviewedCaches.Row] = model.cleanupCandidates(matching: ids).values.map {
+            .init(id: $0.name, name: $0.name, url: $0.url, bytes: $0.bytes, candidates: [$0])
+        }
+        try #require(rows.count == 1)
+        let sheet = RoomFolderReviewSheet(review: review, model: folders, caches: RoomReviewedCaches(rows: rows) { selected in
+            #expect(selected == ids)
+            return await model.cleanSelected(reviewedIDs: selected, showsAlert: false)
+        }, stillAllowed: { requests in
+            #expect(requests.map(\.url) == [found])
             let item = RoomLeftItem(url: found, place: .appCaches, name: found.lastPathComponent, bytes: gb,
                                     files: 2, modifiedAt: .now, reason: nil)
             let running: [RoomRunningApp] = ownerIsOpen.withLock { $0 }
@@ -514,7 +520,7 @@ struct RoomMakeRoomPlanTests {
                 protected: [], running: running, canMove: true)
             return RoomFoundList.stillTickable([found], in: groups)
         }) { _, _ in }
-        try #require(await sheet.stillAllowed())
+        try #require(await sheet.stillAllowed(review.requests))
         let outcome = try #require(await sheet.moveReviewedItems(cautions: [[]]))
         #expect(outcome.caches?.trashedCount == 1)
         #expect(outcome.isComplete(cacheIDs: ids, folderCount: 1) == !ownerOpens)
@@ -687,5 +693,53 @@ struct RoomMakeRoomPlanTests {
         #expect(plan.pickedIDs == ["approved cache", "installer", "build"])
         #expect(plan.shortfall == 0)
         #endif
+    }
+}
+
+@MainActor
+struct RoomCloudHandoffTests {
+    private let file = CloudDownloadFinder.File(url: URL(fileURLWithPath: "/Samples/video.mov"), bytes: 72_000_000)
+
+    @Test func revealsOnlyTheCheckedURLAndOnlyOnce() async {
+        var shown: [URL] = []
+        let expected = file
+        let outcome = await RoomCloudHandoff.open(file, allowed: { true }, check: { $0 == expected },
+                                                reveal: { shown.append($0) })
+        #expect(outcome == .shown)
+        #expect(shown == [file.url])
+    }
+
+    @Test func aChangedDownloadDoesNotOpenFinder() async {
+        let outcome = await RoomCloudHandoff.open(file, allowed: { true }, check: { _ in false },
+                                                 reveal: { _ in Issue.record("Stale file was revealed") })
+        #expect(outcome == .changed)
+    }
+
+    @Test func hidePreventsEvenTheLookup() async {
+        let outcome = await RoomCloudHandoff.open(file, allowed: { false }, check: { _ in
+            Issue.record("Hidden file was checked")
+            return true
+        }, reveal: { _ in Issue.record("Hidden file was revealed") })
+        #expect(outcome == .cancelled)
+    }
+
+    @Test func hideDuringTheCheckCancelsTheHandoff() async {
+        @MainActor final class Privacy { var hidden = false }
+        let privacy = Privacy()
+        let outcome = await RoomCloudHandoff.open(file, allowed: { !privacy.hidden }, check: { _ in
+            await MainActor.run { privacy.hidden = true }
+            return true
+        }, reveal: { _ in Issue.record("File was revealed after hiding") })
+        #expect(outcome == .cancelled)
+    }
+
+    @Test func closingDuringTheCheckCancelsTheHandoff() async {
+        let request = Task {
+            await RoomCloudHandoff.open(file, allowed: { true }, check: { _ in
+                withUnsafeCurrentTask { $0?.cancel() }
+                return true
+            }, reveal: { _ in Issue.record("Closed panel revealed a file") })
+        }
+        #expect(await request.value == .cancelled)
     }
 }

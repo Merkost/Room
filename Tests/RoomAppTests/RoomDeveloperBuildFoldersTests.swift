@@ -51,6 +51,34 @@ import Testing
                 == [held.id, available.id])
     }
 
+    @Test func aProjectKeepingItsDependenciesStillOffersItsBuilds() {
+        // node_modules is a dependency; .next is a build that rebuilds offline.
+        let web = project("web", age: 90, folders: [("node_modules", 2_000_000_000), (".next", 1_000_000_000)])
+        let site = project("site", age: 90, folders: [("node_modules", 4_000_000_000), (".next", 500_000_000)])
+        let scan = DeveloperProjectScan(projects: [web, site], partial: false)
+        let kept: RoomProjectKeeps = [web.id]
+
+        #expect(RoomDeveloperBuildFolders.movable(web, keepingDependencies: false).map(\.name) == ["node_modules", ".next"])
+        #expect(RoomDeveloperBuildFolders.movable(web, keepingDependencies: false, keptProjects: kept).map(\.name) == [".next"])
+        // The general switch still wins for every project; a kept one never needs it.
+        #expect(RoomDeveloperBuildFolders.movable(site, keepingDependencies: false, keptProjects: kept).map(\.name) == ["node_modules", ".next"])
+        #expect(RoomDeveloperBuildFolders.movable(site, keepingDependencies: true, keptProjects: kept).map(\.name) == [".next"])
+
+        let ticked = RoomDeveloperBuildFolders.suggested(scan, now: now, keptProjects: kept)
+        #expect(ticked == [web.id, site.id])
+        #expect(RoomDeveloperBuildFolders.bytes(scan, selection: ticked, keptProjects: kept) == 1_000_000_000 + 4_500_000_000)
+    }
+
+    @Test func aProjectWithOnlyDependenciesDropsOutWhenKept() {
+        let deps = project("deps", age: 120, folders: [("node_modules", 3_000_000_000)])
+        let scan = DeveloperProjectScan(projects: [deps], partial: false)
+        #expect(RoomDeveloperBuildFolders.suggested(scan, now: now) == [deps.id])
+        #expect(RoomDeveloperBuildFolders.suggested(scan, now: now, keptProjects: [deps.id]).isEmpty)
+        #expect(RoomDeveloperBuildFolders.bytes(scan, selection: [deps.id], keptProjects: [deps.id]) == 0)
+        let rows = RoomDeveloperLargest.projects(nil, scan: scan, now: now, keptProjects: [deps.id])
+        #expect(rows.first?.meta == "Kept" && rows.first?.buildBytes == 0)
+    }
+
     @Test func agesReadAsPeopleSayThem() {
         let words = [0.2, 1.5, 4, 20, 100, 800].map { RoomDeveloperBuildFolders.age(now.addingTimeInterval(-$0 * day), now: now) }
         #expect(words == ["today", "yesterday", "4 days ago", "2 weeks ago", "3 months ago", "2 years ago"])

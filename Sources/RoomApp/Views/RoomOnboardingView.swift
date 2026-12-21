@@ -69,6 +69,7 @@ struct RoomOnboardingView: View {
         }
         .onChange(of: state.step) { _, step in
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            AccessibilityNotification.Announcement(RoomOnboardingCopy.title(step)).post()
             if step == .firstStep { focus = .mapHome }
         }
         .onChange(of: state.beat) { _, beat in

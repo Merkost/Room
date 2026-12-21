@@ -35,6 +35,8 @@ struct RoomScreenFrame<Evidence: View, Action: View>: View {
     /// What sits across from the headline: a view switch, or a second figure.
     var headlineAccessory: AnyView? = nil
     var headlineLineLimit = 2
+    /// A shorter header leaves the working area to the map, inventory or live chart.
+    var compactHeader = false
     var scrollsEvidence = false
     /// False when the evidence staggers its own rows in (`roomEnter(2 + index)`).
     var entersEvidence = true
@@ -49,7 +51,7 @@ struct RoomScreenFrame<Evidence: View, Action: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .lastTextBaseline, spacing: RoomTokens.Space.group) {
-                RoomHeadlineView(headline: headline, compact: screenSize.width < RoomTokens.Screen.compactBreakpoint,
+                RoomHeadlineView(headline: headline, compact: compactHeader || screenSize.width < RoomTokens.Screen.compactBreakpoint,
                                  lineLimit: headlineLineLimit)
                     .animation(motion.animation(RoomTokens.Motion.ui, fallback: nil), value: headline)
                 if let headlineAccessory {
@@ -58,7 +60,7 @@ struct RoomScreenFrame<Evidence: View, Action: View>: View {
                 }
             }
             .roomEnter(0)
-            .padding(.top, RoomTokens.Screen2.headlineTop)
+            .padding(.top, compactHeader ? RoomTokens.Space.inner : RoomTokens.Screen2.headlineTop)
             if let supporting {
                 Group {
                     if supportingMasked { RoomMaskable(supporting) } else { Text(supporting) }
@@ -80,7 +82,7 @@ struct RoomScreenFrame<Evidence: View, Action: View>: View {
                 }
             }
             .modifier(RoomEnterIf(enabled: entersEvidence, index: 2))
-            .padding(.top, RoomTokens.Screen2.evidenceGap)
+            .padding(.top, compactHeader ? RoomTokens.Space.group : RoomTokens.Screen2.evidenceGap)
             HStack(alignment: .center, spacing: RoomTokens.Space.group) {
                 if let note {
                     Group {

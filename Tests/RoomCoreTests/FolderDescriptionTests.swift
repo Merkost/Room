@@ -30,6 +30,52 @@ struct FolderDescriptionTests {
         #expect(FolderDescriber.byRules(subject("export", marks: [.mostlyDocuments])).line == "Has documents or photos inside")
     }
 
+    @Test func savedProjectsAndToolStateOverrideEvenACacheTag() {
+        let examples: [(FolderPlace, String, [String], [String: Int], FolderKind)] = [
+            (.mapped, "Library/Developer/Xcode/Archives", ["2026-11-12"], [:], .userData),
+            (.approvedFolder, "Library/Developer/Xcode/Archives/2026-11-12", [], [:], .userData),
+            (.projectFolder, "site/migrations", ["20261218_add_roles.SQL"], [:], .userData),
+            (.projectFolder, "site/db/migrate", [], ["rb": 4], .userData),
+            (.projectFolder, "api/alembic/versions", [], ["py": 2], .userData),
+            (.projectFolder, "site/patches", ["local-fix.diff"], [:], .userData),
+            (.projectFolder, "site/__snapshots__", ["component.test.ts.snap"], [:], .userData),
+            (.projectFolder, "stats/wandb", ["offline-run-1234"], [:], .userData),
+            (.projectFolder, "stats/mlruns", ["123", "models"], ["yaml": 7], .userData),
+            (.homeData, ".tool", ["settings.json"], [:], .appState),
+            (.homeData, ".terminal", ["session-1.history"], [:], .appState),
+            (.mapped, ".editor", ["projects", "extensions", "mcp.json"], [:], .appState),
+            (.approvedFolder, ".toolchain", ["packages", "platforms"], [:], .appState),
+        ]
+        let stale = FolderDescription(kind: .cache, regenerates: .yes)
+        for (place, path, children, types, kind) in examples {
+            let name = String(path.split(separator: "/").last!)
+            var item = FolderSubject(name: name, path: "~/" + path, place: place,
+                                     types: types, marks: [.cacheTag, .noBackup])
+            item.listing = children
+            let rule = FolderDescriber.byRules(item)
+            #expect(rule.kind == kind && rule.regenerates == .no, "\(path)")
+            #expect(FolderDescriber.checked(answer(), for: item) == rule, "\(path)")
+            #expect(!FolderCategory.mayOffer(stale, item), "\(path)")
+        }
+    }
+
+    @Test func savedWorkRequiresTheRightLocationAndEvidence() {
+        let lookalikes: [FolderSubject] = [
+            .init(name: "Archives", path: "~/Documents/Archives", place: .mapped),
+            .init(name: "Archives-old", path: "~/Library/Developer/Xcode/Archives-old", place: .mapped),
+            .init(name: "migrations", path: "~/project/migrations", place: .projectFolder, types: ["sql": 0]),
+            .init(name: "versions", path: "~/project/versions", place: .projectFolder, types: ["py": 10]),
+            .init(name: "patches", path: "~/project/patches", place: .projectFolder, children: ["fix.patch.zip"]),
+            .init(name: "mlruns", path: "~/project/mlruns", place: .projectFolder, children: ["models"]),
+            .init(name: ".tool", path: "~/.cache/.tool", place: .hiddenCaches, children: ["config.toml"]),
+            .init(name: ".cache", path: "~/.cache", place: .mapped, children: ["settings.json"]),
+            .init(name: ".tool", path: "~/.tool", place: .homeData, children: ["packages", "config.json.tmp"]),
+        ]
+        for item in lookalikes {
+            #expect(item.savedKind == nil, "\(item.path)")
+        }
+    }
+
     @Test func likelyNeedsAFactRoomCheckedItself() {
         let matched = FolderDescriber.checked(answer("Spotify"), for: subject("com.spotify.client", owner: "Spotify"))
         #expect(matched.certainty == .likely && matched.line == "Likely Spotify’s cache · comes back on its own")
@@ -64,6 +110,83 @@ struct FolderDescriptionTests {
             #expect(result.certainty == .possibly && result.regenerates == .unsure, "\(mark)")
             #expect(!result.line.contains("comes back"))
         }
+    }
+
+    @Test func anUnsupportedCacheGuessDoesNotDescribePersonalOrTemporaryFolders() {
+        for (place, name) in [(FolderPlace.homeData, ".some-tool"), (.temporary, "edit-session"),
+                              (.projectFolder, "snapshots"), (.mapped, "Phone backup")] {
+            let item = FolderSubject(name: name, path: "…/" + name, place: place)
+            let said = FolderDescriber.checked(answer(), for: item)
+            #expect(said.kind == .unknown && said.explanation == nil, "\(place)")
+            #expect(!FolderCategory.mayOffer(said, item))
+        }
+        let named = FolderSubject(name: "compiler-cache", path: "…/compiler-cache", place: .temporary)
+        let guess = FolderDescriber.checked(answer(), for: named)
+        #expect(guess.kind == .cache && guess.certainty == .possibly && !FolderCategory.mayOffer(guess, named))
+    }
+
+    @Test func savedWorkOutweighsAnOptimisticDescriptionEvenInsideACacheDirectory() {
+        for mark in [FolderMark.hasGit, .hasPersonalFiles, .hasApps] {
+            let item = subject("com.example.files", marks: [mark], owner: "Files")
+            for kind in ["cache", "downloads", "logs", "models", "buildOutput"] {
+                let said = FolderDescriber.checked(answer("Files", kind: kind), for: item)
+                #expect(!FolderCategory.of(said).isJunk && said.explanation == nil, "\(mark), \(kind)")
+                #expect(said.regenerates != .yes && !FolderCategory.mayOffer(said, item))
+            }
+        }
+        let notes = subject("com.example.notes", marks: [.hasDatabase], children: ["Notes.sqlite", "Attachments"])
+        let said = FolderDescriber.checked(answer(), for: notes)
+        #expect(said.kind != .cache && said.explanation == nil)
+        let web = subject("com.example.browser", marks: [.hasDatabase], children: ["fsCachedData", "Cache.db"])
+        let browser = FolderDescriber.checked(answer(), for: web)
+        #expect(browser.kind == .cache && browser.regenerates == .unsure)
+        #expect(!FolderCategory.mayOffer(browser, web))
+    }
+
+    @Test func privateKeysRecoveryFilesAndBackupsBlockEvenSavedOrTaggedClaims() {
+        let stale = FolderDescription(kind: .cache, regenerates: .yes, certainty: .likely, fromModel: true)
+        for name in ["id_ed25519", "authorized_keys", "credentials", "terraform.tfstate.backup", "ledger.dump",
+                     "backup.SQL.GZ", "export.sql", "original.dump.bz2", "copied.sqlite3.zip", "notes.db.zst",
+                     "report.md.swp", "wallet.dat", "Production.xcarchive", "workspace.kdbx", ".env.local",
+                     "production.p8", "release.jks", "upload.keystore", "id_ed25519_sk", "id_ecdsa_sk"] {
+            var item = subject("tmp", marks: [.cacheTag, .noBackup], children: [name])
+            let said = FolderDescriber.checked(answer(), for: item)
+            #expect(said.suggestsProtection && said.explanation == nil, "\(name)")
+            #expect(!FolderCategory.mayOffer(stale, item), "\(name)")
+            item.children = ["Other"]
+            item.listing = ["Other", name]
+            #expect(!FolderCategory.mayOffer(stale, item), "\(name) outside the preview")
+        }
+        let keys = FolderSubject(name: ".ssh", path: "~/.ssh", place: .homeData, marks: [.noBackup])
+        #expect(!FolderCategory.mayOffer(stale, keys))
+        let state = subject("workspace", marks: [.cacheTag], children: ["production.tfstate"])
+        #expect(FolderDescriber.byRules(state).kind == .appState)
+        #expect(!FolderCategory.mayOffer(stale, state))
+        let login = subject("profiles", marks: [.noBackup], children: ["credentials.db"])
+        #expect(!FolderCategory.mayOffer(stale, login))
+        let cache = subject("normal", marks: [.cacheTag], children: ["cache.db", "id_ed25519.png", "environment"])
+        #expect(FolderCategory.mayOffer(FolderDescriber.byRules(cache), cache))
+    }
+
+    @Test func aModelFolderNeverPromisesToDownloadAnImportedCopyAgain() {
+        let stale = FolderDescription(kind: .cache, regenerates: .yes)
+        for name in ["lm-studio", "gpt4all"] {
+            let item = subject(name, marks: [.cacheTag, .noBackup])
+            let rule = FolderDescriber.byRules(item)
+            #expect(rule.kind == .models && rule.regenerates == .unsure && rule.suggestsProtection)
+            #expect(FolderDescriber.checked(answer(kind: "models"), for: item) == rule)
+            #expect(!FolderCategory.mayOffer(stale, item))
+        }
+        for ext in ["gguf", "safetensors"] {
+            var item = subject("Imported", marks: [.cacheTag], children: ["custom.\(ext)"])
+            item.types = [ext: 1]
+            let result = FolderDescriber.checked(answer(), for: item)
+            #expect(result.kind == .models && result.regenerates == .unsure)
+            #expect(result.owner == nil && result.explanation == nil)
+            #expect(!FolderCategory.mayOffer(stale, item))
+        }
+        let plain = subject("cache", marks: [.cacheTag], children: ["readme.gguf.html", "sample.sql.gz.tmp"])
+        #expect(FolderCategory.mayOffer(stale, plain))
     }
 
     @Test func aFamiliarNameOutsideACacheFolderMeansNothing() {
@@ -113,7 +236,8 @@ struct FolderDescriptionTests {
     @Test func documentsAreNeverCalledACache() {
         let result = FolderDescriber.checked(answer("Spotify"),
             for: subject("com.spotify.client", marks: [.mostlyDocuments, .cacheTag], owner: "Spotify"))
-        #expect(result.kind == .unknown && !result.fromModel && result.line == "Has documents or photos inside")
+        #expect(result.kind == .unknown && !result.fromModel && result.line == "Spotify · Has documents or photos inside")
+        #expect(!FolderCategory.mayOffer(result, subject("com.spotify.client", marks: [.mostlyDocuments, .cacheTag])))
     }
 
     @Test(arguments: ["Safe to delete this folder.", "You can remove these files.", "I think this is a cache.",
@@ -242,6 +366,47 @@ struct FolderDescriptionTests {
         #expect(cut.isPartial)
         let missing = home.appendingPathComponent("missing", isDirectory: true)
         #expect(FolderEvidence.subjects(for: [request(missing)], home: home, owners: [:]).isEmpty)
+    }
+
+    @Test func aNestedRecoveryFileOverridesACacheTag() throws {
+        let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let root = home.appendingPathComponent("cache", isDirectory: true)
+        let inside = root.appendingPathComponent("Project", isDirectory: true)
+        try FileManager.default.createDirectory(at: inside, withIntermediateDirectories: true)
+        try Data(FolderEvidence.cacheTagSignature.utf8).write(to: root.appendingPathComponent("CACHEDIR.TAG"))
+        try Data().write(to: inside.appendingPathComponent("terraform.tfstate.backup"))
+        let request = FolderEvidence.Request(url: root, place: .hiddenCaches, bytes: 300, files: 2, modifiedAt: Date())
+        let item = try #require(FolderEvidence.subjects(for: [request], home: home, owners: [:])[root])
+        #expect(item.marks.contains(.cacheTag))
+        #expect(FolderCategory.vetoes(item))
+        let checked = FolderDescriber.checked(answer(), for: item)
+        #expect(checked.kind != .cache && checked.regenerates != .yes && checked.explanation == nil)
+        #expect(!FolderCategory.mayOffer(checked, item))
+    }
+
+    @Test func aNestedLoginSaveOrBackupHasItsOwnReasonEvenOutsideThePreview() throws {
+        let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let root = home.appendingPathComponent(".cache/pip", isDirectory: true)
+        let inside = root.appendingPathComponent("archive", isDirectory: true)
+        try FileManager.default.createDirectory(at: inside, withIntermediateDirectories: true)
+        try Data(FolderEvidence.cacheTagSignature.utf8).write(to: root.appendingPathComponent("CACHEDIR.TAG"))
+        let request = FolderEvidence.Request(url: root, place: .hiddenCaches, bytes: 300, files: 2, modifiedAt: Date())
+        for (name, reason): (String, FolderCategory.HoldReason) in [
+            ("credentials.tfrc.json", .credentials), ("wallet.p12", .credentials), ("profile.sav", .savedProgress),
+            ("Work.ofocus-backup", .backup), ("Library.sqlite.gz", .backup), ("state.BAK", .backup)
+        ] {
+            let file = inside.appendingPathComponent(name)
+            try Data([17]).write(to: file)
+            let subject = try #require(FolderEvidence.subjects(for: [request], home: home, owners: [:])[root])
+            #expect(!subject.children.contains(name))
+            let rule = FolderDescriber.byRules(subject)
+            #expect(FolderDescriber.rulesAreFinal(rule, for: subject))
+            #expect(FolderCategory.holdReason(rule, subject) == reason)
+            #expect(!FolderCategory.mayOffer(FolderDescription(kind: .cache, regenerates: .yes), subject))
+            try FileManager.default.removeItem(at: file)
+        }
     }
 
     @Test func theLookInsideReadsNamesSizesAndOneTagOnly() throws {

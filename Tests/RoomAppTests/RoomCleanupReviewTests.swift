@@ -3,6 +3,15 @@ import Testing
 @testable import RoomApp
 
 struct RoomCleanupReviewTests {
+    @Test func oneVerifiedDownloadUsesTheSameBucketAsFind() {
+        let url = URL(fileURLWithPath: "/sample/.npm/_cacache/content-v2/sha512/0a/1f/a-long-object-name")
+        let entry = RoomCleanupCandidate(id: UUID(), name: "npm download", url: url, bytes: 10,
+                                         identity: nil, fingerprint: nil, scannedDevice: nil)
+        let name = RoomReviewNames.partial("Verified npm downloads", entry: entry, verifiedNPM: true)
+        #expect(name == "Verified npm downloads · 0a/1f")
+        #expect(RoomReviewNames.spoken(name, parent: url.deletingLastPathComponent(), hidden: true) == "Place, name hidden")
+    }
+
     @Test func hiddenReviewDetailsOmitPathsAndUseAGenericError() {
         let folder = URL(fileURLWithPath: "/sample/Private Project")
         let error = "Could not read \(folder.path)"
@@ -31,6 +40,24 @@ struct RoomCleanupReviewTests {
             }
         }
         #expect(!RoomMapCleanupPathIndex([]).contains(path: "/", includesContents: true))
+    }
+
+    @Test func repeatedSiblingsAndDeepBranchesKeepAllAncestors() {
+        var paths: [String] = []
+        for prefix in ["/data/Build", "/data/Builder", "/data/Build/nested", "/sibling/Build", "/deep/one/two/three"] {
+            paths += (0..<200).map { prefix + "/result-\($0)" }
+        }
+        for order in [paths, Array(paths.reversed())] {
+            let index = RoomMapCleanupPathIndex(order)
+            for parent in ["/", "/data", "/data/Build", "/data/Build/nested", "/sibling", "/deep", "/deep/one/two"] {
+                #expect(index.contains(path: parent, includesContents: true))
+                #expect(!index.contains(path: parent, includesContents: false))
+            }
+            for sibling in ["/dat", "/Data", "/data/Buil", "/sibling/Builder", "/deep/one/two/four"] {
+                #expect(!index.contains(path: sibling, includesContents: true))
+            }
+            #expect(index.contains(path: "/data/Build/result-199", includesContents: false))
+        }
     }
 
     @Test func commitLabelEqualsSelectedSumAtEveryToggle() {

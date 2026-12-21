@@ -107,6 +107,21 @@ public struct DiskTreeReport: Equatable, Sendable {
     public let report: DiskMapReport
     public let tree: RoomTreeNode
     public let volumeID: String?
+    package var rootIdentity: DiskRootIdentity?
+    package var isLocal = false
+}
+
+/// Runtime identity of the opened root. Its contents may change between measurements.
+package struct DiskRootIdentity: Sendable, Equatable {
+    fileprivate let inode: DiskInode
+    private let born: Int
+    private let nanoseconds: Int
+
+    init(_ info: stat) {
+        inode = DiskMetadata(info).inode
+        born = info.st_birthtimespec.tv_sec
+        nanoseconds = info.st_birthtimespec.tv_nsec
+    }
 }
 
 public struct DiskMapReport: Identifiable, Equatable, Sendable {
@@ -150,8 +165,13 @@ package struct DiskRefreshSeed: Sendable {
     fileprivate let root: URL
     fileprivate let policy: DiskScanPolicy
     fileprivate let volumeID: String
-    fileprivate let identity: DiskInode
+    fileprivate let identity: DiskRootIdentity
     fileprivate var leaves: [String: DiskRefreshLeaf] = [:]
+    package var reusableFiles: Int { leaves.values.reduce(0) { $0 + $1.totals.fileCount } }
+}
+
+package enum DiskRefreshMode: Sendable {
+    case full, automatic, manual
 }
 
 package struct DiskRefreshResult: Sendable {
@@ -175,10 +195,12 @@ private final class DiskRefreshWalk {
     let previous: DiskRefreshSeed?
     var next: DiskRefreshSeed
     var reused = 0
+    let onlyReuse: Bool
 
-    init(previous: DiskRefreshSeed?, next: DiskRefreshSeed) {
+    init(previous: DiskRefreshSeed?, next: DiskRefreshSeed, mode: DiskRefreshMode) {
         self.previous = previous
         self.next = next
+        onlyReuse = previous != nil && mode == .automatic
     }
 
     var canCollect: Bool { next.leaves.count < 128 }
@@ -210,13 +232,15 @@ public actor DiskMapEngine {
     /// A caller must reacquire the original grant. nil keeps the old map in place and asks for a full scan.
     package func refreshTree(url: URL, policy: DiskScanPolicy = .standard, volumeID: String, device: UInt64,
                              using seed: DiskRefreshSeed?,
+                             mode: DiskRefreshMode = .manual, expecting expected: DiskRootIdentity? = nil,
                              progress: (@Sendable (DiskScanProgress) -> Void)? = nil) async -> DiskRefreshResult? {
         guard !Task.isCancelled, url.isFileURL, url.host?.isEmpty != false || url.host == "localhost",
               !volumeID.isEmpty else { return nil }
         let root = url.roomLexicallyNormalized
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        func identity() -> DiskInode? {
+        var local = false
+        func identity() -> DiskRootIdentity? {
             try? withoutDatalessMaterialization {
                 let fd = open(root.roomWithoutSystemAliases.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
                 guard fd >= 0 else { return nil }
@@ -226,25 +250,26 @@ public actor DiskMapEngine {
                 guard fstat(fd, &info) == 0, UInt64(UInt32(bitPattern: info.st_dev)) == device,
                       info.st_flags & UInt32(SF_DATALESS) == 0,
                       let volume = try? fresh.resourceValues(forKeys: [.volumeUUIDStringKey, .volumeIsLocalKey]),
-                      volume.volumeIsLocal == true, volume.volumeUUIDString == volumeID else { return nil }
-                return DiskMetadata(info).inode
+                      volume.volumeUUIDString == volumeID else { return nil }
+                local = volume.volumeIsLocal == true
+                return local || mode == .full ? DiskRootIdentity(info) : nil
             }
         }
-        guard let before = identity() else { return nil }
+        guard let before = identity(), expected == nil || before == expected else { return nil }
         if let seed {
             guard seed.root == root, seed.policy == policy, seed.volumeID == volumeID,
                   seed.identity == before else { return nil }
         }
         let next = DiskRefreshSeed(root: root, policy: policy, volumeID: volumeID, identity: before)
-        let refresh = DiskRefreshWalk(previous: seed, next: next)
+        let refresh = mode == .full ? nil : DiskRefreshWalk(previous: seed, next: next, mode: mode)
         var walker = DiskMapWalker(url: url, progressInterval: progressInterval, progress: progress,
                                    treePolicy: policy, refresh: refresh)
         let report = walker.run()
-        guard identity() == before, !Task.isCancelled else { return nil }
+        guard walker.rootIdentity == before, identity() == before, !Task.isCancelled else { return nil }
         let tree = walker.finishTree(partial: report.isPartial)
-        let map = DiskTreeReport(report: report, tree: tree, volumeID: volumeID)
-        let verified = !report.isPartial && report.issues.isEmpty && tree.scannedDevice == device && !refresh.next.leaves.isEmpty
-        return DiskRefreshResult(map: map, seed: verified ? refresh.next : nil, reusedFolders: refresh.reused)
+        let map = DiskTreeReport(report: report, tree: tree, volumeID: volumeID, rootIdentity: before, isLocal: local)
+        let verified = !report.isPartial && report.issues.isEmpty && tree.scannedDevice == device && refresh?.next.leaves.isEmpty == false
+        return DiskRefreshResult(map: map, seed: verified ? refresh?.next : nil, reusedFolders: refresh?.reused ?? 0)
     }
 
     public func scanTree(url: URL, policy: DiskScanPolicy = .standard,
@@ -253,11 +278,12 @@ public actor DiskMapEngine {
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         var walker = DiskMapWalker(url: url, progressInterval: progressInterval, progress: progress, treePolicy: policy)
         let report = walker.run()
-        let volumeID = url.isFileURL && (url.host?.isEmpty != false || url.host == "localhost")
+        let volume = url.isFileURL && (url.host?.isEmpty != false || url.host == "localhost")
             ? try? withoutDatalessMaterialization {
-                try report.url.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString
+                try report.url.resourceValues(forKeys: [.volumeUUIDStringKey, .volumeIsLocalKey])
             } : nil
-        return DiskTreeReport(report: report, tree: walker.finishTree(partial: report.isPartial), volumeID: volumeID)
+        return DiskTreeReport(report: report, tree: walker.finishTree(partial: report.isPartial),
+            volumeID: volume?.volumeUUIDString, rootIdentity: walker.rootIdentity, isLocal: volume?.volumeIsLocal == true)
     }
 }
 
@@ -304,6 +330,7 @@ private struct DiskMapWalker {
     private var sawSharedAllocation = false
     private var seenHardLinks: Set<DiskInode> = []
     private var seenDirectories: Set<DiskInode> = []
+    private(set) var rootIdentity: DiskRootIdentity?
     private var cancelled = false
     private var lastProgress: UInt64 = 0
     private var currentName: String
@@ -351,6 +378,7 @@ private struct DiskMapWalker {
                         throw DiskMapFailure("The selected folder could not be inspected: \(systemMessage(code)).")
                     }
                     let metadata = DiskMetadata(info)
+                    rootIdentity = DiskRootIdentity(info)
                     treeBuilder?.setRootDevice(metadata.device)
                     seenDirectories.insert(metadata.inode)
                     if treePolicy != nil, progress != nil { topLevelTotal = Self.countTopLevel(from: descriptor) }
@@ -435,7 +463,8 @@ private struct DiskMapWalker {
         let directoryName = url.lastPathComponent
         var proof: DiskRefreshSignature?
         if let refresh, depth > 0, depth <= RoomTreeRetention.maxDepth, refresh.canCollect,
-           expected.inode.device == refresh.next.identity.device,
+           expected.inode.device == refresh.next.identity.inode.device,
+           !refresh.onlyReuse || refresh.previous?.leaves[url.path]?.identity == expected.directoryIdentity,
            let signature = DiskRefreshSignature.read(directory: descriptor, device: expected.device) {
             if let old = refresh.previous?.leaves[url.path], old.identity == expected.directoryIdentity,
                old.hidden == inheritedHidden, old.signature == signature {
@@ -451,7 +480,9 @@ private struct DiskMapWalker {
                     return old.totals
                 }
             }
-            proof = signature
+            // A changed folder already needs a full walk. On an automatic pass don't
+            // pay to sign it a second time just to prepare the next refresh.
+            if !refresh.onlyReuse { proof = signature }
         }
         var totals = DiskTotals()
         var leafLargest = proof == nil ? nil : LargestDiskFiles()

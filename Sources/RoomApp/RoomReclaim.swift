@@ -104,6 +104,13 @@ actor RoomReclaimCache {
 
     private var estimates: [RoomReclaimTarget.Identity: (Version, ReclaimEstimate)] = [:]
     private var failures: [URL: ContinuousClock.Instant] = [:]
+
+    /// Cloning can change the source's private allocation without changing its timestamps.
+    func clear() {
+        estimates.removeAll()
+        failures.removeAll()
+    }
+
     private let failureLifetime: Duration
     private let diskDevice: @Sendable () -> UInt64?
     private let measure: @Sendable (URL, stat) -> ReclaimEstimate?
@@ -187,14 +194,17 @@ actor RoomReclaimCache {
     }
 
     func review(folders: [FolderTrashRequest], caches: [RoomReviewedCaches.Row],
-                scopes: [URL], snapshots: Int?) -> RoomReviewReclaim {
-        let folders = folders.enumerated().map { index, request in
+                scopes: [URL], snapshots: Int?, omitting excluded: Set<RoomReviewReclaim.RowID> = []) -> RoomReviewReclaim {
+        let folders = folders.enumerated().compactMap { index, request -> RoomReviewReclaim.Row? in
+            guard !excluded.contains(.folder(index)) else { return nil }
             let target = RoomReclaimTarget(url: request.url, expected: .init(device: request.device, inode: request.inode),
                                            expectedStamp: request.expectedStamp, bytes: request.bytes)
             return RoomReviewReclaim.Row(id: .folder(index), targets: [target])
         }
-        let caches = caches.map { RoomReviewReclaim.Row(id: .cache($0.id), targets: $0.candidates.map(\.reclaimTarget)) }
-        return review(folders + caches, scopes: scopes, snapshots: snapshots)
+        let checked = caches.filter { !excluded.contains(.cache($0.id)) }
+        guard checked.allSatisfy(\.isCurrent) else { return .empty }
+        let rows = checked.map { RoomReviewReclaim.Row(id: .cache($0.id), targets: $0.candidates.map(\.reclaimTarget)) }
+        return review(folders + rows, scopes: scopes, snapshots: snapshots)
     }
 
     func review(_ rows: [RoomReviewReclaim.Row], scopes: [URL] = [], snapshots: Int?) -> RoomReviewReclaim {
@@ -262,6 +272,8 @@ nonisolated struct RoomReviewReclaim: Equatable {
 
     static let empty = RoomReviewReclaim([], snapshots: nil, scannedBytes: 0)
     let bytes: Int64?
+    /// A scan-size upper bound alone cannot say whether a plan will meet its target.
+    let measuredGain: Int64?
     let onDisk: Bool
     let summary: String?
     let rowNotes: [RowID: String]
@@ -271,23 +283,25 @@ nonisolated struct RoomReviewReclaim: Equatable {
         self.onDisk = onDisk
         self.rowNotes = rowNotes
         let total = RoomReclaimWords.total(estimates)
+        self.measuredGain = snapshots == 0 ? total?.comesBackNow : nil
         self.bytes = total.map { snapshots == 0 ? $0.comesBackNow : scannedBytes }
         self.summary = RoomReclaimWords.summary(measured ?? estimates.compactMap { $0 }, snapshots: snapshots, total: total)
     }
 
-    func afterTrash(freeBytes: Int64, capacityBytes: Int64 = .max) -> String? {
-        bytes.map { Self.afterTrash(freeBytes: freeBytes, gaining: $0, capacityBytes: capacityBytes) }
+    func afterTrash(freeBytes: Int64, capacityBytes: Int64 = .max, forPlan: Bool = false) -> String? {
+        bytes.map { Self.afterTrash(freeBytes: freeBytes, gaining: $0, capacityBytes: capacityBytes, forPlan: forPlan) }
     }
 
     static func freeFigure(_ bytes: Int64) -> String {
         RoomFormat.gb(bytes, hero: false, rounding: .down)
     }
 
-    static func afterTrash(freeBytes: Int64, gaining: Int64, capacityBytes: Int64) -> String {
+    static func afterTrash(freeBytes: Int64, gaining: Int64, capacityBytes: Int64, forPlan: Bool = false) -> String {
         let gain = min(gaining, max(0, capacityBytes - freeBytes))
         guard gain > 0 else { return "No extra space right away" }
-        let amount = freeFigure(freeBytes + gain)
-        guard amount != freeFigure(freeBytes) else { return "Little extra space right away" }
+        let figure = forPlan ? RoomFormat.planFree : freeFigure
+        let amount = figure(freeBytes + gain)
+        guard amount != figure(freeBytes) else { return "Little extra space right away" }
         return "Up to \(amount) once you empty Trash"
     }
 

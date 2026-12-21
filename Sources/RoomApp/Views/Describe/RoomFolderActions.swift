@@ -1,47 +1,38 @@
 import AppKit
+import RoomCore
 import SwiftUI
 
-/// The installed app a folder is named after, as LaunchServices knows it.
-nonisolated struct RoomOwnerApp: Equatable, Sendable {
-    let name: String
-    let url: URL
+/// A LaunchServices result, verified on disk for this action.
+typealias RoomOwnerApp = InstalledFolderOwners.OpenableApp
 
-    /// The folder's name as a bundle identifier, then with trailing parts dropped down to three ("…VSCode.ShipIt").
+nonisolated extension RoomOwnerApp {
     static func identifiers(for folder: String) -> [String] {
-        var parts = folder.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
-        guard parts.count >= 3, !folder.contains(" "), parts.allSatisfy({ !$0.isEmpty }) else { return [] }
-        var result = [folder]
-        while parts.count > 3 {
-            parts.removeLast()
-            result.append(parts.joined(separator: "."))
-        }
-        return result
+        InstalledFolderOwners.lookupIdentifiers(for: folder)
     }
 
-    /// Nil unless LaunchServices finds an app a person could open: not a helper inside another app, nor a background one.
-    static func find(for folder: String, lookup: (String) -> URL?,
-                     isBackgroundOnly: (URL) -> Bool = RoomOwnerApp.runsOnlyInBackground) -> RoomOwnerApp? {
-        for identifier in identifiers(for: folder) {
-            guard let url = lookup(identifier), url.pathExtension.lowercased() == "app",
-                  !url.deletingLastPathComponent().pathComponents.contains(where: { $0.lowercased().hasSuffix(".app") }),
-                  !isBackgroundOnly(url) else { continue }
-            let name = url.deletingPathExtension().lastPathComponent
-            return RoomOwnerApp(name: name, url: url)
+    static func find(for folder: String, verifiedID: String? = nil, subject: FolderSubject? = nil,
+                     lookup: (String) -> URL?) -> RoomOwnerApp? {
+        let ids = verifiedID.map { [$0] } ?? identifiers(for: folder)
+        for id in ids {
+            guard let url = lookup(id), let app = InstalledFolderOwners.openableApp(at: url, matching: id, subject: subject)
+            else { continue }
+            return app
         }
         return nil
     }
 
-    static func runsOnlyInBackground(_ url: URL) -> Bool {
-        let info = Bundle(url: url)?.infoDictionary
-        return ["LSBackgroundOnly", "LSUIElement"].contains { key in
-            (info?[key] as? Bool) == true || ["1", "YES"].contains(info?[key] as? String ?? "")
-        }
+    @concurrent
+    static func resolve(_ url: URL, subject: FolderSubject?) async -> RoomOwnerApp? {
+        guard let subject, subject.allowsOwnerLookup, !Task.isCancelled else { return nil }
+        return find(for: url.lastPathComponent, verifiedID: subject.ownerBundleID, subject: subject,
+                    lookup: { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) })
     }
 }
 
 /// Where to go from a folder Room leaves alone: Finder, or the app that made it. Neither changes anything.
 struct RoomFolderActions: View {
     let url: URL
+    let subject: FolderSubject?
     @Environment(\.roomAccent) private var accent
     @State private var owner: RoomOwnerApp?
 
@@ -51,15 +42,26 @@ struct RoomFolderActions: View {
                 .roomLink(accent)
             if let owner {
                 Button("Open \(owner.name)") {
-                    NSWorkspace.shared.openApplication(at: owner.url, configuration: NSWorkspace.OpenConfiguration())
+                    Task {
+                        let current = await RoomOwnerApp.resolve(url, subject: subject)
+                        guard self.owner == owner, !Task.isCancelled else { return }
+                        guard current == owner else { self.owner = current; return }
+                        do {
+                            _ = try await NSWorkspace.shared.openApplication(at: owner.url,
+                                                                            configuration: NSWorkspace.OpenConfiguration())
+                        } catch {
+                            if self.owner == owner { self.owner = nil }
+                        }
+                    }
                 }
                 .roomLink(accent)
                 .accessibilityIdentifier("RoomOpenOwner")
             }
         }
-        .task(id: url) {
-            owner = RoomOwnerApp.find(for: url.lastPathComponent,
-                                      lookup: { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) })
+        .task(id: subject) {
+            owner = nil
+            let resolved = await RoomOwnerApp.resolve(url, subject: subject)
+            if !Task.isCancelled { owner = resolved }
         }
     }
 }

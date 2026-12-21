@@ -8,7 +8,7 @@ enum RoomAgentWorktreeHint {
     static let heavyBytes: Int64 = 5_000_000_000
 
     /// Measurements from the Clean Up check that count as agent worktrees.
-    static let cacheMeasurementIDs: Set<String> = ["codex-worktrees", "claude-worktrees"]
+    static let cacheMeasurementIDs: Set<String> = ["codex-worktrees", "claude-worktrees", "t3-worktrees"]
 
     /// Agent-made worktrees from a Developer scan; worktrees the user made by hand are not counted.
     static func scannedBytes(_ report: AgentWorkReport?) -> Int64? {

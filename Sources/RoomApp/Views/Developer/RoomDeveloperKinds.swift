@@ -27,19 +27,17 @@ extension RoomDeveloperPage.Kind {
         case .devices: "Simulators and emulators"
         case .storage: "Gradle, npm, Homebrew"
         case .aiTools: "Models, caches, sessions"
-        case .worktrees: "Copies made by git"
+        case .worktrees: "Git checkouts and identical assets"
         }
     }
 }
 
 extension RoomDeveloperPage {
-    /// What Developer shows before its first scan.
-    @MainActor static var preview: [RoomPreviewRooms.Part] {
+    static var scanKinds: [Kind] {
         #if ROOM_APP_STORE
-        let kinds = Kind.allCases.filter { $0 != .worktrees }
+        Kind.allCases.filter { $0 != .worktrees }
         #else
-        let kinds = Kind.allCases
+        Kind.allCases
         #endif
-        return kinds.map { .init(title: $0.title, detail: $0.promise, glyph: $0.glyph, color: $0.color) }
     }
 }

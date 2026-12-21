@@ -12,11 +12,8 @@ struct RoomVolumeCapacityTests {
 
     @Test func failureClearsPriorSuccess() throws {
         let measured = try #require(RoomVolumeCapacity(capacityBytes: 994_000_000_000, freeBytes: 312_000_000_000))
-        var shouldThrow = false
-        let insights = RoomInsightsModel(capacityReader: {
-            if shouldThrow { throw CocoaError(.fileReadUnknown) }
-            return measured
-        })
+        let probe = CapacityProbe(delay: .seconds(60))
+        let insights = probe.makeInsights(reading: measured)
         let overview = RoomOverviewModel()
 
         insights.refreshDiskCapacity()
@@ -24,7 +21,7 @@ struct RoomVolumeCapacityTests {
         #expect(insights.volumeCapacity == measured)
         #expect(overview.snapshot.state == .notMapped)
 
-        shouldThrow = true
+        probe.unavailable = true
         insights.refreshDiskCapacity()
         overview.update(capacity: insights.volumeCapacity, goalBytes: RoomMenuBarSettings.defaultGoalBytes)
         #expect(insights.volumeCapacity == nil)
@@ -32,7 +29,7 @@ struct RoomVolumeCapacityTests {
         #expect(overview.snapshot.action == .retryCapacity)
         #expect(overview.snapshot.answer == "Room can't read free space right now.")
 
-        shouldThrow = false
+        probe.unavailable = false
         insights.refreshDiskCapacity()
         overview.update(capacity: insights.volumeCapacity, goalBytes: RoomMenuBarSettings.defaultGoalBytes)
         #expect(overview.snapshot.state == .notMapped)
@@ -141,10 +138,13 @@ private final class CapacityProbe {
 
     init(delay: Duration) { self.delay = delay }
 
-    func makeInsights() -> RoomInsightsModel {
+    var unavailable = false
+
+    func makeInsights(reading: RoomVolumeCapacity? = RoomVolumeCapacity(capacityBytes: 100, freeBytes: 25)) -> RoomInsightsModel {
         RoomInsightsModel(capacityReader: {
             self.reads += 1
-            return RoomVolumeCapacity(capacityBytes: 100, freeBytes: 25)
+            if self.unavailable { throw CocoaError(.fileReadUnknown) }
+            return reading
         }, waitForCapacityTick: {
             self.waits += 1
             do {

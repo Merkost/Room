@@ -20,6 +20,24 @@ nonisolated enum RoomMemoryPage {
         runs(samples, size: CGSize(width: 1, height: 1)).contains { $0.count > 1 }
     }
 
+    /// The time labels, drawing and sample lookup all use this same (possibly padded) window.
+    static func timeAxis(_ window: [RoomMemorySampleRing.Sample]) -> ClosedRange<Date>? {
+        guard let start = window.first?.at, let end = window.last?.at else { return nil }
+        return min(start, end.addingTimeInterval(-span.lowerBound))...end
+    }
+
+    /// Match the chart's time scale, including its empty leading space and breaks after sleep.
+    static func reading(_ samples: [RoomMemorySampleRing.Sample], at fraction: Double) -> RoomMemorySampleRing.Sample? {
+        let window = recent(samples)
+        guard (0...1).contains(fraction), let first = window.first, let axis = timeAxis(window) else { return nil }
+        let duration = axis.upperBound.timeIntervalSince(axis.lowerBound)
+        let date = axis.upperBound.addingTimeInterval(-(1 - fraction) * duration)
+        guard date >= first.at,
+              let nearest = window.min(by: { abs($0.at.timeIntervalSince(date)) < abs($1.at.timeIntervalSince(date)) }),
+              abs(nearest.at.timeIntervalSince(date)) <= gapSeconds / 2 else { return nil }
+        return nearest
+    }
+
     /// One sentence about the samples on screen. Only the time between neighbouring readings that carry a
     /// pressure level counts; a sleep or a closed screen is never claimed.
     static func pressureSentence(_ window: [RoomMemorySampleRing.Sample]) -> String {
@@ -47,9 +65,10 @@ nonisolated enum RoomMemoryPage {
     /// Curve points placed by time, newest at the right edge, split where readings are missing.
     static func runs(_ samples: [RoomMemorySampleRing.Sample], size: CGSize) -> [[CGPoint]] {
         let shown = recent(samples)
-        guard let start = shown.first?.at, let end = shown.last?.at,
+        guard let axis = timeAxis(shown),
               let low = shown.map(\.bytes).min(), let high = shown.map(\.bytes).max() else { return [] }
-        let seconds = max(end.timeIntervalSince(start), span.lowerBound)
+        let end = axis.upperBound
+        let seconds = end.timeIntervalSince(axis.lowerBound)
         // The samples sit in the middle of the height, with at least a 3 GB band so a flat minute looks flat.
         let band = max(Double(high - low), 3e9)
         let bottom = Double(low) - band, top = Double(high) + band * 0.5
@@ -71,6 +90,11 @@ nonisolated enum RoomMemoryPage {
     /// VoiceOver's words for an app that can be ticked to quit. With Hide on it names nothing and says no size.
     static func appLabel(_ name: String, selected: Bool, hidden: Bool) -> String {
         "\(selected ? "Deselect" : "Select") \(hidden ? "app, name hidden" : name)"
+    }
+
+    /// The same for a background process.
+    static func processLabel(_ name: String, selected: Bool, hidden: Bool) -> String {
+        "\(selected ? "Deselect" : "Select") \(hidden ? "process, name hidden" : name)"
     }
 
     static func appValue(_ residentBytes: Int64?, hidden: Bool) -> String {

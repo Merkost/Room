@@ -287,7 +287,68 @@ struct RoomDescribeOnRequestTests {
 
 @Suite("Where a described folder leads") @MainActor
 struct RoomOwnerAppTests {
-    @Test func identifiersDropTrailingPartsDownToThree() {
+    /// Real, non-launching bundles exercise the same checks as a LaunchServices result.
+    private struct Fixture {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Room-open-\(UUID())", isDirectory: true)
+
+        func app(_ path: String, id: String, flags: [String: String] = [:]) throws -> URL {
+            let app = root.appendingPathComponent(path, isDirectory: true)
+            let executable = app.appendingPathComponent("Contents/MacOS/Draw")
+            try FileManager.default.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("fixture".utf8).write(to: executable)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+            var info = ["CFBundleIdentifier": id, "CFBundleExecutable": "Draw", "CFBundlePackageType": "APPL"]
+            info.merge(flags) { _, new in new }
+            let data = try PropertyListSerialization.data(fromPropertyList: info, format: .binary, options: 0)
+            try data.write(to: app.appendingPathComponent("Contents/Info.plist"), options: .atomic)
+            return app
+        }
+
+        func remove() { try? FileManager.default.removeItem(at: root) }
+    }
+
+    @Test func openRechecksThePhysicalBundleEvenWhenTheURLHasNotChanged() throws {
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        let id = "net.example.draw"
+        func resolve(_ url: URL) -> RoomOwnerApp? {
+            RoomOwnerApp.find(for: "Draw Pro", verifiedID: id, lookup: { _ in url })
+        }
+        let app = try fixture.app("Renamed.app", id: id.uppercased(), flags: ["CFBundleDisplayName": "Draw Pro"])
+        #expect(resolve(app)?.name == "Draw Pro")
+        _ = try fixture.app("Renamed.app", id: "net.example.other")
+        #expect(resolve(app) == nil)
+        for flags in [["LSBackgroundOnly": "true"], ["LSUIElement": "yes"], ["CFBundlePackageType": "XPC!"]] {
+            _ = try fixture.app("Renamed.app", id: id, flags: flags)
+            #expect(resolve(app) == nil)
+        }
+        _ = try fixture.app("Renamed.app", id: id)
+        let link = fixture.root.appendingPathComponent("Shortcut.app")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: app)
+        #expect(resolve(link) == nil)
+        try FileManager.default.removeItem(at: app.appendingPathComponent("Contents/MacOS/Draw"))
+        #expect(resolve(app) == nil)
+        _ = try fixture.app("Renamed.app", id: id)
+        try FileManager.default.removeItem(at: app.appendingPathComponent("Contents/Info.plist"))
+        #expect(resolve(app) == nil)
+    }
+
+    @Test func aReplacementAtTheSameLaunchServicesURLRequiresAnotherClick() throws {
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        let id = "io.tools.star"
+        let url = try fixture.app("Star.app", id: id)
+        func lookup() -> RoomOwnerApp? { RoomOwnerApp.find(for: id, lookup: { _ in url }) }
+        let first = try #require(lookup())
+        #expect(lookup() == first)
+        try FileManager.default.moveItem(at: url, to: fixture.root.appendingPathComponent("Old.app"))
+        _ = try fixture.app("Star.app", id: id)
+        let second = try #require(lookup())
+        #expect(first.name == second.name && first.url == second.url)
+        #expect(first != second)
+    }
+
+    @Test func identifiersIncludeOnlyFullIDsAndRecognizedHelperParents() {
         #expect(RoomOwnerApp.identifiers(for: "com.microsoft.VSCode.ShipIt")
                 == ["com.microsoft.VSCode.ShipIt", "com.microsoft.VSCode"])
         #expect(RoomOwnerApp.identifiers(for: "com.example.app") == ["com.example.app"])
@@ -296,15 +357,38 @@ struct RoomOwnerAppTests {
         }
     }
 
-    @Test func onlyAnAppAPersonCanOpenIsOffered() {
-        let app = URL(fileURLWithPath: "/Applications/Example.app", isDirectory: true)
-        let found = RoomOwnerApp.find(for: "com.example.app.helper",
-            lookup: { $0 == "com.example.app" ? app : nil }, isBackgroundOnly: { _ in false })
-        #expect(found == RoomOwnerApp(name: "Example", url: app))
-        let helper = app.appendingPathComponent("Contents/Library/LoginItems/Helper.app", isDirectory: true)
-        #expect(RoomOwnerApp.find(for: "com.example.app", lookup: { _ in helper }, isBackgroundOnly: { _ in false }) == nil)
-        #expect(RoomOwnerApp.find(for: "com.example.app", lookup: { _ in app }, isBackgroundOnly: { _ in true }) == nil)
-        #expect(RoomOwnerApp.find(for: "com.example.app", lookup: { _ in nil }, isBackgroundOnly: { _ in false }) == nil)
+    @Test func openOwnerDoesNotWalkThroughUnrelatedDottedSuffixes() throws {
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        let app = try fixture.app("Example.app", id: "com.example.app")
+        for name in ["com.example.app.backup", "com.example.app.personal.folder", "com.example.app.helper.backup"] {
+            #expect(RoomOwnerApp.find(for: name, lookup: { $0 == "com.example.app" ? app : nil }) == nil)
+        }
+        #expect(RoomOwnerApp.identifiers(for: "com.example.app.helper.Renderer")
+            == ["com.example.app.helper.Renderer", "com.example.app"])
+    }
+
+    @Test func onlyAnAppAPersonCanOpenIsOffered() throws {
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        let app = try fixture.app("Example.app", id: "com.example.app")
+        let found = RoomOwnerApp.find(for: "com.example.app.helper", lookup: { $0 == "com.example.app" ? app : nil })
+        #expect(found?.name == "Example")
+        let helper = try fixture.app("Example.app/Contents/Library/LoginItems/Helper.app", id: "com.example.app")
+        #expect(RoomOwnerApp.find(for: "com.example.app", lookup: { _ in helper }) == nil)
+        #expect(RoomOwnerApp.find(for: "com.example.app", lookup: { _ in nil }) == nil)
+    }
+
+    @Test func openUsesTheVerifiedIDAndDoesNotSubstituteAnUnrelatedApp() throws {
+        let fixture = Fixture()
+        defer { fixture.remove() }
+        let app = try fixture.app("North Star.app", id: "io.tools.star")
+        let owner = RoomOwnerApp.find(for: "NorthStar", verifiedID: "io.tools.star",
+            lookup: { $0 == "io.tools.star" ? app : nil })
+        #expect(owner?.url.lastPathComponent == "North Star.app" && owner?.name == "North Star")
+        #expect(RoomOwnerApp.find(for: "io.tools.star", verifiedID: "io.tools.closed",
+                                  lookup: { $0 == "io.tools.star" ? app : nil }) == nil)
+        #expect(RoomOwnerApp.find(for: "NorthStar", verifiedID: "io.tools.closed", lookup: { _ in app }) == nil)
     }
 }
 

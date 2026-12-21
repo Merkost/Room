@@ -9,6 +9,8 @@ struct RoomCleanupReviewSheet: View {
     var mapCleanup: RoomMapCleanup? = nil
     var spacePlan: RoomSpacePlanCacheReview? = nil
     var spacePlanScanIsCurrent: () -> Bool = { true }
+    var adjustPlan: (() -> Void)?
+    var planMoved: ((UUID) -> Void)?
     var canAccessMapCleanup: () -> Bool = { true }
     /// Set when the review is drawn in the window (`roomSheetOverlay`) rather than as a system sheet.
     var close: (() -> Void)? = nil
@@ -29,17 +31,17 @@ struct RoomCleanupReviewSheet: View {
 
     private var cacheScanIsCurrent: Bool {
         guard let cacheSnapshot else { return false }
-        return cacheSnapshot.reportID == model.spacePlanReportID
+        return model.isCurrentCleanupReview(cacheSnapshot)
     }
 
     private var reviewRows: [RoomCleanupReview.Row] {
-        spacePlan?.rows ?? mapCleanup?.rows ?? (cacheScanIsCurrent ? model.cleanupRows : cacheSnapshot?.rows ?? [])
+        spacePlan?.rows ?? mapCleanup?.rows ?? cacheSnapshot?.rows ?? []
     }
     private var selectedRows: Set<String> {
         if mapCleanup != nil || spacePlan != nil {
             return reviewSelection ?? Set(reviewRows.map(\.id)).subtracting(mapCleanup?.unticked ?? [])
         }
-        return cacheScanIsCurrent ? model.selection : cacheSnapshot?.selected ?? []
+        return reviewSelection ?? cacheSnapshot?.selected ?? []
     }
 
     private var presentation: RoomCleanupReview {
@@ -85,7 +87,15 @@ struct RoomCleanupReviewSheet: View {
                 .foregroundStyle(RoomTokens.Ink.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, RoomTokens.Space.tight)
-            if let gain { RoomReviewGain(disk: gain, reclaim: reclaim).padding(.top, RoomTokens.Space.group) }
+            if let gain {
+                RoomReviewGain(disk: gain, reclaim: reclaim, forPlan: spacePlan?.goal != nil).padding(.top, RoomTokens.Space.group)
+            }
+            if let goal = spacePlan?.goal, issue == nil, committed == nil {
+                RoomReviewTarget(goal: goal, reclaim: reclaim,
+                                 measuring: !selection.isEmpty && measurement?.0 != selection,
+                                 hasSelection: !selection.isEmpty,
+                                 adjust: review.canCancel && !model.isWorking ? adjustPlan : nil)
+            }
             if let summary = reclaim.summary {
                 RoomReclaimCaption(summary).padding(.top, RoomTokens.Space.tight)
             }
@@ -104,7 +114,8 @@ struct RoomCleanupReviewSheet: View {
                         reviewRow(row, review: review, parent: parents[index], ticked: ticked.contains(row.id), editable: review.canCancel
                                   && model.canEditSelection && issue == nil, note: reclaim.rowNotes[.cache(row.id)] ?? keptNote)
                     }
-                    let consequences = review.beforeYouMove(keptBytes: nil, keptExample: nil, format: format)
+                    // These sentences name the apps and tools behind the rows, which Hide keeps back.
+                    let consequences = hidden ? [] : review.beforeYouMove(keptBytes: nil, keptExample: nil, format: format)
                     if review.onlyVerifiedNPM {
                         DisclosureGroup("Details") {
                             if consequences.isEmpty {
@@ -118,7 +129,7 @@ struct RoomCleanupReviewSheet: View {
                         .foregroundStyle(RoomTokens.Ink.secondary)
                         .padding(.top, RoomTokens.Space.row)
                     } else {
-                        reviewNotes(consequences).padding(.top, RoomTokens.Space.row)
+                        if !consequences.isEmpty { reviewNotes(consequences).padding(.top, RoomTokens.Space.row) }
                     }
                     if let issue {
                         Text(issue)
@@ -154,8 +165,9 @@ struct RoomCleanupReviewSheet: View {
                     }
                 }
                 .roomPrimary(accent).keyboardShortcut(spacePlan == nil ? .defaultAction : nil)
-                .disabled(!canCommit(review))
-                .accessibilityLabel(hidden && review.canCommit ? "Move selected items to Trash. Sizes hidden." : commitLabel(review.commit))
+                .disabled(issue != nil || !canCommit(review))
+                .help(issue ?? "")
+                .accessibilityLabel(commitLabel(review.commit))
                 .accessibilityIdentifier("RoomReviewMoveButton")
             }
             .padding(.top, RoomTokens.Space.group)
@@ -186,7 +198,7 @@ struct RoomCleanupReviewSheet: View {
             if !Task.isCancelled { measurement = (selection, result) }
         }
         #if ROOM_APP_STORE
-        .task(id: spacePlan != nil && hidden) { await prepareStoreReview() }
+        .task(id: hidden) { await prepareStoreReview() }
         .onChange(of: issue) { _, issue in
             if issue != nil && committed == nil { model.discardStoreReview() }
         }
@@ -210,7 +222,7 @@ struct RoomCleanupReviewSheet: View {
         let partial = selected && row.selectedBytes < row.bytes
         let path = row.location ?? model.sources.first { $0.id == row.id }?.path
         let kept = !ticked && review.phase == .moving && row.entryIDs.contains { model.cleanupProgress[$0] == .failed }
-        let size = RoomFormat.gb(selected ? row.selectedBytes : row.bytes)
+        let size = RoomFormat.gb(row.selectedBytes)
         return Button {
             setSelection(row.id, selected: !selectedRows.contains(row.id))
         } label: {
@@ -255,8 +267,8 @@ struct RoomCleanupReviewSheet: View {
 
     private func selectionIssue(_ review: RoomCleanupReview) -> String? {
         guard review.phase != .moving else { return nil }
-        if cacheSnapshot != nil, !cacheScanIsCurrent {
-            return "The scan changed. Close this review and scan again."
+        if let cacheSnapshot {
+            return model.cleanupReviewIssue(in: cacheSnapshot, review: review, hidden: hidden)
         }
         if let spacePlan {
             if hidden { return "Show names to review these items before moving them." }
@@ -287,14 +299,11 @@ struct RoomCleanupReviewSheet: View {
     }
 
     private func setSelection(_ id: String, selected: Bool) {
-        guard mapCleanup != nil || spacePlan != nil else {
-            guard cacheScanIsCurrent else { return }
-            model.setSelection(id: id, selected: selected)
-            return
-        }
+        if let cacheSnapshot, !model.setReviewSelection(in: cacheSnapshot, id: id, selected: selected) { return }
         var updated = selectedRows
         if selected { updated.insert(id) } else { updated.remove(id) }
         reviewSelection = updated
+        if cacheSnapshot != nil { return }
         if let spacePlan, let row = reviewRows.first(where: { $0.id == id }) {
             model.setSpacePlanReviewSelection(spacePlan, row: row, selected: selected)
         }
@@ -313,27 +322,29 @@ struct RoomCleanupReviewSheet: View {
 
     #if ROOM_APP_STORE
     private func prepareStoreReview() async {
+        guard !Task.isCancelled, committed == nil, selectionIssue(presentation) == nil else { return }
         if let spacePlan {
-            guard selectionIssue(presentation) == nil else { return }
             let ids = presentation.selectedEntryIDs
             await model.prepareStoreCleanupReview(for: ids) {
                 !hidden && !RoomHideControl.shared.state.masksNow && spacePlanScanIsCurrent()
                     && model.isCurrentSpacePlanReview(spacePlan, entryIDs: ids)
             }
         } else if let mapCleanup {
-            guard selectionIssue(presentation) == nil else { return }
             await model.prepareStoreMapCleanupReview(mapCleanup, entryIDs: presentation.selectedEntryIDs) {
                 !hidden && canAccessMapCleanup()
             }
         } else {
             guard cacheScanIsCurrent else { return }
-            await model.prepareStoreCleanupReview()
+            let ids = presentation.selectedEntryIDs
+            await model.prepareStoreCleanupReview(for: ids) {
+                cacheScanIsCurrent && !RoomHideControl.shared.state.masksNow && model.selectedEntryIDs == ids
+            }
         }
     }
     #endif
 
     private func move(_ review: RoomCleanupReview) {
-        guard committed == nil, canCommit(review) else { return }
+        guard committed == nil, selectionIssue(review) == nil, canCommit(review) else { return }
         var moving = review
         moving.phase = .moving
         committedComesBack = comesBack(review)
@@ -347,10 +358,11 @@ struct RoomCleanupReviewSheet: View {
                 }
                 await model.cleanMapSelection(mapCleanup, entryIDs: review.selectedEntryIDs)
             } else {
-                guard await moveCaches(review) != nil else {
+                guard let moved = await moveCaches(review) else {
                     committed = nil
                     return
                 }
+                if moved.trashedCount > 0 { planMoved?(moved.id) }
             }
             committed = nil
             #if ROOM_APP_STORE
@@ -368,8 +380,9 @@ struct RoomCleanupReviewSheet: View {
         }
         let ids = review.selectedEntryIDs
         return await model.cleanSelected(reviewedIDs: ids) {
+            guard !RoomHideControl.shared.state.masksNow else { return false }
             guard let spacePlan else { return cacheScanIsCurrent }
-            return !hidden && !RoomHideControl.shared.state.masksNow && spacePlanScanIsCurrent()
+            return !hidden && spacePlanScanIsCurrent()
                 && model.isCurrentSpacePlanReview(spacePlan, entryIDs: ids)
         }
     }
@@ -404,7 +417,7 @@ struct RoomCleanupReviewSheet: View {
 
     private func commitLabel(_ commit: RoomCleanupReview.Commit) -> String {
         switch commit {
-        case .move(let bytes): "Move \(format(bytes)) to Trash"
+        case .move(let bytes): hidden ? "Move to Trash" : "Move \(format(bytes)) to Trash"
         case .selectAtLeastOne: "Select at least one item"
         case .allow(let count): hidden ? "Allow folders to continue"
             : "Allow \(count) \(count == 1 ? "folder" : "folders") to continue"

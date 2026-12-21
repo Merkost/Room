@@ -15,9 +15,9 @@ nonisolated enum RoomGoalRuler {
     static func upperGB(capacityGB: Double) -> Double { min(maximumGB, max(minimumGB, capacityGB - stepGB)) }
 
     /// Value shown while dragging: 1:1 inside the range, rubber-banded outside it.
-    static func dragValue(startGB: Double, dragPoints: Double, capacityGB: Double, forAmount: Bool = false) -> Double {
-        let lo = forAmount ? 0 : minimumGB
-        let v = startGB - dragPoints / pointsPerGB, hi = forAmount ? maximumGB : upperGB(capacityGB: capacityGB)
+    static func dragValue(startGB: Double, dragPoints: Double, capacityGB: Double, amountLimit: Double? = nil) -> Double {
+        let lo = amountLimit == nil ? minimumGB : 0
+        let v = startGB - dragPoints / pointsPerGB, hi = amountLimit ?? upperGB(capacityGB: capacityGB)
         if v < lo { return lo - RoomPure.rubber(lo - v, dimension: rubberDimension) }
         if v > hi { return hi + RoomPure.rubber(v - hi, dimension: rubberDimension) }
         return v
@@ -25,10 +25,10 @@ nonisolated enum RoomGoalRuler {
 
     /// Where a release comes to rest: Apple's projection, then the nearest 10 GB detent inside the range.
     static func restingGB(currentGB: Double, releaseVelocityPtPerMS v: Double, capacityGB: Double,
-                          forAmount: Bool = false) -> Double {
+                          amountLimit: Double? = nil) -> Double {
         let clamped = max(-maxReleaseVelocity, min(maxReleaseVelocity, v))
         let target = currentGB - RoomPure.project(velocityPtPerMS: clamped) / pointsPerGB
-        if forAmount { return RoomPure.nearestStep(target, step: 1, min: 0, max: maximumGB) }
+        if let amountLimit { return RoomPure.nearestStep(target, step: 1, min: 0, max: amountLimit) }
         return RoomPure.nearestStep(target, step: stepGB, min: minimumGB, max: upperGB(capacityGB: capacityGB))
     }
 
@@ -75,22 +75,58 @@ nonisolated enum RoomGoalRulerBridge {
         return storedBytes(restingGB: RoomPure.nearestStep(next, step: 10, min: RoomGoalRuler.minimumGB, max: hi), capacityGB: capacityGB)
     }
 
-    static func amountBytes(_ gb: Double) -> Int64 {
-        Int64(min(RoomGoalRuler.maximumGB, max(0, gb.rounded()))) * bytesPerGB
+    /// A one-time plan can use the whole disk. Keep an existing larger target editable,
+    /// including after sharing space. The recurring menu-bar goal keeps its own range.
+    static let maximumAmountGB = 100_000
+    static let maximumAmountBytes = Int64(maximumAmountGB) * bytesPerGB
+
+    static func amountLimit(capacityBytes: Int64, requested: Int64) -> Double {
+        let disk = gb(max(0, capacityBytes)).rounded(.down)
+        let current = gb(max(0, requested)).rounded(.up)
+        return min(Double(maximumAmountGB), max(RoomGoalRuler.maximumGB, disk, current))
     }
 
-    static func stepAmount(_ bytes: Int64, key: Key) -> Int64 {
-        let current = gb(bytes)
-        let next: Double
-        switch key {
-        case .left: next = current - 1
-        case .right: next = current + 1
-        case .pageDown: next = current - 10
-        case .pageUp: next = current + 10
-        case .home: next = 0
-        case .end: next = RoomGoalRuler.maximumGB
+    static func amountBytes(_ gb: Double, limit: Double) -> Int64 {
+        Int64(min(limit, max(0, gb.rounded()))) * bytesPerGB
+    }
+
+    /// Accept decimal Finder units when pasting. Bare numbers are gigabytes.
+    static func typedAmount(_ text: String, separator: String = Locale.current.decimalSeparator ?? ".",
+                            maximum: Int64 = maximumGoalBytes) -> Int64? {
+        guard !separator.isEmpty, text.utf8.count <= 80 else { return nil }
+        var number = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let unit = number.suffix(2).lowercased()
+        let multiplier: Int64
+        let decimals: Int
+        switch unit {
+        case "mb": (multiplier, decimals) = (1_000_000, 6)
+        case "tb": (multiplier, decimals) = (1_000_000_000_000, 12)
+        default: (multiplier, decimals) = (bytesPerGB, 9)
         }
-        return amountBytes(next)
+        if ["mb", "gb", "tb"].contains(unit) {
+            number = number.dropLast(2).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let parts = number.components(separatedBy: separator)
+        guard parts.count <= 2, parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy { $0.isASCII && $0.isNumber } }),
+              let whole = Int64(parts[0]), whole <= min(maximum, maximumAmountBytes) / multiplier else { return nil }
+        let fraction = parts.count == 2 ? parts[1] : ""
+        guard fraction.count <= decimals,
+              let remainder = Int64(fraction + String(repeating: "0", count: decimals - fraction.count)) else { return nil }
+        let bytes = whole * multiplier + remainder
+        return bytes <= min(maximum, maximumAmountBytes) ? bytes : nil
+    }
+
+    static func stepAmount(_ bytes: Int64, key: Key, maximum: Int64) -> Int64 {
+        let highest = min(maximum, maximumAmountBytes)
+        let current = min(max(0, bytes), highest)
+        switch key {
+        case .left: return max(0, current - bytesPerGB)
+        case .right: return min(highest, current + bytesPerGB)
+        case .pageDown: return max(0, current - 10 * bytesPerGB)
+        case .pageUp: return min(highest, current + 10 * bytesPerGB)
+        case .home: return 0
+        case .end: return highest
+        }
     }
 
     /// Detents crossed between two continuous values: one haptic `.alignment` per crossing (PE-13).

@@ -133,4 +133,16 @@ struct SpaceReportTests {
         #expect(VolumeSpace.parse(data, container: "disk9") == nil)
         #expect(VolumeSpace.parse(Data("nope".utf8), container: "disk3") == nil)
     }
+
+    @Test func theLargestFoldersOfAPlaceAreNamedUpToThree() {
+        let format: (Int64) -> String = { "\($0 / 1_000_000) MB" }
+        let sizes: [(name: String, bytes: Int64)] = [("small", 99_000_000), ("agent", 6_000_000_000), ("tests", 905_000_000),
+                                                     ("node", 326_000_000), ("pages", 200_000_000)]
+        #expect(SpacePlace.largestLine(sizes, format: format) == "Largest: agent 6000 MB · tests 905 MB · node 326 MB")
+        #expect(SpacePlace.largestLine([("small", 99_000_000)], format: format) == nil)
+        let place = SpacePlace(id: "sharedTemporary", title: "Shared temporary folder", note: "", bytes: 7 * gb,
+                               largest: "Largest: agent 6 GB")
+        let part = report(home: nil, volumes: nil, places: [place]).parts.first { $0.id == "sharedTemporary" }
+        #expect(part?.largest == "Largest: agent 6 GB")
+    }
 }

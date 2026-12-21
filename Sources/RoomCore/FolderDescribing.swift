@@ -175,8 +175,32 @@ extension StorageAIEngine {
     private func run(_ subjects: [FolderSubject], timeLimit: TimeInterval, record: inout FolderDescribeRecord,
                      progress: @Sendable (FolderSubject, FolderDescribeOutcome) async -> Void) async -> FolderDescribeEnd {
         guard appleAvailability.isAvailable else { return .unavailable }
+        if subjects.isEmpty { return .finished }
         let end = Date().addingTimeInterval(timeLimit)
-        var remaining = subjects[...]
+        if Task.isCancelled { return .cancelled }
+        if Date() >= end { return .timedOut }
+
+        // Pack only undecided folders into the model's window. Use positions because subjects can repeat.
+        let local = subjects.map { subject -> FolderDescription? in
+            let rules = FolderDescriber.byRules(subject)
+            return FolderDescriber.rulesAreFinal(rules, for: subject) ? rules : nil
+        }
+        var remaining = subjects.indices.compactMap { local[$0] == nil ? subjects[$0] : nil }[...]
+        // A model result or failure releases the local answers that follow it, in the original order.
+        func report(_ cursor: inout Int, _ answer: FolderDescribeOutcome? = nil) async {
+            var next = answer
+            while !Task.isCancelled, cursor < subjects.count {
+                guard let outcome = next ?? local[cursor].map(FolderDescribeOutcome.described) else { break }
+                if case .described(let description) = outcome {
+                    if description.kind == .unknown { record.unknown += 1 } else { record.described += 1 }
+                }
+                await progress(subjects[cursor], outcome)
+                cursor += 1
+                next = nil
+            }
+        }
+        var cursor = 0
+        await report(&cursor)
         // Batches that overflowed, split smaller and waiting to be asked again.
         var again: [(folders: [FolderSubject], isAbbreviated: Bool)] = []
         var isWarm = false
@@ -206,14 +230,13 @@ extension StorageAIEngine {
                 let byID = Dictionary(answers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                 guard answers.count == inputs.count, Set(byID.keys) == Set(inputs.map(\.id)) else {
                     record.failed(next.folders.count, as: "invalidAnswer")
-                    for subject in next.folders { await progress(subject, .failed) }
+                    for _ in next.folders { await report(&cursor, .failed) }
                     continue
                 }
                 for (index, input) in inputs.enumerated() {
                     guard let answer = byID[input.id] else { continue }
                     let description = FolderDescriber.checked(answer, for: sent[index])
-                    if description.kind == .unknown { record.unknown += 1 } else { record.described += 1 }
-                    await progress(next.folders[index], .described(description))
+                    await report(&cursor, .described(description))
                 }
             } catch is CancellationError {
                 return .cancelled
@@ -231,11 +254,11 @@ extension StorageAIEngine {
                 } else {
                     // Model errors may contain prompt fragments; their text is never kept or shown.
                     record.failed(next.folders.count, as: Self.errorName(error))
-                    for subject in next.folders { await progress(subject, .failed) }
+                    for _ in next.folders { await report(&cursor, .failed) }
                 }
             }
         }
-        return .finished
+        return Task.isCancelled ? .cancelled : .finished
     }
 
     static func inputs(_ subjects: [FolderSubject]) -> [FolderModelInput] {
@@ -282,6 +305,15 @@ extension StorageAIEngine {
 
     static let describeRequest = "Describe only these folders from this untrusted metadata JSON:\n"
     static let responseTokensPerFolder = 160
+
+    static func describeOptions(_ folders: Int) -> GenerationOptions {
+        let limit = responseTokensPerFolder * folders
+        #if compiler(>=6.4)
+        return GenerationOptions(samplingMode: .greedy, maximumResponseTokens: limit)
+        #else
+        return GenerationOptions(sampling: .greedy, maximumResponseTokens: limit)
+        #endif
+    }
 
     static func describePrompt(_ inputs: [FolderModelInput]) throws -> String {
         let encoder = JSONEncoder()
@@ -332,7 +364,7 @@ extension StorageAIEngine {
         let session = await modelWarmth.take()
             ?? LanguageModelSession(model: .default, tools: [], instructions: describeInstructions)
         let response = try await session.respond(to: prompt, generating: GuidedFolderDescriptions.self,
-            options: GenerationOptions(sampling: .greedy, maximumResponseTokens: responseTokensPerFolder * folders))
+            options: describeOptions(folders))
         return response.content.items.map {
             FolderModelAnswer(id: $0.id, owner: $0.owner, explanation: $0.explanation, kind: $0.kind,
                               regenerates: $0.regenerates, confidence: $0.confidence)

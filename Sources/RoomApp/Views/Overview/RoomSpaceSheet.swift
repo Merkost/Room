@@ -125,7 +125,7 @@ nonisolated enum RoomSpaceGroup: CaseIterable, Sendable {
     static func of(_ part: SpacePart) -> RoomSpaceGroup {
         switch part.id {
         case SpaceReport.unexplainedID: .unseen
-        case "caches", "hidden", "developer", "temporary", "homebrew", "libraryDeveloper": .tools
+        case "caches", "hidden", "developer", "temporary", "sharedTemporary", "homebrew", "libraryDeveloper": .tools
         case "documents", "downloads", "media", "trash", "mail", "messages", "backups", "cloud", "shared", "otherHome": .yours
         default: part.id.hasPrefix(SpaceReport.folderPrefix) ? .yours : .apps
         }
@@ -316,6 +316,13 @@ struct RoomSpaceSheet: View {
                     .foregroundStyle(RoomTokens.Ink.secondary)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
+                if let largest = part.largest {
+                    // Folder names are the person's.
+                    RoomMaskable(largest, kind: .name)
+                        .foregroundStyle(RoomTokens.Ink.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: 0)

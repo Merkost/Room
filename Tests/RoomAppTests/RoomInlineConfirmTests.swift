@@ -57,4 +57,14 @@ struct RoomInlineConfirmTests {
         await writer.flush(deadline: .seconds(4))
         #expect(await store.load([String].self, from: .roomSizes).value == ["new measurement"])
     }
+
+    @Test func aStagedLineThatNamesSomethingIsReplacedWhileHideIsOn() {
+        func line(_ text: String, hidden: Bool, private hidesName: Bool, quiet: String? = nil) -> String {
+            RoomInlineUndoRows.line(text, hidden: hidden, hidesPrivateName: hidesName, hiddenText: quiet)
+        }
+        #expect(line("Deleted Atlas.", hidden: false, private: true, quiet: "Saved view deleted.") == "Deleted Atlas.")
+        #expect(line("Deleted Atlas.", hidden: true, private: true, quiet: "Saved view deleted.") == "Saved view deleted.")
+        #expect(line("Unpinned Atlas.", hidden: true, private: true) == "Room unpinned.")
+        #expect(line("Access removed.", hidden: true, private: false) == "Access removed.")
+    }
 }

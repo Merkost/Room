@@ -1,14 +1,13 @@
 import Darwin
 import Foundation
-import Synchronization
+#if !ROOM_APP_STORE
+import AppKit
+#endif
 
 /// Serializes scan, Trash and restore work away from the UI actor.
 /// Cleanup accepts only IDs minted by the latest completed scan.
 public actor CacheEngine {
-    /// Receipt ids being written by any engine in this process. Direct builds make a fresh engine
-    /// per scan and recovery uses another, so one engine's `activeCleanup` cannot protect a receipt
-    /// that another engine is still writing; `history()` consults this set instead.
-    private static let inProgressReceipts = Mutex<Set<UUID>>([])
+    private static let session = RoomReceiptSession<ActivityReceipt>()
     private var resolvedConfiguration: CacheConfiguration?
     private let configurationProvider: (@Sendable () -> CacheConfiguration)?
     private var configuration: CacheConfiguration {
@@ -29,7 +28,6 @@ public actor CacheEngine {
     private var candidates: [UUID: Candidate] = [:]
     private var activeScan: UUID?
     private var activeCleanup: UUID?
-    private var receipts: [ActivityReceipt] = []
 
     /// Reuses the catalogue already resolved by a cache scan without discovering more paths.
     public func resolvedInspectionConfiguration() -> CacheConfiguration? {
@@ -109,8 +107,8 @@ public actor CacheEngine {
         var issues: [ScanIssue] = configuration.inspectionIssues
         var pendingCandidates: [UUID: Candidate] = [:]
         let contentBudget = NPMContentBudget(npmContentLimits)
-        let processes: Result<[String], any Error> = configuration.roots.contains(where: { !$0.guardedProcesses.isEmpty })
-            ? Result { try processProvider() } : .success([])
+        let processes = configuration.roots.contains(where: { !$0.guardedProcesses.isEmpty })
+            ? Result { try ProcessSnapshot(processProvider()) } : .success(ProcessSnapshot([]))
         var seenRootIDs: Set<String> = []
         let totalRoots = configuration.roots.count + configuration.protectedLocations.count
         var completedRoots = 0
@@ -191,6 +189,9 @@ public actor CacheEngine {
                     guard rootStat.isDirectory else { throw EngineError.message("Expected a cache folder. This location was skipped.") }
                     children = [root.url]
                 }
+                // The process list is fixed for this scan. Its match is the same for every child.
+                // Singleton locks are still checked live, including during partitioning.
+                let owner = processes.map { $0.owner(of: root) }
                 for child in children {
                     if Task.isCancelled || activeScan != scanID { partial = true; break }
                     if boundedMeasurement && (remainingNodes <= 0 || Date() >= measurementDeadline) { partial = true; break }
@@ -199,13 +200,13 @@ public actor CacheEngine {
                     do {
                         let budget = boundedMeasurement ? MeasurementBudget(maximumNodes: remainingNodes, deadline: measurementDeadline) : nil
                         let snapshot = try Self.snapshot(child, measurementBudget: budget,
-                            partitionDepth: boundedMeasurement || isBlockedByOwner(root, processes: processes) ? 0 : root.candidateDepth - 1,
+                            partitionDepth: boundedMeasurement || isBlockedByOwner(root, owner: owner) ? 0 : root.candidateDepth - 1,
                             maximumPartitionUnits: candidatePartitionUnitLimit, excluding: inspectionOnly ? root.excludedURLs : [])
                         remainingNodes -= snapshot.visitedNodes
                         partial = partial || snapshot.measurementLimited
                         groupIssues.append(contentsOf: snapshot.issues.prefix(max(0, 100 - groupIssues.count)))
                         func append(_ url: URL, _ measured: TreeSnapshot, parentIdentity: FileIdentity) {
-                            var eligibility = eligibility(for: root, url: url, snapshot: measured, now: now, processes: processes)
+                            var eligibility = eligibility(for: root, url: url, snapshot: measured, now: now, owner: owner)
                             if eligibility.isEligible, root.contentValidation != nil {
                                 do { try NPMContentPolicy.verify(source: url, originalURL: url, root: root,
                                     identity: measured.identity, budget: contentBudget) }
@@ -216,7 +217,7 @@ public actor CacheEngine {
                             // metadata walk never creates eligible descendant candidates.
                             if !inspectionOnly, !eligibility.isEligible, root.candidateDepth > 1,
                                measured.issues.isEmpty, !measured.measurementLimited, measured.partitionComplete,
-                               !measured.children.isEmpty, !isBlockedByOwner(root, processes: processes) {
+                               !measured.children.isEmpty, !isBlockedByOwner(root, owner: owner) {
                                 for unit in measured.children { append(unit.url, unit.snapshot, parentIdentity: measured.identity) }
                                 return
                             }
@@ -314,12 +315,9 @@ public actor CacheEngine {
 
     /// Reconstruction uses the current approved catalogue, not arbitrary paths
     /// supplied by a receipt. Native approval is still required before Restore.
-    public func restoreAuthorizationLocations(receiptID: UUID) throws -> [URL] {
-        guard let receipt = history().first(where: { $0.id == receiptID }) else {
-            throw EngineError.message("The recovery receipt could not be found.")
-        }
+    public func restoreAuthorizationLocations(receiptID: UUID, scope: RoomRestoreScope<ActivityItem> = .all) throws -> [URL] {
         var locations: [String: URL] = [:]
-        for item in receipt.items where item.status == .trashed {
+        for item in try recoveryItems(receiptID: receiptID, scope: scope) {
             guard let root = configuration.roots.first(where: { $0.id == item.rootID }),
                   case .allowed = root.cleanupPolicy else {
                 throw EngineError.message("Approve the original cache folder before reviewing recovery access.")
@@ -334,13 +332,10 @@ public actor CacheEngine {
 
     /// Only exact moved items are returned. App UI may ask the user to select
     /// these individual files/folders when their saved Store scope is unusable.
-    public func restoreTrashAuthorizationLocations(receiptID: UUID) throws -> [URL] {
+    public func restoreTrashAuthorizationLocations(receiptID: UUID, scope: RoomRestoreScope<ActivityItem> = .all) throws -> [URL] {
         #if ROOM_APP_STORE
-        guard let receipt = history().first(where: { $0.id == receiptID }) else {
-            throw EngineError.message("The recovery receipt could not be found.")
-        }
         var locations: [String: URL] = [:]
-        for item in receipt.items where item.status == .trashed {
+        for item in try recoveryItems(receiptID: receiptID, scope: scope) {
             guard let url = item.trashURL else { continue }
             // Permission preflight must not stat an original parent whose
             // approval has been removed. Validate only the receipt's exact
@@ -374,9 +369,11 @@ public actor CacheEngine {
             return (id, root)
         }
         guard !guarded.isEmpty else { return [] }
-        let processes = Result { try processProvider() }
+        let processes = Result { try ProcessSnapshot(processProvider()) }
         let roots = Dictionary(guarded.map { ($0.1.id, $0.1) }, uniquingKeysWith: { first, _ in first })
-        let held = Set(roots.values.filter { isBlockedByOwner($0, processes: processes) }.map(\.id))
+        let held = Set(roots.values.filter { root in
+            isBlockedByOwner(root, owner: processes.map { $0.owner(of: root) })
+        }.map(\.id))
         return Set(guarded.filter { held.contains($0.1.id) }.map(\.0))
     }
 
@@ -384,16 +381,15 @@ public actor CacheEngine {
     /// still inside its age rule stays, and every other check applies to both.
     public func clean(entryIDs: Set<UUID>, includingRecent: Set<UUID> = [], progress: (@Sendable (UUID, ActivityStatus) async -> Void)? = nil) async -> ActivityReceipt {
         var receipt = ActivityReceipt(id: UUID(), date: Date(), items: [], issues: [])
-        guard activeCleanup == nil else {
+        guard activeCleanup == nil, Self.session.begin(receipt.id) else {
             receipt.issues.append(ScanIssue(url: activityDirectory, message: "Wait for the current cleanup to finish."))
             return receipt
         }
         activeCleanup = receipt.id
         let receiptID = receipt.id
-        Self.inProgressReceipts.withLock { _ = $0.insert(receiptID) }
         defer {
             activeCleanup = nil
-            Self.inProgressReceipts.withLock { _ = $0.remove(receiptID) }
+            Self.session.end(receiptID)
         }
         let contentBudget = NPMContentBudget(npmContentLimits)
         for id in entryIDs.sorted(by: { $0.uuidString < $1.uuidString }) {
@@ -458,15 +454,17 @@ public actor CacheEngine {
                 receipt.items[index].status = .trashed
                 receipt.items[index].message = "In Trash. If recovery recording is interrupted, restore this item from Finder’s Trash."
                 candidates.removeValue(forKey: id)
-                // Commit the returned location before any potentially long verification walk.
-                try persist(receipt)
-                // Once moved, always finish the receipt even when cancellation arrives.
+                // Try to save the location before the verification walk. Even on
+                // a full disk we need the identity, fingerprint and Store bookmark
+                // for this launch. The save below must succeed before another move.
+                try? persist(receipt)
                 try validateTrashLocation(trashURL, originalURL: candidate.entry.url)
                 #if ROOM_APP_STORE
                 receipt.items[index].trashAccessBookmark = try returnedTrashURL.bookmarkData(options: [.withSecurityScope],
                     includingResourceValuesForKeys: nil, relativeTo: nil)
                 #endif
                 try Self.validateAncestors(trashURL)
+                receipt.items[index].trashParentInode = try Self.metadata(trashURL.deletingLastPathComponent()).identity.inode
                 let trashed = try Self.snapshot(trashURL, checkCancellation: false, exactTrashItem: true)
                 guard trashed.issues.isEmpty, !trashed.hasSymbolicLink, !trashed.hasUnsupportedType else {
                     throw EngineError.message("In Trash. Automatic recovery information is incomplete; restore this item from Finder’s Trash.")
@@ -506,34 +504,51 @@ public actor CacheEngine {
             }
         } catch {
             receipt.finalWriteFailed = true
-            upsert(receipt)
         }
+        Self.session.finish(receipt, in: activityDirectory, saved: !receipt.finalWriteFailed)
         return receipt
     }
 
     public func history() -> [ActivityReceipt] {
-        var byID = Dictionary(uniqueKeysWithValues: receipts.map { ($0.id, $0) })
+        var byID = Self.session.unsaved(in: activityDirectory)
         if (try? Self.validateAncestors(activityDirectory)) != nil,
            let files = try? FileManager.default.contentsOfDirectory(at: activityDirectory,
             includingPropertiesForKeys: nil) {
             for file in files where file.pathExtension == "json" {
-                guard let metadata = try? Self.metadata(file), metadata.isRegular,
-                      metadata.owner == getuid(), metadata.identity.byteCount < Self.maximumReceiptBytes,
-                      let data = try? Data(contentsOf: file),
-                      var receipt = try? JSONDecoder().decode(ActivityReceipt.self, from: data),
-                      file.lastPathComponent == "\(receipt.id.uuidString).json",
-                      receipt.id != activeCleanup,
-                      !Self.inProgressReceipts.withLock({ $0.contains(receipt.id) }) else { continue }
-                for index in receipt.items.indices where receipt.items[index].status == .pending {
-                    receipt.items[index].status = .failed
-                    receipt.items[index].failure = .other
-                    receipt.items[index].message = "An earlier cleanup was interrupted. Check the original location and Finder’s Trash before trying again."
-                }
-                if byID[receipt.id] == nil { byID[receipt.id] = receipt }
+                guard let receipt = readReceipt(file), byID[receipt.id] == nil else { continue }
+                byID[receipt.id] = receipt
             }
         }
-        receipts = byID.values.sorted { $0.date > $1.date }
-        return receipts
+        return byID.values.filter { !Self.session.isWriting($0.id) }.sorted { $0.date > $1.date }
+    }
+
+    private func readReceipt(_ file: URL) -> ActivityReceipt? {
+        guard let metadata = try? Self.metadata(file), metadata.isRegular, metadata.owner == getuid(),
+              metadata.identity.byteCount < Self.maximumReceiptBytes, let data = try? Data(contentsOf: file),
+              var receipt = try? JSONDecoder().decode(ActivityReceipt.self, from: data),
+              file.lastPathComponent == "\(receipt.id.uuidString).json" else { return nil }
+        for index in receipt.items.indices where receipt.items[index].status == .pending {
+            receipt.items[index].status = .failed
+            receipt.items[index].failure = .other
+            receipt.items[index].message = "An earlier cleanup was interrupted. Check the original location and Finder’s Trash before trying again."
+        }
+        return receipt
+    }
+
+    /// A different engine may already have put back a sibling. Only an unsaved
+    /// receipt from this launch can be more complete than the durable one.
+    private func currentReceipt(_ id: UUID) -> ActivityReceipt? {
+        if let unsaved = Self.session.unsaved(in: activityDirectory)[id] { return unsaved }
+        guard (try? Self.validateAncestors(activityDirectory)) != nil else { return nil }
+        return readReceipt(activityDirectory.appendingPathComponent(id.uuidString + ".json"))
+    }
+
+    package func recoveryItems(receiptID: UUID, scope: RoomRestoreScope<ActivityItem>) throws -> [ActivityItem] {
+        guard !Self.session.isWriting(receiptID),
+              let receipt = currentReceipt(receiptID), let indices = scope.indices(in: receipt) else {
+            throw EngineError.message("This receipt changed. Open History and choose the items again.")
+        }
+        return indices.map { receipt.items[$0] }
     }
 
     /// Cheap, read-only eligibility. Do not request write grants, scan whole cache trees or hash npm
@@ -542,28 +557,57 @@ public actor CacheEngine {
         var result: [UUID: RoomRestoreState] = [:]
         for item in receipt.items where item.status == .trashed {
             if Task.isCancelled { break }
-            result[item.id] = recoveryOption(item)
+            result[item.id] = recoveryOption(item).observing(RoomTrashProbe.state(of: item, home: configuration.homeDirectory))
         }
         return result
     }
 
+    /// Reveal only a still-present item in this receipt. An occupied original
+    /// location prevents a restore but does not prevent finding the older file.
+    package func verifiedTrashURL(receiptID: UUID, item: ActivityItem) -> URL? {
+        guard !Task.isCancelled, (try? recoveryItems(receiptID: receiptID, scope: .only([item]))) != nil,
+              let url = item.trashURL, let saved = item.trashIdentity, Self.sameObject(saved, item.originalIdentity),
+              url.isFileURL, url.path == url.roomLexicallyNormalized.path, !url.path.utf8.contains(0) else { return nil }
+        #if ROOM_APP_STORE
+        guard let scope = try? restoreTrashAccess(item, approvedTrashItems: []) else { return nil }
+        defer { if scope.scoped { scope.url.stopAccessingSecurityScopedResource() } }
+        #endif
+        guard (try? validateTrashLocation(url, originalURL: item.originalURL)) != nil,
+              let source = item.restoreSource,
+              source.verified(ifUnchanged: { Self.sameRecoveryRoot(FileIdentity($0), saved) }),
+              !Task.isCancelled else { return nil }
+        #if ROOM_APP_STORE
+        return scope.url
+        #else
+        return url
+        #endif
+    }
+
     private func recoveryOption(_ item: ActivityItem) -> RoomRestoreState {
-        guard let url = item.trashURL, let identity = item.trashIdentity, item.trashFingerprint != nil,
+        guard let source = item.restoreSource, let identity = item.trashIdentity, item.trashFingerprint != nil,
               Self.sameObject(identity, item.originalIdentity) else { return .unavailable }
+        let url = source.url
         do {
-            _ = try restoreDestination(for: item)
+            // "Location in use" is a Finder action. Only offer it if the
+            // older copy is still in its recorded Trash folder.
+            let occupied: Bool
+            do {
+                _ = try restoreDestination(for: item)
+                occupied = false
+            } catch EngineError.restore(.occupied, _) {
+                occupied = true
+            }
             #if ROOM_APP_STORE
             guard let scope = try? restoreTrashAccess(item, approvedTrashItems: []) else {
-                return RoomTrashProbe.bookmark(item.trashAccessBookmark) == .noSuchFile ? .unavailable : .needsAccess
+                return occupied || RoomTrashProbe.bookmark(item.trashAccessBookmark) == .noSuchFile ? .unavailable : .needsAccess
             }
             defer { if scope.scoped { scope.url.stopAccessingSecurityScopedResource() } }
             #endif
             try validateTrashLocation(url, originalURL: item.originalURL)
             try Self.validateAncestors(url)
-            let found = try Self.metadata(url)
-            return found.owner == getuid() && Self.sameRecoveryRoot(found.identity, identity) ? .ready : .unavailable
+            guard source.verified(ifUnchanged: { Self.sameRecoveryRoot(FileIdentity($0), identity) }) else { return .unavailable }
+            return occupied ? .occupied : .ready
         } catch {
-            if Self.restoreSkip(error) == .occupied { return .occupied }
             #if ROOM_APP_STORE
             if Self.restoreSkip(error) == .access { return .needsAccess }
             #endif
@@ -589,23 +633,28 @@ public actor CacheEngine {
         return root
     }
 
-    public func restore(receiptID: UUID, approvedTrashItems: [URL] = []) async -> RestoreReport {
-        guard activeCleanup == nil else {
+    public func restore(receiptID: UUID, scope: RoomRestoreScope<ActivityItem> = .all,
+                        approvedTrashItems: [URL] = []) async -> RestoreReport {
+        guard activeCleanup == nil, Self.session.begin(receiptID) else {
             let issue = ScanIssue(url: activityDirectory, message: "Wait for the current cleanup to finish.")
             return RestoreReport(receipt: ActivityReceipt(id: receiptID, date: Date(), items: [], issues: [issue]),
                 restoredCount: 0, issues: [issue], skips: [.other: 1])
         }
-        let stored = history()
-        guard var receipt = stored.first(where: { $0.id == receiptID }) else {
+        defer { Self.session.end(receiptID) }
+        guard var receipt = currentReceipt(receiptID) else {
             let issue = ScanIssue(url: activityDirectory, message: "The activity receipt could not be found.")
             return RestoreReport(receipt: ActivityReceipt(id: receiptID, date: Date(), items: [], issues: [issue]),
                 restoredCount: 0, issues: [issue], skips: [.missing: 1])
+        }
+        guard let indices = scope.indices(in: receipt) else {
+            let issue = ScanIssue(url: activityDirectory, message: "This receipt changed. Open History and choose the items again.")
+            return RestoreReport(receipt: receipt, restoredCount: 0, issues: [issue], skips: [.changed: 1])
         }
         var issues: [ScanIssue] = []
         var restoredCount = 0
         var skips: [RoomRestoreSkip: Int] = [:]
         let contentBudget = NPMContentBudget(npmContentLimits)
-        for index in receipt.items.indices where receipt.items[index].status == .trashed {
+        for index in indices {
             if Task.isCancelled { break }
             let item = receipt.items[index]
             do {
@@ -620,6 +669,11 @@ public actor CacheEngine {
                 }
                 try validateTrashLocation(trashURL, originalURL: item.originalURL)
                 try Self.validateAncestors(trashURL)
+                let parent = try Self.metadata(trashURL.deletingLastPathComponent())
+                guard parent.isDirectory, parent.identity.device == identity.device,
+                      item.trashParentInode.map({ $0 == parent.identity.inode }) != false else {
+                    throw EngineError.restore(.changed, "The Trash folder changed. Check Trash in Finder.")
+                }
                 let current = try Self.snapshot(trashURL, exactTrashItem: true, recordedTrashRootIdentity: identity)
                 guard Self.sameRecoveryRoot(current.identity, identity), current.fingerprint == fingerprint,
                       current.issues.isEmpty, !current.measurementLimited, !current.hasSymbolicLink,
@@ -632,14 +686,19 @@ public actor CacheEngine {
                     try NPMContentPolicy.verify(source: trashURL, originalURL: item.originalURL,
                         root: root, identity: current.identity, budget: contentBudget, exactTrashItem: true)
                 }
-                // Revalidate every parent component immediately before the move.
                 try validateRestoreParent(item)
-                try Self.validateAncestors(trashURL)
-                guard try Self.metadata(trashURL).identity == current.identity else {
-                    throw EngineError.restore(.changed, "The item in Trash changed during recovery. Nothing moved.")
+                let source = RoomRestoreSource(url: trashURL, device: identity.device, inode: identity.inode,
+                    parentInode: parent.identity.inode)
+                let result = source.restore(to: item.originalURL, parentInode: item.originalParentIdentity?.inode) {
+                    FileIdentity($0) == current.identity
                 }
-                // moveItem fails if a new destination appears; it never overwrites it.
-                try FileManager.default.moveItem(at: trashURL, to: item.originalURL)
+                switch result {
+                case .moved: break
+                case .changed:
+                    throw EngineError.restore(.changed, "The item or a folder changed during recovery. Nothing moved.")
+                case .failed(let code):
+                    throw EngineError.file(code, "Room could not restore this item. Check Trash in Finder.")
+                }
                 receipt.items[index].status = .restored
                 receipt.items[index].message = nil
                 restoredCount += 1
@@ -651,9 +710,13 @@ public actor CacheEngine {
             }
         }
         receipt.issues.append(contentsOf: issues)
-        upsert(receipt)
+        receipt.finalWriteFailed = false
         do { try persist(receipt) }
-        catch { issues.append(ScanIssue(url: activityDirectory, message: "The restore receipt could not be saved. \(error.localizedDescription)")) }
+        catch {
+            receipt.finalWriteFailed = true
+            issues.append(ScanIssue(url: activityDirectory, message: "The restore receipt could not be saved. \(error.localizedDescription)"))
+        }
+        Self.session.finish(receipt, in: activityDirectory, saved: !receipt.finalWriteFailed)
         return RestoreReport(receipt: receipt, restoredCount: restoredCount, issues: issues, skips: skips)
     }
 
@@ -674,7 +737,7 @@ public actor CacheEngine {
     }
 
     private func eligibility(for root: CacheRoot, url: URL, snapshot: TreeSnapshot, now: Date,
-                             processes: Result<[String], any Error>) -> Eligibility {
+                             owner: Result<String?, any Error>) -> Eligibility {
         if case .inspectOnly(let reason) = root.cleanupPolicy { return .blocked(reason) }
         if intersectsProtected(url) { return .blocked("Contains protected user work or installed resources. Inspect only.") }
         if root.contentValidation != nil,
@@ -692,7 +755,7 @@ public actor CacheEngine {
         if snapshot.hasMultipleLinks { return .blocked("Contains shared hard links. Reclaimed space cannot be guaranteed; review in Finder.") }
         if snapshot.hasUnsupportedType { return .blocked("Contains a special filesystem item. Review this item in Finder.") }
         if root.isAppCache {
-            if snapshot.hasPersonalFiles { return .blocked("Holds documents or a project. Review it in Finder.") }
+            if snapshot.hasPersonalFiles { return .blocked("May contain personal files. Review in Finder.") }
             if snapshot.byteCount < CacheRoot.smallestAppCache { return .blocked("Too small to be worth moving.") }
         }
         let minimumAge = root.contentValidation == nil ? root.minimumAge : max(root.minimumAge, NPMContentPolicy.minimumAge)
@@ -710,15 +773,15 @@ public actor CacheEngine {
         }
         // A running owner outranks age: its caches cannot be ticked at all.
         if !root.guardedProcesses.isEmpty {
-            switch processes {
+            switch owner {
             case .failure:
                 #if ROOM_APP_STORE
                 return .inUse("Background-tool activity is unavailable in the App Store sandbox. This cache stays held; review it with its owning app.")
                 #else
                 return .inUse("Running tools could not be checked. Try scanning again.")
                 #endif
-            case .success(let names):
-                if let process = Self.activeProcess(for: root, in: names) {
+            case .success(let name):
+                if let process = Self.activeProcess(for: root, matching: name) {
                     return .inUse("\(process) is running. Quit it and scan again.")
                 }
             }
@@ -733,11 +796,11 @@ public actor CacheEngine {
             url.path == location.url.path || url.path.hasPrefix(location.url.path + "/") || location.url.path.hasPrefix(url.path + "/")
         }
     }
-    private func isBlockedByOwner(_ root: CacheRoot, processes: Result<[String], any Error>) -> Bool {
+    private func isBlockedByOwner(_ root: CacheRoot, owner: Result<String?, any Error>) -> Bool {
         guard !root.guardedProcesses.isEmpty else { return false }
-        switch processes {
+        switch owner {
         case .failure: return true
-        case .success(let names): return Self.activeProcess(for: root, in: names) != nil
+        case .success(let name): return Self.activeProcess(for: root, matching: name) != nil
         }
     }
 
@@ -790,8 +853,8 @@ public actor CacheEngine {
 
     private func requireInactive(_ root: CacheRoot) throws {
         guard !root.guardedProcesses.isEmpty else { return }
-        let names: [String]
-        do { names = try processProvider() }
+        let owner: String?
+        do { owner = try ProcessSnapshot(processProvider()).owner(of: root) }
         catch {
             #if ROOM_APP_STORE
             throw EngineError.message("Background-tool activity is unavailable in the App Store sandbox. This cache stays held; review it with its owning app.")
@@ -799,30 +862,49 @@ public actor CacheEngine {
             throw EngineError.message("Running tools could not be checked. Nothing moved.")
             #endif
         }
-        if let name = Self.activeProcess(for: root, in: names) {
+        if let name = Self.activeProcess(for: root, matching: owner) {
             throw EngineError.move(.inUse, "\(name) started running. Quit it and scan again.")
         }
     }
 
-    private static func activeProcess(for root: CacheRoot, in names: [String]) -> String? {
+    private static func activeProcess(for root: CacheRoot, matching name: String?) -> String? {
         if let lock = root.runningLock, lockIsHeld(lock) { return root.title }
-        let containedPrefix = root.url.path == "/" ? "/" : root.url.path + "/"
-        if names.contains(where: { $0.hasPrefix("/") && $0.hasPrefix(containedPrefix) }) {
-            return "A cached tool"
+        return name
+    }
+
+    /// Parse a command once per observation. A process path is just a string here.
+    /// Asking Foundation if each one is a directory can touch thousands of files.
+    private struct ProcessSnapshot {
+        let commands: [(original: String, lower: String, base: String)]
+
+        init(_ names: [String]) {
+            commands = names.map { original in
+                let lower = original.lowercased()
+                return (original, lower, URL(fileURLWithPath: lower, isDirectory: false).lastPathComponent)
+            }
         }
-        for guardName in root.guardedProcesses {
-            if names.contains(where: { name in
-                let lower = name.lowercased()
-                let base = URL(fileURLWithPath: lower).lastPathComponent
-                let suffix = base.hasPrefix(guardName) ? base.dropFirst(guardName.count) : ""[...]
-                let versionedExecutable = suffix.first?.isNumber == true && suffix.allSatisfy { $0.isNumber || $0 == "." }
-                return base == guardName || base.hasPrefix(guardName + "-") ||
-                    base.hasPrefix(guardName + " ") || versionedExecutable ||
-                    lower.contains("/\(guardName).app/") || lower.contains("/\(guardName)/") ||
-                    (guardName == "studio" && lower.contains("android studio.app"))
-            }) { return guardName.prefix(1).uppercased() + guardName.dropFirst() }
+
+        func owner(of root: CacheRoot) -> String? {
+            guard !root.guardedProcesses.isEmpty else { return nil }
+            let path = root.url.path
+            let prefix = path == "/" ? "/" : path + "/"
+            if commands.contains(where: { $0.original.hasPrefix("/") && $0.original.hasPrefix(prefix) }) {
+                return "A cached tool"
+            }
+            for name in root.guardedProcesses {
+                let bundle = "/\(name).app/"
+                let folder = "/\(name)/"
+                if commands.contains(where: { command in
+                    if command.lower.contains(bundle) || command.lower.contains(folder) ||
+                        (name == "studio" && command.lower.contains("android studio.app")) { return true }
+                    guard command.base.hasPrefix(name) else { return false }
+                    let suffix = command.base.dropFirst(name.count)
+                    guard let first = suffix.first else { return true }
+                    return first == "-" || first == " " || (first.isNumber && suffix.allSatisfy { $0.isNumber || $0 == "." })
+                }) { return name.prefix(1).uppercased() + name.dropFirst() }
+            }
+            return nil
         }
-        return nil
     }
 
     /// Chromium and Electron apps hold a SingletonLock link named "host-pid" while they run, and remove it when they
@@ -908,13 +990,12 @@ public actor CacheEngine {
         }
         try data.write(to: url, options: [.atomic])
         _ = chmod(url.path, 0o600)
-        upsert(receipt)
     }
+}
 
-    private func upsert(_ receipt: ActivityReceipt) {
-        receipts.removeAll { $0.id == receipt.id }
-        receipts.append(receipt)
-        receipts.sort { $0.date > $1.date }
+private extension RoomRestoreScope where Item == ActivityItem {
+    func indices(in receipt: ActivityReceipt) -> [Int]? {
+        indices(in: receipt.items, key: \.id, path: { $0.originalURL.path }, status: \.status)
     }
 }
 
@@ -936,7 +1017,7 @@ private struct TreeSnapshot: Sendable {
     let hasForeignOwner: Bool
     let hasMultipleLinks: Bool
     let hasUnsupportedType: Bool
-    /// A document, a project or a Git folder, by name.
+    /// Personal files, projects or app state, recognized by name.
     let hasPersonalFiles: Bool
     let isDirectory: Bool
     let issues: [ScanIssue]
@@ -1331,7 +1412,9 @@ extension CacheEngine {
         guard process.terminationStatus == 0, let text = String(data: data, encoding: .utf8) else {
             throw EngineError.message("The system process list was unavailable.")
         }
-        return text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        // A registered extension may have an unrelated executable name.
+        let commands = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        return commands + NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
         #endif
     }
 

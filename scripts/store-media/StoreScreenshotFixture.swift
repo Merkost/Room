@@ -297,7 +297,8 @@ struct StoreScreenshotFixture: View {
                     freeBytes: smallCacheReview ? 64_950_000_000 : Self.rich ? 64_000_000_000 : 120_000_000_000,
                     volumeID: "sample-volume", volumeName: "Macintosh HD", device: Self.sampleDevice)
             },
-            pressureStore: pressureStore, activityCenter: activity, readMemory: { Self.memoryReport() })
+            pressureStore: pressureStore, activityCenter: activity, readMemory: { Self.memoryReport() },
+            homeDirectory: sampleHome)
         rooms = RoomRoomsModel(store: RoomRoomsStore(directory: directory), access: access)
 
         navigation = RoomWindowNavigation(defaults: sampleDefaults)
@@ -343,8 +344,11 @@ struct StoreScreenshotFixture: View {
         } else {
             sampleInstallers = []
         }
+        // Never the receipts of whoever takes the pictures.
+        folderTrash = RoomFolderTrashModel(home: workspace, directory: directory.appendingPathComponent("Folder receipts"),
+                                           trash: { _ in throw CocoaError(.fileWriteNoPermission) })
         caches = RoomViewModel(engine: engine, cachesCheckStore: RoomCachesCheckStore(defaults: sampleDefaults), activityCenter: activity,
-                               ignoreStore: RoomIgnoreStore(state: state), findInstallers: { sampleInstallers })
+                               ignoreStore: RoomIgnoreStore(state: state), findInstallers: { sampleInstallers }, folderTrash: folderTrash)
         if Self.scanning, screen == .overview { RoomScanEverything.debugInjected = Self.heldBoard() }
         let developerEngine = DeveloperResourcesEngine()
         developer = RoomDeveloperModel(access: access, defaults: sampleDefaults,
@@ -354,10 +358,6 @@ struct StoreScreenshotFixture: View {
                 return Self.developerReport(workspace: sampleHome.appendingPathComponent("Studio Projects"))
             })
         if Self.scanning || screen == .makeRoom { RoomDeveloperModel.debugInjected = developer }
-        // Never the receipts of whoever takes the pictures.
-        folderTrash = RoomFolderTrashModel(home: workspace, directory: directory.appendingPathComponent("Folder receipts"),
-                                          trash: { _ in throw CocoaError(.fileWriteNoPermission) })
-        RoomFolderTrashModel.debugInjected = folderTrash
         if Self.rich, !Self.empty {
             // A scan stopped early has only read the devices.
             let stopped = Self.stopped && screen == .developer
@@ -536,7 +536,7 @@ struct StoreScreenshotFixture: View {
             }, names: Self.reviewedFolders.map(\.name), origin: RoomFolderTrashModel.Review.cleanUp), model: folderTrash,
                                   caches: .init(rows: Self.reviewedCaches.map { id, name, size in
                 .init(id: id, name: name, url: nil, bytes: Self.gb(size), candidates: [])
-            }, move: { nil })) { _, _ in }
+            }, move: { _ in nil })) { _, _ in }
         case "source":
             if let source = caches.sources.first { RoomSourceSheet(source: source, model: caches) }
         case "issues":
@@ -676,7 +676,7 @@ struct StoreScreenshotFixture: View {
             developer.debugInstall(projects: .init(projects: Self.shortPlan ? [] : [sample], partial: false))
             RoomDeveloperModel.debugInjected = developer
         }
-        insights.requestedSpacePlan = true
+        insights.requestedSpacePlan = .standard
     }
 
     private func prepareScanning() async {
@@ -1109,7 +1109,7 @@ struct StoreScreenshotFixture: View {
                 seen: RoomTrashObservation(presentBytes: daysAgo > 20 ? 0 : gb(size), goneBytes: daysAgo > 20 ? gb(size) : 0,
                                            restoredBytes: 0, canObserve: true),
                 title: title, namesFiles: source == "diskMap",
-                details: [RoomActivityItem(id: UUID(), name: title, path: "/", message: "", isRestored: false,
+                details: [RoomActivityItem(name: title, path: "/", message: "", isRestored: false,
                     canRestore: true, bytes: gb(size), source: source, device: Self.sampleDevice,
                     restoreState: daysAgo > 20 ? .unavailable : .ready)])
         }

@@ -89,14 +89,20 @@ final class RoomWindowNavigation {
         defaults.set(RoomOnboardingFlow.version, forKey: "RoomOnboardingVersion")
     }
 
-    func consumeRequest(from insights: RoomInsightsModel) {
-        guard let request = insights.requestedDestination else { return }
+    @discardableResult
+    func consumeRequest(from insights: RoomInsightsModel, allowReview: Bool = true) -> RoomCleanupReview.MenuTarget? {
+        guard let request = insights.requestedDestination else { return nil }
+        insights.requestedDestination = nil
         switch request {
         case .overview: select(.overview)
         case .clean: select(.clean)
         case .memory: select(.memory)
         case .disk: select(.disk)
+        case .reviewCaches(let target):
+            guard allowReview else { return nil }
+            select(.clean)
+            return target
         }
-        insights.requestedDestination = nil
+        return nil
     }
 }

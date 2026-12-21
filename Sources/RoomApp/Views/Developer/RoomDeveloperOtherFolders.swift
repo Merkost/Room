@@ -141,7 +141,7 @@ struct RoomDeveloperOtherSection: View {
         .accessibilityHint("Shows what Room knows about this folder. Room doesn’t remove it")
         .popover(isPresented: Binding(get: { open == folder.id }, set: { if !$0 { open = nil } }), arrowEdge: .bottom) {
             RoomFolderDetails(item: item, description: descriptions.words(at: item.id),
-                              described: descriptions.describedDate(of: item))
+                              described: descriptions.describedDate(of: item), subject: descriptions.subject(of: item))
         }
         .contextMenu {
             Button("Show Details…") { open = folder.id }

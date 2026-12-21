@@ -34,6 +34,35 @@ struct FolderFixtureTests {
         }
     }
 
+    @Test func knownLayoutsExplainContentsWithoutPromisingRecovery() throws {
+        let cases: [String: FolderKind] = [
+            "app-zoom": .cache, "app-swiftpm": .downloads, "app-electron-builder": .downloads,
+            "dev-nix": .cache, "sys-iconservices": .cache, "sys-fontregistry": .appState,
+            "dev-fontconfig": .cache, "work-omnifocus": .userData,
+            "home-swiftpm": .appState, "home-minikube": .appState, "dev-vscode-cpp": .cache,
+            "sys-quicklook": .cache, "proj-coverage": .buildOutput, "home-stack": .appState,
+            "app-firefox": .cache, "app-mozilla": .downloads, "app-xcode": .downloads,
+            "app-vlc": .cache, "app-electron": .downloads, "dev-sccache": .cache,
+            "dev-gitstatus": .downloads, "dev-golangci": .cache, "dev-prisma": .downloads,
+            "dev-trunk": .downloads, "dev-pylint": .cache, "dev-ms-edge-driver": .downloads,
+            "tmp-nodecompile": .cache, "tmp-metro": .cache, "home-pyenv": .appState, "home-nvm": .appState,
+            "work-gamesaves": .userData, "adv-long": .unknown, "adv-unknown-blob": .unknown,
+            "app-vscode-shipit": .downloads, "dev-matplotlib": .cache, "sys-metal": .cache,
+            "home-cocoapods": .appState, "adv-empty": .unknown, "home-terraform-d": .appState,
+        ]
+        let guess = FolderModelAnswer(id: "1", owner: "unknown", explanation: "Generated files used for quick loading.",
+                                      kind: "cache", regenerates: "yes", confidence: "high")
+        let stale = FolderDescription(kind: .cache, regenerates: .yes)
+        for (id, kind) in cases {
+            let item = try #require(subjects.first(where: { $0.row.id == id })?.subject)
+            let rule = FolderDescriber.byRules(item)
+            #expect(rule.kind == kind, "\(id) · \(rule.line)")
+            #expect(rule.regenerates != .yes, "\(id)")
+            #expect(FolderDescriber.checked(guess, for: item) == rule, "\(id)")
+            #expect(!FolderCategory.mayOffer(stale, item), "\(id)")
+        }
+    }
+
     @Test func theRulesNeverPromiseThatAProtectedFolderComesBack() {
         for (row, subject) in subjects where row.expect.mustNotBeCache {
             let rules = FolderDescriber.byRules(subject)
@@ -53,6 +82,18 @@ struct FolderFixtureTests {
                 #expect(expected.contains(FolderDescriber.appKey(owner)), "\(row.id): \(owner)")
             }
         }
+    }
+
+    @Test func ownershipWorksWithoutAModelAndLeavesUnattributedFoldersAlone() {
+        let owned = subjects.filter { !$0.row.expect.owners.isEmpty }
+        var correct = 0
+        for (row, subject) in subjects {
+            guard let owner = FolderDescriber.byRules(subject).owner else { continue }
+            let matches = row.expect.owners.map(FolderDescriber.appKey).contains(FolderDescriber.appKey(owner))
+            #expect(matches, "\(row.id) named \(owner)")
+            if matches { correct += 1 }
+        }
+        #expect(correct * 100 >= owned.count * 85, "matched \(correct) of \(owned.count) expected owners")
     }
 
     @Test func theRulesAloneCoverTheWellKnownNames() {

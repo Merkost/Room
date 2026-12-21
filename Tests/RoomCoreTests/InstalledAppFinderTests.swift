@@ -232,8 +232,30 @@ private struct AppFixture: Sendable {
         try data.write(to: contents.appendingPathComponent("Info.plist"))
         try Data([0]).write(to: binaries.appendingPathComponent("Fixture"))
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binaries.appendingPathComponent("Fixture").path)
-        try Data(repeating: 35, count: bytes).write(to: contents.appendingPathComponent("Payload"))
+        try payload(bytes, at: contents.appendingPathComponent("Payload"))
         return app
+    }
+
+    /// Preserve real allocated sizes and independent inodes. On APFS even a
+    /// seven-app test only needs the disk blocks of one large fixture.
+    private func payload(_ bytes: Int, at url: URL) throws {
+        let seed = root.appendingPathComponent("Shared payload")
+        let large = bytes >= 100_000_000
+        let cloned = large && clonefile(seed.path, url.path, 0) == 0
+        if !cloned { try Data().write(to: url) }
+        let file = try FileHandle(forWritingTo: url)
+        defer { try? file.close() }
+        var remaining = bytes - Int(try file.seekToEnd())
+        if remaining < 0 { try file.truncate(atOffset: UInt64(bytes)) }
+        if remaining > 0 {
+            let block = Data(repeating: 35, count: min(remaining, 1_000_000))
+            while remaining > 0 {
+                let slice = block.prefix(remaining)
+                try file.write(contentsOf: slice)
+                remaining -= slice.count
+            }
+        }
+        if large && !cloned { _ = clonefile(url.path, seed.path, 0) }
     }
 
     #if !ROOM_APP_STORE

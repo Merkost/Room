@@ -169,6 +169,12 @@ public struct FileIdentity: Codable, Equatable, Sendable {
 }
 
 extension FileIdentity {
+    /// Compare a measured file or folder without following links through its parents.
+    /// Foundation may give back /var even after resolving /private/var.
+    package static func scanRoot(_ url: URL) -> Self? {
+        Reclaim.rootStatus(url.roomWithoutSystemAliases).map(Self.init)
+    }
+
     package init(_ info: stat) {
         self.init(device: UInt64(UInt32(bitPattern: info.st_dev)), inode: info.st_ino,
                   modifiedSeconds: Int64(info.st_mtimespec.tv_sec), modifiedNanoseconds: Int64(info.st_mtimespec.tv_nsec),
@@ -196,7 +202,50 @@ public enum RoomMoveFailure: String, Codable, Sendable, CaseIterable {
 
 /// A read-only check for History. The move still performs all recovery checks again.
 package enum RoomRestoreState: Equatable, Sendable {
-    case ready, needsAccess, occupied, unavailable
+    case ready, needsAccess, occupied, unavailable, putBack, gone
+
+    /// Only an observation of this item can distinguish a Finder restore or
+    /// removal from an inaccessible item on a partly recovered receipt.
+    func observing(_ presence: @autoclosure () -> RoomTrashItemState) -> Self {
+        guard self != .ready else { return self }
+        switch presence() {
+        case .putBack: return .putBack
+        case .gone: return .gone
+        default: return self
+        }
+    }
+}
+
+/// A reviewed subset must match the saved items before any access request or move.
+/// Empty, duplicated or stale choices never mean "everything left".
+public enum RoomRestoreScope<Item: Equatable & Sendable>: Equatable, Sendable {
+    case all
+    case only([Item])
+
+    func indices<Key: Hashable>(in items: [Item], key: (Item) -> Key, path: (Item) -> String,
+                                status: (Item) -> ActivityStatus) -> [Int]? {
+        switch self {
+        case .all:
+            return items.indices.filter { status(items[$0]) == .trashed }
+        case .only(let selected):
+            guard !selected.isEmpty, selected.count <= items.count else { return nil }
+            var expected: [Key: Item] = [:]
+            var destinations: Set<String> = []
+            for item in selected {
+                guard status(item) == .trashed, destinations.insert(path(item)).inserted,
+                      expected.updateValue(item, forKey: key(item)) == nil else { return nil }
+            }
+            var indices: [Int] = []
+            var matched: Set<Key> = []
+            for (index, item) in items.enumerated() {
+                let id = key(item)
+                guard expected[id] != nil || destinations.contains(path(item)) else { continue }
+                guard expected[id] == item, matched.insert(id).inserted else { return nil }
+                indices.append(index)
+            }
+            return indices.count == expected.count ? indices : nil
+        }
+    }
 }
 
 public enum RoomRestoreSkip: String, Codable, Sendable, CaseIterable {
@@ -222,6 +271,7 @@ public struct ActivityItem: Identifiable, Codable, Equatable, Sendable {
     public var message: String?
     /// Optional for backward-compatible recovery of receipts created before nested units.
     public var originalParentIdentity: FileIdentity? = nil
+    package var trashParentInode: UInt64? = nil
     /// Store receipts retain OS-granted access to the exact moved item, never
     /// broad access to the user's Trash. Older/direct receipts decode as nil.
     public var trashAccessBookmark: Data? = nil
@@ -237,6 +287,13 @@ public struct ActivityReceipt: Identifiable, Codable, Equatable, Sendable {
     public internal(set) var finalWriteFailed = false
 
     private enum CodingKeys: String, CodingKey { case id, date, items, issues }
+    /// Original move totals stay constant as individual items return.
+    package var movedBytes: Int64 {
+        Int64(clamping: items.reduce(Int128(0)) { sum, item in
+            item.status == .trashed || item.status == .restored ? sum + Int128(max(0, item.byteCount)) : sum
+        })
+    }
+    package var movedCount: Int { items.count { $0.status == .trashed || $0.status == .restored } }
     public var trashedBytes: Int64 { items.filter { $0.status == .trashed }.reduce(0) { $0 + $1.byteCount } }
     public var trashedCount: Int { items.filter { $0.status == .trashed }.count }
     public var canRestore: Bool { items.contains { $0.status == .trashed } }
@@ -315,7 +372,7 @@ public struct CacheRoot: Sendable {
     /// Chromium's SingletonLock: while it points at a live process, the app that owns this cache is open.
     public let runningLock: URL?
     /// An installed app's own cache folder: never ticked for the person, never offered while anything in it is recent,
-    /// and never offered when it holds documents or a project.
+    /// and never offered when it holds personal files, a project or saved app state.
     public let isAppCache: Bool
 
     public init(id: String, title: String, subtitle: String, symbol: String, category: String,
@@ -438,15 +495,19 @@ package struct RoomProtectionPath: Hashable, Sendable {
 
     package init(_ path: String) {
         // Decomposed first, so folding sees the same marks in the same order however the name was stored.
-        var key = path.decomposedStringWithCanonicalMapping.folding(options: .caseInsensitive, locale: Self.locale)
+        let key = path.decomposedStringWithCanonicalMapping.folding(options: .caseInsensitive, locale: Self.locale)
             .precomposedStringWithCanonicalMapping
-        // Finder and Foundation interchange these macOS paths. Only fold the known system aliases, never
-        // resolve user symlinks or use this comparison key for opening files or granting access.
-        if key == "/tmp" || key.hasPrefix("/tmp/") || key == "/var" || key.hasPrefix("/var/")
-            || key == "/etc" || key.hasPrefix("/etc/") {
-            key = "/private" + key
+        folded = Self.expandingSystemAliases(key)
+    }
+
+    /// Finder and Foundation interchange these macOS paths. History needs the
+    /// same aliases while retaining the original case on case-sensitive disks.
+    package static func expandingSystemAliases(_ path: String) -> String {
+        if path == "/tmp" || path.hasPrefix("/tmp/") || path == "/var" || path.hasPrefix("/var/")
+            || path == "/etc" || path.hasPrefix("/etc/") {
+            return "/private" + path
         }
-        folded = key
+        return path
     }
 
     /// Comparison only. Use the original URL for every filesystem operation.

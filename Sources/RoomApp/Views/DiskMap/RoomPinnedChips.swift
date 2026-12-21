@@ -39,7 +39,7 @@ struct RoomPinnedChips: View {
                 .accessibilityLabel("Pinned folders and saved views")
             }
             RoomInlineUndoRows(prefix: unpinPrefix, hidesPrivateName: true)
-            RoomInlineUndoRows(prefix: deleteViewPrefix, hidesPrivateName: true)
+            RoomInlineUndoRows(prefix: deleteViewPrefix, hidesPrivateName: true, hiddenText: "Saved view deleted.")
         }
         .padding(.leading, insets.leading)
         .padding(.trailing, insets.trailing)

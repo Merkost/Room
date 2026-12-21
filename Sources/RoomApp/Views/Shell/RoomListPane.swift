@@ -19,6 +19,41 @@ struct RoomPictureAndList<Picture: View, List: View>: View {
     }
 }
 
+struct RoomInventoryFilter: View {
+    let title: String
+    @Binding var query: String
+    let identifier: String
+    @Environment(\.roomAccent) private var accent
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: RoomTokens.Space.tight) {
+            RoomGlyphView(glyph: .search).foregroundStyle(RoomTokens.Ink.secondary)
+            TextField("Filter \(RoomScanTile.spoken(title))", text: $query)
+                .textFieldStyle(.plain)
+                .focused($focused)
+                .accessibilityLabel("Filter \(title)")
+                .accessibilityIdentifier(identifier)
+            if !query.isEmpty {
+                Button { query = ""; focused = true } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain).foregroundStyle(RoomTokens.Ink.secondary)
+                    .accessibilityLabel("Clear filter")
+            }
+        }
+        .font(RoomTokens.Typography.body)
+        .frame(maxWidth: 230, minHeight: RoomTokens.Control.height)
+        .padding(.horizontal, RoomTokens.Space.row)
+        .background(RoomTokens.Surface.group, in: RoundedRectangle(cornerRadius: RoomTokens.Radius.field))
+        .overlay {
+            if focused {
+                RoundedRectangle(cornerRadius: RoomTokens.Radius.field)
+                    .strokeBorder(accent.text, lineWidth: RoomTokens.OverviewPlan.focusWall)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+}
+
 /// One of several lists that share a place.
 struct RoomListTab: Identifiable {
     let title: String
@@ -30,6 +65,7 @@ struct RoomListTab: Identifiable {
 /// A list with its name, the one thing that can be done with it, and rows that scroll under them.
 struct RoomListPane<Trailing: View, Rows: View>: View {
     let title: String
+    var heading: AnyView? = nil
     /// Stands in for the title where there is more than one list to choose from.
     var tabs: [RoomListTab] = []
     @ViewBuilder let trailing: () -> Trailing
@@ -38,7 +74,9 @@ struct RoomListPane<Trailing: View, Rows: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: RoomTokens.Space.row) {
-                if tabs.isEmpty {
+                if let heading {
+                    heading
+                } else if tabs.isEmpty {
                     Text(title).font(RoomTokens.Screen2.figure).foregroundStyle(RoomTokens.Ink.graphite)
                         .accessibilityAddTraits(.isHeader)
                 } else {

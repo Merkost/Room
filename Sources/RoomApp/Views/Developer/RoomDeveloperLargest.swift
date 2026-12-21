@@ -38,7 +38,8 @@ enum RoomDeveloperLargest {
     /// Every project found, of any kind: its build folders, plus what Gradle and Xcode keep for it elsewhere.
     /// Projects Room suggests clearing lead, so nothing ticked hides behind "N more"; ticking never reorders the list.
     static func projects(_ summary: RoomDevSummary?, scan: DeveloperProjectScan? = nil, now: Date = Date(),
-                         suggestions: Set<String>? = nil, keepDependencies: Bool = false) -> [RoomDeveloperLargestRow] {
+                         suggestions: Set<String>? = nil, keepDependencies: Bool = false,
+                         keptProjects: RoomProjectKeeps = []) -> [RoomDeveloperLargestRow] {
         let suggested = suggestions ?? RoomDeveloperBuildFolders.suggested(scan, now: now)
         var rows: [String: RoomDeveloperLargestRow] = [:]
         for row in summary?.rows ?? [] where row.totalBytes > 0 {
@@ -51,12 +52,13 @@ enum RoomDeveloperLargest {
         for project in scan?.projects ?? [] where project.buildBytes > 0 {
             let path = project.url.standardizedFileURL.path
             let elsewhere = rows[path]?.bytes ?? 0
-            let movable = RoomDeveloperBuildFolders.movable(project, keepingDependencies: keepDependencies)
+            let keeping = keepDependencies || keptProjects.contains(project.id)
+            let movable = RoomDeveloperBuildFolders.movable(project, keepingDependencies: keepDependencies, keptProjects: keptProjects)
             let choice = RoomDeveloperBuildFolders.sum(movable.map(\.bytes))
             let meta = if choice == 0 {
-                keepDependencies && project.buildFolders.allSatisfy({ !$0.content.canRebuildOffline }) ? "Kept" : "Review in Finder"
-            } else if choice < project.buildBytes {
-                "\(RoomFormat.gb(choice)) builds · dependencies kept"
+                keeping && RoomDeveloperBuildFolders.hasDependencies(project) ? "Kept" : "Review in Finder"
+            } else if keeping && RoomDeveloperBuildFolders.hasDependencies(project) {
+                "\(RoomFormat.gb(choice)) builds only"
             } else {
                 RoomDeveloperBuildFolders.meta(project, now: now, alsoElsewhere: elsewhere > 0)
             }

@@ -12,6 +12,27 @@ nonisolated enum RoomFormat {
     /// A disk size for any surface except the hero figure.
     static func gb(_ bytes: Int64) -> String { gb(bytes, hero: false) }
 
+    /// Preserve a one-time target and the gap to the nearest MB. Whole GB stay compact.
+    static func planAmount(_ bytes: Int64, locale: Locale = .current) -> String {
+        guard bytes > 0 else { return "0 GB" }
+        if bytes >= 1_000_000_000_000 {
+            return number(Double(bytes) / 1e12, decimals: 6, keepsZero: false, locale: locale) + " TB"
+        }
+        guard bytes >= 1_000_000_000 else {
+            return gb(bytes, hero: false, locale: locale)
+        }
+        return number(Double(bytes) / 1e9, decimals: 3, keepsZero: false, locale: locale) + " GB"
+    }
+
+    /// Keep a one-time goal and its free-space reading comparable without rounding space up.
+    static func planFree(_ bytes: Int64) -> String {
+        guard bytes > 0 else { return "0 GB" }
+        guard bytes >= 1_000_000_000 else {
+            return gb(bytes, hero: false, rounding: .down)
+        }
+        return planAmount(bytes - bytes % 1_000_000)
+    }
+
     /// A disk size; `hero` keeps one decimal below 100 GB for the screen's one headline figure.
     static func gb(_ bytes: Int64, hero: Bool, locale: Locale = .current,
                    rounding: FloatingPointRoundingRule = .toNearestOrAwayFromZero) -> String {
@@ -32,6 +53,23 @@ nonisolated enum RoomFormat {
         }
         let kilobytes = rounding == .down ? value / 1e3 : max(1, value / 1e3)
         return number(kilobytes, decimals: 0, keepsZero: false, locale: locale, rounding: rounding) + " KB"
+    }
+
+    /// Whether whole-unit figures for these parts would seem not to add up to their whole-unit total,
+    /// such as 6 + 3 + 1 GB beside 11 GB. Sizes under 1 GB and over 1 TB never trigger it.
+    static func disagrees(_ parts: [Int64], total: Int64) -> Bool {
+        guard parts.count > 1, (1_000_000_000..<1_000_000_000_000).contains(total) else { return false }
+        let shown = parts.reduce(0.0) { sum, part in
+            let gigabytes = Double(max(0, part)) / 1e9
+            return sum + (gigabytes >= 1 ? gigabytes.rounded(.toNearestOrAwayFromZero) : gigabytes)
+        }
+        return abs(shown - (Double(total) / 1e9).rounded(.toNearestOrAwayFromZero)) >= 0.5
+    }
+
+    /// One decimal for sizes between 1 GB and 1 TB ("10.8 GB"), so parts and their total visibly agree.
+    static func precise(_ bytes: Int64, locale: Locale = .current) -> String {
+        guard (1_000_000_000..<1_000_000_000_000).contains(bytes) else { return gb(bytes, hero: false, locale: locale) }
+        return number(Double(bytes) / 1e9, decimals: 1, keepsZero: true, locale: locale) + " GB"
     }
 
     /// A disk size that may be missing: nil reads "not measured".

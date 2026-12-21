@@ -12,6 +12,18 @@ struct RoomDockActionTests {
         #expect(action(title: "Stop") != action())
     }
 
+    @Test func hideDropsAnAlreadyRenderedAmountFromTheButtonAndVoiceOver() {
+        var called = false
+        let review = RoomDockAction(title: "Review", figure: "31 GB", identifier: "sample", perform: { called = true })
+        let masked = review.displayed(for: .init(isOn: true))
+        #expect(masked.figure == nil && masked.spoken == "Review")
+        #expect(masked.identifier == review.identifier && masked.enabled == review.enabled)
+        masked.perform()
+        #expect(called)
+        #expect(review.displayed(for: .init(isOn: true, isPeeking: true)).spoken == "Review 31 GB")
+        #expect(review.displayed(for: .off) == review)
+    }
+
     @Test func aNewStampReplacesTheAction() {
         #expect(action(stamp: "a") != action(stamp: "a,b"))
     }

@@ -19,7 +19,14 @@ import Testing
         model.selectRecommended()
         #expect(!model.selection.contains(row.id) && model.selectedBytes == model.clearableBytes)
 
-        model.toggleSelection(id: row.id)
+        let snapshot = try #require(model.cacheReviewSnapshot)
+        let initial = RoomCleanupReview(rows: snapshot.rows, selected: snapshot.selected, store: false)
+        #expect(initial.selectedEntryIDs == model.selectedEntryIDs)
+        #expect(initial.selectedBytes == model.clearableBytes)
+        try #require(model.setReviewSelection(in: snapshot, id: row.id, selected: true))
+        let expanded = RoomCleanupReview(rows: snapshot.rows, selected: model.selection, store: false)
+        #expect(expanded.selectedEntryIDs == model.selectedEntryIDs)
+        #expect(expanded.selectedBytes == model.foundBytes)
         #expect(model.selectedBytes == model.foundBytes)
         #expect(model.cleanupRows.contains { $0.id == row.id && !$0.entryIDs.isEmpty })
         #expect(model.cleanupRows.first { $0.id == row.id }?.consequence

@@ -45,7 +45,7 @@ nonisolated enum RoomDiskBiggest {
     }
 
     /// Photo libraries and apps are one thing to the person, however many files they hold.
-    private static func isWhole(_ node: RoomTreeNode) -> Bool {
+    static func isWhole(_ node: RoomTreeNode) -> Bool {
         wholeExtensions.contains((node.name as NSString).pathExtension.lowercased())
     }
 

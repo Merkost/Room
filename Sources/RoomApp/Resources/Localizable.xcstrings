@@ -1297,7 +1297,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Room keeps sizes, dates and folder names, on this Mac only. It never stores what is in a file, and has no account or analytics."
+            "value": "Room keeps names, sizes and dates on this Mac only. It never stores what is in a file, and has no account or analytics."
           }
         }
       }
@@ -1335,6 +1335,28 @@
         }
       }
     },
+    "weekly.body.source": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ grew by %2$@."
+          }
+        }
+      }
+    },
+    "weekly.body.free": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Free space is also down %@. Review in Room."
+          }
+        }
+      }
+    },
     "weekly.body": {
       "extractionState": "manual",
       "localizations": {
@@ -1353,6 +1375,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Caches grew this week."
+          }
+        }
+      }
+    },
+    "weekly.title.free": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Free space fell %@ this week."
+          }
+        }
+      }
+    },
+    "weekly.title.free.hidden": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Free space fell this week."
           }
         }
       }

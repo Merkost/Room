@@ -7,6 +7,13 @@ nonisolated enum RoomReviewNames {
         return rows.map { counts[$0.name, default: 0] > 1 ? $0.parent : nil }
     }
 
+    static func partial(_ source: String, entry: RoomCleanupCandidate, verifiedNPM: Bool) -> String {
+        if verifiedNPM {
+            return "\(source) · \(entry.shortParent)"
+        }
+        return entry.name == source ? source : "\(entry.name) · \(source)"
+    }
+
     static func spoken(_ name: String, parent: URL?, hidden: Bool) -> String {
         guard !hidden else { return "Place, name hidden" }
         return [name, parent?.path].compactMap { $0 }.joined(separator: ", ")
@@ -39,10 +46,13 @@ nonisolated struct RoomMapCleanupPathIndex {
         items = Set(paths)
         var enclosingFolders: Set<Substring> = []
         for path in items {
-            // Match the character boundaries used by String.hasPrefix in the review.
-            for index in path.indices where path[index] == "/" {
+            // Siblings share all the ancestors above their parent. Stop as soon
+            // as we meet a folder already indexed, keeping character boundaries.
+            var end = path.endIndex
+            while let index = path[..<end].lastIndex(of: "/") {
                 let folder = index == path.startIndex ? path[...index] : path[..<index]
-                enclosingFolders.insert(folder)
+                guard enclosingFolders.insert(folder).inserted else { break }
+                end = index
             }
         }
         folders = enclosingFolders
@@ -79,8 +89,20 @@ nonisolated enum RoomMapCleanupAction: Equatable {
 }
 
 nonisolated struct RoomCleanupReview: Equatable, Sendable {
+    /// The selection behind the menu-bar button. Copy-on-write sets avoid building every
+    /// review row on each menu refresh. Nothing here survives a launch.
+    struct MenuTarget: Hashable, Sendable {
+        let reportID: UUID
+        let candidates: UUID
+        let selected: Set<String>
+        let excluded: Set<UUID>
+        let bytes: Int64
+    }
+
+    /// Each row holds precisely what its checkbox can authorize for the life of the sheet.
     struct CacheSnapshot: Equatable, Sendable {
         let reportID: UUID
+        let candidates: UUID
         let rows: [Row]
         let selected: Set<String>
     }

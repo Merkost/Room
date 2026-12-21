@@ -7,9 +7,14 @@ import RoomCore
 
 @Observable @MainActor
 final class RoomMakeRoomStore {
-    private var storedEntries: [RoomMakeRoomEntry] = []
+    @ObservationIgnored private var byReceipt: [UUID: Int]?
+    private var storedEntries: [RoomMakeRoomEntry] = [] {
+        didSet { byReceipt = nil }
+    }
     #if DEBUG
-    private var simulatedEntries: [RoomMakeRoomEntry]?
+    private var simulatedEntries: [RoomMakeRoomEntry]? {
+        didSet { byReceipt = nil }
+    }
     #endif
 
     var entries: [RoomMakeRoomEntry] {
@@ -44,9 +49,9 @@ final class RoomMakeRoomStore {
     @ObservationIgnored private var receipts: [UUID: ActivityReceipt] = [:]
     @ObservationIgnored private var prunedIDs: [UUID] = []
     @ObservationIgnored private static let maxPrunedIDs = 2000
-    @ObservationIgnored private var loading: Task<RoomStateLoad<[RoomMakeRoomEntry]>, Never>?
+    @ObservationIgnored private var loading: Task<Void, Never>?
     @ObservationIgnored private var loaded = false
-    @ObservationIgnored private var checking = false
+    @ObservationIgnored private var activeCheck: Task<Void, Never>?
     @ObservationIgnored private var checkTask: Task<Void, Never>?
     @ObservationIgnored private var generation: UInt64 = 0
     @ObservationIgnored private var receiptRevision: UInt64 = 0
@@ -62,7 +67,13 @@ final class RoomMakeRoomStore {
     var latest: RoomMakeRoomEntry? { entries.max { $0.movedAt < $1.movedAt }.map { forDisplay($0) } }
 
     func entry(for receiptID: UUID) -> RoomMakeRoomEntry? {
-        entries.first { $0.id == receiptID }.map { forDisplay($0) }
+        // Read the observable collection even on a cache hit. A ledger rewrite
+        // or simulation must invalidate a view displaying just one receipt.
+        let current = entries
+        if byReceipt == nil {
+            byReceipt = Dictionary(current.indices.map { (current[$0].id, $0) }, uniquingKeysWith: min)
+        }
+        return byReceipt?[receiptID].map { forDisplay(current[$0]) }
     }
 
     func returnedBytes(since mapDate: Date?) -> Int64 {
@@ -93,28 +104,64 @@ final class RoomMakeRoomStore {
 
     func updateReceipts(_ history: [ActivityReceipt]) async {
         await load()
-        for receipt in history { receipts[receipt.id] = receipt }
-        receiptRevision &+= 1
-        hasReadReceipts = true
-        let known = Set(storedEntries.map(\.id)).union(prunedIDs)
-        let adopted = history.filter { !known.contains($0.id) }.compactMap {
-            RoomMakeRoomEntry.adopted(receiptID: $0.id, movedAt: $0.date, movedBytes: $0.trashedBytes, itemCount: $0.trashedCount)
+        // A refresh is a complete snapshot. If a receipt vanished or became
+        // unreadable, stop probing the old paths and suppress its open balance.
+        // Keep the saved measurement so a later read can verify it again.
+        let incoming = Dictionary(history.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+        if receipts != incoming {
+            for id in receipts.keys where incoming[id] == nil { unavailable.insert(id) }
+            receipts = incoming
+            receiptRevision &+= 1
         }
-        if !adopted.isEmpty {
-            storedEntries.append(contentsOf: adopted)
-            unavailable.formUnion(adopted.map(\.id))
-            await save()
+        let pruned = Set(prunedIDs)
+        var positions = Dictionary(storedEntries.indices.map { (storedEntries[$0].id, $0) }, uniquingKeysWith: min)
+        var changed = false
+        for receipt in history {
+            guard !pruned.contains(receipt.id), receipt.canRestore else { continue }
+            if let index = positions[receipt.id] {
+                // Earlier versions could adopt just the remaining items. The next
+                // observation would subtract the restored part a second time.
+                let entry = storedEntries[index]
+                guard entry.isObserved, entry.freeAtMove == nil, receipt.items.count > entry.itemCount,
+                      receipt.movedCount > entry.itemCount, receipt.movedBytes >= entry.movedBytes else { continue }
+                storedEntries[index].movedBytes = receipt.movedBytes
+                storedEntries[index].itemCount = receipt.movedCount
+            } else {
+                guard let entry = RoomMakeRoomEntry.adopted(receiptID: receipt.id, movedAt: receipt.date,
+                    movedBytes: receipt.movedBytes, itemCount: receipt.movedCount) else { continue }
+                positions[receipt.id] = storedEntries.count
+                storedEntries.append(entry)
+            }
+            unavailable.insert(receipt.id)
+            changed = true
         }
         hasReadReceipts = true
+        if changed { await save() }
         scheduleCheck()
     }
 
     func checkNow() async {
         await load()
-        guard !checking, RoomMakeRoomLedger.needsChecks(storedEntries) else { return }
-        checking = true
-        defer { checking = false; scheduleCheck() }
-        let revision = receiptRevision
+        if let activeCheck { await activeCheck.value; return }
+        guard RoomMakeRoomLedger.needsChecks(storedEntries) else { return }
+        let task = Task {
+            defer {
+                activeCheck = nil
+                scheduleCheck()
+            }
+            // Join overlapping checks. If a restore changed the receipts during
+            // the read, sample that revision before either caller returns.
+            while RoomMakeRoomLedger.needsChecks(storedEntries) {
+                let revision = receiptRevision
+                await measure(revision: revision)
+                if revision == receiptRevision { break }
+            }
+        }
+        activeCheck = task
+        await task.value
+    }
+
+    private func measure(revision: UInt64) async {
         let pending = storedEntries.filter { $0.isObserved && $0.stage != .unobservable }
         let observed = pending.compactMap { receipts[$0.id] }
         guard !observed.isEmpty else { return }
@@ -158,17 +205,20 @@ final class RoomMakeRoomStore {
 
     private func load() async {
         guard !loaded else { return }
-        if loading == nil {
-            loading = Task { [state] in await state.load([RoomMakeRoomEntry].self, from: .ledger) }
+        if let loading { await loading.value; return }
+        let task = Task {
+            let ledger = await state.load([RoomMakeRoomEntry].self, from: .ledger)
+            let pruned = await state.load([UUID].self, from: .ledgerPruned)
+            // Install the matching pair together, before any waiting move can save.
+            if case .loaded(let entries, _) = ledger {
+                storedEntries = entries
+                unavailable = Set(entries.filter(\.isObserved).map(\.id))
+            }
+            if case .loaded(let ids, _) = pruned { prunedIDs = ids }
+            loaded = true
         }
-        let result = await loading?.value
-        guard !loaded else { return }
-        if case .loaded(let entries, _) = result {
-            self.storedEntries = entries
-            unavailable = Set(entries.filter(\.isObserved).map(\.id))
-        }
-        if case .loaded(let ids, _) = await state.load([UUID].self, from: .ledgerPruned) { prunedIDs = ids }
-        loaded = true
+        loading = task
+        await task.value
         loading = nil
     }
 
@@ -212,7 +262,7 @@ final class RoomMakeRoomStore {
     }
 
     private func scheduleCheck() {
-        guard RoomMakeRoomLedger.needsChecks(storedEntries) else {
+        guard !receipts.isEmpty, RoomMakeRoomLedger.needsChecks(storedEntries) else {
             checkTask?.cancel()
             checkTask = nil
             return

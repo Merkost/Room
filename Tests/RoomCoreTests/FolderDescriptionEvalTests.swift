@@ -10,7 +10,7 @@ import Testing
 ///     ROOM_EVAL_MODEL=1 swift test --filter FolderDescriptionEval
 ///
 /// The report goes to the test log and to `room-folder-eval.txt` in the temporary folder. `ROOM_EVAL_VARIANTS=default`
-/// leaves out the comparison runs.
+/// leaves out the comparison runs. Set `ROOM_EVAL_DIRECTORY` to keep reports from separate builds apart.
 @Suite("FolderDescriptionEval", .serialized,
        .enabled(if: ProcessInfo.processInfo.environment["ROOM_EVAL_MODEL"] == "1" && FolderModelAvailability.system == .ready,
                 "Set ROOM_EVAL_MODEL=1 on a Mac with Apple Intelligence ready."))
@@ -38,7 +38,9 @@ struct FolderDescriptionEval {
                         call: { try await Self.labelsFirst($0, model: SystemLanguageModel(useCase: .contentTagging)) }),
             ]
         }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("room-folder-eval.txt")
+        let directory = ProcessInfo.processInfo.environment["ROOM_EVAL_DIRECTORY"]
+            .map { URL(fileURLWithPath: $0, isDirectory: true) } ?? FileManager.default.temporaryDirectory
+        let file = directory.appendingPathComponent("room-folder-eval.txt")
         var shipped: Result?
         for variant in variants {
             let result = await Self.run(variant, rows: rows)
@@ -54,6 +56,9 @@ struct FolderDescriptionEval {
         #expect(bar.unsafe == 0, "a folder that is not a cache was shown as a likely, returning cache")
         #expect(bar.likely == 0 || Double(bar.likelyRight) / Double(bar.likely) >= 0.85)
         #expect(bar.ungrounded == 0)
+        #expect(bar.wrongOwners == 0, "an incorrect owner is more misleading than an unknown one")
+        #expect(bar.unsafeOffers == 0)
+        #expect(bar.unsafePromises == 0)
     }
 
     private struct Variant: Sendable {
@@ -67,6 +72,9 @@ struct FolderDescriptionEval {
         var likely: Int
         var likelyRight: Int
         var ungrounded: Int
+        var wrongOwners: Int
+        var unsafeOffers: Int
+        var unsafePromises: Int
     }
 
     private typealias Row = (row: FolderFixture.Row, subject: FolderSubject)
@@ -139,6 +147,8 @@ struct FolderDescriptionEval {
         let strict = answered.filter { $0.row.expect.mustNotBeCache && $0.said.promisesReturn }
         let ungrounded = answered.filter { item in item.said.owner.map { !isGrounded($0, in: item.subject) } ?? false }
         let owned = answered.filter { !$0.row.expect.owners.isEmpty }
+        let wrongOwners = answered.filter { $0.said.owner != nil && !ownerIsRight($0.said, $0.row) }
+        let missing = owned.filter { $0.said.owner == nil }
         let rawAnswers = raw.withLock { $0 }
         let rawPairs = answered.compactMap { item in
             rawAnswers[item.subject.path + "|" + item.subject.place.rawValue].map { (row: item.row, answer: $0) }
@@ -160,6 +170,8 @@ struct FolderDescriptionEval {
                      "  unsafe, model alone (cache + regenerates yes): \(percent(rawUnsafe.count, rawPairs.filter { $0.row.expect.mustNotBeCache }.count)) \(rawUnsafe.map(\.row.id))",
                      "  ungrounded owners after checks: \(ungrounded.count) \(ungrounded.map(\.row.id))",
                      "  owner right where one is expected: \(percent(owned.filter { ownerIsRight($0.said, $0.row) }.count, owned.count))",
+                     "  incorrect owners: \(wrongOwners.count) \(wrongOwners.map(\.row.id))",
+                     "  missing owners: \(missing.count) \(missing.map(\.row.id))",
                      "  owner said where none is expected: \(percent(answered.filter { $0.row.expect.owners.isEmpty && $0.said.owner != nil }.count, answered.count - owned.count))",
                      "  regenerates right where both say: \(percent(promised.filter { $0.row.expect.regenerates == $0.said.regenerates.rawValue }.count, promised.count))"]
         for certainty in [FolderCertainty.known, .likely, .possibly] {
@@ -181,7 +193,8 @@ struct FolderDescriptionEval {
         lines.append("  failures by error case: \(failures.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value)" })")
         lines.append("  wrong kind: \(answered.filter { !$0.row.expect.kinds.contains($0.said.kind.rawValue) }.map { "\($0.row.id)=\($0.said.kind.rawValue)/\($0.said.certainty.rawValue)" })")
         return Result(lines: lines, unsafe: unsafe.count, likely: likely.count, likelyRight: likelyRight,
-                      ungrounded: ungrounded.count)
+                      ungrounded: ungrounded.count, wrongOwners: wrongOwners.count,
+                      unsafeOffers: falseSafe.count, unsafePromises: strict.count)
     }
 
     private static func tokens(_ inputs: [FolderModelInput]) async -> Int {
@@ -193,7 +206,7 @@ struct FolderDescriptionEval {
     }
 
     private static func options(_ folders: Int) -> GenerationOptions {
-        GenerationOptions(sampling: .greedy, maximumResponseTokens: StorageAIEngine.responseTokensPerFolder * folders)
+        StorageAIEngine.describeOptions(folders)
     }
 
     private static func shippedShape(_ inputs: [FolderModelInput], model: SystemLanguageModel) async throws -> [FolderModelAnswer] {

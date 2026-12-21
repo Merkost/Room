@@ -48,7 +48,7 @@ final class RoomFullDiskAccess {
         waiter.arguments = ["-c", "for i in $(seq 50); do kill -0 \"$0\" 2>/dev/null || exec /usr/bin/open \"$1\"; sleep 0.2; done",
                             String(ProcessInfo.processInfo.processIdentifier), Bundle.main.bundlePath]
         guard (try? waiter.run()) != nil else { return }
-        NSApp.terminate(nil)
+        RoomApplicationDelegate.requestQuit()
     }
 
     // MARK: Reading the status

@@ -98,8 +98,7 @@ public struct InstalledAppFinder: Sendable {
         guard (try? url.resourceValues(forKeys: [.isAliasFileKey]).isAliasFile) == false,
               let plist = AppFiles.bundleInfo(url, matching: info),
               let identifier = plist["CFBundleIdentifier"] as? String, Self.isThirdParty(identifier),
-              (plist["CFBundlePackageType"] as? String).map({ $0 == "APPL" }) ?? true,
-              !Self.enabled(plist["LSUIElement"]), !Self.enabled(plist["LSBackgroundOnly"]),
+              AppFiles.isForegroundApplication(plist),
               !active.contains(url, identifier: identifier), !Task.isCancelled else { return nil }
         let opened = lastOpened(url)
         let added = dateAdded(url)
@@ -112,12 +111,6 @@ public struct InstalledAppFinder: Sendable {
         let icon = (plist["CFBundleIconFile"] as? String).flatMap { AppFiles.iconData($0, in: url, matching: info) }
         return UnusedApp(url: url, bundleIdentifier: identifier, name: name, allocatedBytes: bytes,
                          lastOpened: opened, dateAdded: added, iconData: icon)
-    }
-
-    private static func enabled(_ value: Any?) -> Bool {
-        if let number = value as? NSNumber { return number.boolValue }
-        if let text = value as? String { return ["1", "true", "yes"].contains(text.lowercased()) }
-        return false
     }
 
     private static func isThirdParty(_ identifier: String) -> Bool {
@@ -137,18 +130,36 @@ public struct InstalledAppFinder: Sendable {
         try? URL(fileURLWithPath: url.path).resourceValues(forKeys: [.addedToDirectoryDateKey]).addedToDirectoryDate
     }
 
+    /// XPC services and command-line helpers may have no running application
+    /// registration. Resolve them by the actual host directory during review.
+    package static func activeOwners(for subjects: [FolderSubject]) -> [(id: String, name: String)] {
+        activeOwners(for: subjects, running: RunningApps.current)
+    }
+
+    static func activeOwners(for subjects: [FolderSubject], running: () -> RunningApps) -> [(id: String, name: String)] {
+        guard subjects.contains(where: { !$0.activityHosts.isEmpty }) else { return [] }
+        let current = running()
+        var active: Set<InstalledFolderOwners.App> = []
+        for subject in subjects {
+            for (identity, host) in subject.activityHosts where current.identities.contains(identity) {
+                active.insert(host)
+            }
+        }
+        return active.sorted { $0.id < $1.id }.map { ($0.id, $0.title) }
+    }
+
     struct RunningApps: Sendable {
         private let identifiers: Set<String>
         private let paths: Set<String>
-        private let identities: Set<AppFileIdentity>
+        fileprivate let identities: Set<AppFileIdentity>
 
         init(bundleIdentifiers: [String] = [], bundleURLs: [URL] = [], executableURLs: [URL] = []) {
             identifiers = Set(bundleIdentifiers.map { $0.lowercased() })
-            var bundles = bundleURLs
+            var bundles = Set(bundleURLs)
             for executable in executableURLs {
                 var parent = executable.standardizedFileURL.deletingLastPathComponent()
                 while parent.pathComponents.count > 1 {
-                    if parent.pathExtension.lowercased() == "app" { bundles.append(parent) }
+                    if parent.pathExtension.lowercased() == "app" { bundles.insert(parent) }
                     parent.deleteLastPathComponent()
                 }
             }
@@ -176,7 +187,9 @@ public struct InstalledAppFinder: Sendable {
                     let len = path.withUnsafeMutableBytes { proc_pidpath(pid, $0.baseAddress, UInt32($0.count)) }
                     if len > 0, path.first == UInt8(ascii: "/") {
                         let executable = String(decoding: path.prefix { $0 != 0 }, as: UTF8.self)
-                        executables.append(URL(fileURLWithPath: executable))
+                        if executable.lowercased().contains(".app/") {
+                            executables.append(URL(fileURLWithPath: executable, isDirectory: false))
+                        }
                     }
                 }
             }

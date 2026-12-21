@@ -44,6 +44,8 @@ struct FolderCategoryTests {
     }
 
     @Test func logsNeedAPlaceRoomKnowsForThem() {
+        let reports = FolderSubject(name: "DiagnosticReports", path: "~/Library/Logs/DiagnosticReports", place: .logs)
+        #expect(FolderCategory.mayOffer(FolderDescriber.byRules(reports), reports))
         #expect(FolderCategory.mayOffer(words(.logs), subject(place: .logs)))
         #expect(!FolderCategory.mayOffer(words(.logs), subject(place: .mapped).moved(to: "~/Work/thing")),
                 "a model calling someone's folder logs is not enough")

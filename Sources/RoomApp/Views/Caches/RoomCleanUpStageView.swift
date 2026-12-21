@@ -19,7 +19,7 @@ struct RoomCleanUpStageView: View {
     /// Places a running scan has still to read. Nil once it is done.
     var left: Int? = nil
     let toggle: (RoomCleanUpItem) -> Void
-    let showList: () -> Void
+    let showList: (Set<String>) -> Void
 
     @Environment(\.roomHide) private var hide
     @Environment(\.roomMotion) private var motion
@@ -49,10 +49,10 @@ struct RoomCleanUpStageView: View {
         ZStack(alignment: .topLeading) {
             ForEach(stage.tiles) { tile in
                 tileView(tile, item: byID[tile.id])
-                    .frame(width: tile.frame.width, height: tile.frame.height)
-                    .offset(x: tile.frame.minX, y: tile.frame.minY)
+                    .frame(width: tile.buttonFrame.width, height: tile.buttonFrame.height)
+                    .offset(x: tile.buttonFrame.minX, y: tile.buttonFrame.minY)
             }
-            .animation(motion.animation(RoomTokens.Motion.ui, fallback: nil), value: stage.tiles.map(\.frame))
+            .animation(hide.masksNow ? nil : motion.animation(RoomTokens.Motion.ui, fallback: nil), value: stage.tiles.map(\.buttonFrame))
             if mode == .age { axis }
             bag
             TimelineView(.animation(paused: flight == nil)) { tick in
@@ -65,7 +65,7 @@ struct RoomCleanUpStageView: View {
         .frame(minHeight: RoomTokens.CleanUp.minHeight)
         .onGeometryChange(for: CGSize.self, of: { $0.size }, action: { size = $0 })
         .onChange(of: Key(items: items, mode: mode, size: size, hidden: hide.masksNow), initial: true) { old, new in
-            lay(new, flies: motion.isFull && !stage.tiles.isEmpty && old.size == new.size)
+            lay(new, flies: motion.isFull && !stage.tiles.isEmpty && old.size == new.size && old.hidden == new.hidden)
         }
         .onChange(of: focused) { _, id in pointer.focused = id.flatMap { byID[$0] } }
         .onDisappear {
@@ -86,7 +86,8 @@ struct RoomCleanUpStageView: View {
         let from = Dictionary(stage.tiles.map { tile in
             (tile.id, tile.home.indices.map { position(of: $0, in: tile, at: now) })
         }, uniquingKeysWith: { first, _ in first })
-        stage = .make(items: key.items, mode: key.mode, size: key.size, now: now, hidden: key.hidden, order: stage.order)
+        stage = .make(items: key.items, mode: key.mode, size: key.size, now: now, hidden: key.hidden, order: stage.order,
+                      metrics: .init(labelWidth: RoomTokens.Screen2.planMinFreeWidth))
         guard flies else { return flight = nil }
         let most = stage.tiles.map(\.home.count).max() ?? 0
         flight = Flight(from: from, start: now,
@@ -135,21 +136,25 @@ struct RoomCleanUpStageView: View {
 
     @ViewBuilder private func tileView(_ tile: RoomCleanUpStage.Tile, item: RoomCleanUpItem?) -> some View {
         let shape = RoundedRectangle(cornerRadius: RoomTokens.Screen2.planRadius)
+        let isCluster = stage.axisY != nil && item != nil
         let wash = item?.isTicked == true || left != nil ? RoomTokens.CleanUp.washTicked
             : hovered == tile.id ? RoomTokens.CleanUp.wash : RoomTokens.CleanUp.washIdle
         Button {
-            guard let item else { return showList() }
+            guard let item else {
+                if tile.id == RoomCleanUpStage.rest, !stage.extraIDs.isEmpty { showList(stage.extraIDs) }
+                return
+            }
             if item.tickable { toggle(item) } else if let url = item.url { reveal(url) }
         } label: {
-            ZStack(alignment: mode == .age ? .bottom : .topLeading) {
-                if mode == .rooms { shape.fill(color(item).opacity(wash)) } else { Color.clear }
+            ZStack(alignment: isCluster ? .bottom : .topLeading) {
+                if isCluster { Color.clear } else { shape.fill(color(item).opacity(wash)) }
                 name(tile, item: item)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(shape)
         }
         .buttonStyle(RoomStillStyle())
-        .disabled(!enabled && item?.tickable == true)
+        .disabled(item == nil ? left != nil : !enabled && item?.tickable == true)
         .focused($focused, equals: tile.id)
         .animation(motion.animation(RoomTokens.Motion.quick, fallback: nil), value: wash)
         .onHover { inside in
@@ -162,25 +167,38 @@ struct RoomCleanUpStageView: View {
         .accessibilityLabel(label(tile, item: item))
         .accessibilityValue(item.map { item in
             let size = hide.masksNow ? "size hidden" : RoomFormat.gb(item.bytes)
-            return item.tickable ? "\(size), \(item.isTicked ? "chosen" : "not chosen")" : size
-        } ?? "")
+            let selection = item.isPartial && !hide.masksNow ? "partly chosen" : item.isTicked ? "chosen" : "not chosen"
+            return item.tickable ? "\(size), \(selection)" : size
+        } ?? (hide.masksNow ? "size hidden" : RoomFormat.gb(tile.bytes)))
         .accessibilityAddTraits(item?.isTicked == true ? .isSelected : [])
         .accessibilityHint(item.map { item in
             let action = item.tickable ? (item.isTicked ? "Deselect" : "Select for review") : "Show in Finder"
-            return hide.masksNow ? action : action + ". " + item.note
-        } ?? "Opens the list")
+            return hide.masksNow ? action : action + ". " + item.detail(showDate: mode == .age)
+        } ?? "Shows the places in this group")
     }
 
     @ViewBuilder private func name(_ tile: RoomCleanUpStage.Tile, item: RoomCleanUpItem?) -> some View {
-        let text = item?.name ?? "\(tile.count) smaller"
-        if mode == .age {
-            // Under its cluster; the small ones say their name in the line below the picture.
+        let text = item?.chartName ?? "\(tile.count) smaller"
+        if stage.axisY != nil, item == nil {
+            HStack(spacing: RoomTokens.Space.tight) {
+                Text(moreTitle(tile)).font(RoomTokens.Typography.caption).fontWeight(.medium)
+                Image(systemName: "chevron.right").font(RoomTokens.Typography.micro)
+            }
+            .lineLimit(1)
+            .foregroundStyle(accent.text)
+            .frame(width: RoomCleanUpStage.extraLabelWidth, height: tile.frame.height)
+        } else if stage.axisY != nil {
+            // With Finder actions in the scan, even small clusters need a
+            // caption. The arrow distinguishes a reveal from a selection.
             if !tile.isSmall {
-                RoomMaskable(text, kind: .name).font(RoomTokens.Typography.micro)
-                    .foregroundStyle(item?.isTicked == true ? RoomTokens.Ink.graphite : RoomTokens.Ink.secondary)
-                    .lineLimit(1).truncationMode(.middle)
-                    .frame(width: max(tile.frame.width, RoomTokens.Screen2.planMinFreeWidth))
-                    .offset(y: RoomTokens.Space.group)
+                HStack(spacing: RoomTokens.Space.tight) {
+                    if stage.showsActions, let item { indicator(item) }
+                    RoomMaskable(text, kind: .name)
+                        .font(RoomTokens.Typography.micro)
+                        .foregroundStyle(item?.isTicked == true ? RoomTokens.Ink.graphite : RoomTokens.Ink.secondary)
+                        .lineLimit(1).minimumScaleFactor(0.9).truncationMode(.middle)
+                }
+                .frame(width: tile.buttonFrame.width, height: tile.buttonFrame.height - tile.frame.height)
             }
         } else {
             VStack(alignment: .leading, spacing: 1) {
@@ -197,34 +215,49 @@ struct RoomCleanUpStageView: View {
             .padding(.trailing, item != nil && left == nil ? RoomTokens.CleanUp.tick + RoomTokens.Space.tight : 0)
             .frame(maxWidth: .infinity, alignment: .leading)
             .overlay(alignment: .bottomTrailing) {
-                if let item, left == nil {
-                    if item.tickable {
-                        RoomTick(on: item.isTicked, size: RoomTokens.CleanUp.tick)
-                    } else {
-                        Image(systemName: "arrow.up.forward").font(RoomTokens.Typography.caption)
-                            .foregroundStyle(RoomTokens.Ink.secondary)
-                    }
-                }
+                if let item, left == nil { indicator(item) }
             }
             .padding(.horizontal, tile.isSmall ? RoomTokens.Space.row : RoomTokens.Screen2.planPad)
             .padding(.top, tile.isSmall ? RoomTokens.Space.tight : RoomTokens.Space.row)
         }
     }
 
+    @ViewBuilder private func indicator(_ item: RoomCleanUpItem) -> some View {
+        if item.tickable {
+            RoomTick(on: item.isTicked, partial: !hide.masksNow && item.isPartial, size: RoomTokens.CleanUp.tick)
+        } else {
+            Image(systemName: "arrow.up.forward")
+                .font(RoomTokens.Typography.caption)
+                .foregroundStyle(RoomTokens.Ink.secondary)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func moreTitle(_ tile: RoomCleanUpStage.Tile) -> String {
+        tile.count == stage.undatedCount ? "\(tile.count) undated" : "\(tile.count) more"
+    }
+
     private func label(_ tile: RoomCleanUpStage.Tile, item: RoomCleanUpItem?) -> String {
-        guard let item else { return "\(tile.count) smaller things" }
+        guard let item else {
+            return stage.axisY == nil ? "\(tile.count) smaller things" : moreTitle(tile)
+        }
         return hide.masksNow ? "Name hidden" : item.name
     }
 
-    private var axis: some View {
+    @ViewBuilder private var axis: some View {
         let area = CGRect(x: 0, y: 0, width: max(1, stage.bag.minX), height: size.height)
-        return ForEach(RoomCleanUpStage.months, id: \.0) { months, title in
-            Text(title).font(RoomTokens.Typography.micro).foregroundStyle(RoomTokens.Ink.tertiary)
-                .fixedSize()
-                .position(x: RoomCleanUpStage.x(months: Double(months), in: area, metrics: .init()),
-                          y: size.height - RoomTokens.Space.row)
+        if let axisY = stage.axisY {
+            ForEach(RoomCleanUpStage.months, id: \.0) { months, title in
+                Text(title).font(RoomTokens.Typography.micro).foregroundStyle(RoomTokens.Ink.tertiary)
+                    .fixedSize()
+                    .position(x: RoomCleanUpStage.x(months: Double(months), in: area, metrics: .init()), y: axisY)
+            }
+            .accessibilityHidden(true)
+        } else if !stage.tiles.isEmpty {
+            Text("No dates in this scan")
+                .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+                .position(x: area.midX, y: size.height - RoomTokens.Space.row)
         }
-        .accessibilityHidden(true)
     }
 
     @ViewBuilder private var bag: some View {
@@ -277,6 +310,7 @@ struct RoomCleanUpReadout: View {
     let unit: Int64
     let selectionHint: String
     var scanning = false
+    var showDate = false
     @Environment(\.roomHide) private var hide
 
     var body: some View {
@@ -293,7 +327,7 @@ struct RoomCleanUpReadout: View {
     private var readout: some View {
         Group {
             if let item = pointer.item, !hide.masksNow {
-                Text("\(Text(verbatim: item.name).foregroundStyle(RoomTokens.Ink.graphite).fontWeight(.medium))  \(Text(verbatim: item.note))")
+                Text("\(Text(verbatim: item.name).foregroundStyle(RoomTokens.Ink.graphite).fontWeight(.medium))  \(Text(verbatim: item.detail(showDate: showDate)))")
             } else if scanning {
                 Text("A scan only reads. Nothing moves.")
             } else {

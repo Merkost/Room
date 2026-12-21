@@ -41,21 +41,56 @@ public enum FolderCategory: String, CaseIterable, Sendable {
         }
     }
 
-    /// Whether the person may tick this folder. Anything that points at someone's work or an app's state says no,
-    /// whatever the words are.
-    public static func mayOffer(_ description: FolderDescription?, _ subject: FolderSubject) -> Bool {
-        guard let description, of(description).isJunk, !FolderDescriber.readsAsInstruction(subject) else { return false }
-        // Logs never come back and are still only records, so they are offered from the logs folder alone: elsewhere a
-        // model calling a database "logs" would be enough. Anything else has to come back, not merely be able to:
-        // `unsure` is what a description is left with when nothing Room checked backs the model's "yes".
-        guard description.kind == .logs ? FolderDescriber.isLogsPlace(subject) : description.regenerates == .yes
-        else { return false }
-        return !vetoes(subject)
+    /// The reason for leaving a folder is also the decision. Keep the checks that
+    /// can be repeated before a move independent of any saved description.
+    package enum HoldReason: Equatable, Sendable {
+        case partial, project, personalFiles, credentials, savedProgress, backup, apps, database, models, system, appData
+        case unidentified, outsideLogs, uncertain
     }
 
-    /// What on disk withdraws a tick whatever the words said. Asked at the check and again just before a move.
-    public static func vetoes(_ subject: FolderSubject) -> Bool {
-        subject.isPartial || !subject.marks.isDisjoint(with: [.hasGit, .hasPersonalFiles, .mostlyDocuments, .hasApps])
-            || (subject.marks.contains(.hasDatabase) && !FolderDescriber.isCachePlace(subject))
+    public static func mayOffer(_ description: FolderDescription?, _ subject: FolderSubject) -> Bool {
+        holdReason(description, subject) == nil
+    }
+
+    package static func holdReason(_ description: FolderDescription?, _ subject: FolderSubject) -> HoldReason? {
+        if let reason = diskHold(subject) { return reason }
+        guard let description else { return .unidentified }
+        switch of(description) {
+        case .yourFiles: return description.project == nil ? .personalFiles : .project
+        case .appData: return .appData
+        case .unknown: return .unidentified
+        case .logs: return FolderDescriber.isLogsPlace(subject) ? nil : .outsideLogs
+        case .models where description.regenerates != .yes: return .models
+        default: return description.regenerates == .yes ? nil : .uncertain
+        }
+    }
+
+    public static func vetoes(_ subject: FolderSubject) -> Bool { diskHold(subject) != nil }
+
+    private static func diskHold(_ subject: FolderSubject) -> HoldReason? {
+        if subject.isPartial { return .partial }
+        if subject.marks.contains(.hasCredentials) { return .credentials }
+        if subject.marks.contains(.hasSavedProgress) { return .savedProgress }
+        if subject.marks.contains(.hasBackups) { return .backup }
+        if subject.place == .unknownProject || subject.marks.contains(.hasGit) { return .project }
+        if !subject.marks.isDisjoint(with: [.hasPersonalFiles, .mostlyDocuments, .hasProjectFiles]) { return .personalFiles }
+        if subject.marks.contains(.hasApps) { return .apps }
+        if subject.marks.contains(.hasOtherDatabase) { return .database }
+        if subject.marks.contains(.hasModelFiles) { return .models }
+        if FolderDescriber.readsAsInstruction(subject) { return .unidentified }
+
+        let rule = FolderDescriber.byRules(subject)
+        if rule.kind == .userData { return .personalFiles }
+        if rule.kind == .appState { return .appData }
+        if rule.kind == .models && rule.regenerates != .yes { return .models }
+        // Logs are records that cannot be recreated. Only the actual logs location qualifies.
+        if rule.kind == .logs && FolderDescriber.isLogsPlace(subject) { return nil }
+        if subject.name.lowercased().hasPrefix("com.apple.") { return .system }
+        if rule.kind == .unknown && subject.hasOnlyUnidentifiedFiles { return .unidentified }
+        if subject.recognizedLayout != nil { return .uncertain }
+        if !FolderDescriber.mayComeBack(subject) {
+            return subject.marks.contains(.hasDatabase) ? .database : .uncertain
+        }
+        return rule.suggestsProtection ? .uncertain : nil
     }
 }

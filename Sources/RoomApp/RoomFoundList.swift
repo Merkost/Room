@@ -14,6 +14,37 @@ nonisolated struct RoomRunningApp: Equatable, Sendable {
     }
 }
 
+/// No paths or app names in these explanations. The popover also hides them under Hide.
+nonisolated enum RoomFoundHold: Equatable, Sendable {
+    case folder(FolderCategory.HoldReason)
+    case containsPlace, protectedLocation, unavailable, changed, inUse, readOnly
+
+    var line: String {
+        switch self {
+        case .folder(.partial): "Room couldn’t check the whole folder."
+        case .folder(.project): "It contains project files or version history."
+        case .folder(.personalFiles): "It may contain your own files."
+        case .folder(.credentials): "It may contain sign-in details or keys."
+        case .folder(.savedProgress): "It may contain a saved game or other saved work."
+        case .folder(.backup): "It may contain a backup or database export."
+        case .folder(.apps): "There’s an app inside."
+        case .folder(.database): "A database here may hold work or history."
+        case .folder(.models): "It may hold models you can’t download again."
+        case .folder(.system): "Room leaves macOS service folders in place."
+        case .folder(.appData): "It may hold app settings or saved work."
+        case .folder(.unidentified): "Room couldn’t identify the contents."
+        case .folder(.outsideLogs): "Room only offers logs from the Logs folder."
+        case .folder(.uncertain): "Room can’t confirm these files can be rebuilt."
+        case .containsPlace: "Room lists part of this folder separately."
+        case .protectedLocation: "This overlaps a protected location."
+        case .unavailable: "Room can’t move this folder to the Trash."
+        case .changed: "It changed since the scan. Scan again to check it."
+        case .inUse: "Quit the app using this folder to choose it."
+        case .readOnly: "This edition lists these folders for inspection only."
+        }
+    }
+}
+
 /// One folder Room has no cleanup rule for, as Clean Up lists it.
 nonisolated struct RoomFoundRow: Identifiable, Equatable, Sendable {
     var id: String { item.id }
@@ -22,6 +53,20 @@ nonisolated struct RoomFoundRow: Identifiable, Equatable, Sendable {
     let tickable: Bool
     /// The open app the folder belongs to, which has to be quit first.
     var openApp: String?
+    var hold: RoomFoundHold?
+
+    /// A new item at the same path is a new choice, even within the same group.
+    struct Choice: Equatable, Sendable {
+        let category: FolderCategory
+        let place: FolderPlace
+        let identity: FileIdentity?
+        let stamp: FolderTrashStamp?
+    }
+
+    var choice: Choice {
+        .init(category: category, place: item.place, identity: item.scannedIdentity, stamp: item.stamp)
+    }
+    var offer: FolderOffer { category == .installers ? .installer : .folder(item.place) }
 }
 
 nonisolated struct RoomFoundGroup: Identifiable, Equatable, Sendable {
@@ -29,7 +74,7 @@ nonisolated struct RoomFoundGroup: Identifiable, Equatable, Sendable {
     /// Nil is what Room leaves: app data, the person's files, and whatever it can't place or won't offer.
     let category: FolderCategory?
     let rows: [RoomFoundRow]
-    var bytes: Int64 { rows.reduce(0) { $0 + $1.item.bytes } }
+    var bytes: Int64 { RoomCleanUpList.sum(rows.lazy.map(\.item.bytes)) }
 }
 
 nonisolated enum RoomFoundList {
@@ -43,7 +88,7 @@ nonisolated enum RoomFoundList {
         let running: [RoomRunningApp]
         let folderTrash: RoomFolderTrashModel?
 
-        func groups() -> [RoomFoundGroup] {
+        func groups(helpers: [RoomRunningApp] = []) -> [RoomFoundGroup] {
             // What was moved from here is gone until it is put back.
             func present(_ item: RoomLeftItem) -> Bool {
                 !Task.isCancelled && (!trashed.contains(item.url.standardizedFileURL.path)
@@ -51,12 +96,19 @@ nonisolated enum RoomFoundList {
             }
             return RoomFoundList.make(items: items.filter(present), words: { words[$0.id] },
                                       subject: { subjects[$0.id] }, installers: installers.filter(present),
-                                      protected: protected, running: running,
+                                      protected: protected, running: helpers + running,
                                       canMove: folderTrash != nil && RoomFolderTrashModel.isAvailable,
                                       movable: { !Task.isCancelled && folderTrash?.protection(for: $0) == nil })
         }
 
-        @concurrent func readGroups() async -> [RoomFoundGroup] { groups() }
+        @concurrent func readGroups() async -> [RoomFoundGroup] {
+            #if ROOM_APP_STORE
+            return groups()
+            #else
+            let active = InstalledAppFinder.activeOwners(for: Array(subjects.values))
+            return groups(helpers: active.map { RoomRunningApp(bundleID: $0.id, name: $0.name) })
+            #endif
+        }
     }
 
     /// Sorts the leftovers into the junk groups, in a fixed order, and what Room leaves last. `canMove` is false in the
@@ -66,26 +118,41 @@ nonisolated enum RoomFoundList {
                      running: [RoomRunningApp],
                      canMove: Bool, movable: (URL) -> Bool = { _ in true }) -> [RoomFoundGroup] {
         var junk: [FolderCategory: [RoomFoundRow]] = [:]
-        let reachable = installers.filter { !canMove || movable($0.url) }
+        let protections = protected.map(RoomProtectionPath.init)
+        func locationHold(_ item: RoomLeftItem) -> RoomFoundHold? {
+            if item.isPartial { return .folder(.partial) }
+            if item.holdsOtherPlaces { return .containsPlace }
+            if !protections.isEmpty {
+                let location = RoomProtectionPath(item.id)
+                if protections.contains(where: { $0.overlaps(location) }) { return .protectedLocation }
+            }
+            return nil
+        }
+        let reachable = installers.filter { locationHold($0) == nil && (!canMove || movable($0.url)) }
         if !reachable.isEmpty {
             junk[.installers] = reachable.map {
-                RoomFoundRow(item: $0, category: .installers, tickable: canMove)
+                RoomFoundRow(item: $0, category: .installers, tickable: canMove, hold: canMove ? nil : .readOnly)
             }
         }
+        let active = InstalledFolderOwners.Running(running.map { (id: $0.bundleID, name: $0.name) })
         var left: [RoomFoundRow] = []
         for item in items.sorted(by: { $0.bytes == $1.bytes ? $0.id < $1.id : $0.bytes > $1.bytes }) {
             let said = words(item)
+            let evidence = subject(item)
             let category = FolderCategory.of(said)
-            let offered = !item.isPartial && !item.holdsOtherPlaces && !touches(item.url.path, protected)
-                && (!canMove || movable(item.url))
-                && subject(item).map { FolderCategory.mayOffer(said, $0) } == true
-            guard offered else {
-                left.append(RoomFoundRow(item: item, category: category, tickable: false))
+            let hold = locationHold(item) ?? folderHold(item, said, evidence)
+                ?? (canMove && !movable(item.url) ? .unavailable : nil)
+            if let hold {
+                left.append(RoomFoundRow(item: item, category: category, tickable: false, hold: hold))
                 continue
             }
-            let open = openApp(owning: ownerNames(for: item, said: said), running: running)
-            junk[category, default: []].append(RoomFoundRow(item: item, category: category,
-                                                            tickable: canMove && open == nil, openApp: open))
+            let open = evidence.flatMap(active.owner)
+                ?? active.owner(of: item.url.lastPathComponent)
+                ?? active.owner(of: item.name)
+                ?? said?.owner.flatMap(active.owner)
+            let barrier: RoomFoundHold? = !canMove ? .readOnly : open != nil ? .inUse : nil
+            junk[category, default: []].append(RoomFoundRow(item: item, category: category, tickable: barrier == nil,
+                                                            openApp: open, hold: barrier))
         }
         var groups = FolderCategory.allCases.compactMap { category in
             junk[category].map { RoomFoundGroup(category: category, rows: $0) }
@@ -94,23 +161,24 @@ nonisolated enum RoomFoundList {
         return groups
     }
 
-    /// Whether a folder is, holds or sits inside something the check marked as protected.
-    private static func touches(_ path: String, _ protected: [String]) -> Bool {
-        protected.contains { $0 == path || $0.hasPrefix(path + "/") || path.hasPrefix($0 + "/") }
+    private static func folderHold(_ item: RoomLeftItem, _ words: FolderDescription?,
+                                   _ subject: FolderSubject?) -> RoomFoundHold? {
+        guard let subject else { return .folder(.unidentified) }
+        if let seen = subject.observedIdentity, let scanned = item.scannedIdentity, seen != scanned { return .changed }
+        return FolderCategory.holdReason(words, subject).map(RoomFoundHold.folder)
     }
 
-    static func ownerNames(for item: RoomLeftItem, said: FolderDescription?) -> Set<String> {
-        Set([item.url.lastPathComponent, item.name, said?.owner].compactMap { $0?.lowercased() })
-    }
-
-    static func openApp(owning names: Set<String>, running: [RoomRunningApp]) -> String? {
-        return running.first { app in
-            let identifier = app.bundleID.lowercased()
-            // A maker's folder ("JetBrains", "Google") belongs to every app of theirs.
-            let maker = identifier.split(separator: ".").dropFirst().first.map(String.init)
-            return names.contains(identifier) || names.contains(app.name.lowercased())
-                || maker.map(names.contains) == true
-        }?.name
+    static func stillTickable(_ requests: [FolderTrashRequest], in groups: [RoomFoundGroup]) -> Bool {
+        let rows = Dictionary(grouping: groups.flatMap(\.rows), by: \.item.url)
+        return requests.allSatisfy { request in
+            guard let matches = rows[request.url], matches.count == 1, let row = matches.first else { return false }
+            guard row.tickable, row.offer == request.offer, row.category == request.chosenCategory,
+                  row.item.stamp == request.expectedStamp else { return false }
+            if let stamp = row.item.stamp {
+                return stamp.device == request.device && stamp.inode == request.inode
+            }
+            return row.item.scannedIdentity == request.scannedIdentity
+        }
     }
 
     /// Whether every one of these may still be ticked, asked again just before they move.
@@ -123,19 +191,27 @@ nonisolated enum RoomFoundList {
 /// What the person ticked among the found folders. It only ever starts empty.
 nonisolated struct RoomFoundSelection: Equatable, Sendable {
     /// Each ticked folder with the group it was listed under when the person ticked it.
-    private var ticks: [String: FolderCategory] = [:]
+    private var ticks: [String: RoomFoundRow.Choice] = [:]
 
     var ticked: Set<String> { Set(ticks.keys) }
 
     mutating func toggle(_ row: RoomFoundRow) {
         guard row.tickable else { return }
-        if ticks.removeValue(forKey: row.id) == nil { ticks[row.id] = row.category }
+        ticks[row.id] = isTicked(row) ? nil : row.choice
     }
 
     mutating func clear() { ticks = [:] }
 
     /// Forgets ticks on anything that can no longer be ticked, so none comes back by itself.
     mutating func keep(_ tickable: Set<String>) { ticks = ticks.filter { tickable.contains($0.key) } }
+
+    static func available(in groups: [RoomFoundGroup]) -> [String: RoomFoundRow.Choice] {
+        Dictionary(groups.flatMap(\.rows).filter(\.tickable).map { ($0.id, $0.choice) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    mutating func reconcile(_ available: [String: RoomFoundRow.Choice]) {
+        ticks = ticks.filter { available[$0.key] == $0.value }
+    }
 
     mutating func removeMoved(_ receipt: FolderTrashReceipt) {
         let paths = receipt.items.filter { $0.status == .trashed }.map(\.originalPath)
@@ -144,7 +220,7 @@ nonisolated struct RoomFoundSelection: Equatable, Sendable {
         }
     }
 
-    func isTicked(_ row: RoomFoundRow) -> Bool { row.tickable && ticks[row.id] == row.category }
+    func isTicked(_ row: RoomFoundRow) -> Bool { row.tickable && ticks[row.id] == row.choice }
 
     /// The ticked rows that may still be ticked, still listed as what they were ticked as.
     func chosen(in groups: [RoomFoundGroup]) -> [RoomFoundRow] {

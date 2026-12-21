@@ -18,7 +18,8 @@ struct RoomCachesPlaces: View {
     let model: RoomViewModel
     let inspect: (RoomSource) -> Void
     var neverSuggest: ((RoomSource) -> Void)?
-    var folderTrash: RoomFolderTrashModel? = nil
+    let groups: [RoomFoundGroup]
+    var matches: RoomCleanUpSearch.Results?
     /// Old builds and big untouched files, after the caches.
     var others: [RoomCleanUpItem] = []
     var toggle: (RoomCleanUpItem) -> Void = { _ in }
@@ -26,10 +27,16 @@ struct RoomCachesPlaces: View {
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomMotion) private var motion
     @Environment(\.roomHide) private var hide
-    @FocusState private var focused: String?
+    private enum Focus: Hashable {
+        case place(String)
+        case entry(UUID)
+    }
 
-    private var safe: [RoomSource] {
-        model.sources.filter(\.isAvailable).sorted { $0.eligibleBytes > $1.eligibleBytes }
+    @FocusState private var focused: Focus?
+
+    private func shown<Row: Identifiable>(_ rows: [Row]) -> [Row] where Row.ID == String {
+        guard let matches else { return rows }
+        return rows.filter { matches.rows.contains($0.id) }
     }
 
     private var inUseTitle: String {
@@ -48,13 +55,20 @@ struct RoomCachesPlaces: View {
         #endif
     }
 
-    private var keys: [String] { safe.map(\.id) + model.recentRows.map(\.id) + model.offeredRows.map(\.id) }
-
     var body: some View {
-        let safe = safe
+        let safe = shown(model.sources.filter(\.isAvailable)).sorted { $0.eligibleBytes > $1.eligibleBytes }
+        let recent = shown(model.recentRows)
+        let offered = shown(model.offeredRows)
+        let inUse = shown(model.inUseRows)
+        let others = shown(others)
+        let hits = matches?.entries ?? []
+        let noSources = safe.isEmpty && recent.isEmpty && offered.isEmpty && inUse.isEmpty
+        let noCaches = noSources && hits.isEmpty
+        let places = safe.map(\.id) + recent.map(\.id) + offered.map(\.id)
+        let keys = places.map(Focus.place) + hits.map { Focus.entry($0.id) }
         VStack(alignment: .leading, spacing: 2) {
             if !safe.isEmpty {
-                head("Safe to remove", bytes: safe.reduce(0) { $0 + $1.eligibleBytes }, hint: "ticked for you", first: true)
+                head("Safe to remove", bytes: RoomCleanUpList.sum(safe.lazy.map(\.eligibleBytes)), hint: "", first: true)
                 ForEach(Array(safe.enumerated()), id: \.element.id) { index, source in
                     row(key: source.id, source: source, name: source.name,
                         note: note(source.id, \.isEligible, model.putBack.contains(source.id) && !model.selection.contains(source.id)
@@ -64,27 +78,32 @@ struct RoomCachesPlaces: View {
                         .transition(transition(index))
                 }
             }
-            if !model.recentRows.isEmpty {
-                head("Used recently", bytes: model.recentBytes, hint: "tick if you want them gone", first: safe.isEmpty)
-                ForEach(model.recentRows) { item in
+            if !recent.isEmpty {
+                head("Used recently", bytes: RoomCleanUpList.sum(recent.lazy.map(\.bytes)), hint: "Optional", first: safe.isEmpty)
+                ForEach(recent) { item in
                     row(key: item.id, source: model.sources.first { $0.id == item.sourceID }, name: item.name,
                         note: note(item.sourceID, \.isRecent, item.note), url: item.previewURL, bytes: item.bytes)
                 }
             }
-            if !model.offeredRows.isEmpty {
-                head("Installed apps’ caches", bytes: model.offeredBytes, hint: "unchanged for a month · yours to tick",
-                     first: safe.isEmpty && model.recentRows.isEmpty)
-                ForEach(model.offeredRows) { item in
+            if !offered.isEmpty {
+                head("Installed apps’ caches", bytes: RoomCleanUpList.sum(offered.lazy.map(\.bytes)), hint: "unchanged for a month · yours to tick",
+                     first: safe.isEmpty && recent.isEmpty)
+                ForEach(offered) { item in
                     row(key: item.id, source: model.sources.first { $0.id == item.sourceID }, name: item.name,
                         note: note(item.sourceID, \.isOffered, item.note), url: item.previewURL, bytes: item.bytes)
                 }
             }
-            if !model.inUseRows.isEmpty {
-                head(inUseTitle, bytes: model.inUseRows.reduce(0) { $0 + $1.bytes }, hint: inUseHint,
-                     first: safe.isEmpty && model.recentRows.isEmpty && model.offeredRows.isEmpty)
-                ForEach(model.inUseRows) { waitingRow($0) }
+            if !inUse.isEmpty {
+                head(inUseTitle, bytes: RoomCleanUpList.sum(inUse.lazy.map(\.bytes)), hint: inUseHint,
+                     first: safe.isEmpty && recent.isEmpty && offered.isEmpty)
+                ForEach(inUse) { waitingRow($0) }
             }
-            let noCaches = safe.isEmpty && model.recentRows.isEmpty && model.offeredRows.isEmpty && model.inUseRows.isEmpty
+            if !hits.isEmpty {
+                head("Matching items", bytes: RoomCleanUpList.sum(hits.lazy.map(\.entry.bytes)), hint: "", first: noSources)
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(hits) { hit in entryRow(hit) }
+                }
+            }
             ForEach([RoomCleanUpItem.Part.builds, .untouched], id: \.self) { part in
                 let items = others.filter { $0.part == part }
                 if !items.isEmpty {
@@ -94,11 +113,11 @@ struct RoomCachesPlaces: View {
                     ForEach(items) { otherRow($0) }
                 }
             }
-            RoomCachesLeft(model: model, first: noCaches && others.isEmpty, folderTrash: folderTrash)
+            RoomCachesLeft(model: model, first: noCaches && others.isEmpty, groups: groups, filtered: matches != nil)
         }
-        .animation(motion.animation(RoomTokens.Motion.ui, fallback: RoomTokens.Motion.fade), value: keys)
-        .onKeyPress(.upArrow) { move(-1) }
-        .onKeyPress(.downArrow) { move(1) }
+        .animation(matches == nil ? motion.animation(RoomTokens.Motion.ui, fallback: RoomTokens.Motion.fade) : nil, value: keys)
+        .onKeyPress(.upArrow) { move(-1, keys: keys) }
+        .onKeyPress(.downArrow) { move(1, keys: keys) }
     }
 
     /// What is lost comes first, so a cut-off line still says it.
@@ -118,7 +137,7 @@ struct RoomCachesPlaces: View {
             model.toggleSelection(id: key)
         } label: {
             RoomEvidenceRow(name: name, meta: note, bytes: bytes, barColor: accent.text,
-                            dimmed: !on, nameColumn: RoomTokens.Screen2.listNameColumnLoss) {
+                            dimmed: !on, stacked: true, showsBar: false) {
                 HStack(spacing: RoomTokens.Space.row) {
                     RoomTick(on: on, partial: partial)
                     RoomThumbnail(url: url, fallback: .box)
@@ -130,17 +149,45 @@ struct RoomCachesPlaces: View {
         .buttonStyle(RoomHoverButtonStyle(cornerRadius: RoomTokens.Radius.row))
         .padding(.horizontal, -RoomTokens.Space.row)
         .disabled(!model.canEditSelection)
-        .focused($focused, equals: key)
+        .focused($focused, equals: .place(key))
         .accessibilityLabel(RoomCachesPlaceWords.label(name, note: note, hidden: hide.masksNow))
         .accessibilityValue("\(hide.masksNow ? "size hidden" : RoomFormat.gb(bytes)), \(on ? (partial ? "partly chosen" : "chosen") : "not chosen")")
         .accessibilityAddTraits(on ? [.isSelected] : [])
         .accessibilityHint("Toggles this place in the review")
-        .roomQuickLook(url, focusedRow: { $focused.wrappedValue == key }) {
+        .roomQuickLook(url, focusedRow: { $focused.wrappedValue == .place(key) }) {
             if let source {
                 Button("Show Details…") { inspect(source) }
                 Button("Show in Finder") { model.reveal(source: source) }
                 if let neverSuggest { Button("Don’t Suggest Again") { neverSuggest(source) } }
             }
+        }
+    }
+
+    private func entryRow(_ hit: RoomCleanUpSearch.Hit) -> some View {
+        let item = hit.entry
+        let on = model.isEntrySelected(item.id, sourceID: hit.key)
+        let place = hide.masksNow ? "Location hidden" : hit.subtitle
+        return Button { model.toggleEntrySelection(id: item.id, sourceID: hit.key) } label: {
+            RoomEvidenceRow(name: item.name, meta: place, bytes: item.bytes, barColor: accent.text,
+                            dimmed: !on, stacked: true, showsBar: false) {
+                HStack(spacing: RoomTokens.Space.row) {
+                    RoomTick(on: on)
+                    RoomThumbnail(url: item.url, fallback: .doc)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(RoomHoverButtonStyle(cornerRadius: RoomTokens.Radius.row))
+        .disabled(!model.canEditSelection)
+        .focused($focused, equals: .entry(hit.id))
+        .accessibilityLabel(hide.masksNow ? "Item hidden" : "\(item.name), \(place)")
+        .accessibilityValue("\(hide.masksNow ? "size hidden" : RoomFormat.gb(item.bytes)), \(on ? "chosen" : "not chosen")")
+        .accessibilityAddTraits(on ? [.isSelected] : [])
+        .accessibilityHint("Toggles only this item in the review")
+        .accessibilityIdentifier("RoomCleanUpFoundEntry")
+        .help(hide.masksNow ? "Location hidden" : item.url.path)
+        .roomQuickLook(item.url, focusedRow: { $focused.wrappedValue == .entry(hit.id) }) {
+            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
         }
     }
 
@@ -152,7 +199,7 @@ struct RoomCachesPlaces: View {
             if item.tickable { toggle(item) } else { reveal(item) }
         } label: {
             RoomEvidenceRow(name: item.name, meta: note, bytes: item.bytes,
-                            barColor: accent.text, dimmed: !item.isTicked, nameColumn: RoomTokens.Screen2.listNameColumnLoss) {
+                            barColor: accent.text, dimmed: !item.isTicked, stacked: true, showsBar: false) {
                 HStack(spacing: RoomTokens.Space.row) {
                     if item.tickable { RoomTick(on: item.isTicked) }
                     RoomThumbnail(url: url, fallback: item.part == .builds || item.url?.hasDirectoryPath == true ? .folder : .doc)
@@ -179,7 +226,7 @@ struct RoomCachesPlaces: View {
     private func waitingRow(_ item: RoomCacheRow) -> some View {
         let url = item.previewURL
         return RoomEvidenceRow(name: item.name, meta: hide.masksNow ? "Details hidden" : item.note, bytes: item.bytes, dimmed: true,
-                        nameColumn: RoomTokens.Screen2.listNameColumnLoss) {
+                        stacked: true, showsBar: false) {
             HStack(spacing: RoomTokens.Space.row) {
                 Circle()
                     .strokeBorder(RoomTokens.Ink.tertiary, style: StrokeStyle(lineWidth: 1.5, dash: [2.5, 2.5]))
@@ -204,8 +251,7 @@ struct RoomCachesPlaces: View {
             removal: .opacity)
     }
 
-    private func move(_ delta: Int) -> KeyPress.Result {
-        let ids = keys
+    private func move(_ delta: Int, keys ids: [Focus]) -> KeyPress.Result {
         guard !ids.isEmpty else { return .ignored }
         let current = focused.flatMap { ids.firstIndex(of: $0) } ?? (delta > 0 ? -1 : ids.count)
         focused = ids[min(ids.count - 1, max(0, current + delta))]

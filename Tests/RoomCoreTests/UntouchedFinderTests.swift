@@ -61,6 +61,27 @@ struct UntouchedFinderTests {
         #expect(offered(file: "Clip.mov", folder: "renders") == [])
     }
 
+    @Test func aSavedMapCannotSupplyStaleSizesOrFollowProtectedPathsIntoCleanUp() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let item = try write("Movies/clip.mov", in: home)
+        let tree = node("", gb: 80, directory: true, [node("Movies", gb: 42, directory: true, [node("Movies/clip.mov", gb: 42)])])
+        let actual = try #require(UntouchedFinder.findForCleanUp(in: tree, root: home, excluding: [], now: later, smallest: 1).first)
+        #expect(actual.bytes > 0 && actual.bytes < 1_000_000)
+        let stamp = try #require(actual.stamp)
+        let original = try #require(FileIdentity.scanRoot(item))
+        #expect(stamp.matchesRoot(original))
+        #expect(actual.scannedDevice == stamp.device)
+        let blocked = item.roomWithoutSystemAliases.path.uppercased()
+        #expect(UntouchedFinder.findForCleanUp(in: tree, root: home, excluding: [blocked], now: later, smallest: 1).isEmpty)
+        #expect(UntouchedFinder.findForCleanUp(in: tree, root: home, excluding: [], now: later, smallest: 1, mostRead: 0).isEmpty)
+        #expect(UntouchedFinder.findForCleanUp(in: tree, root: home, excluding: [], now: later).isEmpty)
+        try FileManager.default.moveItem(at: item, to: home.appendingPathComponent("previous"))
+        try write("Movies/clip.mov", in: home)
+        let replacement = try #require(FileIdentity.scanRoot(item))
+        #expect(!stamp.matchesRoot(replacement))
+    }
+
     @Test func aProtectionMatchesANameHoweverItsAccentsAreStored() {
         #expect(RoomProtectionPath("/Movies/\u{03B1}\u{0345}\u{0301}") == RoomProtectionPath("/Movies/\u{1FB4}"))
     }
@@ -75,6 +96,27 @@ struct UntouchedFinderTests {
             node("Pictures/trip", gb: 5, directory: true, [node("Pictures/trip/raw.dng", gb: 4)]),
             node("Pictures/scans", gb: 3, directory: true, [node("Pictures/scans/a.tiff", gb: 3)])])])
         #expect(found == ["Pictures/trip/raw.dng", "Pictures/scans"])
+    }
+
+    @Test func nestedBackupsCredentialsAndGameProgressStayOutEvenAfterTheyAge() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let folder = home.appendingPathComponent("Downloads/Archive")
+        let tree = node("", gb: 8, directory: true, [
+            node("Downloads", gb: 8, directory: true, [node("Downloads/Archive", gb: 8, directory: true)])])
+        try write("Downloads/Archive/video.mov", in: home)
+        func findsArchive() -> Bool {
+            !UntouchedFinder.findForCleanUp(in: tree, root: home, excluding: [], now: later, smallest: 1).isEmpty
+        }
+        #expect(findsArchive())
+        for name in ["credentials.tfrc.json", ".npmrc", "application_default_credentials.json", "level-1.SAV",
+                     "Task List.OFOCUS-BACKUP", "Personal.dtbase2", "old.bak", "db.sql.zst", "notes.sqlite3.gz", "remote.backup"] {
+            let item = try write("Downloads/Archive/backup/" + name, in: home)
+            #expect(!findsArchive(), "\(name)")
+            #expect(!UntouchedFinder.isStillUntouched(folder, now: later), "\(name)")
+            try FileManager.default.removeItem(at: item)
+        }
+        #expect(findsArchive())
     }
 
     @Test func projectsLibrariesHiddenAndListedThingsAreLeftOut() throws {

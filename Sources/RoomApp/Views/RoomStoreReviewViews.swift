@@ -3,18 +3,23 @@ import SwiftUI
 
 struct RoomStoreRestoreSheet: View {
     @Bindable var model: RoomViewModel
-    let record: RoomActivity
+    let plan: RoomRestorePlan
     @Environment(\.dismiss) private var dismiss
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomHide) private var hide
 
     var body: some View {
         VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
-            RoomSheetHeading(title: "Restore this?",
-                subtitle: "Items return to their original folders. Nothing there is replaced.")
+            RoomSheetHeading(title: hide.isOn ? "Restore items?" : plan.count == 1 ? "Restore this item?" : "Restore \(plan.count) items?",
+                subtitle: hide.isOn ? "Show names to review and restore." : "Original locations only. Nothing is replaced.")
+            if !hide.isOn, case .caches(let items) = plan.items, items.count == 1, let item = items.first {
+                Text(item.originalURL.lastPathComponent)
+                    .font(RoomTokens.Typography.bodyStrong).lineLimit(2).truncationMode(.middle)
+                    .help(item.originalURL.path)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
-                    RoomStorePermissionSection(model: model, retry: { Task { await model.prepareStoreRestoreReview(record) } })
+                    RoomStorePermissionSection(model: model, retry: { Task { await model.prepareStoreRestoreReview(plan) } })
                     if model.storeReviewLocations.isEmpty && !model.isPreparingStoreReview {
                         VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
                             note("Room may have lost access to the original folder. Choose it, then check again.")
@@ -41,12 +46,13 @@ struct RoomStoreRestoreSheet: View {
                     .disabled(model.isWorking)
                 Button("Restore") {
                     Task {
-                        await model.restore(record: record)
+                        guard !hide.isOn else { return }
+                        await model.restore(plan: plan)
                         if model.lastStoreRestoreCompleted { dismiss() }
                     }
                 }
                 .roomPrimary(accent).keyboardShortcut(.defaultAction)
-                .disabled(!model.canRunStoreRestore)
+                .disabled(hide.isOn || !model.canRunStoreRestore(plan))
                 .accessibilityIdentifier("RoomStoreRestoreButton")
             }
         }
@@ -54,7 +60,7 @@ struct RoomStoreRestoreSheet: View {
         .padding(RoomTokens.Space.breath1)
         .frame(width: RoomTokens.Screen2.sheetWidth)
         .interactiveDismissDisabled(model.isWorking)
-        .task(id: record.id) { await model.prepareStoreRestoreReview(record) }
+        .task(id: plan) { await model.prepareStoreRestoreReview(plan) }
         .onDisappear { model.discardStoreReview() }
     }
 

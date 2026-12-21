@@ -60,13 +60,16 @@ Requires a Mac with Apple silicon running macOS 26 or later. In English.
 
 Find what grew and decide what stays.
 
+• Press ⌘F to find things in Disk Map, Clean Up and History.
 • See which folders grew this week and open them in Disk Map.
 • Find exact copies in a folder you choose. Review them in Finder.
+• Put back a single item from History.
+• See why Room keeps a folder.
+• See what each project takes, and measure what a build adds.
 • Try Quick Refresh for repeat scans of larger folders.
-• See what Room can move and what needs Finder.
-• Retry the parts of a scan that need folder access.
 • Make room picks a closer fit on the right disk.
-• History separates estimates from measured free space and checks what you can restore.
+• Retry the parts of a scan that need folder access.
+• History separates estimates from measured free space.
 
 ## Screenshots
 
@@ -102,7 +105,7 @@ Primary category **Utilities**. Secondary category **Developer Tools**.
 | Keywords | 96 | 100 UTF-8 bytes |
 | Promotional text | 148 | 170 characters |
 | Description | 1,753 | 4,000 characters |
-| What’s New | 476 | 4,000 characters |
+| What’s New | 575 | 4,000 characters |
 
 [App Store search](https://developer.apple.com/app-store/search/) · [Product page](https://developer.apple.com/app-store/product-page/) · [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/#accurate-metadata)
 

@@ -105,7 +105,7 @@ public enum StorageClassification {
             path.hasSuffix("/.gradle/caches") || path.contains("/.gradle/caches/") ||
             path.hasSuffix("/.codex/cache") || path.contains("/.codex/cache/") ||
             path.hasSuffix("/.claude/cache") || path.contains("/.claude/cache/") { return .cachesBuilds }
-        if !names.isDisjoint(with: [".codex", ".claude", ".agents", ".cursor", ".gemini"]) ||
+        if !names.isDisjoint(with: [".codex", ".claude", ".t3", ".agents", ".cursor", ".gemini"]) ||
             path.hasSuffix("/application support/codex") || path.contains("/application support/codex/") ||
             path.hasSuffix("/application support/claude") || path.contains("/application support/claude/") { return .agents }
         return category(forExtension: pathExtension())
@@ -146,7 +146,7 @@ public enum StorageClassification {
             default:
                 if inherited != .cachesBuilds {
                     switch component {
-                    case ".codex", ".claude", ".agents", ".cursor", ".gemini":
+                    case ".codex", ".claude", ".t3", ".agents", ".cursor", ".gemini":
                         next.inherited = .agents
                     case "codex", "claude":
                         if parent == "application support" { next.inherited = .agents }

@@ -137,12 +137,69 @@ final class RoomDeveloperModel {
     private(set) var projectSearchPartial = false
     /// Projects of every kind and their build folders, from the home search.
     private(set) var projectScan: DeveloperProjectScan?
+    let buildMeasurement: RoomBuildMeasurement
     /// Where the build-folder search is: nil when this scan does not include it.
     private(set) var buildFoldersState: RoomDeveloperScanPart.State?
     /// Projects whose build folders are ticked, by project path.
     private var tickedProjects: Set<String> = []
     var keepDependencies = false
+    /// Projects whose dependencies are kept whatever the general switch says; the rest can still be cleared.
+    private(set) var keptDependencyProjects: RoomProjectKeeps = []
+    private(set) var checkingProjectKeeps = false
+    static let keptDependencyKey = "RoomKeptDependencyProjects"
+    static let keptDependencyLimit = 500
     var ignoreStore: RoomIgnoreStore?
+
+    func keepsDependencies(of projectID: String) -> Bool { keepDependencies || keptDependencyProjects.contains(projectID) }
+
+    /// A normal change never evicts another project, even after a partial or narrower scan.
+    @discardableResult
+    func setKeepsDependencies(_ keep: Bool, of projectID: String) -> Bool {
+        guard RoomProjectKeeps.isProjectPath(projectID) else { return false }
+        guard keep != keptDependencyProjects.contains(projectID) else { return true }
+        if keep {
+            guard keptDependencyProjects.count < Self.keptDependencyLimit else { return false }
+            keptDependencyProjects.insert(projectID)
+        } else {
+            keptDependencyProjects.remove(projectID)
+            // Turning protection off must not add dependencies to an earlier build-only pick.
+            let changed = RoomProtectionPath(projectID)
+            tickedProjects = tickedProjects.filter { RoomProtectionPath($0) != changed }
+        }
+        saveProjectKeeps()
+        return true
+    }
+
+    /// At the limit, ask the filesystem for evidence off the main actor. A concurrent scan
+    /// or list edit makes that evidence stale. The previous list stays intact on failure.
+    func keepDependenciesForProject(_ id: String) async -> Bool {
+        if setKeepsDependencies(true, of: id) { return true }
+        guard !checkingProjectKeeps, !isScanning, !projectSearchPartial, let home,
+              RoomProjectKeeps.isProjectPath(id), keptDependencyProjects.count == Self.keptDependencyLimit,
+              let scan = projectScan, !scan.partial, buildFoldersState != .stopped,
+              scan.projects.contains(where: { $0.id == id && $0.fullyRead }) else { return false }
+        checkingProjectKeeps = true
+        defer { checkingProjectKeeps = false }
+        let original = keptDependencyProjects
+        let skipped = skippedPaths
+        let token = generation
+        guard let vacant = await original.missingSibling(in: scan, home: home, skipping: skipped),
+              !Task.isCancelled, !isScanning, generation == token, scan.scannedAt == projectScan?.scannedAt,
+              original == keptDependencyProjects, skipped == skippedPaths else {
+            return keptDependencyProjects.contains(id)
+        }
+        var updated = original
+        updated.remove(vacant)
+        updated.insert(id)
+        keptDependencyProjects = updated
+        saveProjectKeeps()
+        return true
+    }
+
+    private func saveProjectKeeps() {
+        defaults.set(keptDependencyProjects.paths.sorted(), forKey: Self.keptDependencyKey)
+        reconcileBuildSelection()
+    }
 
     var buildProtections: [RoomProtectionPath] {
         RoomSortKeep.currentPaths(sortKeeps?.records ?? [], at: Date())
@@ -152,7 +209,8 @@ final class RoomDeveloperModel {
     var suggestedProjects: Set<String> {
         guard buildFoldersState != .stopped else { return [] }
         return RoomDeveloperBuildFolders.suggested(projectScan, now: Date(), keeps: sortKeeps?.records ?? [],
-                                                    ignored: ignoreStore?.rules ?? [], keepDependencies: keepDependencies)
+                                                    ignored: ignoreStore?.rules ?? [], keepDependencies: keepDependencies,
+                                                    keptProjects: keptDependencyProjects)
     }
 
     /// Read through the current rules, even in the turn before the window has reconciled its ticks.
@@ -161,7 +219,7 @@ final class RoomDeveloperModel {
         let paths = buildProtections
         return Set((projectScan?.projects ?? []).filter {
             tickedProjects.contains($0.id) && !RoomDeveloperBuildFolders.overlaps($0, keptPaths: paths)
-                && !RoomDeveloperBuildFolders.movable($0, keepingDependencies: keepDependencies).isEmpty
+                && !RoomDeveloperBuildFolders.movable($0, keepingDependencies: keepDependencies, keptProjects: keptDependencyProjects).isEmpty
         }.map(\.id))
     }
 
@@ -188,6 +246,37 @@ final class RoomDeveloperModel {
     @ObservationIgnored private let home: URL?
     @ObservationIgnored private let activityCenter: RoomActivityCenter?
     var worktrees: (any RoomDeveloperWorktreeScanning)?
+    #if !ROOM_APP_STORE
+    private(set) var sharing: RoomDeveloperSharing?
+    private static let compareAssetsKey = "RoomDeveloperCompareWorktreeAssets"
+    private(set) var comparesWorktreeAssets = true
+
+    func setComparesWorktreeAssets(_ enabled: Bool) {
+        guard !isScanning, comparesWorktreeAssets != enabled else { return }
+        comparesWorktreeAssets = enabled
+        defaults.set(enabled, forKey: Self.compareAssetsKey)
+        sharing?.reset()
+    }
+
+    var sharingProtections: [RoomProtectionPath] { buildProtections + skippedPaths.map(RoomProtectionPath.init) }
+    var sharedAssets: RoomDeveloperAssets? { sharing?.current(protecting: sharingProtections) }
+
+    func attachSharing(_ scanner: RoomDeveloperSharing) {
+        guard let home = searchableHome, RoomProtectionPath(home.path) == RoomProtectionPath(scanner.folders.home.path),
+              sharing?.folders !== scanner.folders else { return }
+        sharing = scanner
+    }
+    #endif
+    /// Savings are a separate review and can overlap storage already in the inventory.
+    var worktreeSavings: Int64 {
+        #if ROOM_APP_STORE
+        0
+        #else
+        guard !isScanning, sharing?.isRefreshing != true else { return 0 }
+        return sharedAssets?.bytes ?? 0
+        #endif
+    }
+
     /// True while the one scan runs: the folder parts, then any worktrees still being read.
     private var isScanningResources = false
     private(set) var isChoosingFolder = false
@@ -217,6 +306,7 @@ final class RoomDeveloperModel {
         self.otherDescriptions = descriptions ?? RoomDescribeModel(defaults: defaults, automatic: false)
         self.access = access
         self.defaults = defaults
+        buildMeasurement = RoomBuildMeasurement(needs: defaults === UserDefaults.standard ? .shared : RoomBuildNeedStore(defaults: defaults))
         self.home = home
         self.activityCenter = activityCenter
         self.unreferencedStore = unreferencedStore
@@ -227,7 +317,11 @@ final class RoomDeveloperModel {
         // Only the app passes this: without it a model reads just the folders attached to it.
         self.discovery = discovery
         self.sortKeeps = sortKeeps
+        #if !ROOM_APP_STORE
+        comparesWorktreeAssets = defaults.object(forKey: Self.compareAssetsKey) as? Bool ?? true
+        #endif
         skippedPaths = defaults.stringArray(forKey: "RoomDeveloperSkipped") ?? []
+        keptDependencyProjects = RoomProjectKeeps(defaults.stringArray(forKey: Self.keptDependencyKey) ?? [])
         let engine = DeveloperResourcesEngine()
         self.scanResources = scanner ?? { request, progress in await engine.scan(request: request, progress: progress) }
         records = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([RoleRecord].self, from: $0) } ?? []
@@ -357,6 +451,10 @@ final class RoomDeveloperModel {
     }
 
     private func discardResults() {
+        #if !ROOM_APP_STORE
+        sharing?.reset()
+        #endif
+        buildMeasurement.reset()
         report = nil; devicesReport = nil; storageReport = nil; aiToolsReport = nil; summary = nil
         projectScan = nil; tickedProjects = []
         discardOthers()
@@ -390,7 +488,12 @@ final class RoomDeveloperModel {
             .map { ($0, scanLocations(for: $0)) }.filter { !$0.1.isEmpty }
     }
     var hasScannableFolders: Bool { !scanPlan.isEmpty || searchableHome != nil }
-    var canScan: Bool { !isChoosingFolder && worktrees?.isBusy != true && (hasScannableFolders || worktrees != nil) }
+    var canScan: Bool {
+        #if !ROOM_APP_STORE
+        if sharing?.folders.isMoving == true { return false }
+        #endif
+        return !isChoosingFolder && worktrees?.isBusy != true && (hasScannableFolders || worktrees != nil)
+    }
     var accessRevision: [String] { access.folders.map { $0.id + ":" + $0.url.path }.sorted() }
     var totalBytes: Int64 {
         guard let report else { return 0 }
@@ -478,9 +581,13 @@ final class RoomDeveloperModel {
     /// scan approving Home, say) must not cancel it.
     func accessChanged() {
         refreshAutomaticLocations()
+        buildMeasurement.checkAccess(access.folders)
         guard !scannedAccess.isSubset(of: Set(accessRevision)) else { return }
         scannedAccess = []
         scanParts = []; scanIncludedWorktrees = false
+        #if !ROOM_APP_STORE
+        sharing?.reset()
+        #endif
         generation = UUID()
         task?.cancel(); task = nil; isScanningResources = false
         buildTask?.cancel(); buildTask = nil; buildFoldersState = nil
@@ -492,7 +599,25 @@ final class RoomDeveloperModel {
 
     /// Reads every part that has a folder, one after another; each section fills as its part finishes.
     func scan() {
+        #if !ROOM_APP_STORE
+        // Scan everything can join a Clean Up inventory already in progress.
+        if isScanningResources, task?.isCancelled == false, comparesWorktreeAssets,
+           let sharing, sharing.state == nil {
+            sharing.reset(scheduled: true)
+            return
+        }
+        #endif
+        scan(includingSharing: true)
+    }
+
+    /// Clean Up uses the project inventory, without requesting a comparison of worktree contents.
+    func scanForBuilds() {
+        scan(includingSharing: false)
+    }
+
+    private func scan(includingSharing: Bool) {
         guard canScan, !isScanning else { return }
+        buildMeasurement.reset()
         let search = searchableHome
         refreshAutomaticLocations()
         errorMessage = nil
@@ -501,6 +626,9 @@ final class RoomDeveloperModel {
         let token = UUID(); generation = token
         scanParts = []
         scanIncludedWorktrees = worktrees != nil
+        #if !ROOM_APP_STORE
+        sharing?.reset(scheduled: includingSharing && comparesWorktreeAssets)
+        #endif
         isScanningResources = true
         resourceProgress = search != nil ? "Looking for projects…"
             : scanPlan.isEmpty ? Self.worktreesProgress : "Preparing review…"
@@ -541,10 +669,37 @@ final class RoomDeveloperModel {
                 if self?.buildFoldersState == .reading { self?.resourceProgress = Self.buildFoldersProgress }
                 await builds.value
             }
+            #if !ROOM_APP_STORE
+            if !cancelled, !Task.isCancelled, self?.generation == token, self?.sharing?.state == .waiting {
+                await self?.compareAssets(token: token)
+                if self?.sharedAssets?.incomplete == true { partial = true }
+            }
+            #endif
             cancelled = cancelled || Task.isCancelled
             self?.finishScan(token: token, progress: cancelled ? "Stopped · partial review" : (partial ? "Partial review" : "Review complete"))
         }
     }
+
+    #if !ROOM_APP_STORE
+    /// Use this scan's project roots. Waiting for the inventory avoids competing with the
+    /// build-folder walk, and cancellation propagates through Git and file comparisons.
+    private func compareAssets(token: UUID) async {
+        await sortKeeps?.load()
+        await ignoreStore?.load()
+        guard generation == token, !Task.isCancelled, let sharing else { return }
+        resourceProgress = "Checking worktree assets…"
+        activityCenter?.reportScanLabel(.developer, label: "Worktree assets", files: 0, bytes: 0)
+        let projects = foundProjects + (projectScan?.projects.map(\.url) ?? [])
+            + manualLocations.filter { $0.role == .project }.map(\.folder.url)
+        await sharing.scan(projects: projects, protecting: sharingProtections) { [weak self] count in
+            Task { @MainActor [weak self] in
+                guard let self, self.generation == token, self.sharing?.state == .reading, count > 0 else { return }
+                self.resourceProgress = "Checking worktree assets · \(count.formatted()) files"
+                self.activityCenter?.reportScanLabel(.developer, label: "Worktree assets", files: count, bytes: 0)
+            }
+        }
+    }
+    #endif
 
     /// Records what this scan will read: its parts, and the approvals it reads them through.
     private func plan(token: UUID) {
@@ -595,7 +750,8 @@ final class RoomDeveloperModel {
                 ? DeveloperResourcesLimits(maximumNodes: 400_000, timeLimit: 45) : DeveloperResourcesLimits())
         let result = await scanResources(request) { [weak self] update in
             Task { @MainActor [weak self] in
-                guard let self, self.generation == token, self.isScanningResources else { return }
+                guard let self, self.generation == token, self.isScanningResources,
+                      self.scanParts.contains(where: { $0.scope == scope && $0.state == .reading }) else { return }
                 self.resourceProgress = "\(update.phase) · \(update.inspectedCount.formatted()) items"
                 self.activityCenter?.reportScanLabel(.developer, label: update.phase, files: update.inspectedCount, bytes: 0)
             }
@@ -624,6 +780,9 @@ final class RoomDeveloperModel {
 
     private func finishScan(token: UUID, progress: String) {
         guard generation == token else { return }
+        #if !ROOM_APP_STORE
+        sharing?.stop()
+        #endif
         isScanningResources = false
         task = nil
         if buildFoldersState == .reading || buildFoldersState == .waiting { buildTask?.cancel(); buildFoldersState = .stopped }
@@ -687,7 +846,7 @@ final class RoomDeveloperModel {
 
     func toggleBuildFolders(_ projectID: String) {
         guard !isScanning, let project = projectScan?.projects.first(where: { $0.id == projectID }),
-              !RoomDeveloperBuildFolders.movable(project, keepingDependencies: keepDependencies).isEmpty,
+              !RoomDeveloperBuildFolders.movable(project, keepingDependencies: keepDependencies, keptProjects: keptDependencyProjects).isEmpty,
               !RoomDeveloperBuildFolders.overlaps(project, keptPaths: buildProtections) else { return }
         if tickedProjects.remove(projectID) == nil { tickedProjects.insert(projectID) }
     }
@@ -700,14 +859,15 @@ final class RoomDeveloperModel {
     }
 
     var selectedBuildBytes: Int64 {
-        RoomDeveloperBuildFolders.bytes(projectScan, selection: buildSelection, keepingDependencies: keepDependencies)
+        RoomDeveloperBuildFolders.bytes(projectScan, selection: buildSelection, keepingDependencies: keepDependencies,
+                                        keptProjects: keptDependencyProjects)
     }
 
     /// The ticked folders, for the review sheet.
     var selectedBuildFolders: [(url: URL, project: URL, name: String, bytes: Int64)] {
         let selection = buildSelection
         return (projectScan?.projects ?? []).filter { selection.contains($0.id) }.flatMap { project in
-            RoomDeveloperBuildFolders.movable(project, keepingDependencies: keepDependencies)
+            RoomDeveloperBuildFolders.movable(project, keepingDependencies: keepDependencies, keptProjects: keptDependencyProjects)
                 .map { ($0.url, project.url, project.name + " · " + $0.name, $0.bytes) }
         }
     }
@@ -717,6 +877,7 @@ final class RoomDeveloperModel {
         guard let scan = projectScan else { return }
         let moved = Set(receipt.items.filter { $0.status == .trashed }.map(\.originalPath))
         guard !moved.isEmpty else { return }
+        buildMeasurement.reset()
         projectScan = RoomDeveloperBuildFolders.removing(moved, from: scan)
         tickedProjects = buildSelection.filter { id in projectScan?.projects.contains { $0.id == id && $0.buildBytes > 0 } == true }
     }
@@ -801,6 +962,7 @@ final class RoomDeveloperModel {
     #endif
 
     func clearUnreferencedHistory() {
+        buildMeasurement.reset()
         unreferencedLoad?.cancel()
         unreferencedLoad = nil
         unreferencedStore.writer?.discardPending(for: .developerUnreferenced)
@@ -808,6 +970,10 @@ final class RoomDeveloperModel {
     }
 
     func stop() {
+        #if !ROOM_APP_STORE
+        sharing?.stop()
+        #endif
+        if buildMeasurement.busy { buildMeasurement.reset() }
         if worktrees?.isScanning == true { worktrees?.stop() }
         buildTask?.cancel()
         guard isScanningResources else { return }
@@ -815,6 +981,31 @@ final class RoomDeveloperModel {
         resourceProgress = "Stopping…"
     }
     private func persist() { if let data = try? JSONEncoder().encode(records) { defaults.set(data, forKey: key) } }
+
+    /// Use only locations from this Developer scan. Keep the original bookmark
+    /// alive during each read, and require the same approval at completion.
+    func buildApprovals(for scope: DeveloperBuildScope) -> [RoomAccessFolder]? {
+        guard !isScanning, !isChoosingFolder, buildFoldersState != .stopped,
+              buildProjects.contains(where: { $0.path == scope.project.path }) else { return nil }
+        let tools = buildTools
+        guard scope.shared.allSatisfy({ url in tools.contains { !$0.xcode && $0.url.path == url.path } }),
+              scope.derivedData.allSatisfy({ url in tools.contains { $0.xcode && $0.url.path == url.path } })
+        else { return nil }
+        var grants: [RoomAccessFolder] = []
+        for url in scope.roots {
+            guard !isSkipped(url) else { return nil }
+            if let grant = grant(containing: url) {
+                if !grants.contains(grant) { grants.append(grant) }
+            } else {
+                #if ROOM_APP_STORE
+                return nil
+                #else
+                guard let home = searchableHome, RoomFileAccess.contains(parent: home, child: url) else { return nil }
+                #endif
+            }
+        }
+        return grants
+    }
 }
 
 extension RoomLeftItem {
@@ -835,7 +1026,7 @@ struct RoomGradleVersionGroup: Identifiable {
 }
 
 enum RoomDeveloperPresentation {
-    static func sum(_ bytes: [Int64]) -> Int64 {
+    nonisolated static func sum(_ bytes: [Int64]) -> Int64 {
         bytes.reduce(0) { result, value in
             let addition = result.addingReportingOverflow(max(0, value))
             return addition.overflow ? Int64.max : addition.partialValue

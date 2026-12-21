@@ -11,6 +11,8 @@ struct RoomFolderDetails: View {
     /// What would be lost with the folder, or nil where Room has no folder to judge it by.
     var loss: RoomLossLabel? = nil
     var showsReclaim = false
+    var subject: FolderSubject?
+    var hold: RoomFoundHold?
 
     @Environment(\.roomHide) private var hide
 
@@ -27,22 +29,27 @@ struct RoomFolderDetails: View {
                         Text(explanation).foregroundStyle(RoomTokens.Ink.secondary)
                     }
                 }
-                if let loss {
+                if let hold {
+                    Text("Why it stays").fontWeight(.semibold).accessibilityAddTraits(.isHeader)
+                    Text(hold.line)
+                } else if let loss {
                     Text("If it goes").fontWeight(.semibold).accessibilityAddTraits(.isHeader)
                     Text(loss.line)
                 }
-                if showsReclaim { RoomReclaimNote(url: item.url) }
+                if showsReclaim && hold == nil { RoomReclaimNote(url: item.url) }
                 Text(Self.facts(item, now: Date())).foregroundStyle(RoomTokens.Ink.secondary)
                 Text(Self.path(item.url)).font(RoomTokens.Typography.caption.monospaced())
                     .foregroundStyle(RoomTokens.Ink.secondary)
                     .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
                 Divider()
-                Text(item.reason ?? "Room leaves it where it is.")
-                Text(RoomCachesLeftCopy.source(
-                    fromModel: description?.fromModel == true,
-                    described: described?.formatted(date: .abbreviated, time: .omitted)))
-                    .foregroundStyle(RoomTokens.Ink.tertiary)
-                RoomFolderActions(url: item.url)
+                if hold == nil && !showsReclaim { Text(item.reason ?? "Room leaves it where it is.") }
+                if description != nil {
+                    Text(RoomCachesLeftCopy.source(
+                        fromModel: description?.fromModel == true,
+                        described: described?.formatted(date: .abbreviated, time: .omitted)))
+                        .foregroundStyle(RoomTokens.Ink.tertiary)
+                }
+                if hold != .changed { RoomFolderActions(url: item.url, subject: subject) }
             }
         }
         .font(RoomTokens.Typography.caption)

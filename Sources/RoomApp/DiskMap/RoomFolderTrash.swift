@@ -80,6 +80,8 @@ final class RoomFolderTrashModel {
         var dropped: [String] = []
         /// nil for Disk Map folders; "developer" for project build folders.
         var origin: String?
+        /// Display only. Moves and receipts always use the original requests.
+        var copyLabels: [URL: String] = [:]
         var isBuildFolders: Bool { origin == Self.developer }
         /// Folders Clean Up sorted into a group and the person ticked there.
         var isFound: Bool { origin == Self.found }
@@ -124,8 +126,8 @@ final class RoomFolderTrashModel {
     }
 
     private(set) var receipts: [FolderTrashReceipt] = []
-    private(set) var standings: [UUID: RoomTrashObservation] = [:]
-    private var recovery: [UUID: [String: RoomRestoreState]] = [:]
+    private(set) var activity: [RoomActivity] = []
+    @ObservationIgnored private var historyRevision: UInt64 = 0
     private(set) var isMoving = false
     private(set) var lastMovedID: UUID?
     private(set) var message: String?
@@ -147,31 +149,58 @@ final class RoomFolderTrashModel {
         engine = FolderTrashEngine(home: home, directory: receipts, records: records, trash: trash)
     }
 
-    #if DEBUG
-    /// Screenshot fixture only.
-    static var debugInjected: RoomFolderTrashModel?
-    #endif
-
     func load() async {
-        let history = await engine.history()
-        guard !Task.isCancelled else { return }
-        receipts = history
+        guard !isMoving else { return }
         await look()
     }
 
-    /// Looks at what is still in Trash.
+    /// Publish the same snapshot for the timeline, the dock and the next restore.
     func look() async {
-        guard Self.isAvailable, !receipts.isEmpty else { return }
-        let seen = await engine.standings()
-        var options: [UUID: [String: RoomRestoreState]] = [:]
-        for receipt in receipts where receipt.canRestore {
-            options[receipt.id] = await engine.recoveryOptions(receipt)
-        }
-        if options != recovery { recovery = options }
-        if seen != standings { standings = seen }
+        guard Self.isAvailable, !Task.isCancelled || isMoving else { return }
+        historyRevision &+= 1
+        let revision = historyRevision
+        let history = await engine.history()
+        guard revision == historyRevision else { return }
+        let rows = await Self.present(history, engine: engine)
+        guard revision == historyRevision, !Task.isCancelled || isMoving else { return }
+        if history != receipts { receipts = history }
+        if rows != activity { activity = rows }
     }
 
     var canMove: Bool { Self.isAvailable && !isMoving && !otherCleanupBusy() }
+
+    #if !ROOM_APP_STORE
+    nonisolated var copySharing: CopySharing { CopySharing(home: home, records: records) }
+    /// A comparison made from Clean Up can invalidate one open in Developer, and vice versa.
+    private(set) var sharingRevision = UUID()
+
+    private static var clearedInterruptedShares = false
+
+    /// Once a launch: a share a crash cut short left a hidden copy beside the file. It goes only when identical
+    /// to the file at the path. The journal skips shares of any Room still running, this one included.
+    func clearInterruptedShares() async {
+        guard !Self.clearedInterruptedShares else { return }
+        Self.clearedInterruptedShares = true
+        let journal = copySharing.journal
+        let kept = await Task.detached(priority: .utility) { journal.sweep() }.value
+        RoomInterruptedShares.shared.kept = kept
+    }
+
+    /// Reserve the same cleanup slot as a move, without creating a Trash receipt.
+    func share(_ plan: CopySharePlan, selected: Set<URL>, protected: [RoomProtectionPath],
+               progress: (@Sendable (Int) -> Void)? = nil) async -> CopyShareResult? {
+        guard canMove else { return nil }
+        isMoving = true
+        defer { isMoving = false }
+        let rules = (ignoreStore?.rules ?? []).map { RoomProtectionPath($0.path) }
+        let result = await copySharing.share(plan, selected: selected, protecting: protected + rules, progress: progress)
+        if result.shared > 0 || result.recovery != nil {
+            sharingRevision = UUID()
+            await RoomReclaimCache.shared.clear()
+        }
+        return result
+    }
+    #endif
 
     nonisolated func protection(for url: URL?) -> FolderProtection? {
         guard Self.isAvailable else { return .unverified }
@@ -189,50 +218,69 @@ final class RoomFolderTrashModel {
         return Task.isCancelled ? [] : found
     }
 
-    /// Builds the review from ticked rooms, capturing each folder's identity now; rooms Room cannot verify drop out.
-    nonisolated func review(_ rooms: [(url: URL, name: String, bytes: Int64)], stamps: [String: FolderTrashStamp] = [:]) -> Review? {
+    private nonisolated struct ReviewEntry {
+        let url: URL
+        let name: String
+        let bytes: Int64
+        var offer: FolderOffer?
+        var category: FolderCategory?
+        var selectable = true
+        var identity: FileIdentity?
+        var stamp: FolderTrashStamp?
+    }
+
+    /// Disk Map gets its identity at review. Clean Up brings the scan's original
+    /// identity. Sort brings the observation behind the card the person saw.
+    private nonisolated func review(entries: [ReviewEntry], origin: String? = nil,
+                                    sorted: [String: FolderTrashStamp] = [:]) -> Review? {
         var requests: [FolderTrashRequest] = []
         var names: [String] = []
         var dropped: [String] = []
-        for room in rooms {
+        let counts = Dictionary(entries.map { ($0.url.standardizedFileURL.path, 1) }, uniquingKeysWith: +)
+        for entry in entries {
             guard !Task.isCancelled else { return nil }
-            let stamp = stamps[room.url.standardizedFileURL.path]
-            let identity = stamp.map { (device: $0.device, inode: $0.inode) } ?? FolderTrashEngine.identity(of: room.url)
-            guard protection(for: room.url) == nil, let identity else {
-                dropped.append(room.name)
+            let path = entry.url.standardizedFileURL.path
+            let card = sorted[path]
+            let identity = card.map { (device: $0.device, inode: $0.inode) } ?? FolderTrashEngine.identity(of: entry.url)
+            guard entry.selectable, counts[path] == 1, protection(for: entry.url) == nil, let identity else {
+                dropped.append(entry.name)
                 continue
             }
-            requests.append(FolderTrashRequest(url: room.url, bytes: room.bytes, device: identity.device,
-                                               inode: identity.inode, expectedStamp: stamp))
-            names.append(room.name)
+            let stamp = entry.stamp ?? card
+            var scanned = entry.identity
+            if entry.identity != nil || entry.stamp != nil {
+                guard let root = FileIdentity.scanRoot(entry.url), root.device == identity.device, root.inode == identity.inode,
+                      entry.identity.map({ $0 == root }) != false, entry.stamp?.matchesRoot(root) != false else {
+                    dropped.append(entry.name)
+                    continue
+                }
+                scanned = root
+            }
+            var request = FolderTrashRequest(url: entry.url, bytes: entry.bytes, device: identity.device, inode: identity.inode,
+                                             offer: entry.offer, expectedStamp: stamp)
+            request.scannedIdentity = scanned
+            request.chosenCategory = entry.category
+            requests.append(request)
+            names.append(entry.name)
         }
-        return requests.isEmpty ? nil : Review(requests: requests, names: names, dropped: dropped)
+        return requests.isEmpty ? nil : Review(requests: requests, names: names, dropped: dropped, origin: origin)
     }
 
-    /// Builds the review for what was ticked in the sorted groups: checked like anything chosen on the Disk Map, and
-    /// each is looked at again at the move for what made Room offer it.
+    nonisolated func review(_ rooms: [(url: URL, name: String, bytes: Int64)]) -> Review? {
+        review(entries: rooms.map { ReviewEntry(url: $0.url, name: $0.name, bytes: $0.bytes) })
+    }
+
     nonisolated func review(found rows: [RoomFoundRow], stamps: [String: FolderTrashStamp] = [:]) -> Review? {
-        guard var found = review(rows.map { (url: $0.item.url, name: $0.item.name, bytes: $0.item.bytes) }, stamps: stamps) else { return nil }
-        let offers = Dictionary(rows.map { row -> (String, FolderOffer) in
-            (row.item.url.path, row.category == .installers ? .installer : .folder(row.item.place))
-        }, uniquingKeysWith: { first, _ in first })
-        found.origin = Review.found
-        found.requests = found.requests.map { request in
-            FolderTrashRequest(url: request.url, bytes: request.bytes, device: request.device, inode: request.inode,
-                               accepted: request.accepted, offer: offers[request.url.path], expectedStamp: request.expectedStamp)
-        }
-        return found
+        review(entries: rows.map {
+            ReviewEntry(url: $0.item.url, name: $0.item.name, bytes: $0.item.bytes, offer: $0.offer,
+                        category: $0.category, selectable: $0.tickable, identity: $0.item.scannedIdentity, stamp: $0.item.stamp)
+        }, origin: Review.found, sorted: stamps)
     }
 
-    /// Builds the review for the person's own big files and folders. Each must still be untouched when it moves.
     nonisolated func review(untouched items: [UntouchedItem], stamps: [String: FolderTrashStamp] = [:]) -> Review? {
-        guard var own = review(items.map { (url: $0.url, name: $0.url.lastPathComponent, bytes: $0.bytes) }, stamps: stamps) else { return nil }
-        own.origin = Review.cleanUp
-        own.requests = own.requests.map {
-            FolderTrashRequest(url: $0.url, bytes: $0.bytes, device: $0.device, inode: $0.inode,
-                               accepted: $0.accepted, offer: .untouched, expectedStamp: $0.expectedStamp)
-        }
-        return own
+        review(entries: items.map {
+            ReviewEntry(url: $0.url, name: $0.url.lastPathComponent, bytes: $0.bytes, offer: .untouched, stamp: $0.stamp)
+        }, origin: Review.cleanUp, sorted: stamps)
     }
 
     /// Where the folders still in Trash came from.
@@ -267,7 +315,8 @@ final class RoomFolderTrashModel {
         }
         if let rules = ignoreStore?.rules,
            review.requests.contains(where: {
-               ($0.project != nil || review.origin == "copies") && RoomIgnoreFilter.keeps(path: $0.url.path, rules: rules)
+               ($0.offer != nil || $0.project != nil || review.origin == "copies")
+                   && RoomIgnoreFilter.keeps(path: $0.url.path, rules: rules)
            }) {
             message = "Your exclusions changed. Review the selection again."
             return nil
@@ -306,20 +355,25 @@ final class RoomFolderTrashModel {
     }
 
     /// What left its place and Room can't put back, or nil.
-    static func stranded(_ receipt: FolderTrashReceipt) -> String? {
+    nonisolated static func stranded(_ receipt: FolderTrashReceipt) -> String? {
         receipt.items.first { $0.status == .trashed && $0.trashPath == nil }?.message
     }
 
     /// Restores and says what happened: "Put back", or how many came back and why the rest stayed.
     @discardableResult
     func restore(_ id: UUID) async -> String {
-        guard Self.isAvailable, !isMoving, !otherCleanupBusy() else { return "Room is busy. Try again in a moment." }
+        guard let plan = activity.first(where: { $0.id == id })?.restorePlan,
+              let updated = await restore(plan) else { return "Room couldn’t put these items back. Check History." }
+        return Self.restoreOutcome(updated)
+    }
+
+    func restore(_ plan: RoomRestorePlan) async -> FolderTrashReceipt? {
+        guard canMove, owns(plan.id), case .folders(let items) = plan.items, !items.isEmpty else { return nil }
         isMoving = true
         defer { isMoving = false }
-        guard let updated = await engine.restore(receiptID: id) else { return "Room could not read this receipt." }
-        if let index = receipts.firstIndex(where: { $0.id == id }) { receipts[index] = updated }
+        let updated = await engine.restore(receiptID: plan.id, scope: .only(items))
         await look()
-        return Self.restoreOutcome(updated)
+        return updated
     }
 
     static func restoreOutcome(_ receipt: FolderTrashReceipt) -> String {
@@ -330,28 +384,35 @@ final class RoomFolderTrashModel {
         return "\(back) of \(moved.count) put back. \(reason)"
     }
 
-    /// History shows folder receipts beside cache receipts.
-    var activity: [RoomActivity] {
-        // Only folders that actually moved count; a receipt where nothing moved is not shown as space made.
-        receipts.filter { $0.movedCount > 0 }.map { receipt in
-            RoomActivity(id: receipt.id, date: receipt.date, bytes: receipt.movedBytes,
-                         itemCount: receipt.movedCount, restoredCount: receipt.restoredCount, errorCount: receipt.failedCount,
-                         canRestore: receipt.canRestore, stranded: Self.stranded(receipt),
-                         seen: standings[receipt.id],
-                         title: Self.activityTitle(receipt), namesFiles: receipt.origin != Review.developer,
-                         details: receipt.items.filter { $0.status == .trashed || $0.status == .restored }.map { item in
-                             RoomActivityItem(id: UUID(), name: (item.originalPath as NSString).lastPathComponent,
-                                              path: item.originalPath, message: item.message ?? "", isRestored: item.status == .restored,
-                                              canRestore: item.status == .trashed && item.trashPath != nil, bytes: item.bytes,
-                                              source: receipt.origin ?? "diskMap", device: item.device,
-                                              restoreState: recovery[receipt.id]?[item.originalPath])
-                         })
+    /// Build the file list once per observation, away from the window's main thread.
+    @concurrent private static func present(_ records: [FolderTrashReceipt], engine: FolderTrashEngine) async -> [RoomActivity] {
+        var rows: [RoomActivity] = []
+        for receipt in records where receipt.movedCount > 0 {
+            let recovery = receipt.canRestore ? await engine.recoveryOptions(receipt) : [:]
+            let details = receipt.items.compactMap { item -> RoomActivityItem? in
+                guard item.status == .trashed || item.status == .restored else { return nil }
+                return RoomActivityItem(name: (item.originalPath as NSString).lastPathComponent,
+                    path: item.originalPath, message: item.message ?? "", isRestored: item.status == .restored,
+                    canRestore: item.status == .trashed && item.trashPath != nil, bytes: item.bytes,
+                    source: receipt.origin ?? "diskMap", device: item.device, restoreState: recovery[item.originalPath])
+            }
+            rows.append(RoomActivity(id: receipt.id, date: receipt.date, bytes: receipt.movedBytes,
+                itemCount: details.count, restoredCount: receipt.restoredCount, errorCount: receipt.failedCount,
+                canRestore: receipt.canRestore, stranded: stranded(receipt), seen: FolderTrashEngine.observation(receipt),
+                title: activityTitle(receipt), namesFiles: receipt.origin != Review.developer,
+                details: details, originals: .folders(receipt.items)))
         }
+        return rows
+    }
+
+    func verifiedTrashURL(receiptID: UUID, item: FolderTrashItem) async -> URL? {
+        guard Self.isAvailable, owns(receiptID), !isMoving else { return nil }
+        return await engine.verifiedTrashURL(receiptID: receiptID, item: item)
     }
 
     func owns(_ id: UUID) -> Bool { receipts.contains { $0.id == id } }
 
-    static func activityTitle(_ receipt: FolderTrashReceipt) -> String {
+    nonisolated static func activityTitle(_ receipt: FolderTrashReceipt) -> String {
         let count = receipt.movedCount
         // Build folders share a handful of names, so those say nothing.
         if receipt.origin == Review.developer { return count == 1 ? "1 build folder" : "\(count) build folders" }
@@ -359,3 +420,26 @@ final class RoomFolderTrashModel {
         return RoomReceiptName.make(moved.map { (name: ($0.originalPath as NSString).lastPathComponent, bytes: $0.bytes) }) ?? ""
     }
 }
+
+#if !ROOM_APP_STORE
+/// Copies an interrupted share left that differ from the file at their path. Room keeps them and says so,
+/// since either one could be the version the person wants.
+@Observable @MainActor
+final class RoomInterruptedShares {
+    static let shared = RoomInterruptedShares()
+    var kept: [URL] = []
+
+    /// The files to show in Finder: what each kept folder still holds.
+    var files: [URL] {
+        kept.flatMap { folder in
+            (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        }
+    }
+
+    /// Once the person has dealt with a copy, the note goes.
+    func prune() {
+        let left = kept.filter { FileManager.default.fileExists(atPath: $0.path) }
+        if left != kept { kept = left }
+    }
+}
+#endif

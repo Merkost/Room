@@ -28,11 +28,12 @@ public enum FolderProtection: Equatable, Sendable {
 /// Something a person should hear before a file or folder moves. Disk Map moves it only once each one is accepted.
 public enum FolderCaution: String, Codable, Sendable, CaseIterable {
     // The order they are read in, the costliest mistake first.
-    case secrets, synced, holdsLibrary, package, library, hidden, unread
+    case secrets, savedWork, synced, holdsLibrary, package, library, hidden, unread
 
     public var sentence: String {
         switch self {
         case .secrets: "Holds keys or passwords. Losing them can lock you out"
+        case .savedWork: "May contain your only copy of a backup or saved work"
         case .synced: "Synced, so it also leaves your other devices"
         case .holdsLibrary: "Holds a photo, music or project library"
         case .package: "Part of an app or a library, which may stop working"
@@ -76,6 +77,15 @@ public nonisolated struct FolderTrashStamp: Codable, Equatable, Sendable {
     public let changedAt: Time
     public let isDirectory: Bool
 
+    /// A quick check before Review. A directory stamp can be newer than its
+    /// root because it includes descendants. The full tree is checked at move.
+    package func matchesRoot(_ root: FileIdentity) -> Bool {
+        let modified = Time(seconds: Int(root.modifiedSeconds), nanoseconds: Int(root.modifiedNanoseconds))
+        let changed = Time(seconds: Int(root.changedSeconds), nanoseconds: Int(root.changedNanoseconds))
+        return root.device == device && root.inode == inode && (root.mode & S_IFMT == S_IFDIR) == isDirectory
+            && modifiedAt == modified && (isDirectory ? changed <= changedAt : changed == changedAt)
+    }
+
     public init(device: UInt64, inode: UInt64, modifiedAt: Time, changedAt: Time, isDirectory: Bool) {
         self.device = device
         self.inode = inode
@@ -98,6 +108,9 @@ public struct FolderTrashRequest: Equatable, Sendable {
     /// Set when Room offered the tick. Accepting a caution never accepts that the offer no longer holds.
     public let offer: FolderOffer?
     public let expectedStamp: FolderTrashStamp?
+    /// A measured Clean Up entry must still be the one seen at scan time.
+    package var scannedIdentity: FileIdentity?
+    package var chosenCategory: FolderCategory?
     #if !ROOM_APP_STORE
     package var copyKeeper: ExactCopyFile?
     #endif
@@ -120,6 +133,7 @@ public struct FolderTrashItem: Codable, Equatable, Sendable {
     /// Optional on receipts saved by earlier versions.
     package var parentInode: UInt64?
     package var trashModified: FolderTrashStamp.Time?
+    package var trashParentInode: UInt64?
 }
 
 /// A receipt for folders moved from the Disk Map. Saved before anything moves; Restore reads it back.
@@ -159,9 +173,9 @@ public actor FolderTrashEngine {
     /// Room's own folder: it, what is in it and what holds it never move.
     private let records: URL
     private let trash: @Sendable (URL) throws -> URL
+    private let usesSystemTrash: Bool
     private let now: @Sendable () -> Date
-    /// Receipts from this launch, so Restore works even when a write failed.
-    private var recent: [UUID: FolderTrashReceipt] = [:]
+    private static let session = RoomReceiptSession<FolderTrashReceipt>()
 
     public init(home: URL = FileManager.default.homeDirectoryForCurrentUser, directory: URL, records: URL? = nil,
                 trash: (@Sendable (URL) throws -> URL)? = nil, now: @escaping @Sendable () -> Date = Date.init) {
@@ -169,6 +183,7 @@ public actor FolderTrashEngine {
         self.home = home.standardizedFileURL.resolvingSymlinksInPath()
         self.directory = directory
         self.records = (records ?? directory).standardizedFileURL.resolvingSymlinksInPath()
+        self.usesSystemTrash = trash == nil
         self.trash = trash ?? { url in
             var result: NSURL?
             try FileManager.default.trashItem(at: url, resultingItemURL: &result)
@@ -182,8 +197,6 @@ public actor FolderTrashEngine {
     /// The most items Room looks through before it says it could not read everything.
     public static let walkLimit = 400_000
     private static let secretFolders: Set<String> = [".ssh", ".gnupg", ".aws", ".kube"]
-    private static let secretNames: Set<String> = [".ssh", ".gnupg", "id_rsa", "id_ed25519", "id_ecdsa"]
-    private static let secretExtensions: Set<String> = ["kdbx", "keychain", "keychain-db", "p12", "agilekeychain", "opvault"]
     /// How bundle identifiers start.
     private static let identifierRoots: Set<String> = ["com", "org", "net", "io", "co", "me", "dev", "app", "ai", "de",
                                                        "uk", "eu", "us", "jp", "cn", "fr", "ru", "ch", "nl", "se", "au"]
@@ -243,8 +256,9 @@ public actor FolderTrashEngine {
         let librarySection = first == "library" && inside.count > 1 ? inside[1] : nil
         var found: Set<FolderCaution> = []
         if librarySection != nil { found.insert(.library) }
-        if secretFolders.contains(first) || librarySection == "keychains" || isSecret(inside.last ?? "") {
-            found.insert(.secrets)
+        if secretFolders.contains(first) || librarySection == "keychains" { found.insert(.secrets) }
+        for name in inside {
+            if let caution = personalCaution(lowercased: name) { found.insert(caution) }
         }
         if inside.dropLast().contains(where: { libraryExtensions.contains(($0 as NSString).pathExtension) }) {
             found.insert(.holdsLibrary)
@@ -256,10 +270,11 @@ public actor FolderTrashEngine {
         return found
     }
 
-    /// A key or a password store by its name, wherever it sits.
-    private nonisolated static func isSecret(_ name: String) -> Bool {
-        let name = name.lowercased()
-        return secretNames.contains(name) || secretExtensions.contains((name as NSString).pathExtension)
+    /// Use the same whole-name and extension checks as the automatic suggestions.
+    private nonisolated static func personalCaution(lowercased name: String) -> FolderCaution? {
+        let ext = (name as NSString).pathExtension
+        if PersonalFile.isCredential(lowercased: name, suffix: ext) { return .secrets }
+        return PersonalFile.isSavedWork(lowercased: name, suffix: ext) ? .savedWork : nil
     }
 
     /// A picker can start below the package itself, outside an enumerator's descendant checks.
@@ -322,7 +337,7 @@ public actor FolderTrashEngine {
                 walker.skipDescendants()
             }
             if Self.libraryExtensions.contains(item.pathExtension.lowercased()) { found.insert(.holdsLibrary) }
-            if Self.isSecret(item.lastPathComponent) { found.insert(.secrets) }
+            if let caution = Self.personalCaution(lowercased: item.lastPathComponent.lowercased()) { found.insert(caution) }
         }
         if unread { found.insert(.unread) }
         return found
@@ -342,7 +357,7 @@ public actor FolderTrashEngine {
         guard lstat(url.path, &info) == 0, [S_IFDIR, S_IFREG].contains(info.st_mode & S_IFMT) else { return nil }
         var parent = stat()
         guard lstat(url.deletingLastPathComponent().path, &parent) == 0, parent.st_dev == info.st_dev else { return nil }
-        return (UInt64(info.st_dev), UInt64(info.st_ino))
+        return (UInt64(UInt32(bitPattern: info.st_dev)), UInt64(info.st_ino))
     }
 
     /// Metadata only. A bounded walk can spot edits inside a folder even when the folder's own date did not change.
@@ -399,7 +414,9 @@ public actor FolderTrashEngine {
         if let offering {
             switch offering {
             case .untouched where UntouchedFinder.isKept(path.lastPathComponent): return nil
-            case .installer where !OldInstallerFinder.extensions.contains(path.pathExtension.lowercased()): return nil
+            case .installer:
+                guard OldInstallerFinder.extensions.contains(path.pathExtension.lowercased()),
+                      !UntouchedFinder.isKept(path.deletingLastPathComponent().lastPathComponent) else { return nil }
             default: break
             }
             if !directory || offering == .installer { newest = max(newest, fileDate(info.st_mtimespec)) }
@@ -430,6 +447,8 @@ public actor FolderTrashEngine {
                         let name = url.lastPathComponent
                         guard !UntouchedFinder.isProjectSign(name), !UntouchedFinder.isKept(name) else { return nil }
                         if UntouchedFinder.ignoredNames.contains(name.lowercased()) { continue }
+                    } else if PersonalFile.keepsFromAgeSuggestions(url.lastPathComponent) {
+                        return nil
                     }
                     if type == S_IFREG {
                         files += 1
@@ -448,7 +467,7 @@ public actor FolderTrashEngine {
                   after.st_flags & UInt32(SF_DATALESS) == 0,
                   stampTime(after.st_ctimespec) == stampTime(info.st_ctimespec) else { return nil }
         }
-        let stamp = FolderTrashStamp(device: UInt64(info.st_dev), inode: UInt64(info.st_ino), modifiedAt: modified,
+        let stamp = FolderTrashStamp(device: UInt64(UInt32(bitPattern: info.st_dev)), inode: UInt64(info.st_ino), modifiedAt: modified,
                                     changedAt: max(changed, latestChildChange ?? changed), isDirectory: directory)
         return Observation(stamp: stamp, bytes: bytes, files: files, newest: newest, latestChildChange: latestChildChange)
     }
@@ -493,6 +512,9 @@ public actor FolderTrashEngine {
             FolderTrashItem(originalPath: $0.url.standardizedFileURL.path, trashPath: nil, bytes: $0.bytes,
                             device: $0.device, inode: $0.inode, status: .pending, message: nil)
         }, origin: origin)
+        let id = receipt.id
+        guard Self.session.begin(id) else { throw FolderTrashError.receiptNotSaved }
+        defer { Self.session.end(id) }
         // The receipt exists before anything moves, so an interrupted move can still be traced. No receipt, no move.
         do { try save(receipt) } catch { throw FolderTrashError.receiptNotSaved }
         #if !ROOM_APP_STORE
@@ -532,6 +554,7 @@ public actor FolderTrashEngine {
             do {
                 receipt.items[index].parentInode = Self.identity(of: url.deletingLastPathComponent())?.inode
                 let destination = try trash(url)
+                receipt.items[index].trashParentInode = Reclaim.rootStatus(destination.deletingLastPathComponent().roomWithoutSystemAliases)?.st_ino
                 receipt.items[index].trashModified = readSortStat(destination.path).map { Self.stampTime($0.st_mtimespec) }
                 receipt.items[index].trashPath = destination.path
                 receipt.items[index].status = .trashed
@@ -544,26 +567,51 @@ public actor FolderTrashEngine {
             }
             do { try save(receipt) } catch { receipt.receiptWriteFailed = true }
         }
-        do { try save(receipt) } catch { receipt.receiptWriteFailed = true }
-        recent[receipt.id] = receipt
-        return receipt
+        return finish(receipt)
     }
 
     /// Puts trashed folders back when the Trash item is still the same folder and nothing has taken its place.
     package func recoveryOptions(_ receipt: FolderTrashReceipt) -> [String: RoomRestoreState] {
         var result: [String: RoomRestoreState] = [:]
         for item in receipt.items where item.status == .trashed {
-            result[item.originalPath] = recoveryOption(item)
+            if Task.isCancelled { break }
+            result[item.originalPath] = recoveryOption(item).observing(
+                item.trashPath.map { Self.presence(item, trashPath: $0) } ?? .unobservable)
         }
         return result
     }
 
+    private func currentReceipt(_ id: UUID) -> FolderTrashReceipt? {
+        Self.session.unsaved(in: directory)[id] ?? load(id).map(Self.interrupted)
+    }
+
+    package func verifiedTrashURL(receiptID: UUID, item: FolderTrashItem) -> URL? {
+        guard !Task.isCancelled, !Self.session.isWriting(receiptID), let receipt = currentReceipt(receiptID),
+              RoomRestoreScope.only([item]).indices(in: receipt.items, key: \.originalPath, path: \.originalPath,
+                                                     status: \.status) != nil else { return nil }
+        return verifiedSource(item)
+    }
+
+    private func verifiedSource(_ item: FolderTrashItem) -> URL? {
+        guard let path = item.trashPath, path.hasPrefix("/"), !path.utf8.contains(0) else { return nil }
+        let url = URL(fileURLWithPath: path, isDirectory: false)
+        guard url.roomLexicallyNormalized.path == path else { return nil }
+        if usesSystemTrash {
+            let bin = home.appendingPathComponent(".Trash", isDirectory: true).roomWithoutSystemAliases
+            guard url.deletingLastPathComponent().roomWithoutSystemAliases.path == bin.path else { return nil }
+        }
+        let source = RoomRestoreSource(url: url, device: item.device, inode: item.inode, parentInode: item.trashParentInode)
+        return source.verified { Self.matchesModification(item, $0) } ? url : nil
+    }
+
+    private nonisolated static func matchesModification(_ item: FolderTrashItem, _ info: stat) -> Bool {
+        item.trashModified.map { stampTime(info.st_mtimespec) == $0 } != false
+    }
+
     private func recoveryOption(_ item: FolderTrashItem) -> RoomRestoreState {
-        guard let trash = item.trashPath,
-              let info = readSortStat(trash), info.st_ino == item.inode, UInt64(UInt32(bitPattern: info.st_dev)) == item.device,
-              info.st_mode & S_IFMT != S_IFLNK, info.st_flags & UInt32(SF_DATALESS) == 0,
-              item.trashModified.map({ Self.stampTime(info.st_mtimespec) == $0 }) != false else { return .unavailable }
-        let destination = URL(fileURLWithPath: item.originalPath)
+        guard verifiedSource(item) != nil, item.originalPath.hasPrefix("/"), !item.originalPath.utf8.contains(0) else { return .unavailable }
+        let destination = URL(fileURLWithPath: item.originalPath, isDirectory: false)
+        guard destination.roomLexicallyNormalized.path == item.originalPath else { return .unavailable }
         let parent = destination.deletingLastPathComponent().standardizedFileURL
         guard parent.resolvingSymlinksInPath().path == parent.path, Self.protection(for: parent, home: home) != .outsideHome,
               let current = readSortStat(parent.path), current.st_mode & S_IFMT == S_IFDIR,
@@ -574,13 +622,18 @@ public actor FolderTrashEngine {
         return errno == ENOENT ? .ready : .unavailable
     }
 
-    public func restore(receiptID: UUID) -> FolderTrashReceipt? {
-        guard var receipt = recent[receiptID] ?? load(receiptID).map(Self.interrupted) else { return nil }
-        for index in receipt.items.indices where receipt.items[index].status == .trashed {
+    public func restore(receiptID: UUID, scope: RoomRestoreScope<FolderTrashItem> = .all) -> FolderTrashReceipt? {
+        guard Self.session.begin(receiptID) else { return nil }
+        defer { Self.session.end(receiptID) }
+        guard var receipt = currentReceipt(receiptID),
+              let indices = scope.indices(in: receipt.items, key: \.originalPath, path: \.originalPath, status: \.status)
+        else { return nil }
+        for index in indices {
+            if Task.isCancelled { break }
             let item = receipt.items[index]
             guard let trashPath = item.trashPath else { continue }
-            let source = URL(fileURLWithPath: trashPath)
-            let destination = URL(fileURLWithPath: item.originalPath)
+            let source = URL(fileURLWithPath: trashPath, isDirectory: false)
+            let destination = URL(fileURLWithPath: item.originalPath, isDirectory: false)
             let option = recoveryOption(item)
             guard option == .ready else {
                 receipt.items[index].message = option == .occupied
@@ -588,35 +641,38 @@ public actor FolderTrashEngine {
                     : "The item or its original folder changed or is unavailable. Check Trash in Finder."
                 continue
             }
-            do {
-                try FileManager.default.moveItem(at: source, to: destination)
+            let location = RoomRestoreSource(url: source, device: item.device, inode: item.inode, parentInode: item.trashParentInode)
+            let outcome = location.restore(to: destination, parentInode: item.parentInode) { Self.matchesModification(item, $0) }
+            if outcome == .moved {
                 receipt.items[index].status = .restored
                 receipt.items[index].message = nil
-            } catch {
-                receipt.items[index].message = "Room could not put it back. It is still in Trash."
+            } else {
+                receipt.items[index].message = "Room could not put it back. Check Trash in Finder."
             }
         }
+        return finish(receipt)
+    }
+
+    private func finish(_ value: FolderTrashReceipt) -> FolderTrashReceipt {
+        var receipt = value
+        receipt.receiptWriteFailed = false
         do { try save(receipt) } catch { receipt.receiptWriteFailed = true }
-        recent[receipt.id] = receipt
+        Self.session.finish(receipt, in: directory, saved: !receipt.receiptWriteFailed)
         return receipt
     }
 
     public func history() -> [FolderTrashReceipt] {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-        let saved = files.filter { $0.pathExtension == "json" }
-            .compactMap { try? JSONDecoder().decode(FolderTrashReceipt.self, from: Data(contentsOf: $0)) }
-            .map(Self.interrupted)
-        let records = Dictionary(saved.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return records.merging(recent) { _, live in live }.values.sorted { $0.date > $1.date }
+        var records = Self.session.unsaved(in: directory)
+        for file in files where file.pathExtension == "json" {
+            guard let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent),
+                  records[id] == nil, let saved = load(id) else { continue }
+            records[id] = Self.interrupted(saved)
+        }
+        return records.values.filter { !Self.session.isWriting($0.id) }.sorted { $0.date > $1.date }
     }
 
-    /// Where each receipt's things are now. A receipt Room cannot be sure about is left out.
-    package func standings() -> [UUID: RoomTrashObservation] {
-        Dictionary(history().compactMap { receipt in Self.observation(receipt).map { (receipt.id, $0) } },
-                   uniquingKeysWith: { first, _ in first })
-    }
-
-    nonisolated static func observation(_ receipt: FolderTrashReceipt) -> RoomTrashObservation? {
+    package nonisolated static func observation(_ receipt: FolderTrashReceipt) -> RoomTrashObservation? {
         RoomTrashPresence.observation(receipt.items.compactMap { item in
             switch item.status {
             case .restored: return (item.bytes, .putBack)
@@ -627,13 +683,23 @@ public actor FolderTrashEngine {
     }
 
     private nonisolated static func presence(_ item: FolderTrashItem, trashPath: String) -> RoomTrashItemState {
-        switch RoomTrashProbe.stat(URL(fileURLWithPath: trashPath)) {
-        case .failed: return .unknown
-        case .object(let device, let inode, _) where device == item.device && inode == item.inode: return .present
-        case .object, .missing:
-            guard RoomTrashProbe.sameDisk(at: URL(fileURLWithPath: item.originalPath), device: item.device) else { return .unknown }
-            return isStillThere(item) ? .putBack : .gone
+        guard trashPath.hasPrefix("/"), !trashPath.utf8.contains(0) else { return .unknown }
+        let url = URL(fileURLWithPath: trashPath, isDirectory: false)
+        guard url.roomLexicallyNormalized.path == trashPath else { return .unknown }
+        let present: Bool? = Reclaim.withParent(of: url.roomWithoutSystemAliases) { parent, name in
+            guard RoomRestoreSource.matchesDirectory(parent, device: item.device, inode: item.trashParentInode) else { return nil }
+            var info = stat()
+            if fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) == 0 {
+                return info.st_ino == item.inode && UInt64(UInt32(bitPattern: info.st_dev)) == item.device
+            }
+            return errno == ENOENT ? false : nil
         }
+        guard let present else { return .unknown }
+        if present { return .present }
+        let original = URL(fileURLWithPath: item.originalPath, isDirectory: false)
+        guard RoomTrashProbe.sameDisk(at: original, device: item.device) else { return .unknown }
+        guard isStillThere(item) else { return .gone }
+        return FileIdentity.scanRoot(original)?.inode == item.inode ? .putBack : .unknown
     }
 
     /// An item still pending here was never answered for: Room quit during the move. Say what the disk shows.
@@ -686,7 +752,8 @@ public actor FolderTrashEngine {
         switch request.offer {
         case .folder(let place) where !stillOfferable(resolved, place: place):
             return "Something changed inside it since the check, so it stays."
-        case .installer where !OldInstallerFinder.isStillOld(resolved, now: now()):
+        // Stamped requests check the package's age and descendants with the stamp below.
+        case .installer where request.expectedStamp == nil && !OldInstallerFinder.isStillOld(resolved, now: now()):
             return "It changed since the check, so it stays."
         case .untouched where !UntouchedFinder.isStillUntouched(resolved, now: now()):
             return "Something in it changed since the check, so it stays."
@@ -701,6 +768,9 @@ public actor FolderTrashEngine {
             return "Room could not check this, so it stays."
         }
         guard identity.device == request.device, identity.inode == request.inode else { return "It changed since the review. It stays." }
+        if let scanned = request.scannedIdentity, FileIdentity.scanRoot(resolved) != scanned {
+            return "It changed since the check, so it stays."
+        }
         if let expected = request.expectedStamp {
             let offer: SortOffer?
             let minimumAge: TimeInterval
@@ -714,7 +784,10 @@ public actor FolderTrashEngine {
             guard let observation = Self.observe(resolved, offering: offer, olderThan: cutoff,
                                                  under: home, remaining: &remaining),
                   observation.stamp == expected
-            else { return "It changed since you sorted it. It stays." }
+            else {
+                return request.scannedIdentity != nil ? "It changed since the check, so it stays."
+                    : "It changed since you sorted it. It stays."
+            }
         }
         #if !ROOM_APP_STORE
         if request.copyKeeper != nil, !ExactCopyScanner.stillMatches(request) {
@@ -762,6 +835,9 @@ public actor FolderTrashEngine {
 
     private func load(_ id: UUID) -> FolderTrashReceipt? {
         let url = directory.appendingPathComponent(id.uuidString + ".json")
-        return (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(FolderTrashReceipt.self, from: $0) }
+        guard let info = readSortStat(url.path), info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
+              let data = try? Data(contentsOf: url), let receipt = try? JSONDecoder().decode(FolderTrashReceipt.self, from: data),
+              receipt.id == id else { return nil }
+        return receipt
     }
 }

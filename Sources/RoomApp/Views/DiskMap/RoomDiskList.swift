@@ -69,13 +69,23 @@ private struct RoomDiskListRow: View {
     let pin: (() -> Void)?
     @Environment(\.roomHide) private var hide
     @State private var hovering = false
+    @State private var inspection: CloudDownloadFinder.Inspection?
+    @State private var checking: CloudDownloadFinder.File?
+    @State private var changed = false
+    @State private var retry = 0
+    private struct Request: Equatable { let thing: RoomDiskThing; let retry: Int }
+    private var cloud: CloudDownloadStatus? { hide.isOn ? nil : inspection?.status }
     @FocusState private var previewFocused: Bool
+
+    /// iCloud status is text, so it reads the same without color and with VoiceOver.
+    private var meta: String? { changed && !hide.isOn ? "Download changed" : cloud?.words ?? thing.note }
+    private var metaMask: RoomMaskKind? { cloud == nil && thing.noteIsName ? .name : nil }
 
     var body: some View {
         let url = thing.isFolder ? nil : thing.url
         ZStack(alignment: .trailing) {
             Button(action: act) {
-                RoomEvidenceRow(name: thing.room.name, meta: thing.note, metaMask: thing.noteIsName ? .name : nil,
+                RoomEvidenceRow(name: thing.room.name, meta: meta, metaMask: metaMask,
                                 bytes: thing.room.bytes, showsBar: false) {
                     HStack(spacing: RoomTokens.Space.row) {
                         if thing.tickable {
@@ -90,10 +100,11 @@ private struct RoomDiskListRow: View {
             .buttonStyle(.plain)
             .focused($previewFocused)
             .disabled(covered)
-            .accessibilityLabel(hide.masksNow ? "Item, name hidden" : [thing.room.name, thing.note].compactMap { $0 }.joined(separator: ", "))
+            .accessibilityLabel(hide.masksNow ? ["Item, name hidden", cloud?.words].compactMap { $0 }.joined(separator: ", ")
+                                              : [thing.room.name, meta].compactMap { $0 }.joined(separator: ", "))
             .accessibilityValue(hide.masksNow ? "size hidden" : RoomFormat.gb(thing.room.bytes))
             .accessibilityAddTraits(on ? [.isSelected] : [])
-            .accessibilityHint(thing.tickable ? "" : thing.canStepInside ? "Opens it on the map" : "Shows it in Finder")
+            .accessibilityHint(thing.tickable || (hide.masksNow && !thing.canStepInside) ? "" : thing.canStepInside ? "Opens it on the map" : "Shows it in Finder")
             Button(action: reveal) {
                 Image(systemName: "magnifyingglass").font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
                     .frame(width: RoomTokens.Control.height, height: RoomTokens.Control.height)
@@ -114,7 +125,35 @@ private struct RoomDiskListRow: View {
         .roomQuickLook(url, focusedRow: { $previewFocused.wrappedValue }) {
             if thing.canStepInside { Button("Open", action: open) }
             Button("Show in Finder", action: reveal).disabled(hide.masksNow)
+            if let file = inspection?.download, file.url == url, !hide.isOn {
+                Button("Remove Download in Finder…") { checking = file }
+                    .disabled(checking != nil)
+                    .help("Finder shows the file. Control-click it and choose Remove Download. It stays in iCloud.")
+            } else if changed, !hide.isOn {
+                Button("Check iCloud status") { retry += 1 }
+            }
             if let pin, thing.canStepInside { Button("Pin", action: pin) }
+        }
+        .task(id: hide.isOn ? nil : Request(thing: thing, retry: retry)) {
+            checking = nil
+            inspection = nil
+            changed = false
+            guard let url, !hide.isOn else { return }
+            let result = await CloudDownloadFinder.inspect(url)
+            if !Task.isCancelled { inspection = result }
+        }
+        .task(id: checking) {
+            guard let file = checking else { return }
+            let outcome = await RoomCloudHandoff.open(file, allowed: {
+                !RoomHideControl.shared.state.isOn && !hide.isOn && checking == file && inspection?.download == file
+            }, reveal: { _ in reveal() })
+            guard !Task.isCancelled, checking == file else { return }
+            checking = nil
+            if outcome == .changed {
+                inspection = nil
+                changed = true
+                AccessibilityNotification.Announcement("Download changed. Check iCloud status again.").post()
+            }
         }
     }
 

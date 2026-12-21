@@ -147,38 +147,59 @@ struct RoomInsightsAccessTests {
 
 @Suite("Onboarding: Scan your home folder") @MainActor
 struct RoomOnboardingMapHomeTests {
-    private var home: URL {
-        get throws {
-            #if ROOM_APP_STORE
-            try #require(RoomStoreEnvironment.userHome)
-            #else
-            FileManager.default.homeDirectoryForCurrentUser
-            #endif
+    /// A made-up home and state folder, so nothing here reads or writes the real ones.
+    private struct Sandbox {
+        let root: URL
+        let home: URL
+        let state: URL
+
+        init(_ name: String) throws {
+            let made = FileManager.default.temporaryDirectory.appendingPathComponent(name, isDirectory: true)
+            try FileManager.default.createDirectory(at: made.appendingPathComponent("Home/Projects"), withIntermediateDirectories: true)
+            // The real path, as approved folders are kept: /private/var rather than its /var alias.
+            root = URL(fileURLWithPath: made.path.withCString { realpath($0, nil).map { String(cString: $0) } ?? made.path },
+                       isDirectory: true)
+            home = root.appendingPathComponent("Home", isDirectory: true)
+            state = root.appendingPathComponent("State", isDirectory: true)
+            try Data(repeating: 0x43, count: 4096).write(to: home.appendingPathComponent("Projects/first.bin"))
+        }
+
+        func remove() { try? FileManager.default.removeItem(at: root) }
+
+        @MainActor func model(access: RoomFileAccess, everything: Bool = false,
+                              picker: @escaping @MainActor (String, String, String, URL?) async -> URL?) -> RoomInsightsModel {
+            RoomInsightsModel(access: access, treeStore: RoomTreeStore(state: RoomStateStore(directory: state)),
+                folderPicker: picker, readsEverything: { everything }, capacityReader: { nil },
+                diskFallbackConfiguration: { _, root in CacheConfiguration(roots: [], homeDirectory: root) },
+                homeDirectory: home)
         }
     }
 
     @Test func selectingHomeStartsTheScanWithoutAskingAgain() async throws {
-        let home = try home
         // With Full Disk Access there is nothing to select.
         for everything in [false, true] {
             let suite = "RoomOnboardingMapHome-\(UUID().uuidString)"
             let defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
-            let state = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
+            let sandbox = try Sandbox(suite)
             defer {
                 defaults.removePersistentDomain(forName: roomTestSuite(suite))
-                try? FileManager.default.removeItem(at: state)
+                sandbox.remove()
             }
             let picks = DiskPickerCalls()
-            let insights = RoomInsightsModel(access: RoomFileAccess(defaults: defaults),
-                treeStore: RoomTreeStore(state: RoomStateStore(directory: state)),
-                folderPicker: { title, _, _, _ in picks.count += 1; picks.title = title; return home },
-                readsEverything: { everything })
+            let home = sandbox.home
+            let insights = sandbox.model(access: RoomFileAccess(defaults: defaults), everything: everything) { title, _, _, _ in
+                picks.count += 1
+                picks.title = title
+                return home
+            }
 
             insights.scanHome()
             #expect(await RoomTestWait.until { !insights.isChoosingDiskFolder })
             #expect(picks.count == (everything ? 0 : 1))
             #expect(everything || picks.title == "Select your home folder")
-            #expect(insights.isScanningDisk && insights.isMappingHome)
+            // A small made-up home can finish before this looks, so a finished map counts as started too.
+            #expect(insights.isScanningDisk || insights.diskReport != nil)
+            #expect(!insights.isScanningDisk || insights.isMappingHome)
             #expect(insights.requestedDestination == nil)
             insights.cancelDiskScan()
             #expect(await RoomTestWait.until(timeout: .seconds(10)) { !insights.isScanningDisk })
@@ -189,18 +210,22 @@ struct RoomOnboardingMapHomeTests {
     @Test func cancelledPickerStartsNothing() async throws {
         let suite = "RoomOnboardingMapHomeCancel-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
-        defer { defaults.removePersistentDomain(forName: roomTestSuite(suite)) }
+        let sandbox = try Sandbox(suite)
+        defer {
+            defaults.removePersistentDomain(forName: roomTestSuite(suite))
+            sandbox.remove()
+        }
         let access = RoomFileAccess(defaults: defaults)
         let picks = DiskPickerCalls()
-        let insights = RoomInsightsModel(access: access, folderPicker: { title, _, _, initial in
+        let insights = sandbox.model(access: access) { _, _, _, initial in
             picks.count += 1
             picks.title = initial?.path ?? ""
             return nil
-        })
+        }
 
         insights.scanHome()
         #expect(await RoomTestWait.until { picks.count == 1 && !insights.isChoosingDiskFolder })
-        #expect(picks.title == (try home).path)
+        #expect(picks.title == sandbox.home.path)
         #expect(access.folders.isEmpty && !insights.isScanningDisk && insights.diskReport == nil)
         #expect(insights.requestedDestination == nil)
     }
@@ -278,6 +303,85 @@ struct RoomHomeRescanTests {
         }
     }
 
+    @Test func scanAgainPreparesOnlyRepeatedLargeLocalMapsAndBacksOffAfterChurn() async throws {
+        let f = try HomeMapFixture()
+        defer { f.remove() }
+        let model = f.model()
+        try await f.mapHome(model)
+        #expect(model.rescanAction == .full && !model.offersQuickRefresh)
+        for index in 0..<16 {
+            let dir = f.projects.appendingPathComponent("Build-\(index)", isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+            for file in 0..<256 { try Data([1]).write(to: dir.appendingPathComponent("\(file).bin")) }
+        }
+        try await f.mapHome(model)
+        #expect(model.rescanAction == .full)
+        func repeatScan() async {
+            model.rescanDisk()
+            #expect(await RoomTestWait.until(timeout: .seconds(25)) { !model.isScanningDisk })
+            #expect(model.diskReport?.fileCount == 4_097)
+            #expect(model.diskMap.current?.isPartial == false)
+        }
+        await repeatScan()
+        #expect(model.rescanAction == .prepare && model.offersQuickRefresh)
+        await repeatScan()
+        #expect(model.quickRefreshReady && model.rescanAction == .verify)
+        await repeatScan()
+        #expect(model.quickRefreshReady && model.rescanAction == .verify)
+        for index in 0..<12 {
+            try Data(repeating: 2, count: 6).write(to: f.projects.appendingPathComponent("Build-\(index)/0.bin"))
+        }
+        await repeatScan()
+        let expected: Int64 = 4_096 + 4_096 + 12 * 5
+        let fresh = await DiskMapEngine().scanTree(url: f.home)
+        #expect(model.diskReport?.logicalBytes == expected)
+        #expect(model.diskReport?.logicalBytes == fresh.report.logicalBytes)
+        #expect(model.diskMap.current?.tree == fresh.tree)
+        #expect(model.rescanAction == .full && !model.quickRefreshReady)
+        await repeatScan()
+        #expect(model.rescanAction == .full)
+        model.fullRescanDisk()
+        #expect(await RoomTestWait.until(timeout: .seconds(25)) { !model.isScanningDisk })
+        #expect(!model.quickRefreshReady && model.rescanAction == .full)
+        await model.treeStore.flush()
+    }
+
+    @Test func reapprovingTheSamePathCannotReuseAPreviousMapGrant() async throws {
+        let f = try HomeMapFixture()
+        defer { f.remove() }
+        let model = f.model()
+        try await f.mapHome(model)
+        model.quickRefreshDisk()
+        #expect(await RoomTestWait.until(timeout: .seconds(10)) { !model.isScanningDisk })
+        #expect(model.quickRefreshReady)
+        let previous = try #require(model.diskMap.current)
+        let oldID = try #require(f.access.folders.first?.id)
+        f.access.forget(id: oldID)
+        _ = try f.access.remember(f.home)
+        #expect(f.access.folders.first?.id != oldID)
+        #expect(!model.canQuickRefresh && !model.quickRefreshReady)
+        model.rescanDisk()
+        #expect(!model.isScanningDisk && model.quickRefreshNote != nil)
+        #expect(model.diskMap.current == previous)
+        try await f.mapHome(model)
+        #expect(!model.quickRefreshReady && model.canQuickRefresh)
+    }
+
+    @Test func scanAgainKeepsTheLastMapWhenTheFolderWasReplaced() async throws {
+        let f = try HomeMapFixture()
+        defer { f.remove() }
+        let model = f.model()
+        try await f.mapHome(model)
+        let previous = try #require(model.diskMap.current)
+        try FileManager.default.moveItem(at: f.home, to: f.directory.appendingPathComponent("Former"))
+        try FileManager.default.createDirectory(at: f.home, withIntermediateDirectories: false)
+        model.rescanDisk()
+        #expect(await RoomTestWait.until(timeout: .seconds(10)) { !model.isScanningDisk })
+        #expect(model.diskMap.current == previous)
+        #expect(!model.quickRefreshReady && model.quickRefreshNote != nil)
+        await model.treeStore.flush()
+    }
+
     @Test func rescanningAFolderKeepsTheMapOnScreenAndSavesItsNewSizes() async throws {
         let fixture = try HomeMapFixture()
         defer { fixture.remove() }
@@ -318,7 +422,7 @@ private struct HomeMapFixture {
     let home: URL
     let projects: URL
     let state: URL
-    private let access: RoomFileAccess
+    let access: RoomFileAccess
     private let suite: String
     private let defaults: UserDefaults
 

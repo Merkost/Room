@@ -16,19 +16,24 @@ struct RoomMainMenuTests {
         let files = FileManager.default
         let fixture = files.temporaryDirectory.appendingPathComponent("RoomMainMenuTests-\(UUID())")
         defer { try? files.removeItem(at: fixture) }
-        Self.removeEarlierSettings()
-        let bundle = try await Self.prepareApp(at: fixture)
+        let identifier = "app.room.tests.menu.\(UUID().uuidString.lowercased())"
+        defer { UserDefaults.standard.removePersistentDomain(forName: identifier) }
+        let bundle = try await Self.prepareApp(at: fixture, identifier: identifier)
 
         let output = fixture.appendingPathComponent("menu.json")
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.createsNewApplicationInstance = true
         configuration.activates = true
+        configuration.addsToRecentItems = false
         configuration.arguments = ["-RoomOnboardingVersion", String(RoomOnboardingFlow.version),
                                    "-RoomOpenOn", "overview", "-RoomMenuBarEnabled", "NO",
-                                   "-RoomWeeklyCheckEnabled", "NO", "-AppleLanguages", "(en-US)"]
+                                   "-RoomWeeklyCheckEnabled", "NO", "-RoomWeeklyFreeSpaceEnabled", "NO",
+                                   "-RoomGrowthAlertsEnabled", "NO", "-SUEnableAutomaticChecks", "NO",
+                                   "-SUAutomaticallyUpdate", "NO", "-AppleLanguages", "(en-US)"]
         let activationTimeout = ProcessInfo.processInfo.environment["ROOM_MAIN_MENU_ACTIVATION_TIMEOUT"]
             .flatMap(Int.init) ?? 60
-        configuration.environment = ["ROOM_MAIN_MENU_TEST_OUTPUT": output.path,
+        configuration.environment = ["HOME": fixture.path, "CFFIXED_USER_HOME": fixture.path,
+                                     "ROOM_MAIN_MENU_TEST_OUTPUT": output.path,
                                      "ROOM_MAIN_MENU_ACTIVATION_TIMEOUT": String(activationTimeout)]
         let application = try await NSWorkspace.shared.openApplication(at: bundle, configuration: configuration)
         // A polite terminate() can be ignored (a stuck launch, an open sheet), which leaked one running Room per failed
@@ -46,7 +51,7 @@ struct RoomMainMenuTests {
             }
         }
 
-        application.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+        application.activate(options: [.activateAllWindows])
         let deadline = ContinuousClock.now + .seconds(activationTimeout + 15)
         while !files.fileExists(atPath: output.path), !application.isTerminated, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(50))
@@ -75,7 +80,7 @@ struct RoomMainMenuTests {
         let view = try menu("View")
         let context = (try? String(contentsOf: output.appendingPathExtension("state"), encoding: .utf8)) ?? "No window context recorded"
         #expect(view.contains { $0.title == "Refresh Free Space" && $0.key == "r" && $0.enabled }, Comment(rawValue: context))
-        #expect(view.contains { $0.title.contains("Full Screen") })
+        #expect(view.contains { $0.title.contains("Full Screen") }, Comment(rawValue: context))
         #expect(view.contains { $0.title == "Customise Overview…" && $0.key == "c" && $0.enabled })
 
         let go = try menu("Go")
@@ -106,20 +111,21 @@ struct RoomMainMenuTests {
         let deferred = ["Scan Caches", "Stop Cache Scan", "Show Inspector",
                         "Toggle Sidebar"]
         #expect(allRows.allSatisfy { !deferred.contains($0.title) })
-    }
 
-    /// Each launch needs an identifier of its own, or it starts from the last one's state. macOS writes that copy's
-    /// settings file back after it quits, so the next run removes it and no more than one is ever left.
-    private static func removeEarlierSettings() {
-        let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences")
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        for name in names where name.hasPrefix("app.room.tests.menu.") && name.hasSuffix(".plist") {
-            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        // The probe quits from an asynchronous callback with a write still pending.
+        // A force-quit by the test's fallback must not count as a clean exit.
+        let exitDeadline = ContinuousClock.now + .seconds(8)
+        while !application.isTerminated, ContinuousClock.now < exitDeadline {
+            try await Task.sleep(for: .milliseconds(50))
         }
+        try #require(application.isTerminated, "Room did not finish saving and quit")
+        let marker = fixture.appendingPathComponent("State").appendingPathComponent(RoomDebugMainMenuProbe.quitMarker.name)
+        let saved = try RoomStateCodec.decoder().decode(RoomStoredFile<Bool>.self, from: Data(contentsOf: marker))
+        #expect(saved.payload)
     }
 
     @concurrent
-    private static func prepareApp(at fixture: URL) async throws -> URL {
+    private static func prepareApp(at fixture: URL, identifier: String) async throws -> URL {
         let files = FileManager.default
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -142,7 +148,10 @@ struct RoomMainMenuTests {
         }
         let data = try Data(contentsOf: root.appendingPathComponent("Resources/Info.plist"))
         var info = try #require(try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
-        info["CFBundleIdentifier"] = "app.room.tests.menu.\(UUID().uuidString.lowercased())"
+        info["CFBundleIdentifier"] = identifier
+        // The disposable app should never become a handler for the user's folders or links.
+        info.removeValue(forKey: "CFBundleURLTypes")
+        info.removeValue(forKey: "CFBundleDocumentTypes")
         let infoData = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
         try infoData.write(to: contents.appendingPathComponent("Info.plist"))
 

@@ -66,6 +66,23 @@ struct FolderTrashCautionTests {
         #expect(await engine.cautions(for: box.home.appendingPathComponent("vault", isDirectory: true)) == [.secrets])
     }
 
+    @Test func savedLoginsGetTheSameWarningAtTheTopLevelOrInsideAFolder() async throws {
+        let box = try box()
+        defer { try? FileManager.default.removeItem(at: box.root) }
+        let folder = box.home.appendingPathComponent("Tool backup", isDirectory: true)
+        let engine = box.engine()
+        for name in ["credentials.tfrc.json", "application_default_credentials.json", "MSAL_TOKEN_CACHE.JSON",
+                     "credentials.json", ".npmrc", ".pypirc", ".git-credentials", ".env.local", "upload.p8"] {
+            let item = try file("Tool backup/" + name, in: box)
+            #expect(await engine.cautions(for: item).contains(.secrets), "\(name)")
+            #expect(await engine.cautions(for: folder).contains(.secrets), "\(name)")
+            try FileManager.default.removeItem(at: item)
+        }
+        _ = try file("Tool backup/credentials.tfrc.json.txt", in: box)
+        _ = try file("Tool backup/my-keyboard.png", in: box)
+        #expect(await engine.cautions(for: folder).isEmpty)
+    }
+
     @Test func aDownloadedPackageFileIsNotAPieceOfAnApp() async throws {
         let box = try box()
         defer { try? FileManager.default.removeItem(at: box.root) }
@@ -111,6 +128,36 @@ struct FolderTrashCautionTests {
     private func request(_ url: URL, accepting: Set<FolderCaution> = []) throws -> FolderTrashRequest {
         let id = try #require(FolderTrashEngine.identity(of: url))
         return FolderTrashRequest(url: url, bytes: 64, device: id.device, inode: id.inode, accepted: accepting)
+    }
+
+    @Test func manualMovesWarnForSavedWorkAndForItemsInsideABackup() async throws {
+        #expect(cautions("/Users/someone/Documents/Tasks.ofocus-backup/records.db") == [.savedWork])
+        #expect(cautions("/Users/someone/Documents/Old.vault/keys.opvault/records") == [.secrets])
+        #expect(cautions("/Users/someone/Documents/notes.bak.png").isEmpty)
+        let box = try box()
+        defer { try? FileManager.default.removeItem(at: box.root) }
+        let engine = box.engine()
+        let folder = box.home.appendingPathComponent("Downloads/Old", isDirectory: true)
+        _ = try file("Downloads/Old/image.png", in: box)
+        let candidate = try request(folder)
+        #expect(await engine.cautions(for: folder).isEmpty)
+        let backup = try file("Downloads/Old/Database/notes.SQL.zst", in: box)
+        #expect(await engine.cautions(for: folder) == [.savedWork])
+        let stopped = try await engine.move([candidate])
+        #expect(stopped.items.first?.status == .failed)
+        #expect(FileManager.default.fileExists(atPath: backup.path))
+
+        // Explicit acceptance is specific to this warning. It never authorizes new secrets.
+        let approved = try request(folder, accepting: [.savedWork])
+        let secret = try file("Downloads/Old/Database/.netrc", in: box)
+        let newWarning = try await engine.move([approved])
+        #expect(newWarning.items.first?.status == .failed)
+        try FileManager.default.removeItem(at: secret)
+        let moved = try await engine.move([try request(folder, accepting: [.savedWork])])
+        #expect(moved.items.first?.status == .trashed)
+        let restored = try #require(await engine.restore(receiptID: moved.id))
+        #expect(restored.items.first?.status == .restored)
+        #expect(FileManager.default.fileExists(atPath: backup.path))
     }
 
     @Test func aSingleFileMovesAndComesBack() async throws {

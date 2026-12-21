@@ -107,7 +107,7 @@ private struct RoomGeneralSettingsView: View {
                 .pickerStyle(.segmented)
                 Picker("Open on", selection: $openOn) {
                     Text("Overview").tag(RoomOpenOn.overview.rawValue)
-                    Text("Last place I was").tag(RoomOpenOn.last.rawValue)
+                    Text("Last place").tag(RoomOpenOn.last.rawValue)
                 }
                 .pickerStyle(.segmented)
                 Toggle(isOn: Binding(get: { loginItem.enabled }, set: { loginItem.setEnabled($0) })) {
@@ -201,6 +201,9 @@ private struct RoomGeneralSettingsView: View {
     }
 
     private func suspendHistory(_ value: Bool) {
+        #if !ROOM_APP_STORE
+        RoomWeeklyCheckScheduler.shared.suspendHistory(value)
+        #endif
         insights.volumeHistory.suspendHistory(value)
         model.cachesCheckStore.suspendHistory(value)
         rooms.suspendSizeHistory(value)
@@ -221,6 +224,8 @@ private struct RoomGeneralSettingsView: View {
                 insights.volumeHistory.clearInMemory()
                 model.cachesCheckStore.clearInMemory()
                 model.descriptions.forget()
+                RoomRegrowthStore.shared.forget()
+                RoomBuildNeedStore.shared.forget()
                 #if !ROOM_APP_STORE
                 RoomGrowthScheduler.shared.forget()
                 #endif
@@ -271,36 +276,45 @@ struct RoomAlertSettingsView: View {
             Section {
                 Toggle(isOn: Binding(get: { growth.enabled || growth.permissionPending }, set: { growth.setEnabled($0) })) {
                     Text("Tell me when the disk is filling")
-                    Text("And what grew. Once a day at most, while Room is open.")
+                    Text("Also what grew, or a build that may not fit. At most daily, while Room is open.")
                 }
                 .disabled(growth.permissionPending)
                 .accessibilityIdentifier("RoomGrowthAlerts")
-                Toggle(isOn: Binding(get: { weeklyCheck.enabled || weeklyCheck.permissionPending }, set: { weeklyCheck.setEnabled($0) })) {
-                    Text("Tell me when caches grow")
-                    Text("Looks once a week.")
-                }
-                .disabled(weeklyCheck.permissionPending)
-                .accessibilityIdentifier("RoomWeeklyCachesCheck")
+            }
+            Section {
+                Toggle("Cache growth", isOn: weeklySwitch(.caches))
+                    .accessibilityIdentifier("RoomWeeklyCachesCheck")
+                Toggle("Free space lost", isOn: weeklySwitch(.space))
+                    .accessibilityIdentifier("RoomWeeklyFreeSpaceCheck")
                 if weeklyCheck.enabled {
-                    LabeledContent("By more than") {
+                    LabeledContent("At least") {
                         Stepper(value: Binding(get: { weeklyCheck.thresholdGB }, set: { weeklyCheck.thresholdGB = $0 }),
                                 in: RoomWeeklyCheck.thresholdRangeGB) {
                             Text(RoomFormat.gb(Int64(weeklyCheck.thresholdGB) * 1_000_000_000)).monospacedDigit()
                         }
                     }
                 }
+            } header: {
+                Text("Weekly while Room is open")
             } footer: {
                 Text(growth.permissionDenied || weeklyCheck.permissionDenied
                      ? "Notifications are off for Room in System Settings." : "Room only tells you. It never moves anything by itself.")
                     .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .disabled(weeklyCheck.permissionPending)
             #endif
         }
         .formStyle(.grouped).scrollDisabled(true)
         .fixedSize(horizontal: false, vertical: true)
         .animation(motion.animation(RoomTokens.Motion.standard, fallback: nil), value: goalEnabled)
     }
+
+    #if !ROOM_APP_STORE
+    private func weeklySwitch(_ topic: RoomWeeklyCheckScheduler.Topic) -> Binding<Bool> {
+        Binding(get: { weeklyCheck.isOn(topic) }, set: { weeklyCheck.setEnabled($0, for: topic) })
+    }
+    #endif
 
     private var incrementGoal: (() -> Void)? {
         guard goalBytes < RoomMenuBarSettings.maximumGoalBytes else { return nil }
