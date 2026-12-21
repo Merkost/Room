@@ -126,8 +126,8 @@ public struct FolderTrashItem: Codable, Equatable, Sendable {
     public let originalPath: String
     public var trashPath: String?
     public let bytes: Int64
-    public let device: UInt64
-    public let inode: UInt64
+    public internal(set) var device: UInt64
+    public internal(set) var inode: UInt64
     public var status: ActivityStatus
     public var message: String?
     /// Optional on receipts saved by earlier versions.
@@ -558,6 +558,7 @@ public actor FolderTrashEngine {
                 receipt.items[index].trashModified = readSortStat(destination.path).map { Self.stampTime($0.st_mtimespec) }
                 receipt.items[index].trashPath = destination.path
                 receipt.items[index].status = .trashed
+                landed(&receipt.items[index], at: destination, from: url)
             } catch where Self.isStillThere(item) {
                 receipt.items[index].status = .failed
                 receipt.items[index].message = "macOS did not let this move. It is where it was."
@@ -568,6 +569,26 @@ public actor FolderTrashEngine {
             do { try save(receipt) } catch { receipt.receiptWriteFailed = true }
         }
         return finish(receipt)
+    }
+
+    /// Something can take an item's place between the last check and the move. What reached Trash is then not
+    /// what was reviewed: it goes straight back when its place is still free; otherwise the receipt follows it.
+    private func landed(_ item: inout FolderTrashItem, at destination: URL, from original: URL) {
+        guard let info = readSortStat(destination.path) else { return }
+        let device = UInt64(UInt32(bitPattern: info.st_dev))
+        let inode = UInt64(info.st_ino)
+        guard device != item.device || inode != item.inode else { return }
+        if (try? FileManager.default.moveItem(at: destination, to: original)) != nil {
+            item.status = .failed
+            item.trashPath = nil
+            item.trashParentInode = nil
+            item.trashModified = nil
+            item.message = "Something took its place just before it moved. Room put that back and moved nothing."
+        } else {
+            item.device = device
+            item.inode = inode
+            item.message = "Something took its place just before it moved, and that went to Trash. Put it back from History."
+        }
     }
 
     /// Puts trashed folders back when the Trash item is still the same folder and nothing has taken its place.

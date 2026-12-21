@@ -289,6 +289,7 @@ struct DiskScanDifferentialTests {
     private static func withoutDeviceEvidence(_ node: RoomTreeNode) -> RoomTreeNode {
         var comparable = node
         comparable.scannedDevice = nil
+        comparable.scannedID = nil
         comparable.children = node.children.map(withoutDeviceEvidence)
         return comparable
     }

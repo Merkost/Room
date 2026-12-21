@@ -13,6 +13,15 @@ public nonisolated struct RoomTreeNode: Sendable, Codable, Equatable {
     public var other: OtherGroup?
     /// Known when this node and its measured contents stayed on one device.
     package var scannedDevice: UInt64? = nil
+    /// The item's own device and inode when it was scanned, so a move can tell it from something put at its path later.
+    /// Maps saved before this existed decode as nil and need a new scan before anything on them can move.
+    package var scannedID: ScannedID? = nil
+
+    package struct ScannedID: Sendable, Codable, Equatable {
+        package let device: UInt64
+        package let inode: UInt64
+        package init(device: UInt64, inode: UInt64) { self.device = device; self.inode = inode }
+    }
 
     public init(name: String, relativePath: String, allocatedBytes: Int64, fileCount: Int,
                 kindBytes: [String: Int64], isPartial: Bool, isDirectory: Bool,

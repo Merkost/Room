@@ -134,7 +134,7 @@ struct RoomViewModelTests {
             return destination
         }
         let savedPaths = paths.map { $0.standardizedFileURL.path }
-        let review = try #require(folders.review(paths.map { (url: $0, name: "Build", bytes: 1024) }))
+        let review = try #require(folders.review(paths.map { (url: $0, name: "Build", bytes: 1024, scanned: .live($0)) }))
         let moved = try #require(await folders.move(review))
         try #require(moved.movedCount == 3)
         try FileManager.default.createDirectory(at: paths[0], withIntermediateDirectories: false)

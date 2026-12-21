@@ -199,6 +199,51 @@ struct FolderRecheckTests {
         #expect(await engine.history().first?.movedCount == 1)
     }
 
+    @Test func somethingSwappedInJustBeforeTheMoveGoesStraightBack() async throws {
+        let box = try Box()
+        defer { box.remove() }
+        try box.file("Movies/Old/clip")
+        let folder = box.home.appendingPathComponent("Movies/Old", isDirectory: true)
+        let id = try #require(FolderTrashEngine.identity(of: folder))
+        let away = box.trash.appendingPathComponent("Old")
+        let engine = FolderTrashEngine(home: box.home, directory: box.receipts) { source in
+            // Between Room's last check and the move, another folder takes the reviewed one's place.
+            try FileManager.default.moveItem(at: source, to: box.root.appendingPathComponent("reviewed"))
+            try FileManager.default.createDirectory(at: source, withIntermediateDirectories: false)
+            try FileManager.default.moveItem(at: source, to: away)
+            return away
+        }
+        let receipt = try await engine.move([FolderTrashRequest(url: folder, bytes: 64, device: id.device, inode: id.inode)])
+        #expect(receipt.items.first?.status == .failed)
+        #expect(receipt.items.first?.trashPath == nil)
+        #expect(receipt.items.first?.message == "Something took its place just before it moved. Room put that back and moved nothing.")
+        #expect(FileManager.default.fileExists(atPath: folder.path), "the stand-in is back where it was")
+        #expect(!FileManager.default.fileExists(atPath: away.path))
+    }
+
+    @Test func aStandInThatCannotGoBackIsFollowedByTheReceipt() async throws {
+        let box = try Box()
+        defer { box.remove() }
+        try box.file("Movies/Old/clip")
+        let folder = box.home.appendingPathComponent("Movies/Old", isDirectory: true)
+        let id = try #require(FolderTrashEngine.identity(of: folder))
+        let away = box.trash.appendingPathComponent("Old")
+        let engine = FolderTrashEngine(home: box.home, directory: box.receipts) { source in
+            try FileManager.default.moveItem(at: source, to: box.root.appendingPathComponent("reviewed"))
+            try FileManager.default.createDirectory(at: source, withIntermediateDirectories: false)
+            try FileManager.default.moveItem(at: source, to: away)
+            // Its place fills again before Room can put it back.
+            try FileManager.default.createDirectory(at: source, withIntermediateDirectories: false)
+            return away
+        }
+        let receipt = try await engine.move([FolderTrashRequest(url: folder, bytes: 64, device: id.device, inode: id.inode)])
+        let item = try #require(receipt.items.first)
+        let landed = try #require(FolderTrashEngine.identity(of: away))
+        #expect(item.status == .trashed && item.trashPath == away.path)
+        #expect(item.inode == landed.inode, "History can put back what is really in Trash")
+        #expect(item.message == "Something took its place just before it moved, and that went to Trash. Put it back from History.")
+    }
+
     @Test func aMoveCutShortShowsInHistory() async throws {
         let box = try Box()
         defer { box.remove() }

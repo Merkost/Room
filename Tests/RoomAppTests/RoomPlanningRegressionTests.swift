@@ -223,7 +223,7 @@ struct RoomPlanningRegressionTests {
             try FileManager.default.moveItem(at: original, to: destination)
             return destination
         }
-        let review = try #require(folders.review([(first, "First", gb), (second, "Second", gb)]))
+        let review = try #require(folders.review([(first, "First", gb, .live(first)), (second, "Second", gb, .live(second))]))
         let goal = try #require(RoomSpacePlanGoal(disk: disk(), mode: .freeSpace, requestedBytes: 11 * gb, keepDependencies: false))
         let sheet = RoomFolderReviewSheet(review: review, model: folders, caches: .init(rows: rows) { ids in
             await model.cleanSelected(reviewedIDs: ids, showsAlert: false)

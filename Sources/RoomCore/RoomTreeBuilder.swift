@@ -27,6 +27,7 @@ nonisolated struct RoomTreeBuilder: Sendable {
         var relativePath: String
         var depth: Int
         var scannedDevice: UInt64?
+        var scannedID: RoomTreeNode.ScannedID?
         var totals = RoomTreeTotals()
         var kept: [RoomTreeNode] = []
         var other: RoomTreeNode.OtherGroup?
@@ -43,14 +44,16 @@ nonisolated struct RoomTreeBuilder: Sendable {
     /// Depth of the directory currently open (root = 0).
     var depth: Int { stack.count - 1 }
 
-    mutating func setRootDevice(_ device: UInt64) {
+    mutating func setRootDevice(_ device: UInt64, inode: UInt64? = nil) {
         stack[0].scannedDevice = device
+        stack[0].scannedID = inode.map { .init(device: device, inode: $0) }
     }
 
-    mutating func enterDirectory(_ name: String, device: UInt64? = nil) {
+    mutating func enterDirectory(_ name: String, device: UInt64? = nil, inode: UInt64? = nil) {
         let parent = stack[stack.count - 1]
+        let id = device.flatMap { device in inode.map { RoomTreeNode.ScannedID(device: device, inode: $0) } }
         stack.append(Frame(name: name, relativePath: Self.join(parent.relativePath, name), depth: parent.depth + 1,
-                           scannedDevice: device))
+                           scannedDevice: device, scannedID: id))
     }
 
     /// One regular file (its attributed bytes: a repeated hardlink passes 0). Returns the node when it is a
@@ -70,7 +73,7 @@ nonisolated struct RoomTreeBuilder: Sendable {
     }
 
     /// Updates scalar totals without creating a kind dictionary or a node for a file that will be folded.
-    mutating func measureFile(_ name: String, bytes: Int64, kind: String?, device: UInt64? = nil) {
+    mutating func measureFile(_ name: String, bytes: Int64, kind: String?, device: UInt64? = nil, inode: UInt64? = nil) {
         var parent = stack.removeLast()
         if device != parent.scannedDevice { parent.scannedDevice = nil }
         parent.totals.bytes += bytes
@@ -83,6 +86,7 @@ nonisolated struct RoomTreeBuilder: Sendable {
                 allocatedBytes: bytes, fileCount: 1, kindBytes: kinds, isPartial: false,
                 isDirectory: false, children: [], other: nil)
             node.scannedDevice = device
+            node.scannedID = device.flatMap { device in inode.map { .init(device: device, inode: $0) } }
             parent.kept.append(node)
             Self.compact(&parent)
         } else if parent.depth <= RoomTreeRetention.maxDepth {
@@ -169,6 +173,7 @@ nonisolated struct RoomTreeBuilder: Sendable {
                                 fileCount: frame.totals.files, kindBytes: frame.totals.kinds, isPartial: frame.totals.partial,
                                 isDirectory: true, children: children, other: other)
         node.scannedDevice = frame.scannedDevice
+        node.scannedID = frame.scannedID
         return node
     }
 

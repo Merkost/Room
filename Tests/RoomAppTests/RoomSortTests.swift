@@ -126,7 +126,7 @@ struct RoomSortTests {
             try FileManager.default.moveItem(at: url, to: destination)
             return destination
         })
-        let review = try #require(model.review([(url: source, name: "A.mov", bytes: 1)]))
+        let review = try #require(model.review([(url: source, name: "A.mov", bytes: 1, scanned: .live(source))]))
         let receipt = try #require(await model.move(review))
         #expect(receipt.receiptWriteFailed)
         #expect(receipt.canRestore)
@@ -146,7 +146,7 @@ struct RoomSortTests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data([1]).write(to: folder.appendingPathComponent("key.pem"))
         let model = RoomFolderTrashModel(home: root, directory: root.appendingPathComponent("receipts"))
-        let review = try #require(model.review([(url: folder, name: "Archive", bytes: 1)]))
+        let review = try #require(model.review([(url: folder, name: "Archive", bytes: 1, scanned: .live(folder))]))
         let cautions = await Task {
             withUnsafeCurrentTask { $0?.cancel() }
             return await model.cautions(for: review)

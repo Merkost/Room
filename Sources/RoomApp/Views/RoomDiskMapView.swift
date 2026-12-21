@@ -1081,7 +1081,7 @@ struct RoomDiskMapView: View {
         let chosen = rooms.compactMap { room in
             model.url(for: room.path).map { url in
                 (url: url, name: names[room.name, default: 0] > 1 ? "\(room.name) in \(url.deletingLastPathComponent().lastPathComponent)" : room.name,
-                 bytes: room.bytes)
+                 bytes: room.bytes, scanned: model.current?.tree.descendant(at: room.path)?.scannedID)
             }
         }
         if let review = folderTrash.review(chosen) {
@@ -1089,6 +1089,8 @@ struct RoomDiskMapView: View {
             // Unverifiable rooms leave the selection; the review says how many.
             let kept = Set(review.requests.map(\.url))
             model.ticks.keep { path in model.url(for: path).map(kept.contains) ?? false }
+        } else if chosen.allSatisfy({ $0.scanned == nil }) {
+            protectionNote = "Scan again before moving from this map"
         } else {
             protectionNote = chosen.count == 1 ? "Room could not check this, so it stays"
                                                : "Room could not check these, so they stay"

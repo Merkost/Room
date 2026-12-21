@@ -21,6 +21,22 @@ struct RoomTreeBuilderTests {
         #expect(documents.children.first { $0.name == "Mounted" }?.scannedDevice == 12)
     }
 
+    @Test func everyKeptItemRemembersItsOwnIdentity() throws {
+        var builder = RoomTreeBuilder(rootName: "Home")
+        builder.setRootDevice(42, inode: 1)
+        builder.enterDirectory("Documents", device: 42, inode: 2)
+        builder.measureFile("Local", bytes: 900, kind: nil, device: 42, inode: 3)
+        builder.enterDirectory("Mounted", device: 12, inode: 2)
+        builder.leaveDirectory()
+        builder.leaveDirectory()
+        let root = builder.finish()
+        let documents = try #require(root.children.first)
+        #expect(root.scannedID == .init(device: 42, inode: 1))
+        #expect(documents.scannedID == .init(device: 42, inode: 2), "mixed contents still leave the folder itself known")
+        #expect(documents.children.first { $0.name == "Local" }?.scannedID == .init(device: 42, inode: 3))
+        #expect(documents.children.first { $0.name == "Mounted" }?.scannedID == .init(device: 12, inode: 2))
+    }
+
     let GB: Int64 = 1_000_000_000
     func gb(_ x: Double) -> Int64 { Int64((x * 1e9).rounded()) }
     func fmt(_ b: Int64) -> String { String(format: "%.1f GB", Double(b) / 1e9) }

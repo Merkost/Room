@@ -151,8 +151,8 @@ struct RoomDiskMapRoomsTests {
             return destination
         }
         let missing = home.appendingPathComponent("Gone", isDirectory: true)
-        let review = try #require(model.review([(url: movies, name: "Renders", bytes: 88_000_000_000),
-                                                (url: missing, name: "Gone", bytes: 1)]))
+        let review = try #require(model.review([(url: movies, name: "Renders", bytes: 88_000_000_000, scanned: .live(movies)),
+                                                (url: missing, name: "Gone", bytes: 1, scanned: .live(missing))]))
         #expect(review.dropped == ["Gone"], "a room Room cannot verify drops out and the review says so")
         #expect(review.bytes == 88_000_000_000)
         let receipt = try #require(await model.move(review))
@@ -183,8 +183,8 @@ struct RoomDiskMapRoomsTests {
             try FileManager.default.moveItem(at: source, to: destination)
             return destination
         }
-        let review = try #require(model.review([(url: cache, name: "com.example.app", bytes: 5_000),
-                                                (url: installer, name: "setup.dmg", bytes: 8)]))
+        let review = try #require(model.review([(url: cache, name: "com.example.app", bytes: 5_000, scanned: .live(cache)),
+                                                (url: installer, name: "setup.dmg", bytes: 8, scanned: .live(installer))]))
         #expect(review.requests.count == 2, "a single file can be reviewed")
         let cautions = await model.cautions(for: review)
         #expect(cautions == [[.library], []])

@@ -379,7 +379,7 @@ private struct DiskMapWalker {
                     }
                     let metadata = DiskMetadata(info)
                     rootIdentity = DiskRootIdentity(info)
-                    treeBuilder?.setRootDevice(metadata.device)
+                    treeBuilder?.setRootDevice(metadata.device, inode: metadata.inode.inode)
                     seenDirectories.insert(metadata.inode)
                     if treePolicy != nil, progress != nil { topLevelTotal = Self.countTopLevel(from: descriptor) }
                     // scanDirectory takes ownership of the descriptor on every path.
@@ -487,7 +487,7 @@ private struct DiskMapWalker {
         var totals = DiskTotals()
         var leafLargest = proof == nil ? nil : LargestDiskFiles()
         var verified = false
-        if depth > 0 { treeBuilder?.enterDirectory(directoryName, device: expected.device) }
+        if depth > 0 { treeBuilder?.enterDirectory(directoryName, device: expected.device, inode: expected.inode.inode) }
         defer {
             if depth > 0 {
                 let isPartial = cancelled || partialEventCount != partialBefore
@@ -605,7 +605,8 @@ private struct DiskMapWalker {
             totals.addFile(allocated: attributedBytes, logical: metadata.logicalBytes, category: category, kind: kind, hidden: hidden)
             visitedFiles += 1
             visitedBytes += attributedBytes
-            treeBuilder?.measureFile(name, bytes: attributedBytes, kind: kind?.rawValue, device: metadata.device)
+            treeBuilder?.measureFile(name, bytes: attributedBytes, kind: kind?.rawValue, device: metadata.device,
+                                     inode: metadata.inode.inode)
             let keepLargest = isFirstAllocation && largest.couldKeep(allocated: attributedBytes, logical: metadata.logicalBytes,
                 path: pathPrefix + name)
             var result: DiskMapItem?

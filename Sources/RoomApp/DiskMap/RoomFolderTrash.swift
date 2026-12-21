@@ -227,9 +227,13 @@ final class RoomFolderTrashModel {
         var selectable = true
         var identity: FileIdentity?
         var stamp: FolderTrashStamp?
+        /// Disk Map: the item as the map scanned it. Required there; an item whose device or inode differs now,
+        /// or a map saved before Room kept this, is left out.
+        var mapped: RoomTreeNode.ScannedID?
+        var needsMapped = false
     }
 
-    /// Disk Map gets its identity at review. Clean Up brings the scan's original
+    /// Disk Map brings the identity its scan saw. Clean Up brings the scan's original
     /// identity. Sort brings the observation behind the card the person saw.
     private nonisolated func review(entries: [ReviewEntry], origin: String? = nil,
                                     sorted: [String: FolderTrashStamp] = [:]) -> Review? {
@@ -242,7 +246,8 @@ final class RoomFolderTrashModel {
             let path = entry.url.standardizedFileURL.path
             let card = sorted[path]
             let identity = card.map { (device: $0.device, inode: $0.inode) } ?? FolderTrashEngine.identity(of: entry.url)
-            guard entry.selectable, counts[path] == 1, protection(for: entry.url) == nil, let identity else {
+            guard entry.selectable, counts[path] == 1, protection(for: entry.url) == nil, let identity,
+                  !entry.needsMapped || entry.mapped == .init(device: identity.device, inode: identity.inode) else {
                 dropped.append(entry.name)
                 continue
             }
@@ -266,8 +271,11 @@ final class RoomFolderTrashModel {
         return requests.isEmpty ? nil : Review(requests: requests, names: names, dropped: dropped, origin: origin)
     }
 
-    nonisolated func review(_ rooms: [(url: URL, name: String, bytes: Int64)]) -> Review? {
-        review(entries: rooms.map { ReviewEntry(url: $0.url, name: $0.name, bytes: $0.bytes) })
+    /// Disk Map rooms, each with the identity the map's scan recorded for it.
+    nonisolated func review(_ rooms: [(url: URL, name: String, bytes: Int64, scanned: RoomTreeNode.ScannedID?)]) -> Review? {
+        review(entries: rooms.map {
+            ReviewEntry(url: $0.url, name: $0.name, bytes: $0.bytes, mapped: $0.scanned, needsMapped: true)
+        })
     }
 
     nonisolated func review(found rows: [RoomFoundRow], stamps: [String: FolderTrashStamp] = [:]) -> Review? {
