@@ -549,32 +549,71 @@ public actor FolderTrashEngine {
                 receipt.items[index].message = problem
                 continue
             }
+            receipt.items[index].parentInode = Self.identity(of: url.deletingLastPathComponent())?.inode
             do {
-                receipt.items[index].parentInode = Self.identity(of: url.deletingLastPathComponent())?.inode
-                let destination = try trash(url)
-                receipt.items[index].trashParentInode = Reclaim.rootStatus(destination.deletingLastPathComponent().roomWithoutSystemAliases)?.st_ino
-                let reached = readSortStat(destination.path)
-                receipt.items[index].trashModified = reached.map { Self.stampTime($0.st_mtimespec) }
-                receipt.items[index].trashMode = reached?.st_mode
-                receipt.items[index].trashPath = destination.path
-                receipt.items[index].status = .trashed
-                landed(&receipt.items[index], at: destination, from: url)
-                #if ROOM_APP_STORE
-                if receipt.items[index].trashPath != nil {
-                    receipt.items[index].trashAccessBookmark = try? destination.bookmarkData(options: [.withSecurityScope],
-                        includingResourceValuesForKeys: nil, relativeTo: nil)
-                }
-                #endif
+                record(&receipt.items[index], at: try trash(url), from: url)
             } catch where Self.isStillThere(item) {
                 receipt.items[index].status = .failed
                 receipt.items[index].message = "macOS did not let this move. It is where it was."
             } catch {
-                receipt.items[index].status = .trashed
-                receipt.items[index].message = "Moved, but macOS did not say where to. Put it back from Trash in Finder."
+                // macOS reported a failure, yet the item left its place. Only an item found in Trash counts as moved:
+                // anything else would put space and a Put Back on the receipt that Room can't stand behind.
+                if let found = foundInTrash(item) {
+                    record(&receipt.items[index], at: found, from: url)
+                    if receipt.items[index].status == .trashed, receipt.items[index].message == nil {
+                        receipt.items[index].message = "macOS reported a problem, but this reached Trash. Put it back from History."
+                    }
+                } else {
+                    receipt.items[index].status = .failed
+                    receipt.items[index].message = "This is no longer where it was, and Room can’t tell where it went. Check Trash in Finder."
+                }
             }
             do { try save(receipt) } catch { receipt.receiptWriteFailed = true }
         }
         return finish(receipt)
+    }
+
+    /// Fills in where an item reached in Trash, then checks it is the item that was reviewed.
+    private func record(_ item: inout FolderTrashItem, at destination: URL, from original: URL) {
+        item.trashParentInode = Reclaim.rootStatus(destination.deletingLastPathComponent().roomWithoutSystemAliases)?.st_ino
+        let reached = readSortStat(destination.path)
+        item.trashModified = reached.map { Self.stampTime($0.st_mtimespec) }
+        item.trashMode = reached?.st_mode
+        item.trashPath = destination.path
+        item.status = .trashed
+        landed(&item, at: destination, from: original)
+        #if ROOM_APP_STORE
+        if item.trashPath != nil {
+            item.trashAccessBookmark = try? destination.bookmarkData(options: [.withSecurityScope],
+                includingResourceValuesForKeys: nil, relativeTo: nil)
+        }
+        #endif
+    }
+
+    /// The most Trash entries Room looks through for an item macOS did not report.
+    static let trashSearchLimit = 20_000
+
+    /// Looks for exactly this item (device and inode) at the top of the person's own Trash, on the home disk only.
+    /// Another volume's Trash is never read, as in the cache engine.
+    private func foundInTrash(_ item: FolderTrashItem) -> URL? {
+        guard let homeDisk = Self.identity(of: home), homeDisk.device == item.device else { return nil }
+        let trash = home.appendingPathComponent(".Trash", isDirectory: true)
+        guard let folder = opendir(trash.path) else { return nil }
+        defer { closedir(folder) }
+        let descriptor = dirfd(folder)
+        var seen = 0
+        while seen < Self.trashSearchLimit, let entry = readdir(folder) {
+            seen += 1
+            let name = withUnsafeBytes(of: entry.pointee.d_name) { raw in
+                String(cString: raw.bindMemory(to: CChar.self).baseAddress!)
+            }
+            guard name != ".", name != ".." else { continue }
+            var info = stat()
+            guard fstatat(descriptor, name, &info, AT_SYMLINK_NOFOLLOW) == 0,
+                  UInt64(info.st_ino) == item.inode, UInt64(UInt32(bitPattern: info.st_dev)) == item.device else { continue }
+            return trash.appendingPathComponent(name)
+        }
+        return nil
     }
 
     /// Something can take an item's place between the last check and the move. What reached Trash is then not
@@ -693,6 +732,8 @@ public actor FolderTrashEngine {
             if outcome == .moved {
                 receipt.items[index].status = .restored
                 receipt.items[index].message = nil
+                // Saved per item, as the cache engine does: if Room quits now, History still knows this went back.
+                do { try save(receipt) } catch { receipt.receiptWriteFailed = true }
             } else {
                 receipt.items[index].message = "Room could not put it back. Check Trash in Finder."
             }
@@ -763,7 +804,8 @@ public actor FolderTrashEngine {
 
     private nonisolated static func isStillThere(_ item: FolderTrashItem) -> Bool {
         var info = stat()
-        return lstat(item.originalPath, &info) == 0 && UInt64(info.st_ino) == item.inode && UInt64(info.st_dev) == item.device
+        return lstat(item.originalPath, &info) == 0 && UInt64(info.st_ino) == item.inode
+            && UInt64(UInt32(bitPattern: info.st_dev)) == item.device
     }
 
     private func check(_ url: URL, _ request: FolderTrashRequest) -> String? {

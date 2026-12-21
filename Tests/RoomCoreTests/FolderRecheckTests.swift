@@ -181,22 +181,47 @@ struct FolderRecheckTests {
         #expect(later.items.first?.status == .trashed)
     }
 
-    @Test func aMoveMacOSDoesNotAnswerForIsStillRecorded() async throws {
+    @Test func aMoveMacOSDoesNotAnswerForIsFoundInTrashAndCanGoBack() async throws {
         let box = try Box()
         defer { box.remove() }
         try box.file("Movies/Old/clip")
         let folder = box.home.appendingPathComponent("Movies/Old", isDirectory: true)
-        let away = box.trash.appendingPathComponent("gone")
+        let userTrash = box.home.appendingPathComponent(".Trash", isDirectory: true)
+        try FileManager.default.createDirectory(at: userTrash, withIntermediateDirectories: true)
+        try Data().write(to: userTrash.appendingPathComponent("someone else's"))
+        let away = userTrash.appendingPathComponent("Old 2")
         let engine = FolderTrashEngine(home: box.home, directory: box.receipts) { source in
             try FileManager.default.moveItem(at: source, to: away)
             throw CocoaError(.fileWriteUnknown)
         }
         let id = try #require(FolderTrashEngine.identity(of: folder))
         let receipt = try await engine.move([FolderTrashRequest(url: folder, bytes: 64, device: id.device, inode: id.inode)])
-        #expect(receipt.items.first?.status == .trashed, "it left its place, whatever macOS said")
+        let item = try #require(receipt.items.first)
+        #expect(item.status == .trashed && item.trashPath == away.path && receipt.canRestore)
+        #expect(item.message == "macOS reported a problem, but this reached Trash. Put it back from History.")
+        let back = try #require(await engine.restore(receiptID: receipt.id))
+        #expect(back.items.first?.status == .restored)
+        #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("clip").path))
+    }
+
+    @Test func somethingGoneWithoutTraceIsNotCountedAsMoved() async throws {
+        let box = try Box()
+        defer { box.remove() }
+        try box.file("Movies/Old/clip")
+        let folder = box.home.appendingPathComponent("Movies/Old", isDirectory: true)
+        try FileManager.default.createDirectory(at: box.home.appendingPathComponent(".Trash"), withIntermediateDirectories: true)
+        let elsewhere = box.trash.appendingPathComponent("gone")
+        let engine = FolderTrashEngine(home: box.home, directory: box.receipts) { source in
+            try FileManager.default.moveItem(at: source, to: elsewhere)
+            throw CocoaError(.fileWriteUnknown)
+        }
+        let id = try #require(FolderTrashEngine.identity(of: folder))
+        let receipt = try await engine.move([FolderTrashRequest(url: folder, bytes: 64, device: id.device, inode: id.inode)])
+        #expect(receipt.items.first?.status == .failed, "Room does not claim a move it can't find")
         #expect(receipt.items.first?.trashPath == nil && !receipt.canRestore)
-        #expect(receipt.items.first?.message == "Moved, but macOS did not say where to. Put it back from Trash in Finder.")
-        #expect(await engine.history().first?.movedCount == 1)
+        #expect(receipt.items.first?.message == "This is no longer where it was, and Room can’t tell where it went. Check Trash in Finder.")
+        #expect(await engine.history().first?.movedCount == 0)
+        #expect(receipt.movedBytes == 0)
     }
 
     @Test func somethingSwappedInJustBeforeTheMoveGoesStraightBack() async throws {
