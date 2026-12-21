@@ -668,7 +668,8 @@ struct RoomRootView: View {
                     restore: restoreFromCaches,
                     agentWorktreeBytes: heavyAgentWorktreeBytes, reviewWorktrees: reviewAgentWorktrees,
                     cleanUp: cleanUp, developer: developer, insights: insights,
-                    folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil, check: checkCleanUp,
+                    folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil,
+                    copiesTrash: RoomFolderTrashModel.movesPicked ? folderTrash : nil, check: checkCleanUp,
                     moved: showMoved, waiting: allActivity.filter { $0.waitingBytes > 0 }, sortThrough: screenSortEntry,
                     makeRoom: makeRoomEntry, plannedFolders: $plannedFolders)
                     .roomPanelArrival(enabled: navigation.selectionOrigin == .pointer, from: RoomTokens.Space.tight)

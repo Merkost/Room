@@ -362,14 +362,12 @@ struct RoomFolderReviewSheet: View {
         .roomQuickLook(url, focusRow: true) { EmptyView() }
     }
 
-    #if !ROOM_APP_STORE
     private func copyLabel(_ action: String, _ url: URL) -> some View {
         let label = visible.copyLabels[url] ?? url.path
         return RoomMaskable(action + " · " + label, kind: .name, spoken: action + ", " + url.path)
             .lineLimit(1).truncationMode(.middle)
             .help(hide.masksNow ? "Path hidden" : url.path)
     }
-    #endif
 
     private func row(index: Int, request: FolderTrashRequest, parent: URL?, note: String?) -> some View {
         let item = outcome?.folders?.items[safe: index]
@@ -379,7 +377,6 @@ struct RoomFolderReviewSheet: View {
             HStack(spacing: RoomTokens.Space.row) {
                 RoomThumbnail(url: url, size: RoomTokens.Screen2.iconSmall, fallback: isFolder ? .folder : .doc)
                 VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
-                    #if !ROOM_APP_STORE
                     if let keeper = request.copyKeeper {
                         copyLabel("Move", request.url)
                         copyLabel("Keep", keeper.url)
@@ -387,9 +384,6 @@ struct RoomFolderReviewSheet: View {
                     } else {
                         regularLabel(index, parent: parent)
                     }
-                    #else
-                    regularLabel(index, parent: parent)
-                    #endif
                 }
                 Spacer(minLength: RoomTokens.Space.row)
                 if outcome?.folderStayed(at: index) == true {

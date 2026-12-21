@@ -67,9 +67,9 @@ The App Store edition is sandboxed. The direct edition, [downloaded from GitHub]
 
 | | Mac App Store | Direct (GitHub or source) |
 | --- | --- | --- |
-| What can move to Trash | Files or folders you tick on the Disk Map, and npm downloads older than 30 days that pass a local SHA-512 check. You approve each folder for that review. | Files or folders you tick on the Disk Map, a wider cache catalog and project build folders, each after a review. |
+| What can move to Trash | Files or folders you tick on the Disk Map or in Exact copies, and npm downloads older than 30 days that pass a local SHA-512 check. You approve each folder for that review. | Files or folders you tick on the Disk Map, a wider cache catalog and project build folders, each after a review. |
 | Developer | Reports sizes and leaves everything in place. | Also moves ticked build folders, reviews finished Git worktrees, and shows commands for tools that clean themselves (Room never runs them). |
-| Exact copies | Review matches in Finder. | Share space between identical files on APFS, or choose a keeper and select copies to move to Trash. You can also prefer a folder for this comparison. |
+| Exact copies | Choose a keeper and select copies to move to Trash. You can also prefer a folder for this comparison. | Also share space between identical files on APFS. |
 | Memory | Monitoring and suggestions. | Also a review for quitting ticked apps and your own background tools normally. Room asks each to stop once and never forces it. |
 | Alerts | None. | Optional disk-filling, build readiness and weekly alerts. |
 | Access | Folders you choose. | Your home folder; Full Disk Access is optional. |

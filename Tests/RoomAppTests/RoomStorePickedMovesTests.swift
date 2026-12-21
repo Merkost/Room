@@ -97,5 +97,39 @@ struct RoomStorePickedMovesTests {
         #expect(restored.restoredCount == 1)
         #expect(FileManager.default.fileExists(atPath: box.folder.appendingPathComponent("clip.mov").path))
     }
+
+    @Test func anExactCopyMovesOnceItsFolderIsAllowedAndTheKeeperStays() async throws {
+        let box = try Box()
+        defer { box.remove() }
+        let downloads = box.home.appendingPathComponent("Downloads", isDirectory: true)
+        try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+        for name in ["keep.zip", "copy.zip"] {
+            try Data(repeating: 23, count: 128).write(to: downloads.appendingPathComponent(name))
+        }
+        let group = try #require(await ExactCopyScanner.scan(in: downloads).groups.first)
+        let keeper = try #require(group.files.first { $0.url.lastPathComponent == "keep.zip" })
+        let copy = try #require(group.files.first { $0.url.lastPathComponent == "copy.zip" })
+        var choice = RoomCopySelection()
+        choice.keep(keeper, in: group)
+        choice.toggle(copy, in: group)
+        let picker = Picker()
+        let model = RoomFolderTrashModel(home: box.home, directory: box.root.appendingPathComponent("receipts")) { [trash = box.trash] source in
+            let destination = trash.appendingPathComponent(source.lastPathComponent)
+            try FileManager.default.moveItem(at: source, to: destination)
+            return destination
+        }
+        model.storeAccess = RoomStoreFolderReview(picker: { _, _ in picker.selected }, beginScope: { _ in false }, endScope: { _ in })
+        let review = try #require(await choice.review(groups: [group], trash: model, protected: []))
+        #expect(review.requests.map(\.url) == [copy.url])
+        model.prepareStoreMove(review)
+        #expect(await model.move(review) == nil, "nothing moves before the folder is allowed")
+        model.prepareStoreMove(review)
+        picker.selected = downloads
+        await model.allowStoreReviewLocation(downloads)
+        let receipt = try #require(await model.move(review))
+        #expect(receipt.movedCount == 1)
+        #expect(FileManager.default.fileExists(atPath: keeper.url.path))
+        #expect(!FileManager.default.fileExists(atPath: copy.url.path))
+    }
 }
 #endif

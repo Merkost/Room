@@ -74,6 +74,8 @@ struct RoomCachesView: View {
     let developer: RoomDeveloperModel
     let insights: RoomInsightsModel
     var folderTrash: RoomFolderTrashModel? = nil
+    /// Exact copies moves what the person picks, so it gets the folder model in both editions.
+    var copiesTrash: RoomFolderTrashModel? = nil
     /// Looks at caches, and at projects where that was not done yet.
     let check: () -> Void
     /// The folders' receipt, and the caches' when both went in one review.
@@ -225,7 +227,7 @@ struct RoomCachesView: View {
         }
         .foregroundStyle(RoomTokens.Ink.graphite)
         .sheet(item: $copyScope) { scope in
-            RoomExactCopies(scope: scope, trash: folderTrash, protected: { developer.buildProtections }, moved: { receipt in
+            RoomExactCopies(scope: scope, trash: copiesTrash ?? folderTrash, protected: { developer.buildProtections }, moved: { receipt in
                 cleanUp.removeMoved(receipt)
                 moved(receipt, nil)
             }, shared: { insights.refreshDiskCapacity() })

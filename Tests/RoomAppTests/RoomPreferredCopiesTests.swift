@@ -43,10 +43,6 @@ struct RoomPreferredCopiesTests {
         let none = await RoomCopySearch.find("Missing", in: groups, root: root)
         #expect(none.groups.isEmpty)
         let trash = RoomFolderTrashModel(home: home, directory: home.appendingPathComponent("receipts"))
-        #if ROOM_APP_STORE
-        let options = await RoomCopyOptions.make(groups: match.groups, root: root, trash: trash, protected: [])
-        #expect(options.allowed.isEmpty && options.folders.isEmpty)
-        #else
         var selection = RoomCopySelection()
         #expect(selection.feedback(outside: 0) == nil)
         for group in groups {
@@ -73,7 +69,6 @@ struct RoomPreferredCopiesTests {
         #expect(hidden?.subtitle == "1 selected outside search")
         #expect(hidden?.action == "Review 1 file")
         #expect(selection.feedback(outside: 0)?.action == "Review")
-        #endif
     }
 
     @Test func preferenceOnlyChoosesUnambiguousEligibleKeepersAndNeverMovesOrTicks() async throws {
@@ -109,10 +104,6 @@ struct RoomPreferredCopiesTests {
         let poster = try #require(report.groups.first { $0.logicalBytes == 128 })
         let first = try #require(poster.files.first { $0.url.path.hasPrefix(archive.path + "/") })
         #expect(available.locations[first.url] == "Archive/Design")
-        #if ROOM_APP_STORE
-        #expect(available.allowed.isEmpty && available.folders.isEmpty)
-        #expect(available.instructions.contains("Finder"))
-        #else
         #expect(held.instructions.contains("protected"))
         #expect(held.finderReasons.isEmpty)
         let keepDesign = RoomProtectionPath(archive.appendingPathComponent("Design").path)
@@ -159,6 +150,5 @@ struct RoomPreferredCopiesTests {
         #expect(selection.keeper(in: ambiguous) == nil)
         #expect(selection.keeper(in: cover) == currentCover.url)
         #expect(report.groups.flatMap(\.files).allSatisfy { FileManager.default.fileExists(atPath: $0.url.path) })
-        #endif
     }
 }

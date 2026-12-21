@@ -16,7 +16,7 @@ The name says what you get; the subtitle carries the two things people type when
 
 `storage,usage,treemap,map,folder,full,free,memory,ram,monitor,swap,cache,node,simulator,menu,ssd`
 
-Commas, no spaces, nothing repeated from the name, subtitle or categories (Apple combines words across the three, so “large files”, “disk space” and “system data” are already covered). Apple searches the name, subtitle, keywords and categories, not the description. No app names or trademarks, Apple’s included (Xcode appears in a screenshot caption, not here). “cleaner” is left out on purpose: this edition moves only what you tick on the Disk Map and verified npm downloads, so the word would promise more than it does.
+Commas, no spaces, nothing repeated from the name, subtitle or categories (Apple combines words across the three, so “large files”, “disk space” and “system data” are already covered). Apple searches the name, subtitle, keywords and categories, not the description. No app names or trademarks, Apple’s included (Xcode appears in a screenshot caption, not here). “cleaner” is left out on purpose: this edition moves only what you tick on the Disk Map or in Exact copies, and verified npm downloads, so the word would promise more than it does.
 
 ## Promotional text
 
@@ -45,7 +45,7 @@ CLEAN WITH A WAY BACK
 • Tick files and folders on the Disk Map to move them to Trash, after a review.
 • Room also moves npm downloads older than 30 days that pass a check on your Mac.
 • You approve each folder for that review, then confirm the move.
-• Exact copies compares local files in a folder you choose. Review matches in Finder.
+• Exact copies compares local files in a folder you choose. Pick the copy to keep and move the others to Trash.
 • History can put unchanged items back if their original locations are free. Room never empties Trash.
 
 KEEP MEMORY IN VIEW

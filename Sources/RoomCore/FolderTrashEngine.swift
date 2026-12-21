@@ -111,9 +111,7 @@ public struct FolderTrashRequest: Equatable, Sendable {
     /// A measured Clean Up entry must still be the one seen at scan time.
     package var scannedIdentity: FileIdentity?
     package var chosenCategory: FolderCategory?
-    #if !ROOM_APP_STORE
     package var copyKeeper: ExactCopyFile?
-    #endif
 
     public init(url: URL, bytes: Int64, device: UInt64, inode: UInt64, project: URL? = nil,
                 accepted: Set<FolderCaution> = [], offer: FolderOffer? = nil, expectedStamp: FolderTrashStamp? = nil) {
@@ -521,7 +519,6 @@ public actor FolderTrashEngine {
         defer { Self.session.end(id) }
         // The receipt exists before anything moves, so an interrupted move can still be traced. No receipt, no move.
         do { try save(receipt) } catch { throw FolderTrashError.receiptNotSaved }
-        #if !ROOM_APP_STORE
         let paths = Set(requests.map { $0.url.standardizedFileURL.path })
         let conflict = requests.compactMap(\.copyKeeper).contains { keeper in
             paths.contains(keeper.url.standardizedFileURL.path) || requests.contains { request in
@@ -529,15 +526,12 @@ public actor FolderTrashEngine {
                     || keeper.url.path.hasPrefix(request.url.standardizedFileURL.path + "/")
             }
         }
-        #endif
         for index in receipt.items.indices {
-            #if !ROOM_APP_STORE
             if conflict {
                 receipt.items[index].status = .failed
                 receipt.items[index].message = "A copy marked to keep is in the selection. Nothing moved."
                 continue
             }
-            #endif
             if receipt.receiptWriteFailed {
                 receipt.items[index].status = .failed
                 receipt.items[index].message = "Room could not update its receipt, so it stopped before this folder."
@@ -784,13 +778,11 @@ public actor FolderTrashEngine {
 
     private func checkRequest(_ url: URL, _ request: FolderTrashRequest) -> String? {
         let resolved = url.standardizedFileURL
-        #if !ROOM_APP_STORE
         if let keeper = request.copyKeeper {
             guard request.project == nil, Self.protection(for: resolved, home: home) == nil,
                   Self.protection(for: keeper.url, home: home) == nil,
                   localSortMetadata(keeper.url, under: home) != nil else { return "A copy is protected or unavailable." }
         }
-        #endif
         if let project = request.project {
             return checkBuildFolder(resolved, project: project.standardizedFileURL, device: request.device, inode: request.inode)
         }
@@ -842,11 +834,9 @@ public actor FolderTrashEngine {
                     : "It changed since you sorted it. It stays."
             }
         }
-        #if !ROOM_APP_STORE
         if request.copyKeeper != nil, !ExactCopyScanner.stillMatches(request) {
             return "A copy changed or is missing. Scan again."
         }
-        #endif
         return nil
     }
 
