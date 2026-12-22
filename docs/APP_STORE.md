@@ -102,8 +102,7 @@ For the GitHub release, saved as the notes file that `release-direct.sh` takes. 
 
 What grew now works for your home folder. In 1.4 it never appeared. Your first comparison needs two scans with 1.5.0.
 
-• Compare shows two sizes and no change for a folder Room couldn’t read in full on both dates, or one that shares a linked file with a place outside it.
-• So does a folder you scanned on its own since the earlier scan, and the folders above it.
+• Compare shows two sizes and no change for a folder Room couldn’t read in full on both dates, or one that shares a linked file with a place outside it. The same goes for a folder you scanned on its own since the earlier scan, and the folders above it.
 • If you stop a scan, Overview and History keep your last finished one.
 • Large files in Make room and Scan this folder again now work for your home folder.
 • After moving a file or folder, Room checks what arrived in Trash.
