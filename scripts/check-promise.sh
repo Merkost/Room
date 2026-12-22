@@ -10,6 +10,11 @@ if [[ ! -d "$root" || ! -r "$list" ]]; then
   print -ru2 -- "Missing $root or $list"
   exit 2
 fi
+# A file or folder that can't be read, or a broken pattern, must not look like "no match". Exit codes
+# don't tell them apart through xargs or a pipeline, so anything written to stderr fails the check.
+errors="$(mktemp)" || exit 2
+trap 'code=$?; [[ -s "$errors" ]] && { cat -- "$errors" >&3; code=2 }; rm -f -- "$errors"; exit $code' EXIT
+exec 3>&2 2>"$errors"
 typeset -A names listed found
 names=(
   remove 'removeItem|replaceItemAt|unlink|unlinkat|rmdir|renamex_np|renameatx_np'

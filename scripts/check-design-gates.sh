@@ -15,9 +15,14 @@ if [[ ! -d "$root" ]]; then
   print -ru2 -- "Missing source directory: $root"
   exit 2
 fi
+# A file or folder that can't be read, or a broken pattern, must not look like "no match". Exit codes
+# don't tell them apart through xargs or a pipeline, so anything written to stderr fails the gates.
+errors="$(mktemp)" || exit 2
+findings=""
+trap 'code=$?; [[ -s "$errors" ]] && { cat -- "$errors" >&3; code=2 }; rm -f -- "$errors" $findings; exit $code' EXIT
+exec 3>&2 2>"$errors"
 if [[ "$mode" != strict ]]; then
-  findings="$(mktemp)"
-  trap 'rm -f -- "$findings"' EXIT
+  findings="$(mktemp)" || exit 2
 fi
 fail=0
 report() {
@@ -31,7 +36,7 @@ report() {
 
 # Before anything else, so no design run passes while a new call deletes files.
 if [[ "$mode" != counts ]]; then
-  zsh "${0:A:h}/check-promise.sh" "${0:A:h:h}/Sources" || exit $?
+  zsh "${0:A:h}/check-promise.sh" "${0:A:h:h}/Sources" 2>&3 || exit $?
 fi
 
 files=(${(f)"$(find "$root" -name '*.swift' -not -path '*/Design/*' | sort)"})
@@ -102,4 +107,5 @@ if [[ "$mode" != strict ]]; then
   ' "$baseline" -
   exit $?
 fi
+[[ -s "$errors" ]] && exit 2
 (( fail )) && { print "design gates: FAIL"; exit 1 } || { print "design gates: pass"; exit 0 }
