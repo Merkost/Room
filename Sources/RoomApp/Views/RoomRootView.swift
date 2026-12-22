@@ -368,6 +368,9 @@ struct RoomRootView: View {
             }
         }
         .environment(\.roomDisk, displayedDisk)
+        .onChange(of: displayedDisk, initial: true) { _, disk in
+            if let disk { cleanUp.diskChanged(disk) }
+        }
         .task(id: insights.diskCapacitySampledAt, priority: .utility) {
             guard let volumeID = insights.volumeCapacity?.volumeID, insights.volumeCapacity?.device == nil else {
                 measuredDiskDevice = nil
@@ -664,7 +667,7 @@ struct RoomRootView: View {
                     folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil,
                     copiesTrash: RoomFolderTrashModel.movesPicked ? folderTrash : nil, check: checkCleanUp,
                     moved: showMoved, waiting: allActivity.filter { $0.waitingBytes > 0 }, sortThrough: screenSortEntry,
-                    makeRoom: makeRoomEntry, plannedFolders: $plannedFolders)
+                    makeRoom: makeRoomEntry, doors: cleanUpDoors, plannedFolders: $plannedFolders)
                     .roomPanelArrival(enabled: navigation.selectionOrigin == .pointer, from: RoomTokens.Space.tight)
             }
         case .memory:
@@ -959,12 +962,20 @@ struct RoomRootView: View {
                           pick: { if offeredSpacePlan == nil { offeredSpacePlan = $0 } }, close: closeSpacePlan)
     }
 
-    /// Offered before Trash: shared copies stay separate files, so nothing has to be put back.
-    private var planShareOffer: RoomMakeRoomSheet.ShareOffer? {
-        #if !ROOM_APP_STORE
+    #if !ROOM_APP_STORE
+    /// The worktree copies that share the most. They stay separate files, so nothing has to be put back.
+    private var bestShare: RoomDeveloperAssets.Opportunity? {
         guard RoomFolderTrashModel.isAvailable, folderTrash.canMove, !developer.isScanning,
               developer.sharing?.isRefreshing != true,
               let best = developer.sharedAssets?.opportunities.max(by: { $0.bytes < $1.bytes }), best.bytes > 0 else { return nil }
+        return best
+    }
+    #endif
+
+    /// Offered before Trash.
+    private var planShareOffer: RoomMakeRoomSheet.ShareOffer? {
+        #if !ROOM_APP_STORE
+        guard let best = bestShare else { return nil }
         return RoomMakeRoomSheet.ShareOffer(bytes: best.bytes, place: best.location.title) { goal in
             guard goal.matches(displayedDisk), !hide.masksNow else { return }
             goalBeforeSharing = goal
@@ -974,6 +985,34 @@ struct RoomRootView: View {
         #else
         return nil
         #endif
+    }
+
+    /// Where Clean Up's panel leads. The amount stays there meanwhile.
+    private var cleanUpDoors: RoomCleanUpDoors {
+        var doors = RoomCleanUpDoors(pick: pickForMe, history: { navigation.select(.screen(.history), origin: .controlActivation) })
+        doors.cloudDrive = planCloudDrive
+        #if ROOM_APP_STORE
+        doors.bigFiles = {
+            UserDefaults.standard.set(true, forKey: RoomDiskMapView.untouchedKey)
+            navigation.select(.screen(.disk), origin: .controlActivation)
+        }
+        #else
+        doors.bigFiles = screenSortEntry
+        doors.share = bestShare.map { best in
+            .init(bytes: best.bytes, place: best.location.title) {
+                guard !hide.masksNow else { return }
+                planShare = best
+            }
+        }
+        #endif
+        return doors
+    }
+
+    private func pickForMe() async {
+        if RoomFolderTrashModel.isAvailable { await RoomSortStore.shared.load() }
+        await cleanUp.pick(cache: model, developer: developer, folderTrash: planFolderTrash, home: insights.suggestedHome,
+                           disk: { displayedDisk }, keeps: { planFolderTrash == nil ? [] : RoomSortStore.shared.records },
+                           waiting: { RoomCleanUpList.sum(allActivity.waiting(on: displayedDisk).lazy.map(\.waitingBytes)) })
     }
 
     private var planCloudDrive: URL? {

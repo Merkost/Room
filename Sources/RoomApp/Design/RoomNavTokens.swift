@@ -329,7 +329,6 @@ extension RoomTokens {
         static let fade: CGFloat = 60
         /// What stays is drawn back, so what could go leads.
         static let staying: Double = 0.3
-        static let trashPitch: ClosedRange<CGFloat> = 5...20
         static let wash: Double = 0.13
         static let washHover: Double = 0.22
         /// Clean Up's rooms: what is staying sits back, what is ticked comes forward.
@@ -344,12 +343,37 @@ extension RoomTokens {
         static let wayGlyph: CGFloat = 40
         static let wayDot: CGFloat = 4.6
         static let wayHeight: CGFloat = 64
+        /// The panel beside the list: a share of the width, between two sizes.
+        nonisolated static let panelShare: CGFloat = 0.28
+        nonisolated static let panelWidths: ClosedRange<CGFloat> = 224...272
+        nonisolated static func panelWidth(in width: CGFloat) -> CGFloat {
+            min(panelWidths.upperBound, max(panelWidths.lowerBound, (width * panelShare).rounded()))
+        }
+        nonisolated static let ringSides: ClosedRange<CGFloat> = 120...216
+        /// The ring gives way to what stands above and below it, down to its smallest size.
+        nonisolated static func ringSide(in area: CGSize, besides: CGFloat) -> CGFloat {
+            min(area.width, ringSides.upperBound, max(ringSides.lowerBound, area.height - besides))
+        }
+        /// The ring's line as a share of its side, and how much of the hole its words may fill.
+        static let ringStroke: CGFloat = 0.105
+        static let ringWords: CGFloat = 0.62
+        /// A smaller ring has smaller words, so they stay clear of its line.
+        static func ringFigure(in side: CGFloat) -> Font {
+            Font.custom(RoomDS.displayFamilyName, fixedSize: min(42, side * 0.23)).weight(.medium)
+        }
+        static func ringCaption(in side: CGFloat) -> Font {
+            side < 160 ? RoomTokens.Typography.caption : RoomTokens.Typography.bodyStrong
+        }
+        static let ringMark: CGFloat = 42
+        static let legendDot: CGFloat = 8
+        static let amountPad: CGFloat = 10
+        static let stepWidth: CGFloat = 28
+        /// How long typing rests before the amount follows it.
+        static let typingPause: Duration = .milliseconds(400)
     }
 
-    /// A picture beside its list, and the rooms shown before a first scan.
+    /// A map beside its list, and the rooms shown before a first scan.
     enum ListPane {
-        static let pictureShare: CGFloat = 0.42
-        static let pictureMax: CGFloat = 460
         /// Disk Map's picture is also the way around, so it gets more of the width.
         static let mapShare: CGFloat = 0.60
         static let mapListMin: CGFloat = 320

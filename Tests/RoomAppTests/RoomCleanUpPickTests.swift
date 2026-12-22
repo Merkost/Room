@@ -5,14 +5,15 @@ import Testing
 @testable import RoomApp
 @testable import RoomCore
 
-/// Keeps a project search running until it is stopped.
-private final class SearchHold: Sendable {
+/// Keeps a project search running until it is stopped, and says which tools are open.
+final class SearchHold: Sendable {
     let holds = Mutex(false)
+    let running = Mutex<[String]>([])
 }
 
 /// A checked home in a temporary folder: two caches, and where this edition can tick them, an installer and a project.
 @MainActor
-private final class PickWorld {
+final class PickWorld {
     static let gb: Int64 = 1_000_000_000
     let home: URL
     let engine: CacheEngine
@@ -71,15 +72,17 @@ private final class PickWorld {
 
         let roots = [("go-build", goBuild), ("ccache", ccache)].map { id, url in
             CacheRoot(id: id, title: id, subtitle: "", symbol: "folder", category: "developer",
-                      url: url, consequence: "", minimumAge: 0)
+                      url: url, consequence: "", minimumAge: 0, guardedProcesses: ["sampletool"])
         }
+        let hold = search
         let move: @Sendable (URL) throws -> URL = {
             let destination = trashFolder.appendingPathComponent($0.lastPathComponent)
             try FileManager.default.moveItem(at: $0, to: destination)
             return destination
         }
         engine = CacheEngine(configuration: .init(roots: roots, homeDirectory: home),
-                             activityDirectory: home.appendingPathComponent("Cache receipts"), processProvider: { [] },
+                             activityDirectory: home.appendingPathComponent("Cache receipts"),
+                             processProvider: { hold.running.withLock { $0 } },
                              fixtureTrashDirectory: trashFolder, trashProvider: move)
         let defaults = try #require(UserDefaults(suiteName: suite))
         let old = Date().addingTimeInterval(-60 * 86_400)
@@ -94,7 +97,6 @@ private final class PickWorld {
         projects = DeveloperProjectScan(projects: [.init(url: project, kinds: [.node], buildFolders: [folder],
                                                          lastChanged: old)], partial: false)
         let searched = projects
-        let hold = search
         developer = RoomDeveloperModel(
             defaults: defaults, unreferencedStore: .init(directory: home), home: home,
             discovery: RoomDeveloperDiscovery(projects: { _, _ in .init(projects: [], partial: false) },
@@ -160,6 +162,12 @@ private final class PickWorld {
 
     var canUndo: Bool { cleanUp.canUndoPick(cache: cache, developer: developer) }
     func undo() { cleanUp.undoPick(cache: cache, developer: developer) }
+    var canAdd: Bool {
+        cleanUp.canAdd(cache: cache, developer: developer, folderTrash: trash, disk: disk, keeps: [], found: rows)
+    }
+    var holdsDependencies: Bool {
+        cleanUp.holdsDependencies(cache: cache, developer: developer, folderTrash: trash, disk: disk, keeps: [], found: rows)
+    }
 
     func rescan() async throws {
         cache.scan()

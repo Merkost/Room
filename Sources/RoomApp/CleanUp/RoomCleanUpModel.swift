@@ -21,17 +21,20 @@ final class RoomCleanUpModel {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var wasMissing = false
     @ObservationIgnored private var picked: PickMoment?
+    /// When a pick fell short because the rest was in use. Until something changes there is nothing to add.
+    private var usedUp: UsedUp?
 
     func toggle(_ id: String) {
         guard untouched.contains(where: { $0.id == id }) else { return }
         if ticked.remove(id) == nil { ticked.insert(id) }
-        lastPick = []
+        forgetPick()
     }
 
     /// Stops at the disk's capacity. Nothing above zero clears the amount.
     func setAmount(_ bytes: Int64?, disk: RoomVolumeCapacity?) {
         reached = nil
         wasMissing = false
+        usedUp = nil
         amount = bytes.flatMap { $0 > 0 ? RoomSpaceAmount(wanted: min($0, disk?.capacityBytes ?? $0)) : nil }
         if let disk { diskChanged(disk) }
     }
@@ -49,7 +52,10 @@ final class RoomCleanUpModel {
     }
 
     /// A move changes what a pick was counted against, so it can no longer be taken back.
-    func forgetPick() { lastPick = [] }
+    func forgetPick() {
+        lastPick = []
+        usedUp = nil
+    }
 
     func untick(overlapping path: String, cache: RoomViewModel, diskMap: RoomDiskMapModel, developer: RoomDeveloperModel) {
         let kept = RoomProtectionPath(path)
@@ -150,7 +156,7 @@ extension RoomCleanUpModel {
                                    name: row.item.name, note: note, url: row.item.url, bytes: row.item.bytes,
                                    goingBytes: cache.found.isTicked(row) ? row.item.bytes : 0,
                                    kind: row.category == .installers ? .archives : .apps, changedAt: row.item.modifiedAt,
-                                   isFound: true, scannedDevice: row.item.scannedDevice)
+                                   isFound: true, scannedDevice: row.item.scannedDevice, comesBack: label?.comesBack == true)
         }
         let canMove = folderTrash != nil
         let selected = developer.buildSelection
@@ -167,7 +173,9 @@ extension RoomCleanUpModel {
                                 note: RoomCleanUpList.buildNote(project, now: now, folders: folders), url: project.url, bytes: bytes,
                                 goingBytes: canMove && selected.contains(project.id) ? bytes : 0,
                                 kind: .developer, changedAt: project.lastChanged, tickable: canMove,
-                                scannedDevice: RoomCleanUpList.commonDevice(folders.lazy.map(\.scannedDevice)))
+                                scannedDevice: RoomCleanUpList.commonDevice(folders.lazy.map(\.scannedDevice)),
+                                // `eligible` leaves out a folder with archives or anything Room can't name.
+                                comesBack: true)
             }
         let trashed = folderTrash?.trashedPaths ?? []
         items += availableUntouched(cache: cache).filter { !trashed.contains($0.url.standardizedFileURL.path)
@@ -198,7 +206,8 @@ extension RoomCleanUpModel {
             return RoomCleanUpItem(id: key, part: .caches, name: name, note: note.isEmpty ? loss + "." : "\(loss). \(note).",
                                    url: url, bytes: bytes,
                                    goingBytes: cache.selectedBytes(for: key), kind: category == .apps ? .apps : .developer,
-                                   changedAt: cache.newestChange(for: key), scannedDevice: cache.selectedDevice(for: key))
+                                   changedAt: cache.newestChange(for: key), scannedDevice: cache.selectedDevice(for: key),
+                                   comesBack: cache.comesBack(sourceID, matches))
         }
         func sentence(_ text: String) -> String { text.prefix(1).uppercased() + text.dropFirst() }
         // What happened last time: put back by hand, or found again soon after a cleanup.
@@ -307,30 +316,92 @@ extension RoomCleanUpModel {
 
         let listed = items(cache: cache, developer: developer, folderTrash: folderTrash, home: home, now: now,
                            foundGroups: groups)
-        let missing = amount.reading(disk: disk, items: listed, waiting: waiting()).missing
-        let found = groups.flatMap(\.rows)
-        let builds = developer.buildSelection
+        let waits = waiting(), kept = keeps(), found = groups.flatMap(\.rows)
+        func more(_ missing: Int64) -> Set<String> {
+            additions(missing: missing, cache: cache, developer: developer, folderTrash: folderTrash, disk: disk, keeps: kept,
+                      found: found, now: now, liveCaches: liveCaches)
+        }
+        let missing = amount.reading(disk: disk, items: listed, waiting: waits).missing
+        let added = more(missing)
+        if !added.isEmpty {
+            func ids(_ prefix: String) -> Set<String> {
+                Set(added.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) })
+            }
+            let rows = ids(Self.found)
+            cache.tick(added)
+            cache.found.tick(found.filter { rows.contains($0.id) })
+            developer.tick(ids(Self.build))
+            lastPick = added
+            picked = PickMoment(cache: cache, developer: developer)
+        }
+        let ticked = added.isEmpty ? listed : items(cache: cache, developer: developer, folderTrash: folderTrash, home: home,
+                                                    now: now, foundGroups: groups)
+        let left = amount.reading(disk: disk, items: ticked, waiting: waits).missing
+        if left > 0, more(left).isEmpty { usedUp = UsedUp(cache: cache, developer: developer) }
+    }
+
+    /// Whether a pick could add anything to what is ticked, going by the scan. It doesn't ask which apps are open, so a
+    /// pick can still find that everything left is in use, and that is remembered.
+    func canAdd(cache: RoomViewModel, developer: RoomDeveloperModel, folderTrash: RoomFolderTrashModel?,
+                disk: RoomVolumeCapacity?, keeps: [RoomSortKeep], found: [RoomFoundRow], now: Date = Date()) -> Bool {
+        guard amount != nil, let disk, usedUp != UsedUp(cache: cache, developer: developer) else { return false }
+        return !additions(missing: 1, cache: cache, developer: developer,
+                          folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil, disk: disk, keeps: keeps,
+                          found: found, now: now).isEmpty
+    }
+
+    /// Whether Keep dependencies is on and there are some to keep, so a pick adds less than it could.
+    func holdsDependencies(cache: RoomViewModel, developer: RoomDeveloperModel, folderTrash: RoomFolderTrashModel?,
+                           disk: RoomVolumeCapacity?, keeps: [RoomSortKeep], found: [RoomFoundRow], now: Date = Date()) -> Bool {
+        guard amount != nil, developer.keepDependencies else { return false }
+        let candidates = spacePlanCandidates(cache: cache, developer: developer,
+                                             folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil,
+                                             keeps: keeps, found: found, now: now)
+        return RoomMakeRoomPlan.Prepared(candidates, disk: disk).hasDependencies
+    }
+
+    /// What a pick adds and what the panel says about it come from here, so they can't disagree.
+    private func additions(missing: Int64, cache: RoomViewModel, developer: RoomDeveloperModel, folderTrash: RoomFolderTrashModel?,
+                           disk: RoomVolumeCapacity, keeps: [RoomSortKeep], found: [RoomFoundRow], now: Date,
+                           liveCaches: [RoomMakeRoomPlan.Candidate]? = nil) -> Set<String> {
         var excluded = cache.selection.union(cache.untickedByHand)
         excluded.formUnion(found.filter(cache.found.isTicked).map { Self.found + $0.id })
         excluded.formUnion(cache.found.untickedByHand.map { Self.found + $0 })
-        excluded.formUnion(builds.union(developer.untickedByHand).map { Self.build + $0 })
-        let candidates = spacePlanCandidates(cache: cache, developer: developer, folderTrash: folderTrash, keeps: keeps(),
+        excluded.formUnion(developer.buildSelection.union(developer.untickedByHand).map { Self.build + $0 })
+        let candidates = spacePlanCandidates(cache: cache, developer: developer, folderTrash: folderTrash, keeps: keeps,
                                              found: found, now: now, liveCaches: liveCaches)
             .filter { !excluded.contains($0.id) }
-        let added = RoomMakeRoomPlan.additions(from: candidates, missing: missing, disk: disk,
-                                               keepDependencies: developer.keepDependencies,
-                                               taken: tickedPaths(cache: cache, developer: developer, found: found))
-        guard !added.isEmpty else { return }
+        return RoomMakeRoomPlan.additions(from: candidates, missing: missing, disk: disk,
+                                          keepDependencies: developer.keepDependencies,
+                                          taken: tickedPaths(cache: cache, developer: developer, found: found))
+    }
 
-        func ids(_ prefix: String) -> Set<String> {
-            Set(added.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) })
-        }
-        let rows = ids(Self.found)
-        cache.tick(added)
-        cache.found.tick(found.filter { rows.contains($0.id) })
-        developer.tick(ids(Self.build))
-        lastPick = added
-        picked = PickMoment(cache: cache, developer: developer)
+    /// Everything the two answers above depend on. A view asks them again when this changes, and not on every redraw.
+    func addQuestion(cache: RoomViewModel, developer: RoomDeveloperModel, folderTrash: RoomFolderTrashModel?,
+                     disk: RoomVolumeCapacity?, keeps: [RoomSortKeep], found: [RoomFoundRow]) -> AddQuestion? {
+        guard let amount else { return nil }
+        return AddQuestion(
+            amount: amount, device: disk?.device, moment: PickMoment(cache: cache, developer: developer), usedUp: usedUp,
+            ticks: [cache.selection, cache.found.ticked, developer.buildSelection, ticked],
+            ready: [cache.canEditSelection, developer.isScanning, folderTrash?.isMoving == true, developer.keepDependencies],
+            buildsStopped: developer.buildFoldersState == .stopped, keptProjects: developer.keptDependencyProjects,
+            keeps: keeps, ignored: (cache.ignoreStore?.rules ?? []).map(\.path), found: found,
+            installers: cache.downloadedInstallerPaths)
+    }
+
+    struct AddQuestion: Equatable {
+        fileprivate let amount: RoomSpaceAmount
+        fileprivate let device: UInt64?
+        fileprivate let moment: PickMoment
+        fileprivate let usedUp: UsedUp?
+        fileprivate let ticks: [Set<String>]
+        fileprivate let ready: [Bool]
+        fileprivate let buildsStopped: Bool
+        fileprivate let keptProjects: RoomProjectKeeps
+        fileprivate let keeps: [RoomSortKeep]
+        fileprivate let ignored: [String]
+        fileprivate let found: [RoomFoundRow]
+        fileprivate let installers: Set<String>
     }
 
     /// Where everything ticked in Clean Up is, so a pick takes nothing above or inside it.
@@ -355,10 +426,10 @@ extension RoomCleanUpModel {
         cache.untick(lastPick)
         cache.found.untick(ids(Self.found))
         developer.untick(ids(Self.build))
-        lastPick = []
+        forgetPick()
     }
 
-    private struct PickMoment: Equatable {
+    fileprivate struct PickMoment: Equatable {
         let report: UUID?
         let projects: Date?
         let revisions: [Int]
@@ -367,6 +438,17 @@ extension RoomCleanUpModel {
             report = cache.spacePlanReportID
             projects = developer.projectScan?.scannedAt
             revisions = [cache.undoRevision, cache.found.handRevision, developer.undoRevision]
+        }
+    }
+
+    /// A tick by hand, a finished scan or a move ends it, and so does letting dependencies go.
+    fileprivate struct UsedUp: Equatable {
+        let moment: PickMoment
+        let keepDependencies: Bool
+
+        @MainActor init(cache: RoomViewModel, developer: RoomDeveloperModel) {
+            moment = PickMoment(cache: cache, developer: developer)
+            keepDependencies = developer.keepDependencies
         }
     }
 

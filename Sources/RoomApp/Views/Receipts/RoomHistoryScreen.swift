@@ -37,9 +37,7 @@ nonisolated struct RoomHistoryPresentation: Equatable, Sendable {
         let months = grouped.keys.sorted(by: >).map { start in
             Month(start: start, receiptIDs: grouped[start]!.sorted { $0.date > $1.date }.map(\.id))
         }
-        let local = RoomDeveloperBuildFolders.sum(activity.compactMap {
-            disk?.includes(device: $0.receiptDevice) == true ? $0.waitingBytes : nil
-        })
+        let local = RoomDeveloperBuildFolders.sum(activity.waiting(on: disk).map(\.waitingBytes))
         return RoomHistoryPresentation(receipts: activity.count, waitingBytes: RoomDeveloperBuildFolders.sum(activity.map(\.waitingBytes)),
             months: months, projected: local > 0 ? disk?.projectedFree(gaining: local, from: disk?.device) : nil,
             hasUnverified: activity.contains { $0.standing == .adrift })
@@ -457,74 +455,6 @@ struct RoomHistoryScreen: View {
             return date.formatted(.dateTime.weekday(.wide))
         }
         return date.formatted(.dateTime.day().month(.wide))
-    }
-}
-
-/// What waits in Trash: the room Clean Up filled, still dashed because the space is not back. Pointing at a receipt
-/// lights its dots.
-struct RoomTrashRoom: View {
-    let receipts: [RoomActivity]
-    let pointed: UUID?
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: RoomTokens.Screen2.planRadius)
-        let unit = RoomCleanUpStage.unit(for: receipts.reduce(0) { $0 + $1.waitingBytes })
-        let parts = receipts.map { (id: $0.id, color: Self.color($0), dots: max(1, Int(($0.waitingBytes + unit / 2) / unit))) }
-        let at = receipts.first { $0.id == pointed }
-        VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
-            VStack(alignment: .leading, spacing: 1) {
-                Group {
-                    if let at {
-                        RoomMaskable(at.title, kind: .name)
-                    } else {
-                        Text(receipts.isEmpty ? "Nothing waiting" : "Waiting in Trash")
-                    }
-                }
-                .font(RoomTokens.Typography.bodyStrong).foregroundStyle(RoomTokens.Ink.graphite)
-                if !receipts.isEmpty {
-                    RoomMaskable(at.map { RoomFormat.gb($0.waitingBytes) } ?? "Each dot is \(RoomFormat.gb(unit))")
-                        .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
-                }
-            }
-            .lineLimit(1)
-            Canvas { context, size in
-                guard !parts.isEmpty else { return }
-                let pitch = Self.pitch(parts.map(\.dots), in: size)
-                let columns = RoomCleanUpStage.grid(size, pitch: pitch).columns
-                let d = pitch * RoomCleanUpStage.fill * 2
-                let across = columns > 1 ? (size.width - d) / CGFloat(columns - 1) : pitch
-                var top: CGFloat = 0
-                for part in parts {
-                    let color = at == nil || at?.id == part.id ? part.color : part.color.opacity(RoomTokens.CleanUp.staying)
-                    for index in 0..<part.dots {
-                        let rect = CGRect(x: CGFloat(index % columns) * across, y: top + CGFloat(index / columns) * pitch, width: d, height: d)
-                        context.fill(Path(ellipseIn: rect), with: .color(color))
-                    }
-                    top += (CGFloat((part.dots - 1) / columns + 1) + Self.gap) * pitch
-                }
-            }
-        }
-        .padding(RoomTokens.Screen2.planPad)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background { shape.strokeBorder(RoomTokens.Ink.tertiary, style: StrokeStyle(lineWidth: 1.5, dash: RoomTokens.CleanUp.dash)) }
-        .accessibilityElement(children: .combine)
-    }
-
-    /// Between two receipts, in rows.
-    private static let gap: CGFloat = 0.6
-
-    /// The widest spacing at which every receipt fits with rows of its own.
-    static func pitch(_ dots: [Int], in size: CGSize) -> CGFloat {
-        let range = RoomTokens.CleanUp.trashPitch
-        return stride(from: range.upperBound, to: range.lowerBound, by: -0.25).first { pitch in
-            let columns = RoomCleanUpStage.grid(size, pitch: pitch).columns
-            let rows = dots.reduce(0) { $0 + ($1 - 1) / columns + 1 }
-            return (CGFloat(rows) + gap * CGFloat(dots.count - 1)) * pitch <= size.height
-        } ?? range.lowerBound
-    }
-
-    private static func color(_ receipt: RoomActivity) -> Color {
-        (receipt.namesFiles ? RoomTokens.Kind.documents : .developer).mark
     }
 }
 

@@ -128,13 +128,7 @@ struct RoomGoalRulerView: View {
         if !hidesAmount {
             let bytes = RoomGoalRulerBridge.typedAmount(draft, maximum: maximumBytes)
             HStack(spacing: RoomTokens.Space.row) {
-                TextField("0–\(Int(upper))", text: $draft)
-                    .frame(width: 105).accessibilityLabel("Gigabytes, 0 to \(Int(upper))")
-                    .accessibilityHint("You can also paste a size in MB, GB or TB.")
-                let suffix = draft.trimmingCharacters(in: .whitespacesAndNewlines).suffix(2).lowercased()
-                Text("GB").font(RoomTokens.Typography.caption)
-                    .opacity(["mb", "gb", "tb"].contains(suffix) ? 0 : 1)
-                    .accessibilityHidden(true)
+                RoomAmountEditor(draft: $draft, highest: Int(upper), width: 105, unitFont: RoomTokens.Typography.caption)
                 Button("Set") {
                     guard let bytes, !hidesAmount else { return }
                     scrollSettle?.cancel()
@@ -259,6 +253,29 @@ struct RoomGoalRulerView: View {
             : RoomGoalRulerBridge.step(Int64(value), key: key, capacityGB: capacity)
         fireHaptics(from: position, to: RoomGoalRulerBridge.gb(next))
         value = Int(next)
+    }
+}
+
+/// Where an amount is typed or pasted. The unit steps aside for one that was typed.
+struct RoomAmountEditor: View {
+    @Binding var draft: String
+    /// The largest amount, in gigabytes.
+    let highest: Int
+    var label = "Gigabytes"
+    /// Without a width the unit follows the digits.
+    var width: CGFloat?
+    let unitFont: Font
+
+    var body: some View {
+        TextField("0–\(highest)", text: $draft)
+            .frame(width: width)
+            .fixedSize(horizontal: width == nil, vertical: false)
+            .accessibilityLabel("\(label), 0 to \(highest)")
+            .accessibilityHint("You can also paste a size in MB, GB or TB.")
+        let suffix = draft.trimmingCharacters(in: .whitespacesAndNewlines).suffix(2).lowercased()
+        Text("GB").font(unitFont)
+            .opacity(["mb", "gb", "tb"].contains(suffix) ? 0 : 1)
+            .accessibilityHidden(true)
     }
 }
 

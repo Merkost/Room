@@ -1410,6 +1410,11 @@ final class RoomViewModel {
             .max { $0.loss < $1.loss } ?? RoomLossLabel(loss: .unknown)
     }
 
+    /// Whether everything this row would move is made or downloaded again. A whole DerivedData can hold more than that.
+    func comesBack(_ sourceID: String, _ matches: (Eligibility) -> Bool) -> Bool {
+        lossLabel(of: sourceID, matches).comesBack && !containsWholeDerivedData(sourceID, matches)
+    }
+
     /// Only dates from items in this row count toward its age.
     func newestChange(for key: String) -> Date? { candidateIndex[key]?.newestChange }
 
@@ -1760,8 +1765,8 @@ final class RoomViewModel {
 
     /// A whole DerivedData row can include checkouts and workspaces we cannot identify. Its detailed
     /// breakdown is read-only in Developer. Leave the whole cache unticked unless explicitly chosen.
-    private func containsWholeDerivedData(_ key: String) -> Bool {
-        sourceGroups[key]?.contains(where: { $0.id == "xcode-derived" && $0.entries.contains { $0.eligibility.isEligible } }) == true
+    private func containsWholeDerivedData(_ key: String, _ matches: (Eligibility) -> Bool = \.isEligible) -> Bool {
+        sourceGroups[key]?.contains(where: { $0.id == "xcode-derived" && $0.entries.contains { matches($0.eligibility) } }) == true
     }
 
     private func isTickedForYou(_ key: String) -> Bool {

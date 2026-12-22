@@ -223,9 +223,15 @@ struct StoreScreenshotFixture: View {
     /// `--scanning` holds the scene's scan part-way; `--stopped` shows a stopped map.
     /// Everything that could go has gone, and waits in Trash.
     static var cleared: Bool { CommandLine.arguments.contains("--cleared") }
+    /// The same, with the person's own big files still listed.
+    private static var moved: Bool { cleared || CommandLine.arguments.contains("--moved") }
     static var scanning: Bool { CommandLine.arguments.contains("--scanning") }
     static var stopped: Bool { CommandLine.arguments.contains("--stopped") }
     private static var shortPlan: Bool { CommandLine.arguments.contains("--short") }
+    /// Clean Up's panel: `--need <GB>` sets an amount, `--unticked` leaves some of what Room suggests to pick, and
+    /// `--picked` lets it pick. `--short` adds what else could help, and `--trash <GB>` is one move that waits in Trash.
+    private static var need: Double? { option("--need").flatMap(Double.init) }
+    private static var inTrash: Double? { option("--trash").flatMap(Double.init) }
     static func option(_ name: String) -> String? {
         let arguments = CommandLine.arguments
         guard let index = arguments.firstIndex(of: name), index + 1 < arguments.count else { return nil }
@@ -353,6 +359,8 @@ struct StoreScreenshotFixture: View {
         let developerEngine = DeveloperResourcesEngine()
         developer = RoomDeveloperModel(access: access, defaults: sampleDefaults,
             unreferencedStore: .init(directory: directory), home: sampleHome,
+            // Copies that can share space are offered only where Room may look for projects.
+            discovery: screen == .caches && Self.shortPlan ? .init(projects: { _, _ in .init(projects: [], partial: false) }) : nil,
             scanner: { request, progress in
                 if request.scope == .aiTools { return await developerEngine.scan(request: request, progress: progress) }
                 return Self.developerReport(workspace: sampleHome.appendingPathComponent("Studio Projects"))
@@ -363,7 +371,7 @@ struct StoreScreenshotFixture: View {
             let stopped = Self.stopped && screen == .developer
             developer.debugInstall(review: stopped ? nil : Self.richReview(workspace: workspace), devices: Self.richDevices(home: sampleHome),
                                    storage: stopped ? nil : Self.richStorage(home: sampleHome), aiTools: stopped ? nil : Self.richAI(home: sampleHome))
-            if !Self.cleared, !stopped, screen != .cachesReview {
+            if !Self.moved, !stopped, screen != .cachesReview {
                 developer.debugInstall(projects: Self.richBuildFolders(workspace: workspace))
             }
             developer.debugRemember(workspace, role: .project)
@@ -371,7 +379,9 @@ struct StoreScreenshotFixture: View {
             let cleanUp = RoomCleanUpModel()
             if !Self.cleared { cleanUp.debugInstall(Self.richUntouched(home: workspace)) }
             RoomCleanUpModel.debugInjected = cleanUp
-            caches.debugActivity = Self.richReceipts()
+            let receipts = Self.richReceipts()
+            caches.debugActivity = Self.need == nil && Self.inTrash == nil ? receipts
+                : (Self.inTrash.map { [Self.receipt(0.1, "Xcode, Gradle and 3 more", $0, "caches")] } ?? []) + receipts.filter { $0.waitingBytes == 0 }
             insights.debugSeedMemory(Self.memoryCurve())
             #if !ROOM_APP_STORE
             // `--unchecked` adds worktrees only the older sheet knows, and long names.
@@ -743,7 +753,7 @@ struct StoreScreenshotFixture: View {
         }
         if screen == .diskMap { Self.standIns(for: map.tree, in: workspace) }
         insights.diskMap.install(map, url: workspace, isHome: true)
-        caches.debugInstall(Self.cleared ? Self.sampleReport(home: workspace, groups: []) : Self.richCaches(home: workspace))
+        caches.debugInstall(Self.moved ? Self.sampleReport(home: workspace, groups: []) : Self.richCaches(home: workspace))
         insights.scanMemory()
         await caches.refreshHistory()
         if screen == .monitor {
@@ -756,6 +766,8 @@ struct StoreScreenshotFixture: View {
         case .diskMap:
             if let inside = Self.option("--inside") { _ = insights.diskMap.go(to: inside) }
             if let picked = Self.option("--pick") { insights.diskMap.select(picked) }
+        case .caches:
+            await prepareAmount()
         case .cachesReview:
             #if ROOM_APP_STORE
             // The Store review asks for write access to folders the engine found itself, so check the sample npm cache.
@@ -767,6 +779,45 @@ struct StoreScreenshotFixture: View {
         default: break
         }
     }
+
+    private func prepareAmount() async {
+        guard let cleanUp = RoomCleanUpModel.debugInjected else { return }
+        if CommandLine.arguments.contains("--unticked") {
+            caches.untick(["npm", "gradle", "homebrew"])
+            developer.untick(developer.buildSelection.filter { $0.hasSuffix("photo-lab") })
+        }
+        #if !ROOM_APP_STORE
+        if Self.shortPlan {
+            let share = Self.sampleShare(in: workspace)
+            let sharing = RoomDeveloperSharing(folders: sortTrash) { _, _, _, _ in share }
+            developer.attachSharing(sharing)
+            sharing.reset(scheduled: true)
+            await sharing.scan(projects: [], protecting: developer.sharingProtections) { _ in }
+            var downloads = CloudDownloadFinder.Result()
+            downloads.files = [.init(url: workspace.appendingPathComponent("Course videos.zip"), bytes: Self.gb(3.1))]
+            downloads.bytes = Self.gb(3.1)
+            RoomCloudSearch.debugFound = downloads
+        }
+        #endif
+        guard let need = Self.need else { return }
+        let disk = insights.volumeCapacity
+        cleanUp.setAmount(Self.gb(need), disk: disk)
+        if CommandLine.arguments.contains("--picked") {
+            await cleanUp.pick(cache: caches, developer: developer, folderTrash: folderTrash, home: insights.suggestedHome,
+                               disk: { disk }, keeps: { [] }, waiting: { Self.gb(Self.inTrash ?? 0) })
+        }
+    }
+
+    #if !ROOM_APP_STORE
+    /// Identical worktree files that could share 6 GB.
+    private static func sampleShare(in home: URL) -> RoomDeveloperAssets {
+        let tree = home.appendingPathComponent("atlas-worktrees", isDirectory: true)
+        func file(_ name: String) -> ExactCopyFile { .init(tree.appendingPathComponent(name), stat()) }
+        let plan = CopySharePlan(root: tree, pairs: [.init(source: file("one/model.bin"), file: file("two/model.bin"), bytes: gb(6))])
+        return RoomDeveloperAssets(opportunities: [.init(location: .init(title: "Codex worktrees", url: tree),
+                                                         review: .make(plan: plan, root: tree))])
+    }
+    #endif
 
     /// `--tour`: drives the window through the pointer motions on a fixed clock so a recording can be checked frame by
     /// frame (pill slide and arrival, Disk Map zoom in and out, the review card in and out).
@@ -1111,16 +1162,18 @@ struct StoreScreenshotFixture: View {
             (0.1, "Xcode, Gradle and 3 more", 14, "caches"), (3, "Old laptop.dmg", 8, "diskMap"), (12, "npm and Yarn", 6, "caches"),
             (27, "Wedding export.mov", 18, "diskMap"), (39, "Xcode", 11, "caches")]
         #endif
-        return rows.map { daysAgo, title, size, source in
-            RoomActivity(id: UUID(), date: Date().addingTimeInterval(-daysAgo * 86_400), bytes: gb(size), itemCount: 4,
-                restoredCount: 0, errorCount: 0, canRestore: true,
-                seen: RoomTrashObservation(presentBytes: daysAgo > 20 ? 0 : gb(size), goneBytes: daysAgo > 20 ? gb(size) : 0,
-                                           restoredBytes: 0, canObserve: true),
-                title: title, namesFiles: source == "diskMap",
-                details: [RoomActivityItem(name: title, path: "/", message: "", isRestored: false,
-                    canRestore: true, bytes: gb(size), source: source, device: Self.sampleDevice,
-                    restoreState: daysAgo > 20 ? .unavailable : .ready)])
-        }
+        return rows.map(receipt)
+    }
+
+    private static func receipt(_ daysAgo: Double, _ title: String, _ size: Double, _ source: String) -> RoomActivity {
+        RoomActivity(id: UUID(), date: Date().addingTimeInterval(-daysAgo * 86_400), bytes: gb(size), itemCount: 4,
+            restoredCount: 0, errorCount: 0, canRestore: true,
+            seen: RoomTrashObservation(presentBytes: daysAgo > 20 ? 0 : gb(size), goneBytes: daysAgo > 20 ? gb(size) : 0,
+                                       restoredBytes: 0, canObserve: true),
+            title: title, namesFiles: source == "diskMap",
+            details: [RoomActivityItem(name: title, path: "/", message: "", isRestored: false,
+                canRestore: true, bytes: gb(size), source: source, device: Self.sampleDevice,
+                restoreState: daysAgo > 20 ? .unavailable : .ready)])
     }
 
     private static func richReview(workspace: URL) -> DeveloperResourcesReport {
@@ -1158,9 +1211,11 @@ struct StoreScreenshotFixture: View {
             ("Downloads/Course videos", 4.2, 11, true, 38, "media"),
             ("Documents/Thesis scans", 1.8, 19, true, 640, "documents")]
         return samples.map { path, size, months, directory, files, kind in
-            UntouchedItem(url: home.appendingPathComponent(path), bytes: gb(size),
-                          changedAt: Date().addingTimeInterval(-months * 30.4 * 86_400), isDirectory: directory,
-                          fileCount: files, kind: kind)
+            var item = UntouchedItem(url: home.appendingPathComponent(path), bytes: gb(size),
+                                     changedAt: Date().addingTimeInterval(-months * 30.4 * 86_400), isDirectory: directory,
+                                     fileCount: files, kind: kind)
+            item.scannedDevice = sampleDevice
+            return item
         }
     }
 
@@ -1178,8 +1233,10 @@ struct StoreScreenshotFixture: View {
         let projects = samples.map { name, kinds, folders, age in
             let url = workspace.appendingPathComponent(name, isDirectory: true)
             return DeveloperFoundProject(url: url, kinds: kinds, buildFolders: folders.map { folder, size in
-                DeveloperBuildFolder(url: url.appendingPathComponent(folder, isDirectory: true), name: folder,
-                                     kind: kinds[0], bytes: gb(size), partial: false, sharesFiles: false)
+                var build = DeveloperBuildFolder(url: url.appendingPathComponent(folder, isDirectory: true), name: folder,
+                                                 kind: kinds[0], bytes: gb(size), partial: false, sharesFiles: false)
+                build.scannedDevice = sampleDevice
+                return build
             }, lastChanged: Date(timeIntervalSinceNow: -age * day))
         }
         return DeveloperProjectScan(projects: projects, partial: false)

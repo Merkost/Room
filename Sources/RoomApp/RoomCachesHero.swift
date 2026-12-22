@@ -79,6 +79,8 @@ nonisolated struct RoomCachesWords: Equatable, Sendable {
         var rememberedBytes: Int64?
         var needsFolder = false
         var waitingBytes: Int64 = 0
+        /// Everything ticked is made or downloaded again, and none of it is the person's own.
+        var allComesBack = false
     }
 
     let headline: RoomHeadline
@@ -114,6 +116,8 @@ nonisolated struct RoomCachesWords: Equatable, Sendable {
                 let supporting: String
                 if i.selectedBytes <= 0 {
                     supporting = "Pick what you no longer need"
+                } else if i.allComesBack {
+                    supporting = "Things that rebuild or download again. None of your own files are ticked."
                 } else if let disk = i.disk, let future = disk.projectedFree(gaining: i.selectedBytes, from: i.selectedDevice) {
                     supporting = RoomCleanUpList.beforeMove(freeBytes: disk.freeBytes, freeAfter: future)
                 } else {

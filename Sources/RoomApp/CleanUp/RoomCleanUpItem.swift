@@ -32,6 +32,8 @@ nonisolated struct RoomCleanUpItem: Identifiable, Equatable, Sendable {
     /// Whether the list already shows it among the folders Clean Up sorted.
     var isFound = false
     var scannedDevice: UInt64?
+    /// Known to be made or downloaded again. False for the person's own files and wherever Room can't tell.
+    var comesBack = false
 
     var isTicked: Bool { goingBytes > 0 }
     var isPartial: Bool { isTicked && goingBytes < bytes }
@@ -123,6 +125,12 @@ nonisolated extension RoomCleanUpList {
     static func headline(going: Int64, found: Int64) -> RoomHeadline {
         going > 0 ? RoomHeadline(figure: RoomFormat.gb(going), words: "chosen")
             : RoomHeadline(figure: RoomFormat.gb(found), words: "could go")
+    }
+
+    /// Something is ticked, and all of it is made or downloaded again.
+    static func allComesBack(_ items: [RoomCleanUpItem]) -> Bool {
+        let ticked = items.lazy.filter(\.isTicked)
+        return !ticked.isEmpty && ticked.allSatisfy(\.comesBack)
     }
 
     static func beforeMove(freeBytes: Int64, freeAfter: Int64) -> String {

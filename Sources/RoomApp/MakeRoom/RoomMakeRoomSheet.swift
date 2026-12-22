@@ -48,10 +48,7 @@ struct RoomMakeRoomSheet: View {
     @Environment(\.roomHide) private var hide
     @State private var previewTarget: Int?
     @State private var showsLargeFiles = false
-    @State private var cloud: CloudDownloadFinder.Result?
-    @State private var showsCloud = false
-    @State private var cloudRevision = 0
-    @State private var openedFinder = false
+    @State private var cloud = RoomCloudSearch()
     @State private var dependencyOverride: Bool?
     private var keepDependencies: Bool { dependencyOverride ?? startsKeepingDependencies }
 
@@ -89,19 +86,7 @@ struct RoomMakeRoomSheet: View {
         .foregroundStyle(RoomTokens.Ink.graphite)
         .onExitCommand(perform: close)
         .onChange(of: status) { _, _ in previewTarget = nil }
-        .task(id: cloudRequest(plan)) {
-            showsCloud = false
-            cloud = nil
-            guard let request = cloudRequest(plan) else { return }
-            let found = await CloudDownloadFinder.find(in: request.drive)
-            if !Task.isCancelled, !RoomHideControl.shared.state.isOn { cloud = found }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            if openedFinder {
-                openedFinder = false
-                cloudRevision += 1
-            }
-        }
+        .roomCloudSearch(cloud, in: fallsShort(plan) ? cloudDrive : nil)
         .accessibilityIdentifier("RoomMakeRoomSheet")
     }
 
@@ -207,30 +192,14 @@ struct RoomMakeRoomSheet: View {
         }
     }
 
-    private struct CloudRequest: Equatable {
-        var drive: URL
-        var revision: Int
-    }
-
-    private func cloudRequest(_ plan: RoomMakeRoomPlan) -> CloudRequest? {
-        guard let cloudDrive, status == .ready, !changed, !hide.isOn, plan.shortfall > 0 else { return nil }
-        return CloudRequest(drive: cloudDrive, revision: cloudRevision)
+    private func fallsShort(_ plan: RoomMakeRoomPlan) -> Bool {
+        status == .ready && !changed && !hide.isOn && plan.shortfall > 0
     }
 
     /// Only when the plan falls short: Finder can drop local copies iCloud already holds.
     @ViewBuilder private func cloudLine(_ plan: RoomMakeRoomPlan) -> some View {
-        if cloudRequest(plan) != nil, let cloud, !cloud.files.isEmpty {
-            Button(RoomCloudDownloads.line(cloud) + "…") { showsCloud = true }
-                .roomLink(accent)
-                .help("These files stay in iCloud. Finder removes only the copy on this Mac.")
-                .accessibilityIdentifier("RoomMakeRoomCloud")
-                .popover(isPresented: $showsCloud) {
-                    RoomCloudDownloads(result: cloud, reveal: { url in
-                        showsCloud = false
-                        openedFinder = true
-                        NSWorkspace.shared.activateFileViewerSelecting([url])
-                    }, refresh: { cloudRevision += 1 })
-                }
+        if fallsShort(plan), let offer = cloud.offer {
+            RoomCloudLink(search: cloud, title: RoomCloudDownloads.line(offer) + "…", identifier: "RoomMakeRoomCloud")
         }
     }
 
