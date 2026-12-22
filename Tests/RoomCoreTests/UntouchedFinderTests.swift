@@ -53,11 +53,7 @@ struct UntouchedFinderTests {
             return node(path, gb: 1)
         }
         let tree = node("", gb: 500, directory: true, [node("Movies", gb: 230, directory: true, files)])
-        var found: [UntouchedItem] = []
-        let taken = ContinuousClock().measure {
-            found = UntouchedFinder.findForCleanUp(in: tree, root: home, excluding: [], now: later, smallest: 1)
-        }
-        print("200 big files found in \(taken)")
+        let found = UntouchedFinder.findForCleanUp(in: tree, root: home, excluding: [], now: later, smallest: 1)
         #expect(UntouchedFinder.mostListed == 200)
         #expect(found.count == 200)
     }
