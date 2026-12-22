@@ -8,40 +8,34 @@ import Testing
 @Suite("Worktree asset sharing")
 struct CopyShareWorktreeTests {
     private struct Fixture {
-        let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
-            .appendingPathComponent("RoomShareGit-\(UUID())", isDirectory: true)
-        var project: URL { home.appendingPathComponent("Project", isDirectory: true) }
+        // The sharing engine reports paths without /private, so this home is spelled that way.
+        let base = WorktreeFixture(home: FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent("RoomShareGit-\(UUID())", isDirectory: true))
+        var home: URL { base.home }
+        var project: URL { base.project }
         var root: URL { home.appendingPathComponent(".t3/worktrees/Project", isDirectory: true) }
         var first: URL { root.appendingPathComponent("one", isDirectory: true) }
         var second: URL { root.appendingPathComponent("two", isDirectory: true) }
         var engine: CopySharing { CopySharing(home: home, records: home.appendingPathComponent("records")) }
         let image = "Screens/Red sky.png"
         let font = "Regular.woff2"
-        func remove() { try? FileManager.default.removeItem(at: home) }
+        func remove() { base.remove() }
 
         @discardableResult
         func git(_ arguments: [String], in cwd: URL) async throws -> String {
-            let result = try await AgentCommand.run(URL(fileURLWithPath: "/usr/bin/git"),
-                AgentGit.options + arguments, cwd, 15)
-            try #require(result.status == 0, "Fixture Git failed for \(arguments.first ?? "")")
-            return result.text
+            try await base.git(arguments, in: cwd)
         }
 
         func setup() async throws {
-            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-            try FileManager.default.createDirectory(at: project.appendingPathComponent("Screens"),
-                                                    withIntermediateDirectories: true)
-            try await git(["init", "--initial-branch=main"], in: project)
+            try await base.start()
             for (i, name) in [image, font, "Source.swift", "Small.jpg", ".hidden.png"].enumerated() {
                 let length = name == "Small.jpg" ? 8192 : 131_072
-                try Data(repeating: UInt8(i + 1), count: length).write(to: project.appendingPathComponent(name))
+                try base.write(name, in: project, Data(repeating: UInt8(i + 1), count: length))
             }
-            try await git(["add", "."], in: project)
-            try await git(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-                           "commit", "-m", "Images and fonts"], in: project)
-            for tree in [first, second] {
-                try await git(["worktree", "add", "-b", tree.lastPathComponent, tree.path], in: project)
-                try Data(repeating: 7, count: 90_000).write(to: tree.appendingPathComponent("Untracked.png"))
+            try await base.commit("Images and fonts")
+            for name in ["one", "two"] {
+                let tree = try await base.addWorktree(".t3/worktrees/Project/\(name)", branch: name)
+                try base.write("Untracked.png", in: tree, Data(repeating: 7, count: 90_000))
             }
         }
 
