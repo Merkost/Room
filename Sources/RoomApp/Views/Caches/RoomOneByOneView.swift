@@ -45,7 +45,7 @@ struct RoomOneByOneColumn<Rows: View>: View {
                     .transition(.opacity)
             }
         }
-        .onChange(of: cleanUp.oneByOneRequested && !isFinding, initial: true) { _, ready in
+        .onChange(of: cleanUp.oneByOneRequested && !isFinding && !covered, initial: true) { _, ready in
             if ready, cleanUp.takeOneByOneRequest() { open() }
         }
         .onChange(of: cards == nil ? [] : items.filter { $0.part == .untouched }) { _, rows in cards?.listChanged(rows) }

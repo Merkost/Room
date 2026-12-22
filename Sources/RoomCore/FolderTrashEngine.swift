@@ -408,7 +408,6 @@ public actor FolderTrashEngine {
         package let bytes: Int64
         package let files: Int
         package let newest: Date
-        package let latestChildChange: FolderTrashStamp.Time?
     }
 
     /// The stamp and the card's facts come from the same stat calls. Pick a smaller shared budget for discovery.
@@ -504,7 +503,7 @@ public actor FolderTrashEngine {
         }
         let stamp = FolderTrashStamp(device: UInt64(UInt32(bitPattern: info.st_dev)), inode: UInt64(info.st_ino), modifiedAt: modified,
                                     changedAt: max(changed, latestChildChange ?? changed), isDirectory: directory)
-        return Observation(stamp: stamp, bytes: bytes, files: files, newest: newest, latestChildChange: latestChildChange)
+        return Observation(stamp: stamp, bytes: bytes, files: files, newest: newest)
     }
 
     package nonisolated static func dateAdded(_ url: URL) throws -> Date? {

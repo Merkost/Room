@@ -59,7 +59,7 @@ public enum OldInstallerFinder {
     }
 
     /// Bounded shallow discovery.
-    private static func candidates(in folders: [URL], mostLookedAt: Int = 4_000) -> [URL] {
+    private static func candidates(in folders: [URL], mostLookedAt: Int) -> [URL] {
         var found: [URL] = []
         var looked = 0
         func look(_ folder: URL, deeper: Bool) {

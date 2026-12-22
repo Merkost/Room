@@ -743,7 +743,8 @@ struct RoomRootView: View {
             #endif
         }
             .task(id: untouchedRequest) {
-            // Without the saved keeps a folder could be offered with something kept in it.
+            // Until these are read, a folder could be offered with something kept in it, or one Put Back still needs.
+            if RoomFolderTrashModel.movesPicked { await folderTrash.load() }
             if RoomFolderTrashModel.isAvailable { await RoomSortStore.shared.load() }
             guard !Task.isCancelled else { return }
             await cleanUp.look(in: insights.homeTree, home: insights.suggestedHome, excluding: untouchedRequest.listed,
