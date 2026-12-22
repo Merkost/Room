@@ -148,6 +148,13 @@ nonisolated struct RoomMakeRoomPlan: Equatable, Sendable {
                                               keepDependencies: keepDependencies, mode: mode)
     }
 
+    /// What to tick on top of what is ticked already. `taken` are the paths of those ticks.
+    static func additions(from items: [Candidate], missing: Int64, disk: RoomVolumeCapacity,
+                          keepDependencies: Bool, taken: [String]) -> Set<String> {
+        Prepared(items, disk: disk, taken: taken).makePlan(target: missing, disk: disk, scan: nil,
+                                                           keepDependencies: keepDependencies, mode: .additional).pickedIDs
+    }
+
     @concurrent static func prepare(from items: [Candidate], disk: RoomVolumeCapacity?) async -> Prepared {
         Prepared(items, disk: disk)
     }
@@ -161,7 +168,8 @@ nonisolated struct RoomMakeRoomPlan: Equatable, Sendable {
         private let offline: [Tier: Group]
         let hasDependencies: Bool
 
-        init(_ items: [Candidate], disk: RoomVolumeCapacity?) {
+        /// Nothing that contains a `taken` path, or lies inside one, is picked.
+        init(_ items: [Candidate], disk: RoomVolumeCapacity?, taken: [String] = []) {
             source = disk
             let here = items.filter { item in
                 item.tier != nil && (disk?.includes(device: item.scannedDevice) ?? true)
@@ -171,15 +179,16 @@ nonisolated struct RoomMakeRoomPlan: Equatable, Sendable {
                 item.tier == .downloadsAgain || item.preservingDependencies == nil || (item.kind == .oldBuild &&
                     (item.buildFolders?.contains { !$0.content.canRebuildOffline } ?? true))
             }
-            standard = Self.grouped(here)
+            let taken = taken.map { RoomProtectionPath($0).comparisonKey }
+            standard = Self.grouped(here, taken: taken)
             // Dropping a dependency can also make an overlapping path eligible.
-            offline = hasDependencies ? Self.grouped(here.compactMap(\.preservingDependencies)) : standard
+            offline = hasDependencies ? Self.grouped(here.compactMap(\.preservingDependencies), taken: taken) : standard
         }
 
-        private static func grouped(_ candidates: [Candidate]) -> [Tier: Group] {
+        private static func grouped(_ candidates: [Candidate], taken: [String]) -> [Tier: Group] {
             let tiers = Dictionary(grouping: candidates, by: \.tier)
-            var paths: Set<String> = []
-            var parents: Set<String> = []
+            var paths = Set(taken)
+            var parents = Set(taken.flatMap(RoomMakeRoomPlan.ancestors))
             var seen: Set<String> = []
             var groups: [Tier: Group] = [:]
             for tier in Tier.allCases {

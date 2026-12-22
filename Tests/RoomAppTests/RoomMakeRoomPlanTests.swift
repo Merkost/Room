@@ -147,6 +147,63 @@ struct RoomMakeRoomPlanTests {
         #expect(plan.shortfall == 19 * gb)
     }
 
+    private func additions(_ items: [Candidate], missing: Int64, keepDependencies: Bool = false,
+                           taken: [String] = []) throws -> Set<String> {
+        RoomMakeRoomPlan.additions(from: items, missing: missing * gb, disk: try #require(displayedDisk),
+                                   keepDependencies: keepDependencies, taken: taken)
+    }
+
+    @Test func additionsFollowTodaysOrderAndStop() throws {
+        let input = [item("large build", 40, .oldBuild), item("installer", 9, .oldInstaller),
+                     item("redownload", 7, .cache(.init(loss: .downloadsAgain, proof: .rule))),
+                     item("small rebuild", 2), item("large rebuild", 5)]
+        #expect(try additions(input, missing: 14) == ["large rebuild", "small rebuild", "redownload"])
+        // The same fitting as a plan: what turns out not to be needed is left alone.
+        #expect(try additions(input, missing: 10) == ["large rebuild", "redownload"])
+    }
+
+    @Test func nothingMissingAddsNothing() throws {
+        #expect(try additions([item("cache", 8)], missing: 0).isEmpty)
+        #expect(try additions([item("cache", 8)], missing: -1).isEmpty)
+    }
+
+    @Test func aTickedParentBlocksItsChild() throws {
+        var child = item("child", 9), same = item("same", 7), sibling = item("sibling", 2)
+        child.paths = ["/private/tmp/Room/nested/deeper"]
+        same.paths = ["/tmp/room"]
+        sibling.paths = ["/tmp/room-other"]
+        #expect(try additions([child, same, sibling], missing: 20, taken: ["/tmp/room"]) == ["sibling"])
+    }
+
+    @Test func aTickedChildBlocksItsParent() throws {
+        var parent = item("parent", 9), pair = item("pair", 7), sibling = item("sibling", 2)
+        parent.paths = ["/tmp/room"]
+        pair.paths = ["/tmp/elsewhere", "/tmp/room/nested"]
+        sibling.paths = ["/tmp/room-other"]
+        #expect(try additions([parent, pair, sibling], missing: 20, taken: ["/tmp/room/nested/file"]) == ["sibling"])
+    }
+
+    @Test func anotherDisksItemsAreNeverAdded() throws {
+        let input = [item("local", 1), item("external", 30, scannedDevice: 42), item("unknown", 30, scannedDevice: nil)]
+        #expect(try additions(input, missing: 20) == ["local"])
+    }
+
+    @Test func keepDependenciesAddsOnlyWhatRebuildsOffline() throws {
+        var build = DeveloperBuildFolder(url: URL(fileURLWithPath: "/tmp/app/.next"), name: ".next",
+            kind: .node, bytes: 2 * gb, partial: false, sharesFiles: false)
+        build.scannedDevice = 14
+        var packages = DeveloperBuildFolder(url: URL(fileURLWithPath: "/tmp/app/node_modules"), name: "node_modules",
+            kind: .node, bytes: 9 * gb, partial: false, sharesFiles: false)
+        packages.scannedDevice = 14
+        let mixed = Candidate.project(id: "build:/tmp/app", folders: [packages, build])
+        var download = item("npm", 8, .cache(.init(loss: .downloadsAgain, proof: .rule)))
+        download.paths = ["/tmp/npm"]
+        let input = [mixed, download, item("compiler", 1)]
+        #expect(try additions(input, missing: 20, keepDependencies: true) == [mixed.id, "compiler"])
+        #expect(try additions(input, missing: 20) == [mixed.id, "npm", "compiler"])
+        #expect(try additions(input, missing: 20, keepDependencies: true, taken: [build.url.path]) == ["compiler"])
+    }
+
     @Test func replacesManagedTicksAndKeepsOtherTicks() {
         let plan = RoomMakeRoomPlan.plan(from: [item("picked", 5), item("smaller", 3), item("personal", 10, .other),
                                                item("recent", 5, .oldBuild, .recent)], target: 5 * gb)
