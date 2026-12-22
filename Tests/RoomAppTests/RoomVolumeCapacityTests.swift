@@ -91,6 +91,23 @@ struct RoomVolumeCapacityTests {
         #expect(probe.waits == 1)
     }
 
+    @Test func anAmountInCleanUpKeepsFreeSpaceCurrent() async throws {
+        let probe = CapacityProbe(delay: .seconds(60))
+        let insights = probe.makeInsights()
+        insights.setOverviewActive(true)
+        try await waitFor { probe.waits == 1 }
+        // Clean Up comes before Overview has gone.
+        insights.setAmountShown(true)
+        try await waitFor { probe.waits == 2 && probe.cancelledWaits == 1 }
+        insights.setOverviewActive(false)
+        insights.stopMonitoring()
+        for _ in 0..<20 { await Task.yield() }
+        #expect(probe.reads == 2 && probe.cancelledWaits == 1, "still reading for Clean Up")
+
+        insights.setAmountShown(false)
+        try await waitFor { probe.cancelledWaits == 2 }
+    }
+
     @Test(arguments: [true, false])
     func activationCoalescesWithMonitor(_ monitorFirst: Bool) async throws {
         let probe = CapacityProbe(delay: .seconds(60))

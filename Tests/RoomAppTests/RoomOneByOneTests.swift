@@ -334,6 +334,58 @@ struct RoomOneByOneTests {
         #expect(try chosen?.requests.map(\.expectedStamp) == [cards.row(film).card?.stamp])
     }
 
+    @Test func aTickedFileOpenedLaterStaysInTheReviewAndAnEditedOneDoesNot() async throws {
+        let cards = try await CardWorld()
+        defer { cards.remove() }
+        let cleanUp = cards.world.cleanUp, cache = cards.world.cache
+        let later = Date().addingTimeInterval(200 * 86_400), home = cards.world.home
+        // With the sizes and dates the files really have, as a search lists them.
+        cleanUp.debugInstall(try [cards.film, cards.song].map { url in
+            var remaining = 100
+            let live = try #require(FolderTrashEngine.observe(url, offering: .untouched, under: home, remaining: &remaining))
+            var item = UntouchedItem(url: url, bytes: live.bytes, changedAt: live.newest, isDirectory: false)
+            item.stamp = live.stamp
+            item.scannedDevice = live.stamp.device
+            return item
+        })
+        for name in [film, song] { cards.toggle(try cards.row(name)) }
+        let found = try #require(try cards.row(film).card)
+        #expect(cleanUp.tickedAndTouched(cache: cache).isEmpty)
+
+        #expect(CardWorld.open(cards.film))
+        let handle = try FileHandle(forWritingTo: cards.song)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data("more".utf8))
+        try handle.close()
+        let touched = cleanUp.tickedAndTouched(cache: cache)
+        #expect(Set(touched.map(\.name)) == [film, song])
+
+        await cleanUp.renewOpened(touched, cache: cache) { await $0.current(under: home, now: later) }
+        let opened = try cards.row(film)
+        #expect(opened.isTicked && opened.card?.stamp != found.stamp)
+        #expect(cleanUp.tickedAndTouched(cache: cache).map(\.name) == [song])
+        let review = cleanUp.folderSelection(cache: cache, developer: cards.world.developer, found: cards.world.rows)
+            .review(using: cards.world.trash)
+        #expect(review?.requests.map(\.expectedStamp) == [opened.card?.stamp])
+    }
+
+    @Test func aListReadAgainMeanwhileKeepsItsOwnStamps() async throws {
+        let cards = try await CardWorld()
+        defer { cards.remove() }
+        let cleanUp = cards.world.cleanUp, cache = cards.world.cache
+        cards.toggle(try cards.row(film))
+        #expect(CardWorld.open(cards.film))
+        let touched = cleanUp.tickedAndTouched(cache: cache)
+        #expect(touched.map(\.name) == [film])
+        var stale = try #require(touched.first)
+        stale.stamp = try #require(FolderTrashEngine.stamp(of: cards.song))
+        await cleanUp.renewOpened(touched, cache: cache) { _ in
+            cleanUp.debugInstall([try! CardWorld.file(cards.film, bytes: 3 * PickWorld.gb)])
+            return stale
+        }
+        #expect(try cards.row(film).card?.stamp == FolderTrashEngine.stamp(of: cards.film))
+    }
+
     @Test func aReviewOrMoveThatBeginsDuringTheReadLeavesTheCard() async throws {
         let cards = try await CardWorld()
         defer { cards.remove() }

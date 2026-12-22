@@ -61,6 +61,7 @@ struct RoomCachesView: View {
     @Environment(\.roomHide) private var hide
     @Environment(\.roomDisk) private var disk
     @Environment(\.roomBehindSheet) private var behindSheet
+    @Environment(\.scenePhase) private var scenePhase
     private var hidden: Bool { hide.masksNow }
     let model: RoomViewModel
     let review: () -> Void
@@ -111,6 +112,9 @@ struct RoomCachesView: View {
         var id: UUID { folders.id }
     }
     @State private var folderReview: MixedReview?
+    /// Reads the ticked files that were opened since the scan, before their review opens.
+    @State private var openingReview: Task<Void, Never>?
+    @State private var reviewIsRead = false
     @State private var copyScope: RoomCopyScope?
     @AppStorage("RoomCleanUpView") private var mode = RoomCleanUpStage.Mode.list
 
@@ -205,7 +209,12 @@ struct RoomCachesView: View {
             additions = question == nil ? (true, false) : askAdditions(groups.flatMap(\.rows))
         }
         .onChange(of: report) { find.close() }
-        .onDisappear { find.close() }
+        .onChange(of: cleanUp.amount != nil && scenePhase == .active, initial: true) { _, shows in insights.setAmountShown(shows) }
+        .onDisappear {
+            find.close()
+            openingReview?.cancel()
+            insights.setAmountShown(false)
+        }
         .onChange(of: RoomFoundSelection.available(in: groups), initial: true) { _, available in
             if model.hasReport && !model.isScanning { model.found.reconcile(available) }
         }
@@ -238,6 +247,12 @@ struct RoomCachesView: View {
             guard requested, cleanUp.takeReviewRequest(), !coversFind, case .review = dock(items).main,
                   let button = dockMain(items), button.enabled, !button.waiting else { return }
             button.perform()
+        }
+        .onChange(of: reviewIsRead) { _, ready in
+            guard ready else { return }
+            reviewIsRead = false
+            // Something else may have opened, or a move begun, while the files were read.
+            if !coversFind, model.canEditSelection { openReview() }
         }
         #if !ROOM_APP_STORE
         .onChange(of: cleanUp.oneByOneRequested && !isFindingBigFiles, initial: true) { _, ready in
@@ -539,8 +554,24 @@ struct RoomCachesView: View {
         .current(cache: model, developer: developer, folderTrash: folderTrash, disk: disk)
     }
 
-    /// Caches alone keep their own review, where single items can be unticked. Anything else joins one review.
     private func reviewChosen() {
+        openingReview?.cancel()
+        #if !ROOM_APP_STORE
+        let touched = folderTrash == nil ? [] : cleanUp.tickedAndTouched(cache: model)
+        if !touched.isEmpty {
+            let home = insights.suggestedHome
+            openingReview = Task {
+                await cleanUp.renewOpened(touched, cache: model) { await $0.current(under: home) }
+                if !Task.isCancelled { reviewIsRead = true }
+            }
+            return
+        }
+        #endif
+        openReview()
+    }
+
+    /// Caches alone keep their own review, where single items can be unticked. Anything else joins one review.
+    private func openReview() {
         if let folderTrash {
             let found = model.foundGroups(folderTrash).flatMap(\.rows)
             if let chosen = cleanUp.folderSelection(cache: model, developer: developer, found: found).review(using: folderTrash) {

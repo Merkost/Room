@@ -96,6 +96,22 @@ final class RoomCleanUpModel {
         }
     }
 
+    /// The ticked files that no longer look as the list found them. Only each file or folder itself is read.
+    func tickedAndTouched(cache: RoomViewModel) -> [RoomSortItem] {
+        availableUntouched(cache: cache).filter { ticked.contains($0.id) }.compactMap { RoomSortItem($0) }.filter { item in
+            FileIdentity.scanRoot(item.url).map { !item.stamp.matchesRoot($0) } ?? false
+        }
+    }
+
+    /// Those that were only opened are still what was ticked. The review leaves out the rest.
+    func renewOpened(_ items: [RoomSortItem], cache: RoomViewModel, read: (RoomSortItem) async -> RoomSortItem?) async {
+        for item in items {
+            guard let current = await read(item), !Task.isCancelled,
+                  untouched.contains(where: { RoomSortItem($0) == item }) else { continue }
+            renew(current, cache: cache)
+        }
+    }
+
     /// The file changed since the list found it, or is gone.
     func drop(_ item: RoomSortItem, cache: RoomViewModel) {
         if item.installer {
@@ -152,11 +168,8 @@ final class RoomCleanUpModel {
     /// installer twice or leave a selected parent above a newly protected file.
     private func excluding(_ paths: Set<String>) -> [UntouchedItem] {
         guard !untouched.isEmpty, !paths.isEmpty else { return untouched }
-        let excluded = paths.map(RoomProtectionPath.init)
-        return untouched.filter { item in
-            let location = RoomProtectionPath(item.id)
-            return !excluded.contains { $0.overlaps(location) }
-        }
+        let excluded = ProtectedPlaces(paths.map(RoomProtectionPath.init))
+        return untouched.filter { !excluded.overlaps(RoomProtectionPath($0.id)) }
     }
 
     func availableUntouched(cache: RoomViewModel) -> [UntouchedItem] {
@@ -355,11 +368,11 @@ extension RoomCleanUpModel {
                              folderTrash: RoomFolderTrashModel?, keeps: [RoomSortKeep], found: [RoomFoundRow],
                              now: Date = Date(), liveCaches: [RoomMakeRoomPlan.Candidate]? = nil) -> [RoomMakeRoomPlan.Candidate] {
         guard cache.canEditSelection else { return [] }
-        let keptPaths = RoomSortKeep.currentPaths(keeps, at: now)
-        let ignored = cache.ignoreStore?.rules ?? []
-        func held(_ path: String) -> Bool {
-            RoomIgnoreFilter.keeps(path: path, rules: ignored) || keptPaths.contains { $0.overlaps(RoomProtectionPath(path)) }
-        }
+        let protected = RoomSortKeep.currentPaths(keeps, at: now)
+            + (cache.ignoreStore?.rules ?? []).map { RoomProtectionPath($0.path) }
+        // Asked again after each tick, for every cache there is.
+        let places = ProtectedPlaces(protected)
+        func held(_ path: String) -> Bool { places.overlaps(RoomProtectionPath(path)) }
         var items = (liveCaches ?? cache.spacePlanCandidates).filter { !$0.paths.contains(where: held) }
         guard let folderTrash, RoomFolderTrashModel.isAvailable, !folderTrash.isMoving else { return items }
 
@@ -383,7 +396,6 @@ extension RoomCleanUpModel {
         }
 
         if !developer.isScanning && developer.buildFoldersState != .stopped {
-            let protected = keptPaths + ignored.map { RoomProtectionPath($0.path) }
             for project in developer.projectScan?.projects ?? []
             where RoomDeveloperBuildFolders.eligible(project, now: now, protected: protected) {
                 // A project whose dependencies the person keeps offers only what rebuilds offline.

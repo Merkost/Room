@@ -91,16 +91,6 @@
         }
       }
     },
-    "caches.review.title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Make room"
-          }
-        }
-      }
-    },
     "caches.title": {
       "localizations": {
         "en": {

@@ -509,6 +509,7 @@ struct RoomCleanUpPanel: View {
         switch state.pick {
         case .ready where !draft.isAmount: ""
         case .ready: "Ticks what Room suggests until there’s enough. You review before anything moves."
+        case .nothingMissing where amount == nil: "Say how much free space you need first."
         case .nothingMissing: "There’s nothing to add."
         case .noScan: RoomCleanUpPanelState.noScanLine
         case .nothingLeft: "Room has nothing left to add."

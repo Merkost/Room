@@ -192,11 +192,6 @@ struct RoomRootView: View {
     /// The Developer row shows the figure the Developer screen's headline shows.
     private var developerHeadlineBytes: Int64 { developer.headlineBytes }
 
-    /// What Make room would give back: the cache moves a completed check found eligible.
-    private var couldGoBytes: Int64 {
-        guard model.hasReport else { return 0 }
-        return max(0, model.suggestedBytes - (isMakingRoom ? makeRoomMoved : 0))
-    }
     private var colorScheme: ColorScheme? {
         switch appearance { case "light": .light; case "dark": .dark; default: nil }
     }
@@ -353,9 +348,15 @@ struct RoomRootView: View {
             }
         }
         .environment(\.roomDisk, displayedDisk)
-        .onChange(of: displayedDisk, initial: true) { _, disk in
-            if let disk { cleanUp.diskChanged(disk) }
+        .onChange(of: displayedDisk, initial: true) { old, disk in
+            guard let disk else { return }
+            cleanUp.diskChanged(disk)
+            // More free space while something waits in Trash can mean it was emptied. Both figures stand side by side.
+            // Caches have a check of their own every minute. One in the middle of emptying would credit them with less.
+            guard let old, disk.freeBytes - old.freeBytes > RoomMakeRoomLedger.noiseBytes, waitingBytes > 0 else { return }
+            Task { await folderTrash.look() }
         }
+        .onChange(of: waitingBytes) { insights.refreshDiskCapacity() }
         .task(id: insights.diskCapacitySampledAt, priority: .utility) {
             guard let volumeID = insights.volumeCapacity?.volumeID, insights.volumeCapacity?.device == nil else {
                 measuredDiskDevice = nil

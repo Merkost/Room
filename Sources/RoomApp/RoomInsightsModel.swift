@@ -128,7 +128,9 @@ final class RoomInsightsModel {
     @ObservationIgnored private var analysisRequest: UUID?
     @ObservationIgnored private var monitorTask: Task<Void, Never>?
     @ObservationIgnored private var capacityMonitorTask: Task<Void, Never>?
-    @ObservationIgnored private var overviewActive = false
+    /// What shows free space now, besides the menu bar.
+    @ObservationIgnored private var capacityViewers: Set<CapacityViewer> = []
+    private enum CapacityViewer { case overview, amount }
     @ObservationIgnored private var didSampleAtLaunch = false
     @ObservationIgnored private let capacityReader: @MainActor () throws -> RoomVolumeCapacity?
     @ObservationIgnored var onFreeSpaceSample: (@MainActor (RoomVolumeCapacity) -> Void)?
@@ -205,7 +207,7 @@ final class RoomInsightsModel {
     func stopMonitoring() {
         monitorEnabled = false
         updateMemoryMonitoring()
-        if !overviewActive { stopCapacityMonitoring() }
+        if capacityViewers.isEmpty { stopCapacityMonitoring() }
     }
 
     func setMemoryActive(_ active: Bool) {
@@ -231,13 +233,19 @@ final class RoomInsightsModel {
         }
     }
 
-    func setOverviewActive(_ active: Bool) {
-        guard overviewActive != active else { return }
-        overviewActive = active
+    func setOverviewActive(_ active: Bool) { setCapacityViewer(.overview, active) }
+
+    /// Clean Up counts towards an amount, so it has to notice when Trash is emptied.
+    func setAmountShown(_ shown: Bool) { setCapacityViewer(.amount, shown) }
+
+    private func setCapacityViewer(_ viewer: CapacityViewer, _ active: Bool) {
+        guard capacityViewers.contains(viewer) != active else { return }
         if active {
+            capacityViewers.insert(viewer)
             restartCapacityMonitoring(sampleImmediately: true)
-        } else if !monitorEnabled {
-            stopCapacityMonitoring()
+        } else {
+            capacityViewers.remove(viewer)
+            if !monitorEnabled, capacityViewers.isEmpty { stopCapacityMonitoring() }
         }
     }
 
