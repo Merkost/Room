@@ -26,7 +26,7 @@ Clean Up searches the current report in memory. A match inside a cache uses the 
 
 Review holds the exact cache entry IDs, subtotals and scan revision it opened with. Ticking a partial source again restores only those entries. The main list still lets the person select the whole source. A mixed review keeps the same IDs while it checks the other items.
 
-The folder’s scan identity follows the tick into Review. The evidence reader, review and move engine reject a different item under the same name. Clean Up and Sort through share the bounded metadata walk for old installers and large untouched files. It checks for newer descendants, skips cloud-only items and counts no recoverable bytes for hard-linked files. The review carries the observed timestamps into the final check. Age-based suggestions skip credentials, game saves and backups. A manual Disk Map move warns about them, including items inside a backup. Room checks the cautions again before moving anything.
+The folder’s scan identity follows the tick into Review. The evidence reader, review and move engine reject a different item under the same name. Clean Up finds old installers and large untouched files with a bounded metadata walk. It checks for newer descendants, skips cloud-only items and counts no recoverable bytes for hard-linked files. The review carries the observed timestamps into the final check. Age-based suggestions skip credentials, game saves and backups. A manual Disk Map move warns about them, including items inside a backup. Room checks the cautions again before moving anything.
 
 Folder layouts can identify cache contents, downloads, project output or saved state. A layout match alone never makes a folder eligible. The same decision supplies the reason shown in Clean Up.
 
