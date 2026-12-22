@@ -243,8 +243,9 @@ struct RoomFolderReviewSheet: View {
     }
 
     /// The person's own things, then what comes back by itself.
-    private var parts: (own: [Int], rebuilt: [Int]) {
-        let requests = visible.requests
+    private var parts: (own: [Int], rebuilt: [Int]) { Self.split(visible.requests) }
+
+    nonisolated static func split(_ requests: [FolderTrashRequest]) -> (own: [Int], rebuilt: [Int]) {
         let all = Array(requests.indices)
         let rebuilt = all.filter { requests[$0].project != nil || requests[$0].worktree != nil }
         return (all.filter { !rebuilt.contains($0) }, rebuilt)

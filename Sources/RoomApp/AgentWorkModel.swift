@@ -34,6 +34,10 @@ final class AgentWorkModel {
     @ObservationIgnored private var reviewKey: String?
     @ObservationIgnored private var reviewGeneration = UUID()
 
+    /// Hears the folder of each worktree moved to Trash here.
+    @ObservationIgnored var onWorktreeMoved: ((URL) -> Void)?
+    /// What the last read listed, in no order.
+    var measuredItems: [AgentWorkItem] { report?.items ?? [] }
     var items: [AgentWorkItem] {
         (report?.items ?? []).sorted {
             if $0.canReviewForCleanup != $1.canReviewForCleanup { return $0.canReviewForCleanup }
@@ -213,9 +217,15 @@ final class AgentWorkModel {
             await refreshHistory()
             statusMessage = receipt.detail
             guard receipt.status == .trashed else { return false }
-            report?.items.removeAll { $0.id == item.id }
+            noteMoved(item)
             return true
         } catch { errorMessage = error.localizedDescription; await refreshHistory(); return false }
+    }
+
+    /// A worktree went to Trash: it leaves this report, and whoever else holds it hears of it.
+    func noteMoved(_ item: AgentWorkItem) {
+        report?.items.removeAll { $0.id == item.id }
+        onWorktreeMoved?(item.url)
     }
 
     func restoreReviewed(_ receipt: AgentWorkReceipt) async -> Bool {

@@ -256,25 +256,173 @@ struct RoomDeveloperWorktreeBuildsTests {
         defer { f.remove() }
         let complete = Made.tree("a", in: f.home, builds: [(".next", gb, nil)])
         f.answer([complete])
+        try await f.scan()
+        f.answer([])
+        try await f.stopDuringCheck()
+        #expect(f.model.worktreeBuildsState == .stopped && f.model.worktreeScan?.worktrees == [complete])
+        #expect(f.model.scanTiles.last?.state == .stopped)
+    }
+
+    /// With none before it, what a stopped check finished is kept.
+    @Test func aStoppedCheckFillsAnEmptyList() async throws {
+        let f = try WorktreeModelFixture()
+        defer { f.remove() }
+        let finished = Made.tree("a", in: f.home, builds: [(".next", gb, nil)])
+        f.answer([finished])
         f.holds = true
         f.model.scan()
         try await f.wait { f.model.worktreeBuildsState == .reading }
         #expect(f.model.isScanning && f.model.progress == "Checking worktree builds…")
         #expect(f.model.scanTiles.last?.title == "Worktrees" && f.model.scanTiles.last?.isReading == true)
-        f.model.toggleWorktree(complete.id)
+        f.model.toggleWorktree(finished.id)
         f.model.stop()
         try await f.wait { !f.model.isScanning }
-        // With none before it, what was finished is kept.
-        #expect(f.model.worktreeBuildsState == .stopped && f.model.worktreeScan?.worktrees.count == 1)
-        #expect(f.model.scanTiles.last?.state == .stopped)
-        #expect(f.model.worktreeSelection.isEmpty)
+        #expect(f.model.worktreeBuildsState == .stopped && f.model.worktreeScan?.worktrees == [finished])
+        #expect(f.model.worktreeSelection.isEmpty, "nothing ticks while it reads")
+    }
 
-        f.answer([])
+    @Test func aWorktreeMovedByTheSheetLeavesTheScan() async throws {
+        let f = try WorktreeModelFixture()
+        defer { f.remove() }
+        let moved = Made.tree("a", in: f.home, builds: [(".next", gb, nil)], other: gb)
+        let stays = Made.tree("b", in: f.home, builds: [(".next", 2 * gb, nil)])
+        f.answer([moved, stays])
+        try await f.scan()
+        let sheet = AgentWorkModel(engine: AgentWorkEngine(homeDirectory: f.home), access: RoomFileAccess(defaults: f.defaults))
+        let items = [moved, stays].map { Made.item($0.tree, bytes: 7 * gb) }
+        sheet.debugInstall(AgentWorkReport(id: UUID(), scannedAt: Made.now, items: items, processAssociations: [],
+                                           issues: [], cancelled: false, isPartial: false))
+        f.model.worktrees = sheet
+        f.model.toggleWorktree(moved.id)
+        #expect(f.model.worktreesSize.bytes == 4 * gb && f.model.selectedBuildBytes == gb)
+
+        sheet.noteMoved(items[0])
+        #expect(f.model.worktreeRows.ready.map(\.name) == ["b"] && f.model.worktreeRows.none.isEmpty)
+        #expect(f.model.worktreesSize.bytes == 2 * gb)
+        #expect(RoomWorktreeBuildRows.buildBytes(f.model.worktreeScan) == 2 * gb)
+        #expect(f.model.worktreeSelection.isEmpty && f.model.selectedBuildBytes == 0)
+    }
+
+    @Test func aWorktreeMovedDuringTheCheckIsNotBroughtBack() async throws {
+        let f = try WorktreeModelFixture()
+        defer { f.remove() }
+        let moved = Made.tree("a", in: f.home, builds: [(".next", gb, nil)])
+        f.answer([moved])
+        f.holds = true
         f.model.scan()
         try await f.wait { f.model.worktreeBuildsState == .reading }
-        f.model.stop()
+        // The check measured it before it went.
+        f.sheet.onWorktreeMoved?(moved.tree)
+        f.holds = false
         try await f.wait { !f.model.isScanning }
-        #expect(f.model.worktreeBuildsState == .stopped && f.model.worktreeScan?.worktrees.count == 1)
+        #expect(f.model.worktreeScan?.worktrees.isEmpty == true)
+        // A later check lists what is there then: put back, it returns.
+        try await f.scan()
+        #expect(f.model.worktreeScan?.worktrees == [moved])
+    }
+
+    @Test func overviewAndDeveloperShowOneFigure() async throws {
+        let f = try WorktreeModelFixture()
+        defer { f.remove() }
+        let known = Made.tree("a", in: f.home, builds: [(".next", 3 * gb, nil)], other: gb)
+        f.sheet.worktreeItems = [Made.item(known.tree, bytes: gb, partial: true)]
+        f.sheet.measuredBytes = gb
+        #expect(f.model.worktreesSize.bytes == gb && f.model.worktreesSize.partial)
+        // The check knows one the sheet doesn't, and measures the shared one differently.
+        f.answer([known, Made.tree("b", in: f.home, builds: [(".next", 2 * gb, nil)])])
+        try await f.scan()
+        let size = f.model.worktreesSize
+        #expect(size.bytes == 6 * gb && !size.partial)
+        let page = RoomDeveloperPage.make(headline: f.model.headline, worktreesBytes: size.bytes, projects: 0)
+        #expect(f.model.headlineBytes == page.total && page.total == 6 * gb)
+        #expect(f.model.worktreesFigure == RoomFormat.gb(6 * gb) && f.model.scanTiles.last?.value == f.model.worktreesFigure)
+    }
+
+    @Test func rowsAreRebuiltWhenAnInputChanges() async throws {
+        let f = try WorktreeModelFixture()
+        defer { f.remove() }
+        let written = Made.now
+        let tree = Made.tree("a", in: f.home, builds: [("node_modules", 2 * gb, nil), (".next", gb, .written(written))])
+        f.answer([tree])
+        try await f.scan()
+        let now = written + 600
+        func rows(_ at: Date) -> RoomWorktreeBuildRows.Row? { f.model.worktreeRows(at: at).ready.first }
+        func reasons() -> [String]? { rows(now)?.held.map(\.reason) }
+        #expect(reasons() == ["Written 10 minutes ago"])
+        #expect(rows(now + 60)?.held.map(\.reason) == ["Written 11 minutes ago"], "a new minute")
+        f.model.keepDependencies = true
+        #expect(reasons() == ["Kept", "Written 10 minutes ago"])
+        f.model.keepDependencies = false
+        #expect(f.model.setKeepsDependencies(true, of: tree.repository.path))
+        #expect(reasons() == ["Kept", "Written 10 minutes ago"])
+        #expect(f.model.setKeepsDependencies(false, of: tree.repository.path))
+        #expect(reasons() == ["Written 10 minutes ago"])
+        let ignore = RoomIgnoreStore(state: RoomStateStore(directory: f.home.appendingPathComponent("State")))
+        f.model.ignoreStore = ignore
+        try FileManager.default.createDirectory(at: tree.repository, withIntermediateDirectories: true)
+        _ = try await ignore.add([(url: tree.repository, accessFolderID: nil)])
+        #expect(reasons() == ["Kept by your rules", "Kept by your rules"])
+        f.sheet.worktreeItems = [Made.item(f.home.appendingPathComponent("c"), bytes: gb)]
+        #expect(f.model.worktreeRows(at: now).none.map(\.name) == ["c"], "what the sheet lists")
+        f.answer([])
+        try await f.scan()
+        #expect(rows(now) == nil, "a new scan")
+    }
+
+    @Test func theReviewGetsTickedBuildsInTheListsOrder() async throws {
+        let f = try WorktreeModelFixture()
+        defer { f.remove() }
+        let small = Made.tree("fix-login", in: f.home, builds: [(".next", gb, nil)])
+        let big = Made.tree("dark-mode", project: "notes", in: f.home,
+                            builds: [(".next", gb, nil), ("node_modules", 3 * gb, nil), ("cache", gb, .inUse)])
+        f.answer([small, big, Made.tree("unticked", in: f.home, builds: [(".next", 9 * gb, nil)])])
+        try await f.scan()
+        f.model.toggleWorktree(small.id)
+        f.model.toggleWorktree(big.id)
+        let picked = f.model.selectedWorktreeBuilds
+        #expect(picked.map(\.name) == ["dark-mode · node_modules", "dark-mode · .next", "fix-login · .next"])
+        #expect(picked.map(\.build) == [big.builds[1], big.builds[0], small.builds[0]])
+        #expect(picked.map(\.origin) == [big, big, small].map { WorktreeOrigin(tree: $0.tree, repository: $0.repository) })
+    }
+
+    @Test(arguments: ["skipped folder", "lost approval"])
+    func discardingResultsClearsTheCheck(_ cause: String) async throws {
+        let f = try WorktreeModelFixture()
+        defer { f.remove() }
+        let access = f.access
+        let folder = f.home.appendingPathComponent("chosen", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        _ = try access.remember(folder)
+        let id = try #require(access.folders.first).id
+        f.model.attach(role: .project, to: id)
+        let tree = Made.tree("a", in: f.home, builds: [(".next", gb, nil)])
+        f.answer([tree])
+        try await f.scan()
+        f.model.toggleWorktree(tree.id)
+        #expect(f.model.worktreeScan != nil && !f.model.worktreeSelection.isEmpty)
+
+        if cause == "lost approval" {
+            access.forget(id: id)
+            f.model.accessChanged()
+        } else {
+            f.model.include("/nowhere")
+        }
+        #expect(f.model.worktreeScan == nil && f.model.worktreeBuildsState == nil)
+        // The tick went too: the same worktree comes back unticked.
+        f.answer([tree])
+        try await f.scan()
+        #expect(f.model.worktreeSelection.isEmpty)
+    }
+
+    @Test func aWorktreesBuildSitsWithWhatComesBack() {
+        func request(_ name: String, project: URL? = nil) -> FolderTrashRequest {
+            FolderTrashRequest(url: URL(fileURLWithPath: "/sample/" + name), bytes: 1, device: 1, inode: 1, project: project)
+        }
+        var build = request("tree/node_modules")
+        build.worktree = WorktreeOrigin(tree: URL(fileURLWithPath: "/sample/tree"), repository: URL(fileURLWithPath: "/sample/shop"))
+        let parts = RoomFolderReviewSheet.split([request("notes.txt"), build,
+                                                 request("shop/build", project: URL(fileURLWithPath: "/sample/shop"))])
+        #expect(parts.own == [0] && parts.rebuilt == [1, 2])
     }
 
     @Test func worktreeSizesCountOncePerWorktree() async throws {
@@ -389,7 +537,8 @@ struct RoomDeveloperWorktreeBuildsTests {
     let isBusy = false
     var measuredBytes: Int64?
     var worktreeItems: [AgentWorkItem] = []
-    var items: [AgentWorkItem] { worktreeItems }
+    var measuredItems: [AgentWorkItem] { worktreeItems }
+    var onWorktreeMoved: ((URL) -> Void)?
     func scan() {}
     func stop() {}
     func waitForScan() async {}
@@ -406,6 +555,7 @@ private final class Answers: Sendable {
     let defaults: UserDefaults
     let home: URL
     let model: RoomDeveloperModel
+    let access: RoomFileAccess
     let sheet = SheetWorktrees()
     /// Keeps the check running until it is stopped.
     var holds: Bool {
@@ -424,7 +574,8 @@ private final class Answers: Sendable {
             while answers.state.withLock({ $0.holds }), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
             return answers.state.withLock { $0.scan }
         }
-        model = RoomDeveloperModel(access: RoomFileAccess(defaults: defaults), defaults: defaults,
+        access = RoomFileAccess(defaults: defaults)
+        model = RoomDeveloperModel(access: access, defaults: defaults,
             unreferencedStore: .init(directory: home), home: home, discovery: discovery,
             scanner: { _, _ in
                 DeveloperResourcesReport(id: UUID(), scannedAt: Date(), androidDevices: [], gradleResources: [],
@@ -440,6 +591,16 @@ private final class Answers: Sendable {
     func scan() async throws {
         model.scan()
         try await wait { !self.model.isScanning }
+    }
+
+    /// Scans and presses Stop while the builds are being checked.
+    func stopDuringCheck() async throws {
+        holds = true
+        model.scan()
+        try await wait { self.model.worktreeBuildsState == .reading }
+        model.stop()
+        try await wait { !self.model.isScanning }
+        holds = false
     }
 
     func wait(_ condition: () -> Bool) async throws {

@@ -205,14 +205,7 @@ struct RoomRootView: View {
     }
 
     /// The Developer row shows the figure the Developer screen's headline shows.
-    private var developerHeadlineBytes: Int64 {
-        #if ROOM_APP_STORE
-        developer.headline.total
-        #else
-        RoomDeveloperPresentation.sum([developer.headline.total,
-            agentWork.report?.items.reduce(Int64(0)) { $0 + $1.allocatedBytes } ?? 0])
-        #endif
-    }
+    private var developerHeadlineBytes: Int64 { developer.headlineBytes }
 
     /// What Make room would give back: the cache moves a completed check found eligible.
     private var couldGoBytes: Int64 {

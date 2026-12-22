@@ -64,7 +64,7 @@ extension RoomScanEverything {
             if model.worktreeSavings > 0 {
                 figure = "Save up to \(RoomFormat.planFree(model.worktreeSavings))"
             } else if model.scanParts.isEmpty {
-                figure = model.worktrees?.measuredBytes.map { RoomFormat.gb($0) } ?? "Scanned"
+                figure = model.worktreesFigure ?? "Scanned"
             } else {
                 figure = RoomFormat.gb(model.headline.total)
             }

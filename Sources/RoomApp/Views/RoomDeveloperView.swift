@@ -58,16 +58,6 @@ struct RoomDeveloperView: View {
             || model.projectScan != nil
     }
 
-    /// What the worktrees hold: the new check's rows once there are any, the older sheet's reading before that.
-    private var worktreesSize: (bytes: Int64, partial: Bool) {
-        #if ROOM_APP_STORE
-        return (0, false)
-        #else
-        if model.worktreeScan != nil { return RoomWorktreeBuildRows.total(model.worktreeRows) }
-        return (agentWork.report?.items.reduce(Int64(0)) { $0 + $1.allocatedBytes } ?? 0, false)
-        #endif
-    }
-
     private var worktreeBuildBytes: Int64 {
         #if ROOM_APP_STORE
         0
@@ -77,7 +67,7 @@ struct RoomDeveloperView: View {
     }
 
     private var page: RoomDeveloperPage {
-        let worktrees = worktreesSize
+        let worktrees = model.worktreesSize
         return .make(headline: model.headline, worktreesBytes: worktrees.bytes, projects: projectCount,
               clearable: canTick ? RoomDeveloperBuildFolders.bytes(model.projectScan, selection: model.suggestedProjects,
                                                                        keepingDependencies: model.keepDependencies,
@@ -230,14 +220,17 @@ struct RoomDeveloperView: View {
         if scanStopped, !unread.isEmpty { return "Not scanned yet: \(unread.formatted(.list(type: .and)))." }
         #if !ROOM_APP_STORE
         if !model.isScanning, model.sharedAssets?.incomplete == true { return "Some worktrees couldn’t be compared." }
-        if !model.isScanning, (model.worktreeScan?.unchecked ?? 0) > 0 { return "Some worktrees couldn’t be checked." }
+        // Only beside its own list: one unreadable worktree must not hide what is ticked everywhere else.
+        if !model.isScanning, page.shown(chosen) == .worktrees, (model.worktreeScan?.unchecked ?? 0) > 0 {
+            return "Some worktrees couldn’t be checked."
+        }
         #endif
         if canTick, !model.isScanning,
            let line = RoomDeveloperWords.reviewNote(shown: page.shown(chosen), projects: model.buildSelection.count,
                                                     worktrees: tickedWorktreeCount, hidden: hide.masksNow) {
             return line
         }
-        return model.headline.partial || model.projectSearchPartial || worktreesSize.partial
+        return model.headline.partial || model.projectSearchPartial || model.worktreesSize.partial
             ? "Sizes marked ≥ are lower bounds." : nil
     }
 

@@ -120,7 +120,7 @@ extension RoomDeveloperModel {
             let state: RoomScanTile.State = worktrees?.isScanning == true ? .reading(fraction: nil)
                 : !isScanning && progress.hasPrefix("Stopped") ? .stopped : .done
             var tile = RoomScanTile(id: "Worktrees", title: "Worktrees", glyph: .branch, state: state)
-            tile.value = worktrees?.measuredBytes.map { RoomFormat.gb($0) } ?? "Scanned"
+            tile.value = worktreesFigure ?? "Scanned"
             tile.detail = Self.scanDetail(state)
             #if !ROOM_APP_STORE
             addBuildCheck(to: &tile)
@@ -147,14 +147,11 @@ extension RoomDeveloperModel {
     }
 
     #if !ROOM_APP_STORE
-    /// The check of their builds is part of reading the worktrees, and what it measured is their size.
+    /// The check of their builds is part of reading the worktrees.
     private func addBuildCheck(to tile: inout RoomScanTile) {
         if worktreeBuildsState == .waiting || worktreeBuildsState == .reading { tile.state = .reading(fraction: nil) }
         else if worktreeBuildsState == .stopped, tile.state == .done { tile.state = .stopped }
         tile.detail = Self.scanDetail(tile.state)
-        guard worktreeScan != nil else { return }
-        let total = RoomWorktreeBuildRows.total(worktreeRows)
-        tile.value = total.partial ? RoomFormat.lowerBound(total.bytes) : RoomFormat.gb(total.bytes)
     }
     #endif
 

@@ -112,7 +112,9 @@ protocol RoomDeveloperWorktreeScanning: AnyObject {
     func stop()
     func waitForScan() async
     #if !ROOM_APP_STORE
-    var items: [AgentWorkItem] { get }
+    /// The worktrees behind `measuredBytes`.
+    var measuredItems: [AgentWorkItem] { get }
+    var onWorktreeMoved: ((URL) -> Void)? { get set }
     #endif
 }
 
@@ -254,7 +256,14 @@ final class RoomDeveloperModel {
     @ObservationIgnored private var unreferencedReadOnly = false
     @ObservationIgnored private let home: URL?
     @ObservationIgnored private let activityCenter: RoomActivityCenter?
-    var worktrees: (any RoomDeveloperWorktreeScanning)?
+    var worktrees: (any RoomDeveloperWorktreeScanning)? {
+        didSet {
+            #if !ROOM_APP_STORE
+            // Told by the model that moves them, so every screen that moves one is covered.
+            worktrees?.onWorktreeMoved = { [weak self] tree in self?.worktreeMoved(tree) }
+            #endif
+        }
+    }
     #if !ROOM_APP_STORE
     private(set) var sharing: RoomDeveloperSharing?
     private static let compareAssetsKey = "RoomDeveloperCompareWorktreeAssets"
@@ -293,10 +302,32 @@ final class RoomDeveloperModel {
     /// The list Clean Up asked Developer to open.
     var requestedKind: RoomDeveloperPage.Kind?
 
+    /// Folding every path again is slow, and one redraw asks for the rows many times.
+    private struct RowsInput: Equatable {
+        let scan: WorktreeBuildScan?
+        let others: [AgentWorkItem]
+        let keepDependencies: Bool
+        let keptProjects: RoomProjectKeeps
+        let protected: [RoomProtectionPath]
+        /// The rows say how long ago, to the minute.
+        let minute: Int
+    }
+    @ObservationIgnored private var lastRows: (input: RowsInput,
+                                               rows: (ready: [RoomWorktreeBuildRows.Row], none: [RoomWorktreeBuildRows.Row]))?
+
     /// The rows under today's rules, with what the older sheet knows.
-    var worktreeRows: (ready: [RoomWorktreeBuildRows.Row], none: [RoomWorktreeBuildRows.Row]) {
-        RoomWorktreeBuildRows.rows(worktreeScan, others: worktrees?.items ?? [], keepDependencies: keepDependencies,
-                                   keptProjects: keptDependencyProjects, protected: sharingProtections, now: Date())
+    var worktreeRows: (ready: [RoomWorktreeBuildRows.Row], none: [RoomWorktreeBuildRows.Row]) { worktreeRows(at: Date()) }
+
+    func worktreeRows(at now: Date) -> (ready: [RoomWorktreeBuildRows.Row], none: [RoomWorktreeBuildRows.Row]) {
+        // Every input is read on every call, so a view that drew cached rows still hears of a change.
+        let input = RowsInput(scan: worktreeScan, others: worktrees?.measuredItems ?? [], keepDependencies: keepDependencies,
+                              keptProjects: keptDependencyProjects, protected: sharingProtections,
+                              minute: Int((now.timeIntervalSinceReferenceDate / 60).rounded(.down)))
+        if let lastRows, lastRows.input == input { return lastRows.rows }
+        let rows = RoomWorktreeBuildRows.rows(input.scan, others: input.others, keepDependencies: input.keepDependencies,
+                                              keptProjects: input.keptProjects, protected: input.protected, now: now)
+        lastRows = (input, rows)
+        return rows
     }
 
     /// Read through the current rules, as `buildSelection` is.
@@ -322,6 +353,20 @@ final class RoomDeveloperModel {
         }
     }
 
+    /// Trees moved since the running check began: it may have measured one before it went.
+    private var movedDuringCheck: Set<RoomProtectionPath> = []
+
+    private func worktreeMoved(_ tree: URL) {
+        movedDuringCheck.insert(RoomProtectionPath(tree.path))
+        if let worktreeScan { replaceWorktreeScan(without([RoomProtectionPath(tree.path)], in: worktreeScan)) }
+    }
+
+    private func without(_ trees: Set<RoomProtectionPath>, in scan: WorktreeBuildScan) -> WorktreeBuildScan {
+        var scan = scan
+        scan.worktrees.removeAll { trees.contains(RoomProtectionPath($0.tree.path)) }
+        return scan
+    }
+
     private func untickWorktrees(where matches: (WorktreeBuilds) -> Bool) {
         tickedWorktrees.subtract((worktreeScan?.worktrees ?? []).filter(matches).map(\.id))
     }
@@ -333,6 +378,7 @@ final class RoomDeveloperModel {
         worktreeBuildsState = .reading
         resourceProgress = "Checking worktree builds…"
         activityCenter?.reportScanLabel(.developer, label: "Worktree builds", files: 0, bytes: 0)
+        movedDuringCheck = []
         let result = await check(home, knownProjects, skippedPaths, { _ in })
         await sortKeeps?.load()
         await ignoreStore?.load()
@@ -340,7 +386,7 @@ final class RoomDeveloperModel {
         let stopped = Task.isCancelled
         worktreeBuildsState = stopped ? .stopped : .done
         // A stopped check holds finished worktrees only, so its rows are true; an older complete one is worth more.
-        if !stopped || worktreeScan == nil { replaceWorktreeScan(result) }
+        if !stopped || worktreeScan == nil { replaceWorktreeScan(without(movedDuringCheck, in: result)) }
     }
 
     /// Tools reuse folder names, so a tick stays only on a worktree of the same repository.
@@ -354,6 +400,32 @@ final class RoomDeveloperModel {
         tickedWorktrees = worktreeSelection
     }
     #endif
+    /// What the agent worktrees hold, the same on every screen: the check's rows once there is a scan, the older
+    /// sheet's reading before that.
+    var worktreesSize: (bytes: Int64, partial: Bool) {
+        #if !ROOM_APP_STORE
+        if worktreeScan != nil { return RoomWorktreeBuildRows.total(worktreeRows) }
+        return (worktrees?.measuredBytes ?? 0, worktrees?.measuredItems.contains(where: \.isPartial) ?? false)
+        #else
+        return (worktrees?.measuredBytes ?? 0, false)
+        #endif
+    }
+
+    /// That size in words, or nil before anything read the worktrees.
+    var worktreesFigure: String? {
+        #if ROOM_APP_STORE
+        let read = worktrees?.measuredBytes != nil
+        #else
+        let read = worktrees?.measuredBytes != nil || worktreeScan != nil
+        #endif
+        guard read else { return nil }
+        let size = worktreesSize
+        return size.partial ? RoomFormat.lowerBound(size.bytes) : RoomFormat.gb(size.bytes)
+    }
+
+    /// The Developer screen's total, for the screens that show it beside theirs.
+    var headlineBytes: Int64 { RoomDeveloperPresentation.sum([headline.total, worktreesSize.bytes]) }
+
     /// Savings are a separate review and can overlap storage already in the inventory.
     var worktreeSavings: Int64 {
         #if ROOM_APP_STORE
