@@ -494,6 +494,7 @@
 		4497592CFD0CF258FC3D1932 /* RoomViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomViewModel.swift; sourceTree = "<group>"; };
 		453596B049E48EE487A08560 /* RoomDeveloperDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomDeveloperDiscovery.swift; sourceTree = "<group>"; };
 		4569586C8BA72F4AECE2CC68 /* RoomLoginItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomLoginItem.swift; sourceTree = "<group>"; };
+		45ECA025F935C6854AF02D28 /* check-promise.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "check-promise.sh"; sourceTree = "<group>"; };
 		4698DA1A696B96204577272A /* RoomRoomsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomRoomsStore.swift; sourceTree = "<group>"; };
 		46F99628B0BA6E80F6A06FB3 /* RoomDockButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomDockButton.swift; sourceTree = "<group>"; };
 		4738619FD85E71C989F2A5F7 /* RoomCleanUpStageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomCleanUpStageView.swift; sourceTree = "<group>"; };
@@ -600,6 +601,7 @@
 		8EAA17997B6872A2C00AE044 /* build-fixture.zsh */ = {isa = PBXFileReference; path = "build-fixture.zsh"; sourceTree = "<group>"; };
 		8FC3CB7ED1FFE2970270486C /* RoomMapReadout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomMapReadout.swift; sourceTree = "<group>"; };
 		8FDB37377F99397454220553 /* verify-store.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "verify-store.sh"; sourceTree = "<group>"; };
+		8FDCBCBF906E88B0F746D40E /* promise-calls.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "promise-calls.txt"; sourceTree = "<group>"; };
 		90ADC9DD4AC04A01AA90CB55 /* RoomMemoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomMemoryView.swift; sourceTree = "<group>"; };
 		90F3085E47FAAA3DE9EB96E2 /* RoomStateStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomStateStore.swift; sourceTree = "<group>"; };
 		91B27F84B97571ADA7CDF9DD /* RoomDiskBiggest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomDiskBiggest.swift; sourceTree = "<group>"; };
@@ -1141,10 +1143,12 @@
 				5F27D89489407619B71389A1 /* build-store.sh */,
 				9BCADD419E089FBA20DEBA89 /* build.sh */,
 				FF60FC7E07D7927FC19D54DD /* check-design-gates.sh */,
+				45ECA025F935C6854AF02D28 /* check-promise.sh */,
 				1039B6C2160C13FDB8E19798 /* design-gate-baseline.txt */,
 				5EFC43C180AF07C5C84DAA7B /* ExportOptions-AppStore.plist */,
 				35CF43E7F4CAC6A63AD39274 /* generate-store-project.sh */,
 				E6C59BCB7B45BC085F3D2625 /* make-icon.zsh */,
+				8FDCBCBF906E88B0F746D40E /* promise-calls.txt */,
 				A9A8AD495774912AD3AA24AD /* release-direct.sh */,
 				94507AF39ADEC9DB9325A48E /* STORE-ARCHIVE.md */,
 				8FDB37377F99397454220553 /* verify-store.sh */,

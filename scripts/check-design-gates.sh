@@ -29,29 +29,44 @@ report() {
   fail=1
 }
 
-files=(${(f)"$(rg --files --glob '*.swift' --glob '!**/Design/**' "$root" | sort)"})
-for f in $files; do
-  # G1 literal fonts and sizes
-  grep -nE '\.font\(\.system\(size:|Font\.system\(size:|\.system\(size: *[0-9]' "$f" | grep -v 'design-gate: allow' | while read -r l; do report "G1 literal font  $f:$l"; done
-  # G2 literal colours and tints
-  grep -nE 'Color\(red:|Color\(hue:|NSColor\(red:|NSColor\(srgbRed:|Color\(white:|\.tint\(Color\.|#[0-9A-Fa-f]{6}' "$f" | grep -v 'design-gate: allow' | while read -r l; do report "G2 literal colour $f:$l"; done
-  grep -nE '\.(green|orange|red|cyan|blue|purple|pink|yellow|mint|teal|indigo)\b' "$f" | grep -E 'Color|tint|foreground|fill|stroke' | grep -v 'design-gate: allow' | while read -r l; do report "G2 system hue    $f:$l"; done
-  # G3 literal radii and opacity surfaces
-  grep -nE 'cornerRadius: *[0-9]|\.opacity\(0\.0[0-9]+\)' "$f" | grep -v 'design-gate: allow' | while read -r l; do report "G3 literal shape $f:$l"; done
-  # G4 ad-hoc animations
-  grep -nE '\.smooth\(duration:|\.spring\(response:|\.easeInOut\(duration:|\.easeOut\(duration:|\.linear\(duration:' "$f" | grep -v 'design-gate: allow' | while read -r l; do report "G4 literal motion $f:$l"; done
-  # G5 no tilt: rotation and 3D are banned except the spinner glyph
-  grep -nE 'rotationEffect|rotation3DEffect|projectionEffect|transform3D|CATransform3D|\.rotate\(' "$f" | grep -v 'design-gate: allow spinner' | while read -r l; do report "G5 rotation      $f:$l"; done
-  # G6 no browser
-  grep -niE 'chrome|chromium|WKWebView|SFSafariViewController' "$f" | grep -v 'design-gate: allow' | while read -r l; do report "G6 browser       $f:$l"; done
-  # G7 reduce-motion recomputed outside RoomMotion
-  grep -nE 'motionEnabled *&& *!reduceMotion' "$f" | while read -r l; do report "G7 motion policy $f:$l (use @Environment(\\.roomMotion))"; done
-  # G9 Hide masking (PE-25): figures in masked views must go through RoomMaskable
-  case "$f" in
-    *Overview*|*Rooms*|*MenuBar*|*DiskMap*|*Caches*|*Receipt*|*History*|*/Views/Shell/*|*RoomRootView.swift|*RoomSheets.swift|*Developer*)
-      grep -nE 'Text\((RoomFormat\.|.*formatted\(\.byteCount|.*ByteCountFormatter)' "$f" | grep -v 'RoomMaskable' | grep -v 'design-gate: allow' | while read -r l; do report "G9 unmasked size $f:$l (wrap in RoomMaskable)"; done ;;
-  esac
-done
+# Before anything else, so no design run passes while a new call deletes files.
+if [[ "$mode" != counts ]]; then
+  zsh "${0:A:h}/check-promise.sh" "${0:A:h:h}/Sources" || exit $?
+fi
+
+files=(${(f)"$(find "$root" -name '*.swift' -not -path '*/Design/*' | sort)"})
+if (( ! $#files )); then
+  print -ru2 -- "No Swift files under $root"
+  exit 2
+fi
+# One grep per rule over every file: a process per file and rule took minutes.
+scan() {
+  print -rN -- "${files[@]}" | xargs -0 grep -Hn "$@"
+}
+# Filters on a finding must look past "file:line:", or a file's name could decide them.
+line=':[0-9]+:.*'
+allow="${line}design-gate: allow"
+
+# G1 literal fonts and sizes
+scan -E '\.font\(\.system\(size:|Font\.system\(size:|\.system\(size: *[0-9]' | grep -vE "$allow" | while read -r l; do report "G1 literal font  $l"; done
+# G2 literal colours and tints
+scan -E 'Color\(red:|Color\(hue:|NSColor\(red:|NSColor\(srgbRed:|Color\(white:|\.tint\(Color\.|#[0-9A-Fa-f]{6}' | grep -vE "$allow" | while read -r l; do report "G2 literal colour $l"; done
+scan -E '\.(green|orange|red|cyan|blue|purple|pink|yellow|mint|teal|indigo)\b' | grep -E "${line}(Color|tint|foreground|fill|stroke)" | grep -vE "$allow" | while read -r l; do report "G2 system hue    $l"; done
+# G3 literal radii and opacity surfaces
+scan -E 'cornerRadius: *[0-9]|\.opacity\(0\.0[0-9]+\)' | grep -vE "$allow" | while read -r l; do report "G3 literal shape $l"; done
+# G4 ad-hoc animations
+scan -E '\.smooth\(duration:|\.spring\(response:|\.easeInOut\(duration:|\.easeOut\(duration:|\.linear\(duration:' | grep -vE "$allow" | while read -r l; do report "G4 literal motion $l"; done
+# G5 no tilt: rotation and 3D are banned except the spinner glyph
+scan -E 'rotationEffect|rotation3DEffect|projectionEffect|transform3D|CATransform3D|\.rotate\(' | grep -vE "$allow spinner" | while read -r l; do report "G5 rotation      $l"; done
+# G6 no browser
+scan -iE 'chrome|chromium|WKWebView|SFSafariViewController' | grep -vE "$allow" | while read -r l; do report "G6 browser       $l"; done
+# G7 reduce-motion recomputed outside RoomMotion
+scan -E 'motionEnabled *&& *!reduceMotion' | while read -r l; do report "G7 motion policy $l (use @Environment(\\.roomMotion))"; done
+# G9 Hide masking (PE-25): figures in masked views must go through RoomMaskable
+files=(${(M)files:#(*Overview*|*Rooms*|*MenuBar*|*DiskMap*|*Caches*|*Receipt*|*History*|*/Views/Shell/*|*RoomRootView.swift|*RoomSheets.swift|*Developer*)})
+if (( $#files )); then
+  scan -E 'Text\((RoomFormat\.|.*formatted\(\.byteCount|.*ByteCountFormatter)' | grep -vE "${line}RoomMaskable" | grep -vE "$allow" | while read -r l; do report "G9 unmasked size $l (wrap in RoomMaskable)"; done
+fi
 # G10 debug-only affordances (AP-14, AP-15, MBF-6): the Trash and menu bar simulators must sit in a file guarded by #if DEBUG
 grep -rlE 'Simulate Trash Emptied|RoomDebugTrashSimulator|RoomDebugMenuBarScenario' --include='*.swift' "$root" | while read -r f; do
   grep -q '^[[:space:]]*#if DEBUG[[:space:]]*$' "$f" || report "G10 debug-only     $f (wrap the simulator in #if DEBUG)"
@@ -67,17 +82,20 @@ if [[ "$mode" != strict ]]; then
       sub(/:[0-9]+:.*/, "", filename)
       sub(/ \(wrap.*/, "", filename)
       print $1, filename
-    }' "$findings" | sort | uniq -c | awk '{ print $2, $3, $1 }'
+    }' "$findings" | sort | uniq -c | awk '{ count = $1; sub(/^ *[0-9]+ /, ""); print $0, count }'
   }
   if [[ "$mode" == counts ]]; then
     counts
     exit 0
   fi
   baseline="${0:A:h}/design-gate-baseline.txt"
+  # The rule and file are everything before the last field: file names may hold spaces.
   counts | awk '
-    FILENAME != "-" && NF == 3 { ceiling[$1 SUBSEP $2] = $3; next }
-    NF == 3 && $3 > ceiling[$1 SUBSEP $2] {
-      printf "%s %s: %d findings, ceiling %d\n", $1, $2, $3, ceiling[$1 SUBSEP $2]
+    /^#/ || NF < 3 { next }
+    { found = $NF; key = $0; sub(/ +[0-9]+$/, "", key) }
+    FILENAME != "-" { ceiling[key] = found; next }
+    found > ceiling[key] {
+      printf "%s: %d findings, ceiling %d\n", key, found, ceiling[key]
       failed = 1
     }
     END { exit failed }

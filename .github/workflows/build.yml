@@ -29,6 +29,12 @@ jobs:
           sudo xcode-select -s /Applications/Xcode_27.2.app
           xcodebuild -version
           swift --version
+      - name: Promise
+        if: matrix.edition == 'direct'
+        run: zsh scripts/check-promise.sh Sources
+      - name: Design gates
+        if: matrix.edition == 'direct'
+        run: zsh scripts/check-design-gates.sh --report
       - name: Build
         run: swift build
       - name: Test
