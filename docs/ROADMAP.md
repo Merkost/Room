@@ -1,6 +1,6 @@
 # Roadmap
 
-Updated 21 December 2026. Order is the plan; dates are not promises.
+Updated 22 December 2026. Order is the plan; dates are not promises.
 
 ## Shipped
 
@@ -16,9 +16,18 @@ Updated 21 December 2026. Order is the plan; dates are not promises.
    **Widget.** Done for the App Store edition: free space, following Hide sizes through a team App Group. The direct download has no widget yet (it would need the extension built and notarized outside Xcode).
 5. **macOS 27.3 Full Disk Access.** Done: Room checks protected places folder by folder and names the ones it can't see.
 6. **Housekeeping.** Done: unused views deleted (about 1,700 lines), CI builds and tests both editions. Kept: the three route types, which do different jobs (a screen, a saved place, a menu-bar request). Later: split the largest files; decide on models now used only by tests (`RoomOverviewModel`, `RoomOverviewPlanPresentation`) and the Disk Map zoom step nothing draws.
-7. **Launch.** A Show HN and r/macapps post built on "where did my 30 GB of Apple Intelligence go?", a System Data guide page on the site, an AlternativeTo listing.
+7. **What grew, for home folders.** Done: two finished home scans compare. A folder Room couldn't read in full shows no change, and a stopped scan no longer replaces the last finished map.
+8. **The promise, checked.** Done: GitHub fails the build when a call that removes, replaces or trashes a file is added.
+9. **Fewer questions on Put Back** (Store edition). Built: it asks for the original folder, and for an item in Trash only when the saved access no longer works. Not yet tried in a signed build.
+10. **Exact copies in Go to.** Done.
+11. **Launch.** A Show HN and r/macapps post built on "where did my 30 GB of Apple Intelligence go?", a System Data guide page on the site, an AlternativeTo listing.
 
-Before release, on a real Mac: the Store build against a test folder (Disk Map move and Put Back, Exact copies), Full Disk Access with only some folders allowed, the Shortcuts actions in the Shortcuts app, the widget with Hide sizes on and off, and a signed archive passing `scripts/verify-store.sh`.
+Before release, on a real Mac: two home scans in the direct build, the Store build against a test folder (Disk Map move and Put Back, Exact copies), Full Disk Access with only some folders allowed, the Shortcuts actions in the Shortcuts app, the widget with Hide sizes on and off, and a signed archive passing `scripts/verify-store.sh`.
+
+## Next
+
+- **1.6 Worktree builds:** clear the build output in Git worktrees and leave the work alone.
+- **1.7 What grew:** Overview names what took your space, how much and since when.
 
 ## 2.0.0 "Room for AI and developers"
 

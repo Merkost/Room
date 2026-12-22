@@ -60,11 +60,22 @@ Requires a Mac with Apple silicon running macOS 26 or later. In English.
 
 ## What’s New in 1.5.0
 
-Pick it, review it, put it back.
+Find what grew, pick what goes, put it back.
+
+What grew now works for your home folder. In 1.4 it never appeared.
 
 • Tick files and folders on the Disk Map and move them to Trash after a review. Clean Up takes you there.
-• Keep one exact copy and move the others to Trash.
-• Put moved items back from History.
+• Find exact copies in a folder you choose. Keep one and move the others to Trash.
+• Put moved items back from History, one item or a whole receipt.
+• See which folders grew this week and open them in Disk Map.
+• A stopped scan no longer replaces your last finished map.
+• Press ⌘F to find things in Disk Map, Clean Up and History.
+• Go to (⌘K) now offers Exact copies.
+• See why Room keeps a folder.
+• See what each project takes, and measure what a build adds.
+• Make room picks a closer fit on the right disk.
+• Retry the parts of a scan that need folder access.
+• History separates estimates from measured free space.
 • Where is my space now names Apple Intelligence models and simulator runtimes.
 • A Free Space widget that follows Hide sizes.
 • Shortcuts: ask how much space is free, or open Make room with a goal.
@@ -84,6 +95,21 @@ Find what grew and decide what stays.
 • Make room picks a closer fit on the right disk.
 • Retry the parts of a scan that need folder access.
 • History separates estimates from measured free space.
+
+## Direct release notes for 1.5.0
+
+For the GitHub release, saved as the notes file that `release-direct.sh` takes. Direct users already have 1.4.0, so this lists only what is new for them.
+
+What grew now works for your home folder. In 1.4 it never appeared. Your first comparison needs two scans with 1.5.0.
+
+• Compare shows two sizes and no change for a folder Room couldn’t read in full on both dates, or one that shares a linked file with a place outside it.
+• A stopped scan no longer replaces your last finished map.
+• After moving a file or folder, Room checks what arrived in Trash.
+• Room checks that what it moves is still what it scanned.
+• Go to (⌘K) now offers Exact copies.
+• Where is my space now names Apple Intelligence models and simulator runtimes.
+• Shortcuts: ask how much space is free, open Make room with a goal, or open a screen.
+• Full Disk Access is checked folder by folder, and Room names what it can’t see.
 
 ## Screenshots
 
@@ -119,7 +145,7 @@ Primary category **Utilities**. Secondary category **Developer Tools**.
 | Keywords | 96 | 100 UTF-8 bytes |
 | Promotional text | 148 | 170 characters |
 | Description | 2,053 | 4,000 characters |
-| What’s New | 457 | 4,000 characters |
+| What’s New | 1,100 | 4,000 characters |
 
 [App Store search](https://developer.apple.com/app-store/search/) · [Product page](https://developer.apple.com/app-store/product-page/) · [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/#accurate-metadata)
 

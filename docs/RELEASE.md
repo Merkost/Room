@@ -1,5 +1,26 @@
 # Release
 
+## Checklist for both editions
+
+Do these in order. Nothing is merged, published or submitted until the owner says so.
+
+1. Raise the version and build in `Resources/Info.plist` (direct), `Resources/Info-Store.plist` (App Store), and in `project.yml` for both `Room` and `RoomWidget`. Run `./scripts/generate-store-project.sh` and commit the result. The App Store build number must be one App Store Connect does not hold yet.
+2. Bring the public texts up to date: [App Store texts and Direct release notes](APP_STORE.md), the [README](../README.md) and the [roadmap](ROADMAP.md).
+3. Run `swift test --no-parallel`, `zsh scripts/check-promise.sh Sources` and `zsh scripts/check-design-gates.sh --report`.
+4. Push, and wait until both editions are green on GitHub.
+5. Check the direct edition on a real Mac, using test folders for anything that moves:
+    - Scan your home folder, change a folder in it by a few GB, then scan again. Overview names the folder.
+    - Open Compare on Disk Map. Without Full Disk Access, `Library` shows two sizes and no change.
+    - Stop a scan halfway. The earlier map stays.
+    - Press ⌘K, type "copies" and choose a test folder.
+6. Merge the pull request.
+7. Release the direct edition: run `./scripts/release-direct.sh <tag> <new folder> <notes.md>`, then publish with the command it prints. See [Direct releases and updates](#direct-releases-and-updates). Check that the previous version offers the update.
+8. Make the signed App Store archive and verify it, as in [Store archive](../scripts/STORE-ARCHIVE.md): `./scripts/archive-store.sh all`, then `./scripts/verify-store.sh archive` and `./scripts/verify-store.sh package <exported Room.pkg>`.
+9. Check the signed App Store build on a test folder:
+    - Move ten files from one folder, then put them back. Room asks for the folder once.
+    - Turn on Hide sizes. The Free Space widget shows no figure.
+10. In App Store Connect, upload the package (the scripts never upload), enter the texts, choose free or paid, and submit to App Review. For 1.5.0, submit it in place of 1.4.0, which was not submitted.
+
 ## Direct releases and updates
 
 The direct edition updates itself with [Sparkle](https://sparkle-project.org). The Store edition links none of it.
