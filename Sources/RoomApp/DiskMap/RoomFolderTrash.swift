@@ -149,6 +149,8 @@ final class RoomFolderTrashModel {
     /// Replaced only by tests, before a review starts.
     var storeAccess: RoomStoreFolderReview
     private(set) var isPreparingStoreReview = false
+    /// The Put Back under review and what macOS is asked for it. Worked out once: the sheet reads it while drawing.
+    private var storeRestore: (plan: RoomRestorePlan, locations: [URL])?
     #endif
 
     init(home: URL = RoomFolderTrashModel.accountHome,
@@ -327,11 +329,13 @@ final class RoomFolderTrashModel {
             .sorted().map { URL(fileURLWithPath: $0, isDirectory: true) }
     }
 
-    /// What macOS must allow to put items back: each original folder, and each exact item in Trash.
-    /// nil when an item lacks what Room needs to ask for it.
-    nonisolated static func storeRestoreNeeds(_ items: [FolderTrashItem]) -> (parents: [URL], trash: [(url: URL, identity: FileIdentity)])? {
+    /// What macOS must allow to put items back: each original folder, and an exact item in Trash only when the
+    /// access saved with it no longer works. nil when such an item lacks what Room needs to ask for it.
+    nonisolated static func storeRestoreNeeds(_ items: [FolderTrashItem],
+        savedAccessWorks: (FolderTrashItem) -> Bool = FolderTrashEngine.savedTrashAccessWorks
+    ) -> (parents: [URL], trash: [(url: URL, identity: FileIdentity)])? {
         var trash: [(url: URL, identity: FileIdentity)] = []
-        for item in items {
+        for item in items where !savedAccessWorks(item) {
             guard let path = item.trashPath, let mode = item.trashMode else { return nil }
             trash.append((URL(fileURLWithPath: path), .recorded(device: item.device, inode: item.inode, mode: mode)))
         }
@@ -354,6 +358,7 @@ final class RoomFolderTrashModel {
     /// Lists the folders to allow for a review, read through the folders the person already shared.
     func prepareStoreMove(_ review: Review) {
         message = nil
+        storeRestore = nil
         isPreparingStoreReview = true
         defer { isPreparingStoreReview = false }
         do { try Self.readingShared { try storeAccess.prepare(Self.parents(of: review)) } }
@@ -369,10 +374,12 @@ final class RoomFolderTrashModel {
     func discardStoreReview() {
         guard !isMoving else { return }
         storeAccess.discard()
+        storeRestore = nil
     }
 
     func prepareStoreRestore(_ plan: RoomRestorePlan) {
         message = nil
+        storeRestore = nil
         guard case .folders(let items) = plan.items, let needed = Self.storeRestoreNeeds(items) else {
             storeAccess.discard()
             message = "Room can’t ask macOS for these items. Put them back from Trash in Finder."
@@ -380,14 +387,15 @@ final class RoomFolderTrashModel {
         }
         isPreparingStoreReview = true
         defer { isPreparingStoreReview = false }
-        do { try Self.readingShared { try storeAccess.prepare(needed.parents, trashItems: needed.trash) } }
-        catch { message = error.localizedDescription }
+        do {
+            try Self.readingShared { try storeAccess.prepare(needed.parents, trashItems: needed.trash) }
+            storeRestore = (plan, needed.parents + needed.trash.map(\.url))
+        } catch { message = error.localizedDescription }
     }
 
     func storeAllowsRestore(_ plan: RoomRestorePlan) -> Bool {
-        guard case .folders(let items) = plan.items, let needed = Self.storeRestoreNeeds(items) else { return false }
-        let wanted = Set((needed.parents + needed.trash.map(\.url)).map(\.path))
-        return storeAccess.allGranted && Set(storeAccess.locations.map(\.path)) == wanted
+        guard let storeRestore, storeRestore.plan == plan else { return false }
+        return storeAccess.allGranted && Set(storeAccess.locations.map(\.path)) == Set(storeRestore.locations.map(\.path))
     }
 
     /// Runs `body` with read access to every folder the person shared with Room.
@@ -502,11 +510,11 @@ final class RoomFolderTrashModel {
     func restore(_ plan: RoomRestorePlan) async -> FolderTrashReceipt? {
         guard canMove, owns(plan.id), case .folders(let items) = plan.items, !items.isEmpty else { return nil }
         #if ROOM_APP_STORE
-        guard let needed = Self.storeRestoreNeeds(items) else {
-            message = "Room can’t ask macOS for these items. Put them back from Trash in Finder."
+        guard let storeRestore, storeRestore.plan == plan else {
+            message = RoomStoreAccessError.approvalRequired.errorDescription
             return nil
         }
-        do { try storeAccess.validate(exactly: needed.parents + needed.trash.map(\.url)) } catch {
+        do { try storeAccess.validate(exactly: storeRestore.locations) } catch {
             message = error.localizedDescription
             return nil
         }

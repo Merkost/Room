@@ -657,15 +657,30 @@ public actor FolderTrashEngine {
     /// Runs `body` with the saved access to the item's place in Trash. Only the App Store edition needs it.
     private nonisolated static func withTrashAccess<T>(_ item: FolderTrashItem, _ body: () -> T) -> T {
         #if ROOM_APP_STORE
-        guard let bookmark = item.trashAccessBookmark else { return body() }
-        var stale = false
-        guard let url = try? URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope, .withoutUI],
-                                 relativeTo: nil, bookmarkDataIsStale: &stale),
-              url.roomLexicallyNormalized.path == item.trashPath.map({ URL(fileURLWithPath: $0).roomLexicallyNormalized.path }),
-              url.startAccessingSecurityScopedResource() else { return body() }
+        guard let url = savedTrashAccess(item)?.url, url.startAccessingSecurityScopedResource() else { return body() }
         defer { url.stopAccessingSecurityScopedResource() }
         #endif
         return body()
+    }
+
+    /// Whether the access saved with the item still reaches that very item, so Put Back needn't ask macOS for it.
+    package nonisolated static func savedTrashAccessWorks(_ item: FolderTrashItem) -> Bool {
+        guard let saved = savedTrashAccess(item), !saved.stale,
+              saved.url.startAccessingSecurityScopedResource() else { return false }
+        defer { saved.url.stopAccessingSecurityScopedResource() }
+        guard let info = readSortStat(saved.url.path) else { return false }
+        return UInt64(UInt32(bitPattern: info.st_dev)) == item.device && UInt64(info.st_ino) == item.inode
+    }
+
+    /// The saved access, resolved without a prompt. nil when it leads anywhere but the item's place in Trash.
+    private nonisolated static func savedTrashAccess(_ item: FolderTrashItem) -> (url: URL, stale: Bool)? {
+        guard let bookmark = item.trashAccessBookmark else { return nil }
+        var stale = false
+        guard let url = try? URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope, .withoutUI],
+                                 relativeTo: nil, bookmarkDataIsStale: &stale),
+              url.roomLexicallyNormalized.path == item.trashPath.map({ URL(fileURLWithPath: $0).roomLexicallyNormalized.path })
+        else { return nil }
+        return (url, stale)
     }
 
     package func verifiedTrashURL(receiptID: UUID, item: FolderTrashItem) -> URL? {

@@ -70,7 +70,8 @@ struct RoomStoreRestoreSheet: View {
     }
 }
 
-/// Put Back for items moved from the Disk Map: macOS is asked for each original folder and each item in Trash.
+/// Put Back for items moved from the Disk Map: macOS is asked for each original folder, and for an item in Trash
+/// only when its saved access no longer works.
 struct RoomStoreFolderRestoreSheet: View {
     let model: RoomFolderTrashModel
     let plan: RoomRestorePlan
