@@ -193,6 +193,11 @@ public actor FolderTrashEngine {
     /// Says where tools keep their worktrees.
     private let environment: [String: String]
     private static let session = RoomReceiptSession<FolderTrashReceipt>()
+    #if !ROOM_APP_STORE
+    /// Runs after a worktree's build is measured, so that a test can change things at that very moment.
+    private var walked: (@Sendable () async throws -> Void)?
+    func afterWalk(_ run: @escaping @Sendable () async throws -> Void) { walked = run }
+    #endif
 
     public init(home: URL = FileManager.default.homeDirectoryForCurrentUser, directory: URL, records: URL? = nil,
                 trash: (@Sendable (URL) throws -> URL)? = nil, now: @escaping @Sendable () -> Date = Date.init,
@@ -931,7 +936,7 @@ public actor FolderTrashEngine {
         }
         // The request's own path: `url` may have had a ".." resolved away.
         return await WorktreeBuildCheck.problem(request.url, worktree: worktree, home: home,
-                                                environment: environment, now: now())
+                                                environment: environment, now: now(), walked: walked)
     }
     #endif
 
@@ -943,8 +948,15 @@ public actor FolderTrashEngine {
         let descriptor = open(url.roomWithoutSystemAliases.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
         guard descriptor >= 0 else { return "Room could not check this folder, so it stays." }
         defer { close(descriptor) }
-        guard let now = Self.identity(of: url) else { return "Room could not check this folder, so it stays." }
-        guard now.device == request.device, now.inode == request.inode else { return "The folder changed since the review. It stays." }
+        // Everything about the folder that is open, not about whatever is at the path by now. Another device above
+        // it means it is a mount point.
+        var info = stat(), parent = stat()
+        guard fstat(descriptor, &info) == 0, fstatat(descriptor, "..", &parent, 0) == 0, parent.st_dev == info.st_dev else {
+            return "Room could not check this folder, so it stays."
+        }
+        guard UInt64(UInt32(bitPattern: info.st_dev)) == request.device, UInt64(info.st_ino) == request.inode else {
+            return "The folder changed since the review. It stays."
+        }
         guard !directory.standardizedFileURL.path.hasPrefix(url.path + "/") else { return "Room keeps its own records here." }
         return nil
         #endif

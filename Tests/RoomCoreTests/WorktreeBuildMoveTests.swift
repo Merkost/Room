@@ -35,11 +35,7 @@ struct WorktreeBuildMoveTests {
         }
 
         func end() {
-            for process in running.withLock({ $0 }) {
-                process.terminate()
-                // Not waitUntilExit, which can miss the exit on a test's thread and never return.
-                for _ in 0..<500 where process.isRunning { usleep(10_000) }
-            }
+            for process in running.withLock({ $0 }) { WorktreeFixture.end(process) }
         }
     }
 
@@ -238,13 +234,18 @@ struct WorktreeBuildMoveTests {
         var scanned = try plain(url)
         scanned.scannedIdentity = FileIdentity.scanRoot(url)
         requests.append(scanned)
+        var keeping = try plain(url)
+        var info = stat()
+        try #require(lstat(tree.appendingPathComponent("src/main.js").path, &info) == 0)
+        keeping.copyKeeper = ExactCopyFile(tree.appendingPathComponent("src/main.js"), info)
+        requests.append(keeping)
         for index in requests.indices {
             requests[index].worktree = WorktreeOrigin(tree: tree, repository: fixture.project)
         }
 
         let receipt = try await engine(fixture).move(requests)
 
-        #expect(receipt.items.map(\.message) == Array(repeating: Self.unchecked, count: 4))
+        #expect(receipt.items.map(\.message) == Array(repeating: Self.unchecked, count: 5))
         #expect(exists(url))
     }
 
@@ -305,41 +306,104 @@ struct WorktreeBuildMoveTests {
         #expect(exists(tree.appendingPathComponent("node_modules/pkg/index.js")))
     }
 
-    @Test func anotherReceiptCanBeRestoredWhileGitIsAsked() async throws {
+    /// Waits for another task, but not for ever.
+    private static func wait(for flag: borrowing Mutex<Bool>) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(20))
+        while !flag.withLock({ $0 }), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    @Test func anotherReceiptCanBeRestoredWhileAMoveWaits() async throws {
         let fixture = try await project()
         defer { fixture.remove() }
         let alpha = try await worktree("alpha", fixture)
-        // Several, so that the move waits often enough for the other calls to get in on a busy Mac.
-        var later: [URL] = []
-        for name in ["beta", "gamma", "delta", "omega"] { later.append(try await worktree(name, fixture)) }
-        let restoredFirst = Mutex(false)
-        let engine = try engine(fixture, during: { source in
-            if source.path.hasSuffix("/omega/node_modules") {
-                let back = FileManager.default.fileExists(atPath: alpha.appendingPathComponent("node_modules").path)
-                restoredFirst.withLock { $0 = back }
-            }
-        })
+        let beta = try await worktree("beta", fixture)
+        let engine = try engine(fixture)
         let first = try await engine.move([request(alpha, fixture)])
         #expect(first.movedCount == 1)
-        let records = fixture.home.appendingPathComponent("Records").path
-        let second = try later.map { try request($0, fixture) }
-
-        async let moving = engine.move(second)
-        // The new receipt is on disk before Git is asked.
-        while try FileManager.default.contentsOfDirectory(atPath: records).count < 2 {
-            try await Task.sleep(for: .milliseconds(1))
+        let waiting = Mutex(false), goOn = Mutex(false)
+        await engine.afterWalk {
+            waiting.withLock { $0 = true }
+            try await Self.wait(for: goOn)
         }
+        let second = try request(beta, fixture)
+
+        async let moving = engine.move([second])
+        defer { goOn.withLock { $0 = true } }
+        try await Self.wait(for: waiting)
+        try #require(waiting.withLock { $0 }, "the move never got as far as its walk")
         #expect(await engine.history().map(\.id) == [first.id])
         let restored = try #require(await engine.restore(receiptID: first.id))
+        #expect(exists(alpha.appendingPathComponent("node_modules")))
+        #expect(exists(beta.appendingPathComponent("node_modules")))
+        goOn.withLock { $0 = true }
         let receipt = try await moving
 
-        #expect(restoredFirst.withLock { $0 }, "the restore ran while the move was waiting")
         #expect(restored.items.map(\.status) == [.restored])
-        #expect(receipt.items.map(\.status) == Array(repeating: .trashed, count: 4))
+        #expect(receipt.items.map(\.status) == [.trashed])
         let saved = await engine.history()
         #expect(Set(saved.map(\.id)) == [first.id, receipt.id])
         #expect(saved.first { $0.id == first.id }?.items.map(\.status) == [.restored])
-        #expect(saved.first { $0.id == receipt.id }?.items.map(\.status) == Array(repeating: .trashed, count: 4))
+        #expect(saved.first { $0.id == receipt.id }?.items.map(\.status) == [.trashed])
+    }
+
+    /// What happens to a build's worktree while its folder is measured.
+    enum Meanwhile: CaseIterable {
+        case committed, unignored, busy, replaced
+    }
+
+    @Test(arguments: Meanwhile.allCases)
+    func whatChangesDuringALongMeasureKeepsTheFolder(_ meanwhile: Meanwhile) async throws {
+        let fixture = try await project()
+        defer { fixture.remove() }
+        let readers = Readers()
+        defer { readers.end() }
+        let tree = try await worktree("alpha", fixture)
+        let engine = try engine(fixture)
+        await engine.afterWalk {
+            switch meanwhile {
+            case .committed:
+                try await fixture.git(["add", "--force", "node_modules/pkg/index.js"], in: tree)
+                try await fixture.git(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                                       "commit", "-m", "Keep a patched package"], in: tree)
+            case .unignored:
+                try fixture.write(".gitignore", in: tree, Data(".env\n".utf8))
+            case .busy:
+                try readers.open(tree.appendingPathComponent("src/main.js"))
+            case .replaced:
+                // The very same build folder, now in a worktree that was added anew under the old name.
+                let build = tree.appendingPathComponent("node_modules")
+                let aside = fixture.home.appendingPathComponent("aside")
+                try FileManager.default.moveItem(at: build, to: aside)
+                try await fixture.git(["worktree", "remove", "--force", tree.path], in: fixture.project)
+                try await fixture.git(["worktree", "add", "-b", "again", tree.path], in: fixture.project)
+                try FileManager.default.moveItem(at: aside, to: build)
+            }
+            // Longer than the first look at the processes stays good.
+            try await Task.sleep(for: .milliseconds(1_100))
+        }
+
+        let receipt = try await engine.move([request(tree, fixture)])
+
+        #expect(receipt.items.map(\.message) == [meanwhile == .busy ? Self.busy : Self.gone])
+        #expect(exists(tree.appendingPathComponent("node_modules/pkg/index.js")))
+    }
+
+    @Test(arguments: [false, true])
+    func aCancelledMoveSaysItCouldNotCheck(whileMeasuring: Bool) async throws {
+        let fixture = try await project()
+        defer { fixture.remove() }
+        let tree = try await worktree("alpha", fixture)
+        let engine = try engine(fixture)
+        if whileMeasuring { await engine.afterWalk { withUnsafeCurrentTask { $0?.cancel() } } }
+        let reviewed = try request(tree, fixture)
+
+        let receipt = try await Task {
+            if !whileMeasuring { withUnsafeCurrentTask { $0?.cancel() } }
+            return try await engine.move([reviewed])
+        }.value
+
+        #expect(receipt.items.map(\.message) == [Self.unchecked])
+        #expect(exists(tree.appendingPathComponent("node_modules/pkg/index.js")))
     }
 
     /// Room can run from a build inside a worktree, and must not move itself.

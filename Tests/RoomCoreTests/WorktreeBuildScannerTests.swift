@@ -133,10 +133,7 @@ struct WorktreeBuildScannerTests {
         let printed = Pipe()
         tail.standardOutput = printed
         try tail.run()
-        defer {
-            tail.terminate()
-            tail.waitUntilExit()
-        }
+        defer { WorktreeFixture.end(tail) }
         // tail prints the file only once it has it open.
         _ = printed.fileHandleForReading.availableData
 

@@ -1,4 +1,5 @@
 #if !ROOM_APP_STORE
+import Darwin
 import Foundation
 import Testing
 @testable import RoomCore
@@ -15,6 +16,13 @@ struct WorktreeFixture {
     }()
     var project: URL { home.appendingPathComponent("Project", isDirectory: true) }
     func remove() { try? FileManager.default.removeItem(at: home) }
+
+    /// Ends a child a test started. Not with waitUntilExit, which can miss the exit on a test's thread and never return.
+    static func end(_ process: Process) {
+        process.terminate()
+        for _ in 0..<500 where process.isRunning { usleep(10_000) }
+        if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+    }
 
     @discardableResult
     func git(_ arguments: [String], in cwd: URL) async throws -> String {

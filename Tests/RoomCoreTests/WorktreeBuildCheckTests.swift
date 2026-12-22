@@ -152,8 +152,7 @@ struct WorktreeBuildCheckTests {
         process.standardOutput = printed
         try process.run()
         defer {
-            process.terminate()
-            process.waitUntilExit()
+            WorktreeFixture.end(process)
         }
         // A child has its folder and program once it has started; tail prints a file only once it has it open.
         if arguments.first == "-f" { _ = printed.fileHandleForReading.availableData }

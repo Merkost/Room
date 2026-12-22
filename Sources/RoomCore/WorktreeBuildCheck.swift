@@ -49,12 +49,54 @@ enum WorktreeBuildCheck {
         return newest > now.addingTimeInterval(-quiet) ? .written(newest) : nil
     }
 
+    private static let unchecked = "Room could not check this folder, so it stays."
+    private static let changed = "It no longer looks like build output, so it stays."
+    private static let inUse = "Something is using it now, so it stays."
+
+    /// What `ask` answers: why the folder stays, or the worktree and the look that found nobody in it.
+    private enum Answer: Sendable {
+        case stays(String)
+        case free(LinkedWorktree, CopyShareActivity)
+    }
+
     /// Why the folder can't move now, or nil. Everything the scan learned is asked again: the worktree, what Git
     /// ignores in it, what proves the folder, who is using the worktree and what the folder holds.
     static func problem(_ url: URL, worktree: WorktreeOrigin, home: URL, environment: [String: String],
-                        now: Date) async -> String? {
-        let unchecked = "Room could not check this folder, so it stays."
-        let changed = "It no longer looks like build output, so it stays."
+                        now: Date, walked: (@Sendable () async throws -> Void)? = nil) async -> String? {
+        let sentence: String?
+        switch await ask(url, worktree: worktree, home: home, environment: environment) {
+        case .stays(let reason):
+            sentence = reason
+        case .free(let linked, let look):
+            let size = await DeveloperProjectScanner.offPool { stop in
+                let limits = DeveloperProjectScanner.Limits()
+                return DeveloperProjectScanner.measure(url, maximumEntries: limits.maximumEntriesPerFolder,
+                    deadline: Date().addingTimeInterval(limits.measureTime), stop: stop)
+            }
+            try? await walked?()
+            // The walk can take a while: a commit, an edited rule or someone starting work may have come meanwhile.
+            if look.expired, case .stays(let reason) = await ask(url, worktree: worktree, home: home,
+                                                                 environment: environment, before: linked) {
+                sentence = reason
+            } else {
+                sentence = switch hold(size, inUse: false, now: now) {
+                case nil: nil
+                case .inUse: inUse
+                case .written: "Something wrote to it in the last hour, so it stays."
+                case .checkout: "It holds a Git checkout, so it stays."
+                case .archive: "It holds an Xcode archive, so it stays."
+                case .unread: unchecked
+                }
+            }
+        }
+        // A cancelled task cuts the checks short, so whatever they said proves nothing.
+        return Task.isCancelled ? unchecked : sentence
+    }
+
+    /// The questions that can have another answer a minute later, with the running processes looked at last.
+    /// `before` is the worktree the first asking found, which must still be the one there.
+    private static func ask(_ url: URL, worktree: WorktreeOrigin, home: URL, environment: [String: String],
+                            before: LinkedWorktree? = nil) async -> Answer {
         // As Git writes paths, through no /var alias.
         let home = home.roomLexicallyNormalized.roomWithoutSystemAliases
         let tree = worktree.tree
@@ -64,33 +106,21 @@ enum WorktreeBuildCheck {
               parts.count > above.count, parts.starts(with: above),
               WorktreePlaces.holds(tree, repository: worktree.repository, home: home, environment: environment),
               let linked = LinkedWorktree(tree, home: home),
-              linked.repository.path == worktree.repository.path else { return changed }
+              linked.repository.path == worktree.repository.path else { return .stays(changed) }
+        // The folder's own dates move with every file written at its top, so only which folder it is counts.
+        if let before, before.admin != linked.admin || !AgentFilesystem.sameNode(before.identity, linked.identity) {
+            return .stays(changed)
+        }
         let name = parts.dropFirst(above.count).joined(separator: "/")
-        guard let ignored = await WorktreeGit.ignoredFolders(in: linked) else { return unchecked }
-        return await DeveloperProjectScanner.offPool { stop -> String? in
-            guard proved(in: linked.tree, ignored: ignored).contains(where: { $0.name == name }) else { return changed }
-            let inUse = "Something is using it now, so it stays."
-            func look() -> CopyShareActivity? {
-                CopyShareActivity(stop: stop, tracking: [linked.tree], scope: .otherApps)
+        guard let ignored = await WorktreeGit.ignoredFolders(in: linked) else { return .stays(unchecked) }
+        return await DeveloperProjectScanner.offPool { stop -> Answer in
+            guard proved(in: linked.tree, ignored: ignored).contains(where: { $0.name == name }) else {
+                return .stays(changed)
             }
-            guard let before = look() else { return unchecked }
-            if before.isUsed(linked.tree) { return inUse }
-            let limits = DeveloperProjectScanner.Limits()
-            let size = DeveloperProjectScanner.measure(url, maximumEntries: limits.maximumEntriesPerFolder,
-                                                       deadline: Date().addingTimeInterval(limits.measureTime), stop: stop)
-            // The walk can take a while, and someone may have started working meanwhile.
-            if before.expired {
-                guard let after = look() else { return unchecked }
-                if after.isUsed(linked.tree) { return inUse }
+            guard let look = CopyShareActivity(stop: stop, tracking: [linked.tree], scope: .otherApps) else {
+                return .stays(unchecked)
             }
-            return switch hold(size, inUse: false, now: now) {
-            case nil: nil
-            case .inUse: inUse
-            case .written: "Something wrote to it in the last hour, so it stays."
-            case .checkout: "It holds a Git checkout, so it stays."
-            case .archive: "It holds an Xcode archive, so it stays."
-            case .unread: unchecked
-            }
+            return look.isUsed(linked.tree) ? .stays(inUse) : .free(linked, look)
         }
     }
 
