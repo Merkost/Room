@@ -79,15 +79,19 @@ struct RoomTreeBuilderTests {
     func fullNode(_ raw: Raw, path: String) -> RoomTreeNode {
         switch raw {
         case .file(let n, let b, let k, let p):
-            return RoomTreeNode(name: n, relativePath: path, allocatedBytes: b, fileCount: 1, kindBytes: b > 0 ? [k: b] : [:],
-                                isPartial: p, isDirectory: false, children: [], other: nil)
+            var node = RoomTreeNode(name: n, relativePath: path, allocatedBytes: b, fileCount: 1, kindBytes: b > 0 ? [k: b] : [:],
+                                    isPartial: p, isDirectory: false, children: [], other: nil)
+            node.readInFull = true
+            return node
         case .dir(let n, let kids, let p):
             let children = kids.map { fullNode($0, path: RoomTreeBuilder.join(path, $0.name)) }
             var kinds: [String: Int64] = [:]
             for c in children { for (k, v) in c.kindBytes { kinds[k, default: 0] += v } }
-            return RoomTreeNode(name: n, relativePath: path, allocatedBytes: children.reduce(0) { $0 + $1.allocatedBytes },
-                                fileCount: children.reduce(0) { $0 + $1.fileCount }, kindBytes: kinds,
-                                isPartial: p || children.contains { $0.isPartial }, isDirectory: true, children: children, other: nil)
+            var node = RoomTreeNode(name: n, relativePath: path, allocatedBytes: children.reduce(0) { $0 + $1.allocatedBytes },
+                                    fileCount: children.reduce(0) { $0 + $1.fileCount }, kindBytes: kinds,
+                                    isPartial: p || children.contains { $0.isPartial }, isDirectory: true, children: children, other: nil)
+            node.readInFull = true
+            return node
         }
     }
     func feed(_ b: inout RoomTreeBuilder, _ raw: Raw) {

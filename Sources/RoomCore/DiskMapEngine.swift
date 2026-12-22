@@ -139,6 +139,8 @@ public struct DiskMapReport: Identifiable, Equatable, Sendable {
     /// Items that could not be read or changed while being read. Skipped symbolic links, special items and
     /// shared hardlink notes are in `issues` but are not counted here: they are excluded by design.
     public let unreadableItemCount: Int
+    /// The scanned folder itself couldn't be opened or inspected, or was moved or replaced during the scan.
+    public let lostRoot: Bool
     public let categories: [StorageCategorySummary]
     public let hiddenAllocatedBytes: Int64
     public let hiddenLogicalBytes: Int64
@@ -149,14 +151,14 @@ public struct DiskMapReport: Identifiable, Equatable, Sendable {
                 allocatedBytes: Int64, logicalBytes: Int64, fileCount: Int, issues: [ScanIssue],
                 cancelled: Bool, isPartial: Bool, unreadableItemCount: Int = 0, categories: [StorageCategorySummary] = [],
                 hiddenAllocatedBytes: Int64 = 0, hiddenLogicalBytes: Int64 = 0, hiddenFileCount: Int = 0,
-                kindAllocatedBytes: [StorageKind: Int64] = [:]) {
+                kindAllocatedBytes: [StorageKind: Int64] = [:], lostRoot: Bool = false) {
         self.id = id; self.url = url; self.scannedAt = scannedAt; self.children = children
         self.largestFiles = largestFiles; self.allocatedBytes = allocatedBytes; self.logicalBytes = logicalBytes
         self.fileCount = fileCount; self.issues = issues; self.cancelled = cancelled; self.isPartial = isPartial
         self.unreadableItemCount = unreadableItemCount
         self.categories = categories; self.hiddenAllocatedBytes = hiddenAllocatedBytes
         self.hiddenLogicalBytes = hiddenLogicalBytes; self.hiddenFileCount = hiddenFileCount
-        self.kindAllocatedBytes = kindAllocatedBytes
+        self.kindAllocatedBytes = kindAllocatedBytes; self.lostRoot = lostRoot
     }
 }
 
@@ -324,6 +326,9 @@ private struct DiskMapWalker {
     private var details: [ScanIssue] = []
     private var omittedIssueCount = 0
     private var errorCount = 0
+    /// Events that leave something without a size. A folder is unread when this rose while it was open.
+    private var unreadCount = 0
+    private var lostRoot = false
     private var symbolicLinks = 0
     private var specialItems = 0
     private var repeatedDirectories = 0
@@ -357,7 +362,7 @@ private struct DiskMapWalker {
 
     mutating func finishTree(partial: Bool) -> RoomTreeNode {
         guard var builder = treeBuilder else { preconditionFailure("A retained scan must supply a tree builder.") }
-        return builder.finish(partial: partial)
+        return builder.finish(partial: partial, unread: cancelled || unreadCount > 0)
     }
 
     mutating func run() -> DiskMapReport {
@@ -366,7 +371,8 @@ private struct DiskMapWalker {
             cancelled = true
         } else if !inputURL.isFileURL || inputURL.path.isEmpty ||
                     (inputURL.host != nil && inputURL.host != "" && inputURL.host != "localhost") {
-            recordIssue(root, "Choose a local folder to inspect.")
+            lostRoot = true
+            recordIssue(root, "Choose a local folder to inspect.", unread: true)
         } else {
             do {
                 try withoutDatalessMaterialization {
@@ -391,15 +397,25 @@ private struct DiskMapWalker {
                             let currentDescriptor = try openRoot(root)
                             defer { close(currentDescriptor) }
                             var current = stat()
-                            if fstat(currentDescriptor, &current) != 0 || DiskMetadata(current).directoryIdentity != metadata.directoryIdentity {
-                                recordIssue(root, "The selected folder changed during the scan. Scan it again before relying on these paths.")
+                            let inspected = fstat(currentDescriptor, &current) == 0
+                            // A folder's contents and change time move while it is read; only another folder is lost.
+                            let lost = !inspected || DiskRootIdentity(current) != rootIdentity
+                            if lost || DiskMetadata(current).directoryIdentity != metadata.directoryIdentity {
+                                lostRoot = lostRoot || lost
+                                recordIssue(root, "The selected folder changed during the scan. Scan it again before relying on these paths.",
+                                            unread: lost)
                             }
                         } catch {
-                            recordIssue(root, "The selected folder was moved, replaced, or became unavailable during the scan.")
+                            lostRoot = true
+                            recordIssue(root, "The selected folder was moved, replaced, or became unavailable during the scan.",
+                                        unread: true)
                         }
                     }
                 }
-            } catch { recordIssue(root, error.localizedDescription) }
+            } catch {
+                lostRoot = true
+                recordIssue(root, error.localizedDescription, unread: true)
+            }
         }
         cancelled = cancelled || Task.isCancelled
         publishProgress(force: true)
@@ -431,7 +447,7 @@ private struct DiskMapWalker {
                 return StorageCategorySummary(category: category, allocatedBytes: counts.allocatedBytes,
                     logicalBytes: counts.logicalBytes, fileCount: counts.fileCount)
             }, hiddenAllocatedBytes: measured.hiddenAllocatedBytes, hiddenLogicalBytes: measured.hiddenLogicalBytes,
-            hiddenFileCount: measured.hiddenFileCount, kindAllocatedBytes: measured.kinds)
+            hiddenFileCount: measured.hiddenFileCount, kindAllocatedBytes: measured.kinds, lostRoot: lostRoot)
     }
 
     private static func countTopLevel(from parent: Int32) -> Int? {
@@ -460,6 +476,7 @@ private struct DiskMapWalker {
                                         depth: Int, inheritedHidden: Bool,
                                         classification: StorageClassification.PathContext) -> DiskTotals {
         let partialBefore = partialEventCount
+        let unreadBefore = unreadCount
         let directoryName = url.lastPathComponent
         var proof: DiskRefreshSignature?
         if let refresh, depth > 0, depth <= RoomTreeRetention.maxDepth, refresh.canCollect,
@@ -491,7 +508,8 @@ private struct DiskMapWalker {
         defer {
             if depth > 0 {
                 let isPartial = cancelled || partialEventCount != partialBefore
-                let node = treeBuilder?.leaveDirectory(partial: isPartial, capture: verified)
+                let node = treeBuilder?.leaveDirectory(partial: isPartial, capture: verified,
+                    unread: cancelled || unreadCount != unreadBefore)
                 if verified, !isPartial, let node, let proof, let leafLargest, let refresh, refresh.canCollect {
                     refresh.next.leaves[url.path] = DiskRefreshLeaf(identity: expected.directoryIdentity, hidden: inheritedHidden,
                         signature: proof, totals: totals, node: node, largest: leafLargest.sorted())
@@ -501,7 +519,8 @@ private struct DiskMapWalker {
         guard let directory = fdopendir(descriptor) else {
             let code = errno
             close(descriptor)
-            recordIssue(url, "This folder could not be read: \(systemMessage(code)).")
+            if depth == 0 { lostRoot = true }
+            recordIssue(url, "This folder could not be read: \(systemMessage(code)).", unread: true)
             return DiskTotals()
         }
         defer { closedir(directory) }
@@ -518,7 +537,7 @@ private struct DiskMapWalker {
             errno = 0
             guard let entry = readdir(directory) else {
                 let code = errno
-                if code != 0 { recordIssue(url, "This folder could not be completely read: \(systemMessage(code)).") }
+                if code != 0 { recordIssue(url, "This folder could not be completely read: \(systemMessage(code)).", unread: true) }
                 break
             }
             let name = withUnsafePointer(to: &entry.pointee.d_name) { pointer in
@@ -527,7 +546,7 @@ private struct DiskMapWalker {
                 }
             }
             guard let name else {
-                recordIssue(url, "A filename could not be decoded safely and was skipped.")
+                recordIssue(url, "A filename could not be decoded safely and was skipped.", unread: true)
                 continue
             }
             guard name != ".", name != ".." else { continue }
@@ -548,8 +567,10 @@ private struct DiskMapWalker {
         if depth == 0 { currentTopLevel = nil }
         if !cancelled {
             var finished = stat()
-            if fstat(descriptor, &finished) != 0 || DiskMetadata(finished).directoryIdentity != expected.directoryIdentity {
-                recordIssue(url, "This folder changed during the scan. Its displayed size is based on the entries that were inspected.")
+            let inspected = fstat(descriptor, &finished) == 0
+            if !inspected || DiskMetadata(finished).directoryIdentity != expected.directoryIdentity {
+                recordIssue(url, "This folder changed during the scan. Its displayed size is based on the entries that were inspected.",
+                            unread: !inspected)
             } else if let proof, totals.fileCount == proof.files, partialEventCount == partialBefore {
                 // A file may have changed in place without affecting its parent folder's mtime.
                 verified = DiskRefreshSignature.read(directory: descriptor, device: expected.device) == proof
@@ -569,14 +590,14 @@ private struct DiskMapWalker {
         // Even a metadata lookup can trigger a macOS privacy prompt.
         if separatedNames.contains(name) {
             let url = directoryURL.appendingPathComponent(name, isDirectory: false)
-            recordIssue(url, "This folder was left out. Choose it separately to map its contents.")
+            recordIssue(url, "This folder was left out. Choose it separately to map its contents.", unread: false)
             treeBuilder?.skip(name, isDirectory: true)
             return retain ? item(url, isDirectory: true, totals: DiskTotals()) : nil
         }
         let ext = treePolicy == nil ? nil : (name as NSString).pathExtension.lowercased()
         if let ext, DiskScanPolicy.isMediaExtension(ext) {
             let url = directoryURL.appendingPathComponent(name, isDirectory: false)
-            recordIssue(url, "This media library was left out. Choose it separately to map its contents.")
+            recordIssue(url, "This media library was left out. Choose it separately to map its contents.", unread: false)
             treeBuilder?.skip(name, isDirectory: true)
             return retain ? item(url, isDirectory: true, totals: DiskTotals()) : nil
         }
@@ -585,8 +606,8 @@ private struct DiskMapWalker {
         guard fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
             let code = errno
             let url = directoryURL.appendingPathComponent(name, isDirectory: false)
-            recordIssue(url, "This item could not be inspected: \(systemMessage(code)).")
-            treeBuilder?.skip(name, isDirectory: false)
+            recordIssue(url, "This item could not be inspected: \(systemMessage(code)).", unread: code != ENOENT)
+            treeBuilder?.skip(name, isDirectory: false, unread: code != ENOENT)
             return retain ? item(url, isDirectory: false, totals: DiskTotals()) : nil
         }
         let metadata = DiskMetadata(info)
@@ -640,31 +661,35 @@ private struct DiskMapWalker {
 
         let url = directoryURL.appendingPathComponent(name, isDirectory: false)
         if treePolicy?.skipDescending(into: url) == true {
-            recordIssue(url, "Other apps keep their data here. macOS asks before Room reads it.")
+            recordIssue(url, "Other apps keep their data here. macOS asks before Room reads it.", unread: false)
             treeBuilder?.skip(name, isDirectory: true)
             return retain ? item(url, isDirectory: true, totals: DiskTotals()) : nil
         }
         guard depth < 128 else {
-            recordIssue(url, "The folder nesting is unusually deep. Scan this folder separately to inspect its contents.")
-            treeBuilder?.skip(name, isDirectory: true)
+            recordIssue(url, "The folder nesting is unusually deep. Scan this folder separately to inspect its contents.",
+                        unread: true)
+            treeBuilder?.skip(name, isDirectory: true, unread: true)
             return retain ? item(url, isDirectory: true, totals: DiskTotals()) : nil
         }
         guard seenDirectories.insert(metadata.inode).inserted else {
             repeatedDirectories += 1
-            treeBuilder?.skip(name, isDirectory: true)
+            unreadCount += 1
+            treeBuilder?.skip(name, isDirectory: true, unread: true)
             return retain ? item(url, isDirectory: true, totals: DiskTotals()) : nil
         }
         let descriptor = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard descriptor >= 0 else {
-            recordIssue(url, "This folder could not be opened without following links: \(systemMessage(errno)).")
-            treeBuilder?.skip(name, isDirectory: true)
+            let code = errno
+            recordIssue(url, "This folder could not be opened without following links: \(systemMessage(code)).",
+                        unread: code != ENOENT)
+            treeBuilder?.skip(name, isDirectory: true, unread: code != ENOENT)
             return retain ? item(url, isDirectory: true, totals: DiskTotals()) : nil
         }
         var opened = stat()
         guard fstat(descriptor, &opened) == 0, DiskMetadata(opened).directoryIdentity == metadata.directoryIdentity else {
             close(descriptor)
-            recordIssue(url, "This folder was replaced or changed before it could be inspected.")
-            treeBuilder?.skip(name, isDirectory: true)
+            recordIssue(url, "This folder was replaced or changed before it could be inspected.", unread: true)
+            treeBuilder?.skip(name, isDirectory: true, unread: true)
             return retain ? item(url, isDirectory: true, totals: DiskTotals()) : nil
         }
         let child = scanDirectory(descriptor, url: url, expected: metadata, depth: depth, inheritedHidden: hidden,
@@ -681,8 +706,9 @@ private struct DiskMapWalker {
             kindAllocatedBytes: totals.kinds)
     }
 
-    private mutating func recordIssue(_ url: URL, _ message: String) {
+    private mutating func recordIssue(_ url: URL, _ message: String, unread: Bool) {
         errorCount += 1
+        if unread { unreadCount += 1 }
         if details.count < 100 { details.append(ScanIssue(url: url, message: message)) }
         else { omittedIssueCount += 1 }
     }

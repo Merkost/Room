@@ -324,6 +324,7 @@ struct DiskScanDifferentialTests {
         try #require(actual.cancelled == expected.cancelled)
         try #require(actual.isPartial == expected.isPartial)
         try #require(actual.unreadableItemCount == expected.unreadableItemCount)
+        try #require(actual.lostRoot == expected.lostRoot)
         try #require(actual.categories == expected.categories)
         try #require(actual.hiddenAllocatedBytes == expected.hiddenAllocatedBytes)
         try #require(actual.hiddenLogicalBytes == expected.hiddenLogicalBytes)
