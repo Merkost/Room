@@ -93,6 +93,9 @@ struct RoomCachesView: View {
     @State private var undo: Undo?
     @State private var showsPlaces = false
     @State private var find = RoomCleanUpFindState()
+    /// Both last until Clean Up is left: the long list of files opened, and the rows ticked by hand.
+    @State private var showsAllFiles = false
+    @State private var staying: Set<String> = []
     @State private var pointer = RoomCleanUpPointer()
     @State private var cloud = RoomCloudSearch()
     /// Whether Room could tick more, and whether Keep dependencies holds some of it back.
@@ -155,7 +158,7 @@ struct RoomCachesView: View {
     var body: some View {
         let groups = model.hasReport || model.isPartialScan ? model.foundGroups(folderTrash) : []
         let items = cleanUp.items(cache: model, developer: developer, folderTrash: folderTrash,
-                                  home: insights.suggestedHome, foundGroups: groups)
+                                  home: insights.suggestedHome, foundGroups: groups, keeps: sortKeeps)
         let searchable = !hide.isOn && !model.isAfterRestore && (!items.isEmpty || !groups.isEmpty || !model.inUseRows.isEmpty)
         let report = searchable ? model.spacePlanReportID : nil
         let finding = find.isOpen(for: report, hide: hide)
@@ -448,7 +451,10 @@ struct RoomCachesView: View {
                          neverSuggest: model.ignoreStore != nil ? { neverSuggest($0) } : nil,
                          groups: matches?.groups(in: groups) ?? groups, matches: matches,
                          others: items.filter { $0.part != .caches && !$0.isFound },
-                         toggle: { toggle($0) }, showOnMap: showOnMap)
+                         toggle: { toggle($0) }, tickFound: { cleanUp.toggle($0, cache: model) },
+                         keptUntil: Dictionary(items.compactMap { item in item.keptUntil.map { (item.id, $0) } },
+                                               uniquingKeysWith: { first, _ in first }),
+                         staying: staying, showsAllFiles: $showsAllFiles, showOnMap: showOnMap)
             .opacity(model.isAfterRestore ? 0.6 : 1)
     }
 
@@ -483,6 +489,7 @@ struct RoomCachesView: View {
     }
 
     private func toggle(_ item: RoomCleanUpItem) {
+        staying.insert(item.id)
         cleanUp.toggle(item, cache: model, developer: developer, folderTrash: folderTrash)
     }
 

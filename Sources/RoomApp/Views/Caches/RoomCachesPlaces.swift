@@ -23,6 +23,12 @@ struct RoomCachesPlaces: View {
     /// Old builds and big untouched files, after the caches.
     var others: [RoomCleanUpItem] = []
     var toggle: (RoomCleanUpItem) -> Void = { _ in }
+    let tickFound: (RoomFoundRow) -> Void
+    /// The day each kept item's keep ends, by item.
+    var keptUntil: [String: Date] = [:]
+    /// Ticked and unticked here, so their rows don't leave from under the pointer.
+    var staying: Set<String> = []
+    @Binding var showsAllFiles: Bool
     /// Where this edition ticks what it can't tick here. `inside` opens the folder itself.
     var showOnMap: (URL, _ inside: Bool) -> Void = { _, _ in }
 
@@ -112,11 +118,25 @@ struct RoomCachesPlaces: View {
                     head(part.title, bytes: RoomCleanUpList.bytes(items),
                          hint: items.allSatisfy(\.tickable) ? part == .builds ? "your tools make these again" : "yours to tick" : "",
                          first: noCaches && items.first == others.first)
-                    ForEach(items) { otherRow($0) }
+                    // Only the person's own files run long. Find shows every match.
+                    let drawn = part == .untouched
+                        ? RoomCleanUpList.drawn(items, all: showsAllFiles || matches != nil, staying: staying)
+                        : (rows: items, hidden: 0)
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(drawn.rows) { otherRow($0) }
+                    }
+                    if drawn.hidden > 0 {
+                        Button("Show \(drawn.hidden) more") { showsAllFiles = true }
+                            .roomLink(accent)
+                            .font(RoomTokens.Typography.body)
+                            .padding(.top, RoomTokens.Space.tight)
+                            .accessibilityIdentifier("RoomCleanUpMore")
+                    }
                 }
             }
             RoomCachesLeft(model: model, first: noCaches && others.isEmpty, groups: groups, filtered: matches != nil,
-                           showOnMap: { showOnMap($0, false) })
+                           showOnMap: { showOnMap($0, false) }, tick: tickFound,
+                           keptUntil: { keptUntil[RoomCleanUpModel.foundID($0.id)] })
         }
         .animation(matches == nil ? motion.animation(RoomTokens.Motion.ui, fallback: RoomTokens.Motion.fade) : nil, value: keys)
         .onKeyPress(.upArrow) { move(-1, keys: keys) }

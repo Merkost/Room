@@ -45,6 +45,8 @@ struct RoomCachesLeft: View {
     var filtered = false
     /// Where this edition ticks what it lists here.
     var showOnMap: (URL) -> Void = { _ in }
+    let tick: (RoomFoundRow) -> Void
+    var keptUntil: (RoomFoundRow) -> Date? = { _ in nil }
 
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomHide) private var hide
@@ -121,12 +123,12 @@ struct RoomCachesLeft: View {
         let words: String?
         if found.hold == .changed { words = found.hold?.line }
         else if let app = found.openApp, found.hold == .inUse { words = "Quit \(app) to tick it" }
-        else if isInstaller { words = item.reason }
+        else if isInstaller { words = keptUntil(found).map { RoomCleanUpList.keptNote($0) } ?? item.reason }
         else if descriptions.state(of: item) == .describing { words = "Describing…" }
         else { words = RoomCachesLeftCopy.display(descriptions.description(of: item), hold: found.hold)?.line ?? found.hold?.line }
         return HStack(spacing: RoomTokens.Space.row) {
             if found.tickable {
-                Button { model.found.toggle(found) } label: { RoomTick(on: ticked) }
+                Button { tick(found) } label: { RoomTick(on: ticked) }
                     .buttonStyle(.plain)
                     .disabled(!model.canEditSelection)
                     .accessibilityLabel(hidden ? "Tick this folder" : "Tick \(item.name)")

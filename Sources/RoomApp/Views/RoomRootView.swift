@@ -590,7 +590,8 @@ struct RoomRootView: View {
                                refresh: insights.refreshDiskCapacity, cacheModel: model,
                                couldGo: cleanUp.items(cache: model, developer: developer,
                                                       folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil,
-                                                      home: insights.suggestedHome),
+                                                      home: insights.suggestedHome,
+                                                      keeps: RoomFolderTrashModel.isAvailable ? RoomSortStore.shared.records : []),
                                leadsToCleanUp: screenActionVisibility.canShowCleanUp,
                                scan: scanEverything, worktreeSavings: developer.worktreeSavings,
                                openTrash: model.openTrash, waitingBytes: waitingBytes, sortThrough: screenSortEntry,
@@ -764,6 +765,8 @@ struct RoomRootView: View {
         }
             .task {
             if RoomFolderTrashModel.movesPicked { await folderTrash.load() }
+            // Clean Up and Overview say what is kept.
+            if RoomFolderTrashModel.isAvailable { await RoomSortStore.shared.load() }
             #if !ROOM_APP_STORE
             if RoomFolderTrashModel.isAvailable { await folderTrash.clearInterruptedShares() }
             #endif

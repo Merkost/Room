@@ -40,6 +40,22 @@ nonisolated struct RoomSortItem: Equatable, Sendable, Identifiable {
     }
 }
 
+nonisolated extension RoomSortItem {
+    /// One of the person's own files as Clean Up lists it. Without a stamp nothing could be matched to it later.
+    init?(_ item: UntouchedItem) {
+        guard let stamp = item.stamp else { return nil }
+        self.init(url: item.url, bytes: item.bytes, changedAt: item.changedAt, fileCount: item.fileCount,
+                  kind: item.kind.flatMap(StorageKind.init(rawValue:)) ?? .documents, installer: false, stamp: stamp)
+    }
+
+    /// An old installer, from what was read when it was found.
+    init?(_ installer: RoomLeftItem) {
+        guard let stamp = installer.stamp else { return nil }
+        self.init(url: installer.url, bytes: installer.bytes, changedAt: installer.modifiedAt ?? .distantPast,
+                  fileCount: installer.files, kind: .archives, installer: true, stamp: stamp)
+    }
+}
+
 nonisolated struct RoomSortSession: Equatable, Sendable {
     enum Choice: Equatable, Sendable { case trash, later, keep }
     struct Step: Equatable, Sendable {

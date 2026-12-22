@@ -14,7 +14,9 @@ nonisolated struct RoomSortKeep: Codable, Equatable, Sendable {
         self.keptAt = keptAt
     }
 
-    func isCurrent(at now: Date) -> Bool { now.timeIntervalSince(keptAt) < Self.lifetime }
+    var until: Date { keptAt.addingTimeInterval(Self.lifetime) }
+
+    func isCurrent(at now: Date) -> Bool { now < until }
 
     static func currentPaths(_ keeps: [Self], at now: Date) -> [RoomProtectionPath] {
         keeps.filter { $0.isCurrent(at: now) }.map { RoomProtectionPath($0.path) }
@@ -56,13 +58,17 @@ final class RoomSortStore {
         pendingLoad = nil
     }
 
+    func keep(for item: RoomSortItem, now: Date) -> RoomSortKeep? { records.first { $0.matches(item, now: now) } }
+
     func remember(_ item: RoomSortItem, at now: Date) {
         records.removeAll { $0.path == item.id || !$0.isCurrent(at: now) }
         records.append(RoomSortKeep(item, keptAt: now))
         save()
     }
 
+    /// Does nothing unless the item is kept: saving before the keeps were read would write over them.
     func forget(_ item: RoomSortItem, at now: Date) {
+        guard keep(for: item, now: now) != nil else { return }
         records.removeAll { $0.matches(item, now: now) || !$0.isCurrent(at: now) }
         save()
     }

@@ -44,6 +44,24 @@ struct UntouchedFinderTests {
         #expect(found == ["Downloads/old.zip", "Movies/wedding.mov"])
     }
 
+    @Test func cleanUpFindsUpToTwoHundredWithinItsReads() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let files = try (0..<230).map { index in
+            let path = "Movies/clip-\(index).mov"
+            try write(path, in: home)
+            return node(path, gb: 1)
+        }
+        let tree = node("", gb: 500, directory: true, [node("Movies", gb: 230, directory: true, files)])
+        var found: [UntouchedItem] = []
+        let taken = ContinuousClock().measure {
+            found = UntouchedFinder.findForCleanUp(in: tree, root: home, excluding: [], now: later, smallest: 1)
+        }
+        print("200 big files found in \(taken)")
+        #expect(UntouchedFinder.mostListed == 200)
+        #expect(found.count == 200)
+    }
+
     @Test func sortLeavesOutNamesThatChangedCaseSinceTheScan() throws {
         let home = try makeHome()
         defer { try? FileManager.default.removeItem(at: home) }

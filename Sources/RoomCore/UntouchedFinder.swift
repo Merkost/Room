@@ -29,7 +29,7 @@ public enum UntouchedFinder {
     public static let places = ["Desktop", "Documents", "Downloads", "Movies", "Music", "Pictures"]
     public static let smallest: Int64 = 200_000_000
     public static let minimumAge: TimeInterval = 90 * 86_400
-    public static let mostListed = 40
+    public static let mostListed = 200
 
     private static let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey,
                                                     .creationDateKey, .addedToDirectoryDateKey]
@@ -133,7 +133,7 @@ public enum UntouchedFinder {
         }
         for name in places { visit(tree.children.first { $0.name == name }?.children ?? []) }
         let ranked = found.sorted { $0.0.bytes == $1.0.bytes ? $0.0.id < $1.0.id : $0.0.bytes > $1.0.bytes }
-        return Array(ranked.prefix(200))
+        return Array(ranked.prefix(mostListed))
     }
 
     /// A project must not be offered piecemeal when its containing folder is recent, partial, or too large to observe.
