@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Room's promise: nothing you pick is ever deleted. Every call that could is listed in promise-calls.txt.
+# Room's promise: nothing you pick is ever deleted. The known calls that could are listed in promise-calls.txt.
 # Usage: scripts/check-promise.sh [Sources]
 # Uses only what macOS ships, so it can't pass just because a tool is missing.
 set -u
@@ -16,9 +16,10 @@ errors="$(mktemp)" || exit 2
 trap 'code=$?; [[ -s "$errors" ]] && { cat -- "$errors" >&3; code=2 }; rm -f -- "$errors"; exit $code' EXIT
 exec 3>&2 2>"$errors"
 typeset -A names listed found
+# Not plain rename: Room has functions of its own by that name.
 names=(
-  remove 'removeItem|replaceItemAt|unlink|unlinkat|rmdir|renamex_np|renameatx_np'
-  trash 'trashItem'
+  remove 'removeItem|replaceItem|replaceItemAt|removefile|unlink|unlinkat|rmdir|renameat|renamex_np|renameatx_np'
+  trash 'trashItem|recycle'
 )
 comment='^[[:space:]]*//'
 fail=0
@@ -48,7 +49,7 @@ for key in ${(uo)keys}; do
 done
 
 # A command that removes things needs no call of its own.
-find -H "$root" -type f -exec grep -IHnE '"(rm|-rf|gc|prune|remove)"' {} + | grep -vE ':[0-9]+:[[:space:]]*//' | while read -r line; do
+find -H "$root" -type f -exec grep -IHnE '"(rm|/bin/rm|/usr/bin/rm|-rf|-delete|gc|prune|remove)"' {} + | grep -vE ':[0-9]+:[[:space:]]*//' | while read -r line; do
   print -r -- "removing argument $line"
   fail=1
 done

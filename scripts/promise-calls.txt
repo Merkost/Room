@@ -1,4 +1,4 @@
-# Every call that may delete, replace or trash a file: group, file under Sources, exact count, why.
+# The known calls that may delete, replace or trash a file: group, file under Sources, exact count, why.
 # check-promise.sh fails on one call more or fewer.
 remove RoomCore/LocalModelRuntime.swift 5     # its own temporary folders
 remove RoomApp/State/RoomStateStore.swift 3   # Room's own saved state
