@@ -153,11 +153,15 @@ struct RoomSortTests {
         #expect(session.current == a && !session.canUndo && session.undo() == nil)
     }
 
-    @Test func keepExpiresAndAnyStampChangeOffersItAgain() {
+    @Test func aKeepEndsAfterItsTimeOrAnEditButNotByOpeningTheFile() {
         let original = item("A")
         let record = RoomSortKeep(original, keptAt: now)
         #expect(record.matches(original, now: now.addingTimeInterval(179 * 86_400)))
         #expect(!record.matches(original, now: now.addingTimeInterval(180 * 86_400)))
+        // macOS writes down the day a file was opened, which moves the later of the two times.
+        var opened = original
+        opened.stamp = .init(device: 1, inode: 2, modifiedAt: .init(seconds: 100), changedAt: .init(seconds: 200), isDirectory: false)
+        #expect(record.matches(opened, now: now))
         var edited = original
         edited.stamp = .init(device: 1, inode: 2, modifiedAt: .init(seconds: 101), changedAt: .init(seconds: 100), isDirectory: false)
         #expect(!record.matches(edited, now: now))

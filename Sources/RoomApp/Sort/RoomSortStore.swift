@@ -27,9 +27,10 @@ nonisolated struct RoomSortKeep: Codable, Equatable, Sendable {
         keeps.filter { $0.isCurrent(at: now) }.map { RoomProtectionPath($0.path) }
     }
 
+    /// Opening the file or renaming it only in case doesn’t end the keep. Changing it does.
     func matches(_ item: RoomSortItem, now: Date) -> Bool {
         isCurrent(at: now) && RoomProtectionPath(path) == RoomProtectionPath(item.id)
-            && (stamp == item.stamp || (!path.utf8.elementsEqual(item.id.utf8) && stamp.isSameFile(as: item.stamp)))
+            && stamp.isSameFile(as: item.stamp)
     }
 }
 
