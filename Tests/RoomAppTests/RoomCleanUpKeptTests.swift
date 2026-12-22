@@ -105,6 +105,126 @@ struct RoomCleanUpKeptTests {
         #expect((await state.load([RoomSortKeep].self, from: .sortKeeps)).value == [])
     }
 
+    // MARK: What the list's search leaves out
+
+    /// Two films in a folder of a temporary home, old enough to be offered, and the map that knows them.
+    private struct Films {
+        let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        let folder: URL
+        let map: RoomStoredTree
+        let now = Date().addingTimeInterval(400 * 86_400)
+
+        init() throws {
+            let folder = home.appendingPathComponent("Movies/Renders", isDirectory: true)
+            self.folder = folder
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            func node(_ path: String, _ children: [RoomTreeNode] = []) -> RoomTreeNode {
+                .init(name: (path as NSString).lastPathComponent, relativePath: path, allocatedBytes: 1_000_000_000,
+                      fileCount: 1, kindBytes: [:], isPartial: false, isDirectory: !children.isEmpty, children: children, other: nil)
+            }
+            let films = try ["one.mov", "two.mov"].map { name in
+                try Data([1]).write(to: folder.appendingPathComponent(name))
+                return node("Movies/Renders/" + name)
+            }
+            map = RoomStoredTree(rootID: "sample", displayPath: "~", scannedAt: .now, cancelled: false, issueCount: 0,
+                                 tree: node("", [node("Movies", [node("Movies/Renders", films)])]))
+        }
+
+        func keep(_ url: URL) throws -> RoomSortKeep {
+            let stamp = try #require(FolderTrashEngine.stamp(of: url))
+            return RoomSortKeep(.init(url: url, bytes: 1, changedAt: .now, fileCount: 1, kind: .media, installer: false,
+                                      stamp: stamp), keptAt: now)
+        }
+    }
+
+    @Test func theListNeverOffersAFolderWithSomethingKeptInIt() async throws {
+        let films = try Films()
+        defer { try? FileManager.default.removeItem(at: films.home) }
+        let cleanUp = RoomCleanUpModel()
+        func look(keeps: @escaping () -> [RoomSortKeep], now: Date? = nil) async -> [String] {
+            await cleanUp.look(in: films.map, home: films.home, excluding: [], keeps: keeps, scopes: [],
+                               now: now ?? films.now, smallest: 1)
+            return cleanUp.untouched.map(\.url.lastPathComponent).sorted()
+        }
+        #expect(await look { [] } == ["Renders"])
+        cleanUp.toggle(films.folder.path)
+        #expect(cleanUp.ticked.count == 1)
+        let film = films.folder.appendingPathComponent("one.mov")
+        let keep = try films.keep(film)
+        #expect(await look { [keep] } == ["one.mov", "two.mov"])
+        #expect(cleanUp.ticked.isEmpty, "the folder's tick went with it")
+        let kept = try #require(cleanUp.untouched.first { $0.url.lastPathComponent == "one.mov" })
+        #expect(RoomSortKeeps([keep]).keep(for: try #require(RoomSortItem(kept)), now: films.now) == keep)
+        // Ended after 180 days.
+        #expect(await look(keeps: { [keep] }, now: keep.until) == ["Renders"])
+    }
+
+    @Test func aKeepMadeDuringTheSearchCounts() async throws {
+        let films = try Films()
+        defer { try? FileManager.default.removeItem(at: films.home) }
+        let cleanUp = RoomCleanUpModel()
+        let new = films.folder.appendingPathComponent("new.txt")
+        func look(keeping url: URL) async throws -> (offered: [String], asked: Int) {
+            let keep = try films.keep(url)
+            var asked = 0
+            await cleanUp.look(in: films.map, home: films.home, excluding: [], keeps: {
+                asked += 1
+                return asked == 1 ? [] : [keep]
+            }, scopes: [], now: films.now, smallest: 1)
+            return (cleanUp.untouched.map(\.url.lastPathComponent).sorted(), asked)
+        }
+        // One of its files, the folder itself, and the folder where only its pieces were found.
+        #expect(try await look(keeping: films.folder.appendingPathComponent("one.mov")) == ([], 2))
+        #expect(try await look(keeping: films.folder) == (["Renders"], 2))
+        try Data([1]).write(to: new)
+        try FileManager.default.setAttributes([.modificationDate: films.now], ofItemAtPath: new.path)
+        #expect(try await look(keeping: films.home.appendingPathComponent("Movies/Renders/new.txt")) == (["one.mov", "two.mov"], 2))
+        #expect(try await look(keeping: films.folder) == ([], 2))
+    }
+
+    /// An installer can be a folder, and it can lie in one.
+    @Test func anInstallerNeverTakesAKeptFileAlong() async throws {
+        let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let downloads = home.appendingPathComponent("Downloads")
+        let payload = downloads.appendingPathComponent("Setup.pkg/Contents/Payload")
+        let inFolder = downloads.appendingPathComponent("Kept/Tool.dmg")
+        let plain = downloads.appendingPathComponent("Plain.dmg")
+        for file in [payload, inFolder, plain] {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data([1]).write(to: file)
+        }
+        let package = downloads.appendingPathComponent("Setup.pkg", isDirectory: true)
+        let found = [package, inFolder, plain].map { OldInstaller(url: $0, bytes: PickWorld.gb, changedAt: .distantPast) }
+        let state = RoomStateStore(directory: home.appendingPathComponent("state"))
+        let keeps = RoomSortStore(writer: RoomStateWriter(store: state))
+        await keeps.load()
+        let ignore = RoomIgnoreStore(state: state)
+        let cache = RoomViewModel(engine: CacheEngine(configuration: .init(roots: [], homeDirectory: home),
+                                                      activityDirectory: home.appendingPathComponent("receipts")),
+                                  ignoreStore: ignore, sortKeeps: keeps, findInstallers: { found })
+        func offered() async -> [String] {
+            await cache.refreshInstallers()
+            return cache.installers.map(\.name)
+        }
+        func item(_ url: URL) throws -> RoomSortItem {
+            .init(url: url, bytes: 1, changedAt: .distantPast, fileCount: 1, kind: .archives, installer: false,
+                  stamp: try #require(FolderTrashEngine.stamp(of: url)))
+        }
+        #expect(await offered() == ["Setup.pkg", "Tool.dmg", "Plain.dmg"])
+        // A kept installer stays in the list, where it says so.
+        for url in [payload, plain, inFolder.deletingLastPathComponent()] { keeps.remember(try item(url), at: .now) }
+        #expect(await offered() == ["Plain.dmg"])
+        keeps.records.map(\.path).forEach { path in
+            if let kept = try? item(URL(fileURLWithPath: path)) { keeps.forget(kept, at: .now) }
+        }
+        #expect(await offered() == ["Setup.pkg", "Tool.dmg", "Plain.dmg"])
+        // Never Suggest, inside a package, at once and after the next search.
+        _ = try await ignore.add([(payload, nil)])
+        #expect(!cache.foundGroups(nil).flatMap(\.rows).contains { $0.item.name == "Setup.pkg" })
+        #expect(await offered() == ["Tool.dmg", "Plain.dmg"])
+    }
+
     @Test func aTickBeforeTheKeepsAreLoadedLeavesTheSavedFile() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

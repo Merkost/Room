@@ -18,6 +18,11 @@ nonisolated struct RoomSortKeep: Codable, Equatable, Sendable {
 
     func isCurrent(at now: Date) -> Bool { now < until }
 
+    /// Each kept path with the stamp it was kept with, for a search.
+    static func current(_ keeps: [Self], at now: Date) -> [String: FolderTrashStamp] {
+        Dictionary(keeps.filter { $0.isCurrent(at: now) }.map { ($0.path, $0.stamp) }, uniquingKeysWith: { _, last in last })
+    }
+
     static func currentPaths(_ keeps: [Self], at now: Date) -> [RoomProtectionPath] {
         keeps.filter { $0.isCurrent(at: now) }.map { RoomProtectionPath($0.path) }
     }
@@ -28,13 +33,6 @@ nonisolated struct RoomSortKeep: Codable, Equatable, Sendable {
     }
 
     func sameFileAndModification(as live: FolderTrashStamp) -> Bool { stamp.isSameFile(as: live) }
-}
-
-nonisolated extension FolderTrashStamp {
-    /// The same file, not modified since. Its name, attributes or what is inside a folder may differ.
-    func isSameFile(as live: Self) -> Bool {
-        device == live.device && inode == live.inode && isDirectory == live.isDirectory && modifiedAt == live.modifiedAt
-    }
 }
 
 /// The keeps by place, to ask about a whole list.

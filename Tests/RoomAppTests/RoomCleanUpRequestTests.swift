@@ -89,7 +89,8 @@ private final class DoorWindow {
 
     /// The window's search for big files, over the map it has.
     func look() async {
-        await world.cleanUp.look(in: insights.homeTree, home: world.home, excluding: world.cache.untouchedExclusions, scopes: [])
+        await world.cleanUp.look(in: insights.homeTree, home: world.home, excluding: world.cache.untouchedExclusions,
+                                 keeps: { self.keeps.records }, scopes: [])
     }
 
     func ask() {

@@ -175,8 +175,10 @@ final class RoomCleanUpModel {
         }
     }
 
-    /// Reads dates on disk, off the main thread. `scopes` are the folders macOS lets Room read.
-    func look(in map: RoomStoredTree?, home: URL, excluding: Set<String>, scopes: [URL], now: Date = Date()) async {
+    /// Reads dates on disk, off the main thread. `keeps` say what no folder may take along. `scopes` are the folders macOS
+    /// lets Room read.
+    func look(in map: RoomStoredTree?, home: URL, excluding: Set<String>, keeps: () -> [RoomSortKeep], scopes: [URL],
+              now: Date = Date(), smallest: Int64 = UntouchedFinder.smallest) async {
         searched = .some(map?.scannedAt)
         #if DEBUG
         if debugHolds { return }
@@ -186,15 +188,23 @@ final class RoomCleanUpModel {
         guard let tree = map?.tree else { isLooking = false; return install([]) }
         install(self.excluding(excluding))
         isLooking = true
+        let kept = RoomSortKeep.current(keeps(), at: now)
         let search = Task.detached(priority: .utility) {
             let held = scopes.filter { $0.startAccessingSecurityScopedResource() }
             defer { held.forEach { $0.stopAccessingSecurityScopedResource() } }
-            return UntouchedFinder.findForCleanUp(in: tree, root: home, excluding: excluding, now: now)
+            return UntouchedFinder.findForCleanUp(in: tree, root: home, excluding: excluding, kept: kept, now: now,
+                                                  smallest: smallest)
         }
         let found = await withTaskCancellationHandler { await search.value } onCancel: { search.cancel() }
         guard mine == generation else { return }
         isLooking = false
-        if !Task.isCancelled { install(found) }
+        guard !Task.isCancelled else { return }
+        // Kept while Room looked: neither what holds it nor what's in it may be listed. The next search looks closer.
+        let since = RoomSortKeep.current(keeps(), at: now).filter { kept[$0.key] != $0.value }.keys.map(RoomProtectionPath.init)
+        install(found.filter { item in
+            let place = RoomProtectionPath(item.id)
+            return !since.contains { $0 != place && $0.overlaps(place) }
+        })
     }
 
     /// Takes what moved to Trash off the list, so it never counts twice.

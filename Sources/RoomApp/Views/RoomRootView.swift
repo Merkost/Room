@@ -597,8 +597,7 @@ struct RoomRootView: View {
                                refresh: insights.refreshDiskCapacity, cacheModel: model,
                                couldGo: cleanUp.items(cache: model, developer: developer,
                                                       folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil,
-                                                      home: insights.suggestedHome,
-                                                      keeps: RoomFolderTrashModel.isAvailable ? RoomSortStore.shared.records : []),
+                                                      home: insights.suggestedHome, keeps: keeps),
                                leadsToCleanUp: screenActionVisibility.canShowCleanUp,
                                scan: scanEverything, worktreeSavings: developer.worktreeSavings,
                                openTrash: model.openTrash, waitingBytes: waitingBytes, sortThrough: screenSortEntry,
@@ -779,8 +778,11 @@ struct RoomRootView: View {
             #endif
         }
             .task(id: untouchedRequest) {
-            await cleanUp.look(in: insights.homeTree, home: insights.suggestedHome,
-                               excluding: untouchedRequest.listed, scopes: insights.readableFolders)
+            // Without the saved keeps a folder could be offered with something kept in it.
+            if RoomFolderTrashModel.isAvailable { await RoomSortStore.shared.load() }
+            guard !Task.isCancelled else { return }
+            await cleanUp.look(in: insights.homeTree, home: insights.suggestedHome, excluding: untouchedRequest.listed,
+                               keeps: { keeps }, scopes: insights.readableFolders)
         }
             .onChange(of: isMakingRoom) { _, moving in
             if moving { makeRoomTotal = model.selectedBytes }
@@ -807,6 +809,9 @@ struct RoomRootView: View {
         let listed: Set<String>
         let trashed: Set<String>
     }
+
+    /// Nothing can be kept where Room moves nothing it suggests.
+    private var keeps: [RoomSortKeep] { RoomFolderTrashModel.isAvailable ? RoomSortStore.shared.records : [] }
 
     private var untouchedRequest: UntouchedRequest {
         UntouchedRequest(mapped: insights.homeTree?.scannedAt, listed: model.untouchedExclusions,
@@ -878,7 +883,7 @@ struct RoomRootView: View {
     private func pickForMe() async {
         if RoomFolderTrashModel.isAvailable { await RoomSortStore.shared.load() }
         await cleanUp.pick(cache: model, developer: developer, folderTrash: planFolderTrash, home: insights.suggestedHome,
-                           disk: { displayedDisk }, keeps: { planFolderTrash == nil ? [] : RoomSortStore.shared.records },
+                           disk: { displayedDisk }, keeps: { keeps },
                            waiting: { RoomCleanUpList.sum(allActivity.waiting(on: displayedDisk).lazy.map(\.waitingBytes)) })
     }
 

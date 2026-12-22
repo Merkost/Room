@@ -522,7 +522,7 @@ struct RoomSortTests {
         }, now: { Date().addingTimeInterval(400 * 86_400) })
         let receipt = try await engine.move(requests)
         #expect(receipt.items.map(\.status) == [.failed, .trashed])
-        #expect(receipt.items.first?.message == "It changed since you sorted it. It stays.")
+        #expect(receipt.items.first?.message == "It changed since you chose it. It stays.")
         #expect(FileManager.default.fileExists(atPath: inside.path))
         #expect(await engine.restore(receiptID: receipt.id)?.restoredCount == 1)
         #expect(FileManager.default.fileExists(atPath: other.path))

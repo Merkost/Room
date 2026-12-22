@@ -1402,7 +1402,14 @@ final class RoomViewModel {
         guard !Task.isCancelled, !isScanning, scanGeneration == generation, report?.id == reportID else { return }
         downloadedInstallerPaths = downloaded
         let rules = ignoreStore?.rules ?? []
-        installers = found.filter { !RoomIgnoreFilter.keeps(path: $0.url.path, rules: rules) }.map { installer in
+        let kept = KeptPlaces(RoomSortKeep.current(sortKeeps?.records ?? [], at: .now))
+        installers = found.filter { installer in
+            // An installer can be a folder with something kept in it, or lie in a folder that was kept. The search goes no
+            // deeper than one folder.
+            !RoomIgnoreFilter.keeps(path: installer.url.path, rules: rules)
+                && !kept.hasOne(in: RoomProtectionPath(installer.url.path))
+                && !kept.covers(installer.url.deletingLastPathComponent())
+        }.map { installer in
             RoomLeftItem(url: installer.url, place: .mapped, name: installer.url.lastPathComponent,
                          bytes: installer.bytes, files: installer.fileCount, modifiedAt: installer.changedAt,
                          reason: Self.unchangedSince(installer.changedAt), scannedDevice: installer.scannedDevice,

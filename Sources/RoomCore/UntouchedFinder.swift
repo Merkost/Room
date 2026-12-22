@@ -78,12 +78,16 @@ public enum UntouchedFinder {
 
     /// Use the same live measurements for Clean Up and Sort. The saved map is
     /// a shortlist, never proof that an old size or an old selection is current.
-    package static func findForCleanUp(in tree: RoomTreeNode, root: URL, excluding: Set<String>, now: Date,
+    ///
+    /// Nothing is offered together with what holds it. `excluding` and what's in it stay out. A folder with something from
+    /// `kept` in it is looked at piece by piece, and a kept folder is offered whole or not at all.
+    package static func findForCleanUp(in tree: RoomTreeNode, root: URL, excluding: Set<String>,
+                                       kept: [String: FolderTrashStamp] = [:], now: Date,
                                        smallest: Int64 = Self.smallest, mostRead: Int = 100_000) -> [UntouchedItem] {
         (try? withoutDatalessMaterialization {
             var remaining = mostRead
             let protected = Set(excluding.map(RoomProtectionPath.init))
-            let measured = findForSort(in: tree, root: root, excluding: protected, reinstating: [],
+            let measured = findForSort(in: tree, root: root, excluding: protected, kept: KeptPlaces(kept), reinstating: [],
                                        now: now, smallest: smallest, remaining: &remaining)
             guard !Task.isCancelled else { return [] }
             return measured.prefix(mostListed).map { item, stamp in
@@ -97,7 +101,7 @@ public enum UntouchedFinder {
 
     /// Sort gets its facts from live metadata. The saved map only decides where to look and supplies the kind.
     package static func findForSort(in tree: RoomTreeNode, root: URL, excluding: Set<RoomProtectionPath>,
-                                    reinstating: Set<String>, now: Date, smallest: Int64,
+                                    kept: KeptPlaces = KeptPlaces([:]), reinstating: Set<String>, now: Date, smallest: Int64,
                                     remaining: inout Int) -> [(UntouchedItem, FolderTrashStamp)] {
         var found: [(UntouchedItem, FolderTrashStamp)] = []
         let cutoff = now.addingTimeInterval(-minimumAge)
@@ -118,15 +122,15 @@ public enum UntouchedFinder {
                     guard localSortMetadata(url, under: root) != nil,
                           isOutsideProject(url, remaining: &remaining) else { continue }
                 }
-                let holdsExcluded = excluding.contains { $0 != key && key.contains($0) }
-                if !node.isPartial, !holdsExcluded,
+                let staysInParts = kept.hasOne(in: key) || excluding.contains { $0 != key && key.contains($0) }
+                if !node.isPartial, !staysInParts,
                    let live = FolderTrashEngine.observe(url, offering: .untouched, olderThan: cutoff, under: root,
                                                        remaining: &remaining),
                    live.stamp.isDirectory == node.isDirectory, live.bytes >= smallest {
                     let kind = node.kindBytes.max { $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value }?.key
                     found.append((UntouchedItem(url: url, bytes: live.bytes, changedAt: live.newest,
                                                 isDirectory: node.isDirectory, fileCount: live.files, kind: kind), live.stamp))
-                } else {
+                } else if !kept.covers(url) {
                     visit(node.children)
                 }
             }
