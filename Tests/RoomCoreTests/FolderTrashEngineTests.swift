@@ -35,6 +35,30 @@ struct FolderTrashEngineTests {
         return FolderTrashRequest(url: url, bytes: bytes, device: id.device, inode: id.inode)
     }
 
+    @Test func savedAccessMustPointAtTheSameItem() throws {
+        let box = try sandbox()
+        defer { try? FileManager.default.removeItem(at: box.root) }
+        // A bookmark resolves to the /private spelling of a temporary folder. The real Trash has no such alias.
+        let trash = box.trash.roomWithoutSystemAliases
+        let inTrash = try folder("One", in: trash)
+        let id = try #require(FolderTrashEngine.identity(of: inTrash))
+        var item = FolderTrashItem(originalPath: box.home.appendingPathComponent("One").path, trashPath: inTrash.path,
+                                   bytes: 1, device: id.device, inode: id.inode, status: .trashed, message: nil)
+        #expect(!FolderTrashEngine.savedTrashAccessWorks(item), "nothing was saved")
+        // Made the way the App Store edition makes it as the item reaches Trash.
+        item.trashAccessBookmark = try inTrash.bookmarkData(options: [.withSecurityScope],
+            includingResourceValuesForKeys: nil, relativeTo: nil)
+        #expect(FolderTrashEngine.savedTrashAccessWorks(item))
+        var other = item
+        other.inode += 1
+        #expect(!FolderTrashEngine.savedTrashAccessWorks(other), "the receipt names another item")
+
+        try FileManager.default.moveItem(at: inTrash, to: trash.appendingPathComponent("Renamed"))
+        #expect(!FolderTrashEngine.savedTrashAccessWorks(item), "it is no longer at its place in Trash")
+        _ = try folder("One", in: trash)
+        #expect(!FolderTrashEngine.savedTrashAccessWorks(item), "another item took the path")
+    }
+
     @Test(arguments: [false, true])
     func sortDoesNotObserveThroughADatalessParent(failedRead: Bool) throws {
         let box = try sandbox()

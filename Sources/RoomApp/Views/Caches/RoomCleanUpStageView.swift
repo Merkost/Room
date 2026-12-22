@@ -19,6 +19,8 @@ struct RoomCleanUpStageView: View {
     /// Places a running scan has still to read. Nil once it is done.
     var left: Int? = nil
     let toggle: (RoomCleanUpItem) -> Void
+    /// Where this edition ticks what it can't tick here. `inside` opens the folder itself.
+    let showOnMap: (URL, _ inside: Bool) -> Void
     let showList: (Set<String>) -> Void
 
     @Environment(\.roomHide) private var hide
@@ -144,7 +146,7 @@ struct RoomCleanUpStageView: View {
                 if tile.id == RoomCleanUpStage.rest, !stage.extraIDs.isEmpty { showList(stage.extraIDs) }
                 return
             }
-            if item.tickable { toggle(item) } else if let url = item.url { reveal(url) }
+            if item.tickable { toggle(item) } else if let url = item.url { showOnMap(url, item.part == .builds) }
         } label: {
             ZStack(alignment: isCluster ? .bottom : .topLeading) {
                 if isCluster { Color.clear } else { shape.fill(color(item).opacity(wash)) }
@@ -172,7 +174,7 @@ struct RoomCleanUpStageView: View {
         } ?? (hide.masksNow ? "size hidden" : RoomFormat.gb(tile.bytes)))
         .accessibilityAddTraits(item?.isTicked == true ? .isSelected : [])
         .accessibilityHint(item.map { item in
-            let action = item.tickable ? (item.isTicked ? "Deselect" : "Select for review") : "Show in Finder"
+            let action = item.tickable ? (item.isTicked ? "Deselect" : "Select for review") : "Show on the Disk Map"
             return hide.masksNow ? action : action + ". " + item.detail(showDate: mode == .age)
         } ?? "Shows the places in this group")
     }
@@ -188,8 +190,8 @@ struct RoomCleanUpStageView: View {
             .foregroundStyle(accent.text)
             .frame(width: RoomCleanUpStage.extraLabelWidth, height: tile.frame.height)
         } else if stage.axisY != nil {
-            // With Finder actions in the scan, even small clusters need a
-            // caption. The arrow distinguishes a reveal from a selection.
+            // With Disk Map actions in the scan, even small clusters need a
+            // caption. The arrow distinguishes opening from selecting.
             if !tile.isSmall {
                 HStack(spacing: RoomTokens.Space.tight) {
                     if stage.showsActions, let item { indicator(item) }
@@ -226,7 +228,7 @@ struct RoomCleanUpStageView: View {
         if item.tickable {
             RoomTick(on: item.isTicked, partial: !hide.masksNow && item.isPartial, size: RoomTokens.CleanUp.tick)
         } else {
-            Image(systemName: "arrow.up.forward")
+            Image(systemName: "arrow.forward")
                 .font(RoomTokens.Typography.caption)
                 .foregroundStyle(RoomTokens.Ink.secondary)
                 .accessibilityHidden(true)
@@ -273,14 +275,14 @@ struct RoomCleanUpStageView: View {
 
     private var chosen: some View {
         let going = RoomCleanUpList.goingBytes(items)
-        let finderOnly = RoomCleanUpList.destinations(items).finderOnly
+        let mapOnly = RoomCleanUpList.destinations(items).mapOnly
         let shape = RoundedRectangle(cornerRadius: RoomTokens.Screen2.planRadius)
         return VStack(alignment: .leading, spacing: 1) {
             if going > 0 { RoomMaskable(RoomFormat.gb(going)).font(RoomTokens.Screen2.figure).foregroundStyle(accent.text) }
-            if finderOnly {
-                Label("Show in Finder", systemImage: "arrow.up.forward")
+            if mapOnly {
+                Label("Pick on the map", systemImage: "arrow.forward")
                     .font(RoomTokens.Typography.bodyStrong).foregroundStyle(accent.text)
-                Text("Choose a tile. Finder moves have no Room receipt.")
+                Text("Choose a tile to see it on the Disk Map.")
                     .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
                     .lineLimit(3)
             } else {

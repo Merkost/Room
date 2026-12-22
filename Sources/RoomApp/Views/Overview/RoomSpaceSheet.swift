@@ -31,7 +31,12 @@ nonisolated struct RoomSpaceWords: Equatable, Sendable {
     }
 
     nonisolated enum Action: Equatable, Sendable {
-        case caches, developer, trash, diskMap, mail, messages
+        case caches, developer, trash, diskMap, mail, messages, intelligence
+
+        /// The System Settings pane that owns the space, for parts only macOS should clear.
+        var settings: URL? {
+            self == .intelligence ? URL(string: "x-apple.systempreferences:com.apple.Siri-Settings.extension") : nil
+        }
 
         /// The app that owns the space, for the parts only it should clear.
         var app: (name: String, bundleID: String)? {
@@ -50,6 +55,7 @@ nonisolated struct RoomSpaceWords: Equatable, Sendable {
             case .diskMap: "Open Disk Map"
             case .mail: "Open Mail"
             case .messages: "Open Messages"
+            case .intelligence: "Open Settings"
             }
         }
     }
@@ -57,6 +63,7 @@ nonisolated struct RoomSpaceWords: Equatable, Sendable {
     /// VoiceOver's words for a part's button. One of the person's own folders is not named while Hide is on.
     static func actionLabel(_ action: Action, part id: String, title: String, hidden: Bool) -> String {
         if let app = action.app { return "Open \(app.name)" }
+        if action == .intelligence { return "Open Apple Intelligence and Siri settings" }
         let personal = hidden && id.hasPrefix(SpaceReport.folderPrefix)
         return "\(action.title) for \(personal ? "a folder, name hidden" : title)"
     }
@@ -98,7 +105,8 @@ nonisolated struct RoomSpaceWords: Equatable, Sendable {
     static func action(for part: String) -> Action? {
         switch part {
         case "caches": .caches
-        case "developer", "hidden": .developer
+        case "developer", "hidden", "simulators": .developer
+        case "intelligence": .intelligence
         case "trash": .trash
         case "mail": .mail
         case "messages": .messages
@@ -125,7 +133,7 @@ nonisolated enum RoomSpaceGroup: CaseIterable, Sendable {
     static func of(_ part: SpacePart) -> RoomSpaceGroup {
         switch part.id {
         case SpaceReport.unexplainedID: .unseen
-        case "caches", "hidden", "developer", "temporary", "sharedTemporary", "homebrew", "libraryDeveloper": .tools
+        case "caches", "hidden", "developer", "temporary", "sharedTemporary", "homebrew", "libraryDeveloper", "simulators": .tools
         case "documents", "downloads", "media", "trash", "mail", "messages", "backups", "cloud", "shared", "otherHome": .yours
         default: part.id.hasPrefix(SpaceReport.folderPrefix) ? .yours : .apps
         }
@@ -406,6 +414,11 @@ struct RoomSpaceSheet: View {
             }
             Text("Protected folders, other accounts and snapshots can leave space unexplained.")
                 .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+            #if !ROOM_APP_STORE
+            if let cantSee = RoomFullDiskAccessWords.cantSee(RoomFullDiskAccess.shared.locked) {
+                Text(cantSee).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
+            }
+            #endif
             HStack {
                 Button("Choose a folder…") {
                     showsCoverage = false
@@ -423,6 +436,12 @@ struct RoomSpaceSheet: View {
 
     private func perform(_ action: RoomSpaceWords.Action, part: String) {
         if action == .trash { return openTrash() }
+        if let pane = action.settings {
+            if !NSWorkspace.shared.open(pane), let settings = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.systempreferences") {
+                NSWorkspace.shared.openApplication(at: settings, configuration: NSWorkspace.OpenConfiguration())
+            }
+            return
+        }
         if let app = action.app {
             if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleID) {
                 NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
@@ -437,7 +456,7 @@ struct RoomSpaceSheet: View {
             if let path = RoomSpaceWords.location(for: part, in: insights.homeTree?.tree) {
                 insights.openHomeLocation(path)
             }
-        case .trash, .mail, .messages: break
+        case .trash, .mail, .messages, .intelligence: break
         }
     }
 }

@@ -1,0 +1,10 @@
+# The known calls that may delete, replace or trash a file: group, file under Sources, exact count, why.
+# check-promise.sh fails on one call more or fewer.
+remove RoomCore/LocalModelRuntime.swift 5     # its own temporary folders
+remove RoomApp/State/RoomStateStore.swift 3   # Room's own saved state
+remove RoomCore/CopyShareJournal.swift 3      # Room's own notes and staging folders
+remove RoomCore/CopyShareTransaction.swift 4  # Share space: staging copies, the swap, the old copy
+remove RoomCore/RoomRestoreSource.swift 1     # Put Back, which refuses when something is already there
+trash RoomCore/FolderTrashEngine.swift 1      # picked folders and files
+trash RoomCore/CacheEngine.swift 1            # caches
+trash RoomCore/AgentWorkEngine.swift 2        # agent work

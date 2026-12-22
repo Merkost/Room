@@ -168,6 +168,12 @@ struct RoomFolderReviewSheet: View {
                         .accessibilityIdentifier("RoomFolderReviewAccept")
                 }
             }
+            #if ROOM_APP_STORE
+            if phase == .reviewing {
+                RoomStorePermissionSection(model: model, retry: { model.prepareStoreMove(review) })
+                    .padding(.top, RoomTokens.Space.group)
+            }
+            #endif
             if changed || (phase == .reviewing && (!scanIsCurrent() || !chosen.caches.allSatisfy(\.isCurrent))) {
                 Text("Something changed since you ticked these. Close this and check them again.")
                     .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
@@ -194,7 +200,8 @@ struct RoomFolderReviewSheet: View {
                     Button(phase == .moving ? "Moving to Trash" : moveTitle(chosen), action: move)
                         .roomPrimary(accent)
                         .disabled(phase != .reviewing || changed || chosen.isEmpty || hide.masksNow || !model.canMove || !scanIsCurrent()
-                            || !chosen.caches.allSatisfy(\.isCurrent) || !Self.canMove(cautions: warnings, accepted: accepted))
+                            || !chosen.caches.allSatisfy(\.isCurrent) || !Self.canMove(cautions: warnings, accepted: accepted)
+                            || !storeAllows)
                         .help(hide.masksNow ? "Show names to review folders before moving them." : "")
                         .accessibilityIdentifier("RoomFolderReviewMove")
                 }
@@ -208,6 +215,10 @@ struct RoomFolderReviewSheet: View {
         .frame(width: RoomTokens.Screen2.sheetWidth + 60)
         .interactiveDismissDisabled(phase != .reviewing)
         .onExitCommand { if phase == .reviewing { dismiss() } }
+        #if ROOM_APP_STORE
+        .onAppear { model.prepareStoreMove(review) }
+        .onDisappear { model.discardStoreReview() }
+        #endif
         .task(id: review.id) {
             let found = await model.cautions(for: review)
             if !Task.isCancelled { cautions = found }
@@ -236,6 +247,15 @@ struct RoomFolderReviewSheet: View {
         let requests = visible.requests
         let all = Array(requests.indices)
         return (all.filter { requests[$0].project == nil }, all.filter { requests[$0].project != nil })
+    }
+
+    /// The App Store edition moves nothing until macOS has allowed every folder in the review.
+    private var storeAllows: Bool {
+        #if ROOM_APP_STORE
+        model.storeAllows(review)
+        #else
+        true
+        #endif
     }
 
     private var visible: RoomFolderTrashModel.Review { submitted?.folders ?? review }
@@ -342,14 +362,12 @@ struct RoomFolderReviewSheet: View {
         .roomQuickLook(url, focusRow: true) { EmptyView() }
     }
 
-    #if !ROOM_APP_STORE
     private func copyLabel(_ action: String, _ url: URL) -> some View {
         let label = visible.copyLabels[url] ?? url.path
         return RoomMaskable(action + " · " + label, kind: .name, spoken: action + ", " + url.path)
             .lineLimit(1).truncationMode(.middle)
             .help(hide.masksNow ? "Path hidden" : url.path)
     }
-    #endif
 
     private func row(index: Int, request: FolderTrashRequest, parent: URL?, note: String?) -> some View {
         let item = outcome?.folders?.items[safe: index]
@@ -359,7 +377,6 @@ struct RoomFolderReviewSheet: View {
             HStack(spacing: RoomTokens.Space.row) {
                 RoomThumbnail(url: url, size: RoomTokens.Screen2.iconSmall, fallback: isFolder ? .folder : .doc)
                 VStack(alignment: .leading, spacing: RoomTokens.Space.tight) {
-                    #if !ROOM_APP_STORE
                     if let keeper = request.copyKeeper {
                         copyLabel("Move", request.url)
                         copyLabel("Keep", keeper.url)
@@ -367,9 +384,6 @@ struct RoomFolderReviewSheet: View {
                     } else {
                         regularLabel(index, parent: parent)
                     }
-                    #else
-                    regularLabel(index, parent: parent)
-                    #endif
                 }
                 Spacer(minLength: RoomTokens.Space.row)
                 if outcome?.folderStayed(at: index) == true {
@@ -407,7 +421,7 @@ struct RoomFolderReviewSheet: View {
     private func move() {
         let omitted = excluded
         let chosen = RoomReviewItems(review, caches: cacheRows, omitting: omitted)
-        guard phase == .reviewing, !changed, !hide.masksNow, model.canMove, scanIsCurrent(), !chosen.isEmpty,
+        guard phase == .reviewing, !changed, !hide.masksNow, model.canMove, scanIsCurrent(), !chosen.isEmpty, storeAllows,
               let cautions, Self.canMove(cautions: chosen.cautions(from: cautions), accepted: accepted) else { return }
         submitted = chosen
         phase = .moving

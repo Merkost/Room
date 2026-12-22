@@ -118,21 +118,15 @@ struct RoomDiskMapRoomsTests {
         #expect(RoomDiskRoomsLayout.neighbour(of: 3, in: [], toward: .right) == 3)
     }
 
-    @Test func protectionsComeFromTheEngineAndStoreHasNoTicks() {
+    @Test func protectionsComeFromTheEngineInBothEditions() {
         let model = RoomFolderTrashModel(home: URL(fileURLWithPath: "/Users/someone", isDirectory: true),
                                          directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
-        #if ROOM_APP_STORE
-        #expect(!RoomFolderTrashModel.isAvailable)
-        #expect(model.protection(for: URL(fileURLWithPath: "/Users/someone/Movies/Old renders")) == .unverified, "Store never offers the tick")
-        #else
-        #expect(RoomFolderTrashModel.isAvailable)
         #expect(model.protection(for: URL(fileURLWithPath: "/Users/someone/Movies/Old renders")) == nil)
         #expect(model.protection(for: URL(fileURLWithPath: "/Users/someone/Movies")) == .standardFolder)
         #expect(model.protection(for: URL(fileURLWithPath: "/Users/someone/Library")) == .standardFolder)
         #expect(model.protection(for: URL(fileURLWithPath: "/Users/someone/Library/Caches/com.example")) == nil)
         #expect(model.protection(for: URL(fileURLWithPath: "/Users/someone/.gradle")) == nil)
         #expect(model.protection(for: URL(fileURLWithPath: "/Users/someone/Downloads/setup.dmg")) == nil)
-        #endif
         #expect(model.protection(for: nil) == .unverified, "a room Room cannot locate is not movable")
     }
 
@@ -151,8 +145,8 @@ struct RoomDiskMapRoomsTests {
             return destination
         }
         let missing = home.appendingPathComponent("Gone", isDirectory: true)
-        let review = try #require(model.review([(url: movies, name: "Renders", bytes: 88_000_000_000),
-                                                (url: missing, name: "Gone", bytes: 1)]))
+        let review = try #require(model.review([(url: movies, name: "Renders", bytes: 88_000_000_000, scanned: .live(movies)),
+                                                (url: missing, name: "Gone", bytes: 1, scanned: .live(missing))]))
         #expect(review.dropped == ["Gone"], "a room Room cannot verify drops out and the review says so")
         #expect(review.bytes == 88_000_000_000)
         let receipt = try #require(await model.move(review))
@@ -161,6 +155,7 @@ struct RoomDiskMapRoomsTests {
         #expect(model.activity.first?.standing == .waiting(88_000_000_000))
         #expect(model.activity.first?.details.first?.source == "diskMap")
         #expect(model.lastMovedID == receipt.id)
+        #expect(model.lastMoved?.movedBytes == 88_000_000_000)
         await model.restore(receipt.id)
         #expect(FileManager.default.fileExists(atPath: movies.path))
         #endif
@@ -183,8 +178,8 @@ struct RoomDiskMapRoomsTests {
             try FileManager.default.moveItem(at: source, to: destination)
             return destination
         }
-        let review = try #require(model.review([(url: cache, name: "com.example.app", bytes: 5_000),
-                                                (url: installer, name: "setup.dmg", bytes: 8)]))
+        let review = try #require(model.review([(url: cache, name: "com.example.app", bytes: 5_000, scanned: .live(cache)),
+                                                (url: installer, name: "setup.dmg", bytes: 8, scanned: .live(installer))]))
         #expect(review.requests.count == 2, "a single file can be reviewed")
         let cautions = await model.cautions(for: review)
         #expect(cautions == [[.library], []])
@@ -247,7 +242,7 @@ struct RoomDiskMapRoomsTests {
             FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)), folderTrash: folders)
         #expect(caches.folderTrash === folders)
         #expect(!caches.isWorking)
-        #expect(folders.canMove == RoomFolderTrashModel.isAvailable)
+        #expect(folders.canMove, "picked items move in both editions")
         folders.otherCleanupBusy = { true }
         #expect(!folders.canMove, "a cache move or restore blocks folder moves")
     }

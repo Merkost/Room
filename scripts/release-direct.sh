@@ -7,7 +7,7 @@ usage() {
     cat <<'USAGE'
 Usage: release-direct.sh <tag> <output-directory> [release-notes.md]
 
-  <tag>                GitHub release tag the files will be uploaded to, such as v1.4.0
+  <tag>                GitHub release tag the files will be uploaded to, such as v1.5.0
   <output-directory>   a folder that does not exist yet
 
 Environment:

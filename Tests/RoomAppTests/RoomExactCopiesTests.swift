@@ -25,9 +25,6 @@ import Testing
         choice.toggle(second, in: group)
         #expect(choice.selected == [second.url])
         let trash = RoomFolderTrashModel(home: home, directory: home.appendingPathComponent("receipts"))
-        #if ROOM_APP_STORE
-        #expect(await choice.review(groups: [group], trash: trash, protected: []) == nil)
-        #else
         let review = try #require(await choice.review(groups: [group], trash: trash, protected: []))
         #expect(review.requests.map(\.url) == [second.url])
         #expect(review.requests[0].copyKeeper == first)
@@ -37,7 +34,6 @@ import Testing
         #expect(await choice.review(groups: [group], trash: trash, protected: [RoomProtectionPath(downloads.path)]) == nil)
         try Data(repeating: 3, count: 128).write(to: first.url)
         #expect(await choice.review(groups: [group], trash: trash, protected: []) == nil)
-        #endif
         choice.keep(second, in: group)
         #expect(choice.selected.isEmpty)
     }

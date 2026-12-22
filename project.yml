@@ -33,6 +33,8 @@ fileGroups:
   - README.md
   - Resources/Info-Store.plist
   - Resources/Room-Store.entitlements
+  - Resources/Info-Widget.plist
+  - Resources/RoomWidget.entitlements
   - scripts
 
 targets:
@@ -61,6 +63,9 @@ targets:
     dependencies:
       - target: RoomCore
         embed: false
+      - target: RoomWidget
+        embed: true
+        codeSign: true
     settings:
       base:
         PRODUCT_NAME: Room
@@ -74,10 +79,40 @@ targets:
         ENABLE_APP_SANDBOX: YES
         ENABLE_HARDENED_RUNTIME: YES
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
-        MARKETING_VERSION: "1.4.0"
-        CURRENT_PROJECT_VERSION: "11"
+        MARKETING_VERSION: "1.5.0"
+        CURRENT_PROJECT_VERSION: "12"
         SKIP_INSTALL: NO
         INSTALL_PATH: "$(LOCAL_APPS_DIR)"
+      configs:
+        Debug:
+          CODE_SIGN_IDENTITY: Apple Development
+        Release:
+          CODE_SIGN_IDENTITY: Apple Development
+
+  RoomWidget:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: Sources/RoomWidget
+    dependencies:
+      - target: RoomCore
+        embed: false
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    settings:
+      base:
+        PRODUCT_NAME: RoomWidget
+        PRODUCT_BUNDLE_IDENTIFIER: com.merkost.room.widget
+        INFOPLIST_FILE: Resources/Info-Widget.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: Resources/RoomWidget.entitlements
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_APP_SANDBOX: YES
+        ENABLE_HARDENED_RUNTIME: YES
+        MARKETING_VERSION: "1.5.0"
+        CURRENT_PROJECT_VERSION: "12"
+        SKIP_INSTALL: YES
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../Frameworks @executable_path/../../../../Frameworks"
       configs:
         Debug:
           CODE_SIGN_IDENTITY: Apple Development

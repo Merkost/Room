@@ -28,6 +28,12 @@ struct DiskScanDifferentialTests {
             #expect(retained.volumeID == reference.volumeID)
             #expect(retained.volumeID == (try fixture.root.resourceValues(forKeys: [.volumeUUIDStringKey])).volumeUUIDString)
         }
+
+        // The reference has the same rules, so say outright what stopping at 128 does. Alone, nothing else in
+        // "deep" is unread, and nodes are kept only for the top few levels.
+        let deep = await engine.scanTree(url: fixture.root.appendingPathComponent("deep")).tree
+        #expect(deep.readInFull == false)
+        #expect(deep.descendant(at: "d/d/d/d")?.readInFull == false)
     }
 
     @Test func firstReadPathOwnsHardLinkAllocation() async throws {
@@ -45,6 +51,31 @@ struct DiskScanDifferentialTests {
         try Self.requireMatchingReports(await DiskMapEngine().scan(url: fixture.root), reference)
     }
 
+    @Test func linkedFilesInsideAcrossAndOutOfFoldersMatch() async throws {
+        let fixture = try ScanFixture()
+        defer { fixture.remove() }
+        func link(_ file: URL, _ path: String) throws {
+            let other = fixture.root.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: other.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.linkItem(at: file, to: other)
+        }
+        let inside = try fixture.write("inside/a/file.bin", bytes: 9_000)
+        try link(inside, "inside/b/c/file.bin")
+        let across = try fixture.write("across/one/file.jpg", bytes: 8_000)
+        try link(across, "across/two/file.jpg")
+        let three = try fixture.write("three/one/file.txt", bytes: 7_000)
+        try link(three, "three/one/again.txt")
+        try link(three, "three/two/file.txt")
+        let out = try fixture.write("out/a/b/file.zip", bytes: 6_000)
+        try link(out, "../outside.zip")
+        try link(try fixture.write("top.bin", bytes: 5_000), "kept/top.bin")
+        for index in 0..<40 {
+            let file = try fixture.write("many/\(index % 4)/file-\(index)", bytes: 4_096)
+            try link(file, "many/\(index % 3)/link-\(index)")
+        }
+        try await expectBothScansMatch(fixture.root)
+    }
+
     @Test func deniedAttributesRemainAnUnreadableItem() async throws {
         let fixture = try ScanFixture()
         defer { fixture.remove() }
@@ -58,6 +89,10 @@ struct DiskScanDifferentialTests {
         #expect(reference.isPartial)
         #expect(reference.fileCount == 1)
         #expect(reference.largestFiles.map(\.url) == [readable])
+        let tree = await DiskMapEngine().scanTree(url: fixture.root).tree
+        #expect(tree.descendant(at: "denied.bin")?.readInFull == false)
+        #expect(tree.descendant(at: "readable.bin")?.readInFull == true)
+        #expect(tree.readInFull == false)
         try await expectBothScansMatch(fixture.root)
     }
 
@@ -289,6 +324,7 @@ struct DiskScanDifferentialTests {
     private static func withoutDeviceEvidence(_ node: RoomTreeNode) -> RoomTreeNode {
         var comparable = node
         comparable.scannedDevice = nil
+        comparable.scannedID = nil
         comparable.children = node.children.map(withoutDeviceEvidence)
         return comparable
     }
@@ -323,6 +359,7 @@ struct DiskScanDifferentialTests {
         try #require(actual.cancelled == expected.cancelled)
         try #require(actual.isPartial == expected.isPartial)
         try #require(actual.unreadableItemCount == expected.unreadableItemCount)
+        try #require(actual.lostRoot == expected.lostRoot)
         try #require(actual.categories == expected.categories)
         try #require(actual.hiddenAllocatedBytes == expected.hiddenAllocatedBytes)
         try #require(actual.hiddenLogicalBytes == expected.hiddenLogicalBytes)

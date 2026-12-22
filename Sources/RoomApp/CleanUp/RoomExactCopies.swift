@@ -62,9 +62,6 @@ nonisolated struct RoomCopySelection: Sendable {
     /// Finder remains available for every match. Only offer choices when a keeper and another
     /// eligible file both exist. Repeat these checks on the selection just before review.
     static func reviewable(_ group: ExactCopyGroup, trash: RoomFolderTrashModel?, protected: [RoomProtectionPath]) -> Set<URL> {
-        #if ROOM_APP_STORE
-        return []
-        #else
         guard let trash else { return [] }
         let allowed = Set(group.files.compactMap { file -> URL? in
             let path = RoomProtectionPath(file.url.path)
@@ -73,14 +70,10 @@ nonisolated struct RoomCopySelection: Sendable {
             return file.url
         })
         return allowed.count >= 2 ? allowed : []
-        #endif
     }
 
     @concurrent func review(groups: [ExactCopyGroup], trash: RoomFolderTrashModel,
                             protected: [RoomProtectionPath], root: URL? = nil) async -> RoomFolderTrashModel.Review? {
-        #if ROOM_APP_STORE
-        return nil
-        #else
         guard !selected.isEmpty else { return nil }
         let requests = groups.flatMap { group -> [FolderTrashRequest] in
             guard let keeper = keeper(in: group) else { return [] }
@@ -97,7 +90,6 @@ nonisolated struct RoomCopySelection: Sendable {
         let files = selected.union(requests.compactMap { $0.copyKeeper?.url })
         let labels = RoomCopyOptions.reviewLabels(for: files, root: root ?? trash.home)
         return .init(requests: requests, names: requests.map(\.url.lastPathComponent), origin: "copies", copyLabels: labels)
-        #endif
     }
 }
 
@@ -170,7 +162,6 @@ struct RoomExactCopies: View {
                 if result != nil {
                     Button("Scan again") { revision = UUID() }.roomQuiet().disabled(verifying)
                 }
-                #if !ROOM_APP_STORE
                 if let result, !options.folders.isEmpty, !hide.masksNow, !changed {
                     let label = selection.preferenceLabel(in: options)
                     Button {
@@ -189,18 +180,15 @@ struct RoomExactCopies: View {
                         }
                     }
                 }
-                #endif
                 Spacer()
                 Button(result == nil ? "Stop" : "Done") { dismiss() }.roomSecondary()
                     .keyboardShortcut(findText.isEmpty ? .cancelAction : nil)
-                #if !ROOM_APP_STORE
                 if let trash, !selection.selected.isEmpty {
                     Button(verifying ? "Checking…" : feedback?.action ?? "Review") { verifying = true }
                         .roomPrimary(accent)
                         .disabled(verifying || searching || changed || !trash.canMove || hide.masksNow)
                         .accessibilityIdentifier("RoomCopiesReview")
                 }
-                #endif
             }
         }
         .padding(RoomTokens.Screen2.sheetPad)
@@ -237,6 +225,7 @@ struct RoomExactCopies: View {
                 }
             }
         }
+        #endif
         .sheet(item: $review, onDismiss: { if didMove { dismiss() } }) { review in
             if let trash {
                 RoomFolderReviewSheet(review: review, model: trash, scanIsCurrent: {
@@ -255,7 +244,6 @@ struct RoomExactCopies: View {
                 }
             }
         }
-        #endif
     }
 
     private var subtitle: String {
@@ -371,7 +359,6 @@ struct RoomExactCopies: View {
                     .accessibilityHint("Show in Finder")
                     .roomQuickLook(hide.masksNow ? nil : file.url)
                     Spacer()
-                    #if !ROOM_APP_STORE
                     if !changed, options.allowed.contains(file.url) {
                         let keeper = selection.keeper(in: group)
                         if keeper == file.url {
@@ -386,15 +373,12 @@ struct RoomExactCopies: View {
                             }
                         }
                     }
-                    #endif
                 }
                 .font(RoomTokens.Typography.body)
             }
-            #if !ROOM_APP_STORE
             if let reason = options.finderReasons[group.id], !worktrees, !hide.masksNow, !changed {
                 Text(reason).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
             }
-            #endif
             let picked = group.files.filter { selection.selected.contains($0.url) }
             if !picked.isEmpty {
                 let amounts = picked.compactMap(\.privateBytes)
@@ -448,7 +432,6 @@ struct RoomExactCopies: View {
     }
 }
 
-#if !ROOM_APP_STORE
 private struct RoomCopyFolderPicker: View {
     let options: RoomCopyOptions
     let selected: URL?
@@ -497,4 +480,3 @@ private struct RoomCopyFolderPicker: View {
         .help(label)
     }
 }
-#endif

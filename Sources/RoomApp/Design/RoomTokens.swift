@@ -79,10 +79,8 @@ enum RoomTokens {
         static let roomGlyph = Font.system(size: 10, weight: .medium)
         static let numeric = Font.system(size: 13, weight: .regular).monospacedDigit()
         static let caption = RoomDS.TypeRole.small.font
-        static let sidebarGroup = Font.system(size: 11, weight: .semibold)
         static let navigationLabel = Font.system(size: 12, weight: .medium)
         static let captionNumeric = Font.system(size: 12, weight: .regular).monospacedDigit()
-        static let emptyHeading = Font.system(size: 30, weight: .semibold)
         static let madeRoom = Font.system(size: 28, weight: .regular).monospacedDigit()
         /// Functional text floor (DESIGN.md): ticks, key caps, plan labels. Never smaller.
         static let micro = Font.system(size: 11, weight: .regular)
@@ -101,28 +99,13 @@ enum RoomTokens {
     }
 
     enum Overview {
-        static let greetingLineHeight: CGFloat = 20
-        static let answerLineHeight: CGFloat = 44
-        static let goalLineHeight: CGFloat = 22
-        static let goalSpacing: CGFloat = 10
-        static let actionSpacing: CGFloat = 20
         static let actionHeight: CGFloat = 34
     }
 
     enum OverviewPlan {
         static let dimmedKind = 0.18
-        static let quietLabelOpacity = 0.7
-        static let categoryWash = 0.55
-        static let chartMinimumWidth: CGFloat = 310
         static let chartHeight: CGFloat = 166
-        static let compactChartHeight: CGFloat = 134
-        static let legendWidth: CGFloat = 192
-        static let legendColumnMinimum: CGFloat = 140
-        static let legendRowHeight: CGFloat = 22
-        static let swatchSize: CGFloat = 8
         static let pad: CGFloat = 5
-        static let captionHeight: CGFloat = 14
-        static let outerRadius: CGFloat = 10
         static let wall: CGFloat = 1.5
         static let elevatedWall: CGFloat = 2
         static let dashedWall = StrokeStyle(lineWidth: 1, dash: [4, 3])
@@ -130,14 +113,7 @@ enum RoomTokens {
         static let focusOffset: CGFloat = 1
         static let roomGap: CGFloat = 2
         static let labelInset: CGFloat = 8
-        static let labelLineHeight: CGFloat = 14
-        static let freeLabelHeight: CGFloat = 28
-        static let goalInset: CGFloat = 6
-        static let minimumGoalWidth: CGFloat = 20
-        static let goalLabelSize = CGSize(width: 72, height: 18)
         static let gridPoint: CGFloat = 1
-        static let gridPitchFactor: CGFloat = 0.5
-        static let freeLabel = Font.system(size: 12, weight: .semibold)
     }
 
     // MARK: Spacing (pt). Calm is the default density; Compact is v2's spacing.
@@ -175,7 +151,6 @@ enum RoomTokens {
 
     // MARK: Radii (concentric: outer = inner + padding)
     enum Radius {
-        static let budgetOverrun: CGFloat = 1
         static let budgetFill: CGFloat = 2
         static let scanSegment: CGFloat = 3
         static let tile: CGFloat = RoomDS.Radius.tile
@@ -268,8 +243,6 @@ enum RoomTokens {
 
     enum Sidebar {
         static let iconWidth: CGFloat = 16
-        static let innerPadding: CGFloat = 8
-        static let pitchGap: CGFloat = 2
         static let barHeight: CGFloat = 4
         static let minimumTarget: CGFloat = 24
     }
@@ -333,7 +306,6 @@ enum RoomTokens {
 
     // MARK: Status: memory pressure and the free-space goal only. Never used for data series.
     enum Status {
-        static let pressureLaneOpacity = 0.08
         static let normal = Color.room(RoomDS.Status.normal, name: "room.status.normal")
         static let elevated = Color.room(RoomDS.Status.elevated, name: "room.status.elevated")
         static let critical = Color.room(RoomDS.Status.critical, name: "room.status.critical")
@@ -473,10 +445,6 @@ enum RoomTokens {
         static let radiusFactor: CGFloat = 0.15, minRadius: CGFloat = 2.4, maxRadius: CGFloat = 3.6
         static let freeRingStroke: CGFloat = 1.2
         static let freeRingOpacity: Double = 0.8           // Ink.secondary at 80 %: 3.7:1 light, 5.2:1 dark
-        static let dimmedOpacity: Double = 0.18            // other kinds while one is lit
-        static let quietLabels = 3                         // the three largest rooms keep a label
-        static let quietLabelMinSize = CGSize(width: 64, height: 22)
-        static let lampFalloff: CGFloat = 110              // label opacity 1.25 − d / 110
     }
 
     // MARK: Performance budgets (18-BUILD-PLAN-AND-TESTS.md gate G7)

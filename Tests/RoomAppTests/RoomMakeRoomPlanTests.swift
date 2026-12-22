@@ -500,7 +500,7 @@ struct RoomMakeRoomPlanTests {
             try FileManager.default.moveItem(at: original, to: destination)
             return destination
         })
-        let review = try #require(folders.review([(found, found.lastPathComponent, gb)]))
+        let review = try #require(folders.review([(found, found.lastPathComponent, gb, .live(found))]))
         let rows: [RoomReviewedCaches.Row] = model.cleanupCandidates(matching: ids).values.map {
             .init(id: $0.name, name: $0.name, url: $0.url, bytes: $0.bytes, candidates: [$0])
         }
@@ -601,7 +601,7 @@ struct RoomMakeRoomPlanTests {
             try FileManager.default.moveItem(at: $0, to: destination)
             return destination
         })
-        let review = try #require(trash.review([(folder, "Folder", gb)]))
+        let review = try #require(trash.review([(folder, "Folder", gb, .live(folder))]))
         let folderReceipt = try #require(await trash.move(review))
         try #require(folderReceipt.movedCount == 1)
 
@@ -635,7 +635,7 @@ struct RoomMakeRoomPlanTests {
         let caches = try #require(cache.makeSpacePlanCacheReview(cachePlan))
         let trash = RoomFolderTrashModel(home: home, directory: home.appendingPathComponent("Folder receipts"),
                                         trash: { _ in throw CocoaError(.featureUnsupported) })
-        let folders = try #require(trash.review([(folder, "Sample", gb)]))
+        let folders = try #require(trash.review([(folder, "Sample", gb, .live(folder))]))
         let review = RoomPlannedFolderReview(folders: folders, caches: caches, scan: scan, currentScan: {
             cache.spacePlanReportID.map { .init(caches: $0, projects: nil) }
         })

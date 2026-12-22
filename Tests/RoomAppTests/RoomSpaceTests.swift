@@ -132,6 +132,10 @@ struct RoomSpaceTests {
         #expect(RoomSpaceWords.action(for: "backups") == nil, "removed in Finder with the device, which Room can't open to")
         #expect(RoomSpaceWords.actionLabel(.mail, part: "mail", title: "Mail", hidden: false) == "Open Mail")
         #expect(RoomSpaceWords.action(for: SpaceReport.unexplainedID) == nil)
+        #expect(RoomSpaceWords.action(for: "intelligence") == .intelligence, "only macOS manages its models")
+        #expect(RoomSpaceWords.Action.intelligence.settings != nil && RoomSpaceWords.Action.mail.settings == nil)
+        #expect(RoomSpaceWords.action(for: "simulators") == .developer)
+        #expect(RoomSpaceWords.action(for: "assets") == nil)
     }
 
     @Test func everyPartHasOneGroupAndTheSmallOnesShareARoom() {

@@ -35,10 +35,11 @@ package struct ExactCopyGroup: Identifiable, Equatable, Sendable {
     package var id: URL { files[0].url }
     package var logicalBytes: Int64 { files[0].logicalBytes }
 
-    #if !ROOM_APP_STORE
     package func requests(keeping keeper: URL?, selected: Set<URL>) -> [FolderTrashRequest] {
-        guard !files.contains(where: { $0.checkout != nil }),
-              let keeper, !selected.isEmpty, !selected.contains(keeper),
+        #if !ROOM_APP_STORE
+        guard !files.contains(where: { $0.checkout != nil }) else { return [] }
+        #endif
+        guard let keeper, !selected.isEmpty, !selected.contains(keeper),
               let original = files.first(where: { $0.url == keeper }),
               selected.isSubset(of: Set(files.map(\.url))) else { return [] }
         return files.filter { selected.contains($0.url) }.map { item in
@@ -48,7 +49,6 @@ package struct ExactCopyGroup: Identifiable, Equatable, Sendable {
             return request
         }
     }
-    #endif
 }
 
 package struct ExactCopyReport: Sendable {
@@ -216,7 +216,6 @@ package enum ExactCopyScanner {
         return same == true
     }
 
-    #if !ROOM_APP_STORE
     /// The comparison is repeated immediately before each move. Even unchanged content cannot substitute
     /// a new file at either reviewed path. An unavailable keeper makes the pair ineligible.
     package static func stillMatches(_ request: FolderTrashRequest) -> Bool {
@@ -227,5 +226,4 @@ package enum ExactCopyScanner {
             return expected == copy.stamp && identical(keeper, copy, stop: nil)
         }) == true
     }
-    #endif
 }

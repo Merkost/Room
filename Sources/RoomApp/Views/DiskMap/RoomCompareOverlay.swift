@@ -113,8 +113,8 @@ struct RoomCompareOverlay: View {
                 Text(row.then.map(RoomFormat.gb) ?? "not listed")
                 Image(systemName: "arrow.right")
                 Text(row.now.map(RoomFormat.gb) ?? "not listed")
-                if row.then != nil && row.now != nil && row.change != 0 {
-                    Text((row.change > 0 ? "+" : "−") + RoomFormat.gb(abs(row.change))).foregroundStyle(accent.text)
+                if let change = row.change, change != 0 {
+                    Text((change > 0 ? "+" : "−") + RoomFormat.gb(abs(change))).foregroundStyle(accent.text)
                 }
                 Image(systemName: "chevron.right").opacity(path == nil ? 0 : 1)
             }

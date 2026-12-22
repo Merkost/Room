@@ -10,7 +10,7 @@ struct RoomApp: App {
         #if ROOM_APP_STORE
         false
         #else
-        RoomFullDiskAccess.status() == .granted
+        RoomFullDiskAccess.reading().status == .granted
         #endif
     }, volumeHistory: .shared, pressureWriter: .shared, activityCenter: .shared,
         mapDescriptions: RoomDescribeModel(library: .shared, automatic: false))
@@ -122,7 +122,7 @@ struct RoomApp: App {
                 .modifier(RoomAccentRoot())
                 .modifier(RoomHideRoot())
                 #if ROOM_APP_STORE
-                .modifier(RoomReviewAskRoot(movedReceiptID: model.movedReceiptID, movedBytes: model.movedReceipt?.bytes ?? 0))
+                .modifier(RoomReviewAskRoot(model: model))
                 #endif
                 .background(RoomWindowConfigurator())
                 .onAppear {
@@ -385,6 +385,12 @@ final class RoomApplicationDelegate: NSObject, NSApplicationDelegate {
             }
             if let openLink { openLink(route) } else { pendingLink = route }
         }
+        showWindow?()
+    }
+
+    /// The same as a `room://` link: opens a place or a sheet, nothing more. Used by Shortcuts actions.
+    func open(_ route: RoomURLRoute) {
+        if let openLink { openLink(route) } else { pendingLink = route }
         showWindow?()
     }
 

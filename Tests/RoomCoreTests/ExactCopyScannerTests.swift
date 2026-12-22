@@ -41,12 +41,10 @@ struct ExactCopyScannerTests {
         #expect(group.logicalBytes == 256_000)
         #expect(group.files.allSatisfy { ($0.privateBytes ?? 0) <= $0.allocatedBytes })
         #expect(result.skipped > 0)
-        #if !ROOM_APP_STORE
         #expect(group.requests(keeping: nil, selected: [second]).isEmpty)
         #expect(group.requests(keeping: first, selected: [first, second]).isEmpty)
         #expect(group.requests(keeping: first, selected: [linked]).isEmpty)
         #expect(group.requests(keeping: first, selected: [second]).map(\.url) == [second])
-        #endif
     }
 
     @Test func aChosenSubfolderOfAPackageOrArchiveCannotBypassProtection() async throws {
@@ -89,7 +87,6 @@ struct ExactCopyScannerTests {
         #expect(stopped.groups.isEmpty && stopped.incomplete)
     }
 
-    #if !ROOM_APP_STORE
     enum Edit: CaseIterable { case none, newKeeper, newCopy, noKeeper, becameLink, conflictingKeepers }
 
     @Test(arguments: Edit.allCases)
@@ -123,5 +120,4 @@ struct ExactCopyScannerTests {
             #expect(restored?.items.first?.status == .restored)
         }
     }
-    #endif
 }

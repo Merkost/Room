@@ -152,7 +152,7 @@ struct RoomRootView: View {
         #endif
         return RoomCommandBar.Availability(overviewScanVisible: scanEverything.isPresented, cleanUpScanning: model.isScanning,
             canChooseFolder: insights.canChooseDiskLocation, hasCapacity: insights.volumeCapacity != nil,
-            hide: hide, foundUnusedApps: foundUnusedApps)
+            hide: hide, foundUnusedApps: foundUnusedApps, isMoving: model.isWorking)
     }
 
     /// Every receipt, with what is still in Trash of it.
@@ -365,7 +365,12 @@ struct RoomRootView: View {
             case .protectedSources: RoomWhatStaysSheet(model: model)
             case .sharePicture(let picture): RoomSharePictureSheet(picture: picture, date: .now)
             #if ROOM_APP_STORE
-            case .restore(let plan): RoomStoreRestoreSheet(model: model, plan: plan)
+            case .restore(let plan):
+                if case .folders = plan.items {
+                    RoomStoreFolderRestoreSheet(model: folderTrash, plan: plan) { _ in insights.refreshDiskCapacity() }
+                } else {
+                    RoomStoreRestoreSheet(model: model, plan: plan)
+                }
             #endif
             }
         }
@@ -663,7 +668,8 @@ struct RoomRootView: View {
                     restore: restoreFromCaches,
                     agentWorktreeBytes: heavyAgentWorktreeBytes, reviewWorktrees: reviewAgentWorktrees,
                     cleanUp: cleanUp, developer: developer, insights: insights,
-                    folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil, check: checkCleanUp,
+                    folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil,
+                    copiesTrash: RoomFolderTrashModel.movesPicked ? folderTrash : nil, check: checkCleanUp,
                     moved: showMoved, waiting: allActivity.filter { $0.waitingBytes > 0 }, sortThrough: screenSortEntry,
                     makeRoom: makeRoomEntry, plannedFolders: $plannedFolders)
                     .roomPanelArrival(enabled: navigation.selectionOrigin == .pointer, from: RoomTokens.Space.tight)
@@ -680,7 +686,7 @@ struct RoomRootView: View {
                     canInspectCacheSource: { cacheSource(for: $0) != nil },
                     inspectCacheSource: inspectCacheSource, cleanupAction: mapCleanupAction,
                     activateCleanup: activateMapCleanup,
-                    folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil,
+                    folderTrash: RoomFolderTrashModel.movesPicked ? folderTrash : nil,
                     folderMoved: { receipt in
                         if receipt.canRestore { showToast(RoomMadeToastState(receiptID: receipt.id, bytes: receipt.trashedBytes)) }
                     },
@@ -818,7 +824,7 @@ struct RoomRootView: View {
             #endif
         }
             .task {
-            if RoomFolderTrashModel.isAvailable { await folderTrash.load() }
+            if RoomFolderTrashModel.movesPicked { await folderTrash.load() }
             #if !ROOM_APP_STORE
             if RoomFolderTrashModel.isAvailable { await folderTrash.clearInterruptedShares() }
             #endif
@@ -1175,6 +1181,11 @@ struct RoomRootView: View {
             go(.disk)
         case .action(.sortThrough):
             startSorting()
+        case .action(.exactCopies):
+            // Sort through stands in for Clean Up, where the folder is asked for.
+            sort = nil
+            go(.clean)
+            insights.requestedCopies = true
         #if !ROOM_APP_STORE
         case .action(.unusedApps):
             openUnusedApps(keyboard: keyboard)
@@ -1205,7 +1216,6 @@ struct RoomRootView: View {
     private func restoreAndDescribe(_ plan: RoomRestorePlan) async -> String? {
         guard !hide.isOn, !model.isWorking, !model.isScanning else { return "Check History to restore" }
         #if ROOM_APP_STORE
-        guard case .caches = plan.items else { return "Check History to restore" }
         sheet = .restore(plan)
         return nil
         #else

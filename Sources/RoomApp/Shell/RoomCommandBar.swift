@@ -5,7 +5,7 @@ import RoomCore
 nonisolated struct RoomCommandBar: Equatable, Sendable {
     // Settings first, so it is among what shows before anything is typed.
     enum Action: String, CaseIterable, Sendable {
-        case settings, checkCaches, makeRoom, untouched, sortThrough, space, sharePicture, chooseFolder
+        case settings, checkCaches, makeRoom, untouched, sortThrough, exactCopies, space, sharePicture, chooseFolder
         case openTrash, scanProjects, hideSizes
         #if !ROOM_APP_STORE
         case unusedApps
@@ -18,6 +18,7 @@ nonisolated struct RoomCommandBar: Equatable, Sendable {
             case .makeRoom: "Make room"
             case .untouched: "Big untouched files"
             case .sortThrough: "Sort through"
+            case .exactCopies: "Exact copies…"
             case .space: "Where is my space"
             case .sharePicture: "Share a picture"
             case .chooseFolder: "Choose a folder to scan…"
@@ -40,11 +41,14 @@ nonisolated struct RoomCommandBar: Equatable, Sendable {
         var hasCapacity = false
         var hide = RoomHideState.off
         var foundUnusedApps = false
+        /// Anything Room is moving, from caches or from picked items.
+        var isMoving = false
 
         func includes(_ action: Action) -> Bool {
             switch action {
             case .makeRoom: canOpenFlows && !overviewScanVisible && !cleanUpScanning
             case .sortThrough: canOpenFlows && !overviewScanVisible && !cleanUpScanning && RoomFolderTrashModel.isAvailable
+            case .exactCopies: canOpenFlows && !overviewScanVisible && !cleanUpScanning && !isMoving && !hide.isOn
             case .sharePicture: canOpenFlows && !overviewScanVisible && hasCapacity && !hide.isOn
             case .chooseFolder: canOpenFlows && canChooseFolder
             #if !ROOM_APP_STORE
@@ -91,6 +95,7 @@ nonisolated struct RoomCommandBar: Equatable, Sendable {
             case .makeRoom: (.overview, "Action")
             case .untouched: (.film, "Disk Map")
             case .sortThrough: (.film, "Clean Up")
+            case .exactCopies: (.layers, "Clean Up")
             case .space: (.grid, "Overview")
             case .sharePicture: (.photo, "Overview")
             case .chooseFolder: (.folder, "Disk Map")

@@ -23,6 +23,8 @@ struct RoomCachesPlaces: View {
     /// Old builds and big untouched files, after the caches.
     var others: [RoomCleanUpItem] = []
     var toggle: (RoomCleanUpItem) -> Void = { _ in }
+    /// Where this edition ticks what it can't tick here. `inside` opens the folder itself.
+    var showOnMap: (URL, _ inside: Bool) -> Void = { _, _ in }
 
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomMotion) private var motion
@@ -113,7 +115,8 @@ struct RoomCachesPlaces: View {
                     ForEach(items) { otherRow($0) }
                 }
             }
-            RoomCachesLeft(model: model, first: noCaches && others.isEmpty, groups: groups, filtered: matches != nil)
+            RoomCachesLeft(model: model, first: noCaches && others.isEmpty, groups: groups, filtered: matches != nil,
+                           showOnMap: { showOnMap($0, false) })
         }
         .animation(matches == nil ? motion.animation(RoomTokens.Motion.ui, fallback: RoomTokens.Motion.fade) : nil, value: keys)
         .onKeyPress(.upArrow) { move(-1, keys: keys) }
@@ -191,12 +194,12 @@ struct RoomCachesPlaces: View {
         }
     }
 
-    /// Where this edition can't move it, pressing the row shows it in Finder.
+    /// What this edition can't tick here opens on the Disk Map: old builds inside their project, anything else in its folder.
     private func otherRow(_ item: RoomCleanUpItem) -> some View {
         let note = hide.masksNow ? "Details hidden" : item.note
         let url = item.part == .builds ? nil : item.url
         return Button {
-            if item.tickable { toggle(item) } else { reveal(item) }
+            if item.tickable { toggle(item) } else if let url = item.url { showOnMap(url, item.part == .builds) }
         } label: {
             RoomEvidenceRow(name: item.name, meta: note, bytes: item.bytes,
                             barColor: accent.text, dimmed: !item.isTicked, stacked: true, showsBar: false) {
@@ -214,7 +217,7 @@ struct RoomCachesPlaces: View {
         .accessibilityLabel(RoomCachesPlaceWords.label(item.name, note: note, hidden: hide.masksNow))
         .accessibilityValue("\(hide.masksNow ? "size hidden" : RoomFormat.gb(item.bytes)), \(item.isTicked ? "chosen" : "not chosen")")
         .accessibilityAddTraits(item.isTicked ? [.isSelected] : [])
-        .accessibilityHint(item.tickable ? "Toggles this in the review" : "Shows it in Finder")
+        .accessibilityHint(item.tickable ? "Toggles this in the review" : "Shows it on the Disk Map")
         .roomQuickLook(url) { Button("Show in Finder") { reveal(item) } }
     }
 

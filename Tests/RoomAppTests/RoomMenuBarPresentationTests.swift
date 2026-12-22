@@ -163,10 +163,10 @@ struct RoomMenuBarPresentationTests {
     @Test func thirtyValuesWithTwoToneChangesAnnounceExactlyTwice() {
         var announcer = RoomMenuBarAnnouncer()
         var announced = 0
-        let sequence: [(Double, RoomMenuBarPressure)] =
-            (0..<12).map { (16.0 + Double($0) * 0.1, .normal) }
-            + (0..<10).map { (24.0 + Double($0) * 0.1, .elevated) }
-            + (0..<8).map { (17.0 + Double($0) * 0.1, .normal) }
+        func run(_ count: Int, from start: Double, _ pressure: RoomMenuBarPressure) -> [(Double, RoomMenuBarPressure)] {
+            (0..<count).map { (start + Double($0) * 0.1, pressure) }
+        }
+        let sequence = run(12, from: 16, .normal) + run(10, from: 24, .elevated) + run(8, from: 17, .normal)
         for (used, pressure) in sequence {
             if announcer.shouldAnnounce(memory(used, pressure).announcementKey) { announced += 1 }
         }

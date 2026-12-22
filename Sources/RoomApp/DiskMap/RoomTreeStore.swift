@@ -128,10 +128,10 @@ actor RoomTreeStore {
             existing = await payload(id)
             guard index.roots[id]?.location == originalLocation else { return }
             // A removable disk can take the path of a different one. Restore its displaced
-            // history only on a new, complete scan of that volume.
+            // history only on a new, finished scan of that volume.
             guard let prior = existing, let root = index.roots[id], let oldVolume = prior.current.volumeUUID,
                   !oldVolume.isEmpty, let volume = map.volumeUUID, !volume.isEmpty, volume != oldVolume else { break }
-            guard !map.isPartial, map.scannedAt > prior.current.scannedAt else { return }
+            guard map.isFinished, map.scannedAt > prior.current.scannedAt else { return }
             let key = Self.volumeKey(id, volume)
             existing = nil
             if let alternate = index.otherVolumes?[key] {
@@ -147,7 +147,7 @@ actor RoomTreeStore {
                     existing = archived
                 }
             }
-            if !prior.current.isPartial { outgoing = (Self.volumeKey(id, oldVolume), prior) }
+            if prior.current.isFinished { outgoing = (Self.volumeKey(id, oldVolume), prior) }
             catalog.forget(id)
             if let outgoing {
                 if index.otherVolumes == nil { index.otherVolumes = [:] }

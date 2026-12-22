@@ -68,8 +68,9 @@ nonisolated struct RoomMapSelection: Equatable, Sendable {
     }
 }
 
-/// Disk Map folder moves for the window: the engine, its receipts, and the review in progress. Direct edition only;
-/// the Store edition never offers the tick (see BUILD-DECISIONS, Store feasibility).
+/// Folder moves for the window: the engine, its receipts, and the review in progress. What the person picks
+/// (Disk Map, Exact copies) moves in both editions; the App Store edition asks macOS for each folder first.
+/// What Room suggests (Clean Up groups, Sort, Developer) is direct only: see `isAvailable`.
 @Observable @MainActor
 final class RoomFolderTrashModel {
     nonisolated struct Review: Identifiable, Equatable, Sendable {
@@ -117,6 +118,7 @@ final class RoomFolderTrashModel {
         }
     }
 
+    /// Whether Room may suggest folders to move: Clean Up groups, untouched files, Sort and Developer build folders.
     nonisolated static var isAvailable: Bool {
         #if ROOM_APP_STORE
         false
@@ -125,11 +127,15 @@ final class RoomFolderTrashModel {
         #endif
     }
 
+    /// Items the person picks on the Disk Map or in Exact copies, their receipts and Put Back. Both editions.
+    nonisolated static var movesPicked: Bool { true }
+
     private(set) var receipts: [FolderTrashReceipt] = []
     private(set) var activity: [RoomActivity] = []
     @ObservationIgnored private var historyRevision: UInt64 = 0
     private(set) var isMoving = false
     private(set) var lastMovedID: UUID?
+    var lastMoved: FolderTrashReceipt? { receipts.first { $0.id == lastMovedID } }
     private(set) var message: String?
     /// Cache cleanups and restores in progress elsewhere: one cleanup at a time across Room.
     @ObservationIgnored weak var ignoreStore: RoomIgnoreStore?
@@ -138,7 +144,16 @@ final class RoomFolderTrashModel {
     nonisolated let home: URL
     private nonisolated let records: URL
 
-    init(home: URL = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.resolvingSymlinksInPath(),
+    #if ROOM_APP_STORE
+    /// macOS's approval for each exact parent folder, for the review in progress only. Nothing writable is saved.
+    /// Replaced only by tests, before a review starts.
+    var storeAccess: RoomStoreFolderReview
+    private(set) var isPreparingStoreReview = false
+    /// The Put Back under review and what macOS is asked for it. Worked out once: the sheet reads it while drawing.
+    private var storeRestore: (plan: RoomRestorePlan, locations: [URL])?
+    #endif
+
+    init(home: URL = RoomFolderTrashModel.accountHome,
          directory: URL? = nil, trash: (@Sendable (URL) throws -> URL)? = nil) {
         self.home = home
         let room = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -147,6 +162,20 @@ final class RoomFolderTrashModel {
         self.records = records.standardizedFileURL.resolvingSymlinksInPath()
         let receipts = directory ?? room.appendingPathComponent("FolderReceipts", isDirectory: true)
         engine = FolderTrashEngine(home: home, directory: receipts, records: records, trash: trash)
+        #if ROOM_APP_STORE
+        storeAccess = RoomStoreFolderReview()
+        #endif
+    }
+
+    /// The account's home. In the App Store edition the process home is the app's container, which holds none of
+    /// the person's files, so protections and Trash checks use the real one.
+    nonisolated static var accountHome: URL {
+        #if ROOM_APP_STORE
+        if let home = RoomStoreEnvironment.userHome {
+            return home.standardizedFileURL.resolvingSymlinksInPath()
+        }
+        #endif
+        return FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.resolvingSymlinksInPath()
     }
 
     func load() async {
@@ -156,7 +185,7 @@ final class RoomFolderTrashModel {
 
     /// Publish the same snapshot for the timeline, the dock and the next restore.
     func look() async {
-        guard Self.isAvailable, !Task.isCancelled || isMoving else { return }
+        guard Self.movesPicked, !Task.isCancelled || isMoving else { return }
         historyRevision &+= 1
         let revision = historyRevision
         let history = await engine.history()
@@ -167,7 +196,7 @@ final class RoomFolderTrashModel {
         if rows != activity { activity = rows }
     }
 
-    var canMove: Bool { Self.isAvailable && !isMoving && !otherCleanupBusy() }
+    var canMove: Bool { Self.movesPicked && !isMoving && !otherCleanupBusy() }
 
     #if !ROOM_APP_STORE
     nonisolated var copySharing: CopySharing { CopySharing(home: home, records: records) }
@@ -203,13 +232,16 @@ final class RoomFolderTrashModel {
     #endif
 
     nonisolated func protection(for url: URL?) -> FolderProtection? {
-        guard Self.isAvailable else { return .unverified }
-        guard let url else { return .unverified }
+        guard Self.movesPicked, let url else { return .unverified }
         return FolderTrashEngine.mapProtection(for: url, home: home, records: records)
     }
 
     /// What each item in a review needs accepted, in the review's order. Build folders are proven by their project.
     func cautions(for review: Review) async -> [Set<FolderCaution>] {
+        #if ROOM_APP_STORE
+        let scopes = Self.beginSharedReads()
+        defer { Self.endSharedReads(scopes) }
+        #endif
         var found: [Set<FolderCaution>] = []
         for request in review.requests {
             guard !Task.isCancelled else { return [] }
@@ -227,9 +259,13 @@ final class RoomFolderTrashModel {
         var selectable = true
         var identity: FileIdentity?
         var stamp: FolderTrashStamp?
+        /// Disk Map: the item as the map scanned it. Required there; an item whose device or inode differs now,
+        /// or a map saved before Room kept this, is left out.
+        var mapped: RoomTreeNode.ScannedID?
+        var needsMapped = false
     }
 
-    /// Disk Map gets its identity at review. Clean Up brings the scan's original
+    /// Disk Map brings the identity its scan saw. Clean Up brings the scan's original
     /// identity. Sort brings the observation behind the card the person saw.
     private nonisolated func review(entries: [ReviewEntry], origin: String? = nil,
                                     sorted: [String: FolderTrashStamp] = [:]) -> Review? {
@@ -242,7 +278,8 @@ final class RoomFolderTrashModel {
             let path = entry.url.standardizedFileURL.path
             let card = sorted[path]
             let identity = card.map { (device: $0.device, inode: $0.inode) } ?? FolderTrashEngine.identity(of: entry.url)
-            guard entry.selectable, counts[path] == 1, protection(for: entry.url) == nil, let identity else {
+            guard entry.selectable, counts[path] == 1, protection(for: entry.url) == nil, let identity,
+                  !entry.needsMapped || entry.mapped == .init(device: identity.device, inode: identity.inode) else {
                 dropped.append(entry.name)
                 continue
             }
@@ -266,8 +303,11 @@ final class RoomFolderTrashModel {
         return requests.isEmpty ? nil : Review(requests: requests, names: names, dropped: dropped, origin: origin)
     }
 
-    nonisolated func review(_ rooms: [(url: URL, name: String, bytes: Int64)]) -> Review? {
-        review(entries: rooms.map { ReviewEntry(url: $0.url, name: $0.name, bytes: $0.bytes) })
+    /// Disk Map rooms, each with the identity the map's scan recorded for it.
+    nonisolated func review(_ rooms: [(url: URL, name: String, bytes: Int64, scanned: RoomTreeNode.ScannedID?)]) -> Review? {
+        review(entries: rooms.map {
+            ReviewEntry(url: $0.url, name: $0.name, bytes: $0.bytes, mapped: $0.scanned, needsMapped: true)
+        })
     }
 
     nonisolated func review(found rows: [RoomFoundRow], stamps: [String: FolderTrashStamp] = [:]) -> Review? {
@@ -282,6 +322,97 @@ final class RoomFolderTrashModel {
             ReviewEntry(url: $0.url, name: $0.url.lastPathComponent, bytes: $0.bytes, offer: .untouched, stamp: $0.stamp)
         }, origin: Review.cleanUp, sorted: stamps)
     }
+
+    /// The folders macOS must allow before anything in a review can move: each item's exact parent.
+    nonisolated static func parents(of review: Review) -> [URL] {
+        Array(Set(review.requests.map { $0.url.deletingLastPathComponent().standardizedFileURL.path }))
+            .sorted().map { URL(fileURLWithPath: $0, isDirectory: true) }
+    }
+
+    /// What macOS must allow to put items back: each original folder, and an exact item in Trash only when the
+    /// access saved with it no longer works. nil when such an item lacks what Room needs to ask for it.
+    nonisolated static func storeRestoreNeeds(_ items: [FolderTrashItem],
+        savedAccessWorks: (FolderTrashItem) -> Bool = FolderTrashEngine.savedTrashAccessWorks
+    ) -> (parents: [URL], trash: [(url: URL, identity: FileIdentity)])? {
+        var trash: [(url: URL, identity: FileIdentity)] = []
+        for item in items where !savedAccessWorks(item) {
+            guard let path = item.trashPath, let mode = item.trashMode else { return nil }
+            trash.append((URL(fileURLWithPath: path), .recorded(device: item.device, inode: item.inode, mode: mode)))
+        }
+        let parents = Set(items.map { URL(fileURLWithPath: $0.originalPath).deletingLastPathComponent().standardizedFileURL.path })
+        return (parents.sorted().map { URL(fileURLWithPath: $0, isDirectory: true) }, trash)
+    }
+
+    #if ROOM_APP_STORE
+    var isWorking: Bool { isMoving }
+    var isScanning: Bool { false }
+    var storeReviewLocations: [URL] { storeAccess.locations }
+    var storeGrantedPaths: Set<String> { storeAccess.grantedPaths }
+    var storeTrashPaths: Set<String> { storeAccess.trashPaths }
+
+    /// Whether every folder this review needs is allowed, and nothing else.
+    func storeAllows(_ review: Review) -> Bool {
+        storeAccess.allGranted && Set(storeAccess.locations.map(\.path)) == Set(Self.parents(of: review).map(\.path))
+    }
+
+    /// Lists the folders to allow for a review, read through the folders the person already shared.
+    func prepareStoreMove(_ review: Review) {
+        message = nil
+        storeRestore = nil
+        isPreparingStoreReview = true
+        defer { isPreparingStoreReview = false }
+        do { try Self.readingShared { try storeAccess.prepare(Self.parents(of: review)) } }
+        catch { message = error.localizedDescription }
+    }
+
+    func allowStoreReviewLocation(_ url: URL) async {
+        guard !isMoving, storeAccess.locations.contains(url) else { return }
+        message = nil
+        do { try await storeAccess.allow(url) } catch { message = error.localizedDescription }
+    }
+
+    func discardStoreReview() {
+        guard !isMoving else { return }
+        storeAccess.discard()
+        storeRestore = nil
+    }
+
+    func prepareStoreRestore(_ plan: RoomRestorePlan) {
+        message = nil
+        storeRestore = nil
+        guard case .folders(let items) = plan.items, let needed = Self.storeRestoreNeeds(items) else {
+            storeAccess.discard()
+            message = "Room can’t ask macOS for these items. Put them back from Trash in Finder."
+            return
+        }
+        isPreparingStoreReview = true
+        defer { isPreparingStoreReview = false }
+        do {
+            try Self.readingShared { try storeAccess.prepare(needed.parents, trashItems: needed.trash) }
+            storeRestore = (plan, needed.parents + needed.trash.map(\.url))
+        } catch { message = error.localizedDescription }
+    }
+
+    func storeAllowsRestore(_ plan: RoomRestorePlan) -> Bool {
+        guard let storeRestore, storeRestore.plan == plan else { return false }
+        return storeAccess.allGranted && Set(storeAccess.locations.map(\.path)) == Set(storeRestore.locations.map(\.path))
+    }
+
+    /// Runs `body` with read access to every folder the person shared with Room.
+    static func readingShared<T>(_ body: () throws -> T) rethrows -> T {
+        let scopes = beginSharedReads()
+        defer { endSharedReads(scopes) }
+        return try body()
+    }
+
+    static func beginSharedReads() -> [(URL, Bool)] {
+        RoomFileAccess.shared.folders.map { ($0.url, $0.url.startAccessingSecurityScopedResource()) }
+    }
+
+    static func endSharedReads(_ scopes: [(URL, Bool)]) {
+        for (url, active) in scopes where active { url.stopAccessingSecurityScopedResource() }
+    }
+    #endif
 
     /// Where the folders still in Trash came from.
     var trashedPaths: Set<String> {
@@ -321,6 +452,15 @@ final class RoomFolderTrashModel {
             message = "Your exclusions changed. Review the selection again."
             return nil
         }
+        #if ROOM_APP_STORE
+        do { try storeAccess.validate(exactly: Self.parents(of: review)) } catch {
+            message = error.localizedDescription
+            return nil
+        }
+        defer { discardStoreReview() }
+        let scopes = Self.beginSharedReads()
+        defer { Self.endSharedReads(scopes) }
+        #endif
         isMoving = true
         defer { isMoving = false }
         let receipt: FolderTrashReceipt
@@ -369,6 +509,19 @@ final class RoomFolderTrashModel {
 
     func restore(_ plan: RoomRestorePlan) async -> FolderTrashReceipt? {
         guard canMove, owns(plan.id), case .folders(let items) = plan.items, !items.isEmpty else { return nil }
+        #if ROOM_APP_STORE
+        guard let storeRestore, storeRestore.plan == plan else {
+            message = RoomStoreAccessError.approvalRequired.errorDescription
+            return nil
+        }
+        do { try storeAccess.validate(exactly: storeRestore.locations) } catch {
+            message = error.localizedDescription
+            return nil
+        }
+        defer { discardStoreReview() }
+        let scopes = Self.beginSharedReads()
+        defer { Self.endSharedReads(scopes) }
+        #endif
         isMoving = true
         defer { isMoving = false }
         let updated = await engine.restore(receiptID: plan.id, scope: .only(items))
@@ -406,7 +559,7 @@ final class RoomFolderTrashModel {
     }
 
     func verifiedTrashURL(receiptID: UUID, item: FolderTrashItem) async -> URL? {
-        guard Self.isAvailable, owns(receiptID), !isMoving else { return nil }
+        guard Self.movesPicked, owns(receiptID), !isMoving else { return nil }
         return await engine.verifiedTrashURL(receiptID: receiptID, item: item)
     }
 

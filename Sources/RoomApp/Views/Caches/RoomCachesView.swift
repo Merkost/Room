@@ -74,6 +74,8 @@ struct RoomCachesView: View {
     let developer: RoomDeveloperModel
     let insights: RoomInsightsModel
     var folderTrash: RoomFolderTrashModel? = nil
+    /// Exact copies moves what the person picks, so it gets the folder model in both editions.
+    var copiesTrash: RoomFolderTrashModel? = nil
     /// Looks at caches, and at projects where that was not done yet.
     let check: () -> Void
     /// The folders' receipt, and the caches' when both went in one review.
@@ -168,7 +170,7 @@ struct RoomCachesView: View {
                     #endif
                     RoomCleanUpStageView(items: shown, mode: model.isScanning ? .rooms : mode, pointer: pointer, enabled: model.canEditSelection,
                                          left: model.isScanning ? max(0, model.scanLocationCount - model.scannedLocationCount) : nil,
-                                         toggle: { toggle($0) }, showList: { ids in
+                                         toggle: { toggle($0) }, showOnMap: showOnMap, showList: { ids in
                                              guard !model.isScanning else { return }
                                              if let report { find.open(report, only: ids) } else { mode = .list }
                                          })
@@ -225,7 +227,7 @@ struct RoomCachesView: View {
         }
         .foregroundStyle(RoomTokens.Ink.graphite)
         .sheet(item: $copyScope) { scope in
-            RoomExactCopies(scope: scope, trash: folderTrash, protected: { developer.buildProtections }, moved: { receipt in
+            RoomExactCopies(scope: scope, trash: copiesTrash ?? folderTrash, protected: { developer.buildProtections }, moved: { receipt in
                 cleanUp.removeMoved(receipt)
                 moved(receipt, nil)
             }, shared: { insights.refreshDiskCapacity() })
@@ -242,6 +244,14 @@ struct RoomCachesView: View {
             undo = nil
         }
         .task { await insights.refreshHomeMap() }
+        .onChange(of: insights.requestedCopies, initial: true) { _, requested in
+            guard requested else { return }
+            insights.requestedCopies = false
+            // What changed since Go to was used drops the request; it isn't kept for later.
+            guard !coversFind, RoomCommandBar.Availability(cleanUpScanning: model.isScanning, hide: hide,
+                                                           isMoving: model.isWorking).includes(.exactCopies) else { return }
+            Task { await chooseCopiesFolder() }
+        }
     }
 
     private var coversFind: Bool {
@@ -301,19 +311,8 @@ struct RoomCachesView: View {
                 accessLink
             }
             if !model.isScanning {
-                Button("Exact copies…") {
-                    Task {
-                        let start = insights.suggestedHome.appendingPathComponent("Downloads", isDirectory: true)
-                        #if ROOM_APP_STORE
-                        let shortcuts: [RoomFolderShortcut] = []
-                        #else
-                        let shortcuts = await folderTrash?.worktreeShortcuts() ?? []
-                        #endif
-                        guard let folder = await RoomNativeFolderPicker.shared.choose(title: "Find exact copies",
-                            message: "Room compares local file contents in this folder. Nothing moves.",
-                            prompt: "Compare", initialURL: start, shortcuts: shortcuts) else { return }
-                        copyScope = RoomCopyScope(folder)
-                    }
+                Button(RoomCommandBar.Action.exactCopies.title) {
+                    Task { await chooseCopiesFolder() }
                 }
                 .roomLink(accent)
                 .disabled(hidden || model.isWorking)
@@ -323,6 +322,19 @@ struct RoomCachesView: View {
             RoomUnusedAppsLink()
             #endif
         }
+    }
+
+    private func chooseCopiesFolder() async {
+        let start = insights.suggestedHome.appendingPathComponent("Downloads", isDirectory: true)
+        #if ROOM_APP_STORE
+        let shortcuts: [RoomFolderShortcut] = []
+        #else
+        let shortcuts = await folderTrash?.worktreeShortcuts() ?? []
+        #endif
+        guard let folder = await RoomNativeFolderPicker.shared.choose(title: "Find exact copies",
+            message: "Room compares local file contents in this folder. Nothing moves.",
+            prompt: "Compare", initialURL: start, shortcuts: shortcuts) else { return }
+        copyScope = RoomCopyScope(folder)
     }
 
     private func readout(_ items: [RoomCleanUpItem]) -> some View {
@@ -381,7 +393,7 @@ struct RoomCachesView: View {
                          neverSuggest: model.ignoreStore != nil ? { neverSuggest($0) } : nil,
                          groups: matches?.groups(in: groups) ?? groups, matches: matches,
                          others: items.filter { $0.part != .caches && !$0.isFound },
-                         toggle: { toggle($0) })
+                         toggle: { toggle($0) }, showOnMap: showOnMap)
             .opacity(model.isAfterRestore ? 0.6 : 1)
     }
 
@@ -417,6 +429,11 @@ struct RoomCachesView: View {
 
     private func toggle(_ item: RoomCleanUpItem) {
         cleanUp.toggle(item, cache: model, developer: developer, folderTrash: folderTrash)
+    }
+
+    /// The map covers the home folder. Anything elsewhere is shown in Finder.
+    private func showOnMap(_ url: URL, inside: Bool) {
+        if !insights.showOnDiskMap(url, inside: inside) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
     }
 
     /// Caches alone keep their own review, where single items can be unticked. Anything else joins one review.

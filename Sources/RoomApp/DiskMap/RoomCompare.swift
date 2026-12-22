@@ -2,10 +2,12 @@ import RoomCore
 import Foundation
 
 nonisolated enum RoomCompare {
+    /// Two finished scans of one folder on one disk, both saved with marks of what was read in full.
     static func isAvailable(current: RoomStoredTree?, previous: RoomStoredTree?) -> Bool {
         guard let current, let previous, current.rootID == previous.rootID, !current.rootID.isEmpty,
-              !current.isPartial, !previous.isPartial, let disk = current.volumeUUID, !disk.isEmpty,
-              previous.volumeUUID == disk else { return false }
+              current.isFinished, previous.isFinished,
+              current.tree.readInFull != nil, previous.tree.readInFull != nil,
+              let disk = current.volumeUUID, !disk.isEmpty, previous.volumeUUID == disk else { return false }
         return previous.scannedAt < current.scannedAt
     }
 
@@ -13,20 +15,34 @@ nonisolated enum RoomCompare {
         var name: String
         var then: Int64?             // nil: not in the earlier map's kept children (new, or folded into Other then)
         var now: Int64?
-        var change: Int64 { (now ?? 0) - (then ?? 0) }
+        var readInFull = false       // on both dates; a size with something unread inside proves no change
+        var change: Int64? {
+            guard readInFull, let then, let now else { return nil }
+            return now - then
+        }
     }
 
-    /// Children of the same folder in both maps, matched by name; sorted by change, largest growth first
-    /// (the VoiceOver table "Folder, Monday, Now, Change"). Other groups are not matched: their members differ.
+    /// Children of the same folder in both maps, matched by name; sorted by change, largest growth first, then the
+    /// rows with no change by name (the VoiceOver table "Folder, Monday, Now, Change"). Other groups are not matched:
+    /// their members differ.
     static func rows(then: RoomTreeNode, now: RoomTreeNode) -> [Row] {
         var byName: [String: Row] = [:]
-        for c in then.children { byName[c.name] = Row(name: c.name, then: c.allocatedBytes, now: nil) }
-        for c in now.children { byName[c.name, default: Row(name: c.name, then: nil, now: nil)].now = c.allocatedBytes }
+        for c in then.children {
+            byName[c.name] = Row(name: c.name, then: c.allocatedBytes, now: nil, readInFull: c.readInFull == true)
+        }
+        for c in now.children {
+            var row = byName[c.name] ?? Row(name: c.name, then: nil, now: nil)
+            row.now = c.allocatedBytes
+            row.readInFull = row.readInFull && c.readInFull == true
+            byName[c.name] = row
+        }
         return byName.values.sorted {
-            let a = $0.then != nil && $0.now != nil
-            let b = $1.then != nil && $1.now != nil
-            if a != b { return a }
-            return a && $0.change != $1.change ? $0.change > $1.change : $0.name < $1.name
+            switch ($0.change, $1.change) {
+            case let (a?, b?) where a != b: a > b
+            case (.some, nil): true
+            case (nil, .some): false
+            default: $0.name < $1.name
+            }
         }
     }
 
@@ -35,9 +51,10 @@ nonisolated enum RoomCompare {
     static func readout(_ row: Row, thenLabel: String, currentLabel: String = "now", format: (Int64) -> String) -> String {
         let a = row.then.map(format) ?? "not listed"
         let b = row.now.map(format) ?? "not listed"
-        guard row.then != nil, row.now != nil else { return "\(row.name): \(a) on \(thenLabel) → \(b) \(currentLabel)" }
-        let sign = row.change > 0 ? "+" : row.change < 0 ? "−" : "±"
-        return "\(row.name): \(a) on \(thenLabel) → \(b) \(currentLabel) (\(sign)\(format(abs(row.change))))"
+        let sizes = "\(row.name): \(a) on \(thenLabel) → \(b) \(currentLabel)"
+        guard let change = row.change else { return sizes }
+        let sign = change > 0 ? "+" : change < 0 ? "−" : "±"
+        return "\(sizes) (\(sign)\(format(abs(change))))"
     }
 }
 

@@ -14,12 +14,17 @@ nonisolated struct RoomStoredTree: Codable, Equatable, Sendable {
     var volumeUUID: String?          // URLResourceValues.volumeUUIDString of the root at scan time
     var issueCount: Int
     var tree: RoomTreeNode
+    /// The scanned folder itself couldn't be opened or listed to the end, was replaced or disappeared. nil in maps
+    /// saved before 1.5.0.
+    var lostRoot: Bool? = nil
     var isPartial: Bool { cancelled || issueCount > 0 || tree.isPartial }
+    /// Neither stopped nor lost. A finished map can still hold folders Room couldn't read: see `readInFull`.
+    var isFinished: Bool { !cancelled && lostRoot != true }
 
     /// A subtree rescan must still describe this device and the same volume as its parent.
     /// Older maps without a device ID need a full scan before accepting replacements.
     func replacingFolder(at path: String, with result: DiskTreeReport) -> Self? {
-        guard !isPartial, !result.report.isPartial, !result.report.cancelled, !result.tree.isPartial,
+        guard isFinished, !result.report.cancelled, !result.report.lostRoot,
               let volumeUUID, !volumeUUID.isEmpty, result.volumeID == volumeUUID,
               let device = tree.scannedDevice, result.tree.scannedDevice == device,
               let old = tree.descendant(at: path), old.isDirectory, old.scannedDevice == device,
@@ -52,7 +57,8 @@ nonisolated struct RoomStoredTree: Codable, Equatable, Sendable {
         return DiskMapReport(id: UUID(), url: root, scannedAt: scannedAt,
             children: tree.children.compactMap(item), largestFiles: Array(largest),
             allocatedBytes: tree.allocatedBytes, logicalBytes: 0, fileCount: tree.fileCount,
-            issues: [], cancelled: cancelled, isPartial: isPartial, unreadableItemCount: issueCount)
+            issues: [], cancelled: cancelled, isPartial: isPartial, unreadableItemCount: issueCount,
+            lostRoot: lostRoot == true)
     }
 }
 
@@ -89,9 +95,9 @@ nonisolated struct RoomTreeCatalog: Codable, Equatable, Sendable {
         let last = existing.current
         guard tree.scannedAt > last.scannedAt else { return false }
         let identified = tree.volumeUUID?.isEmpty == false
-        if !last.isPartial {
+        if last.isFinished {
             if !identified && last.volumeUUID?.isEmpty == false { return false }
-            if tree.isPartial { return false }
+            if !tree.isFinished { return false }
         }
         var reference = last
         if tree.scannedAt.timeIntervalSince(last.scannedAt) < Self.spacedScan {

@@ -13,6 +13,7 @@ struct RoomFolderDetails: View {
     var showsReclaim = false
     var subject: FolderSubject?
     var hold: RoomFoundHold?
+    var showOnMap: (() -> Void)?
 
     @Environment(\.roomHide) private var hide
 
@@ -30,9 +31,10 @@ struct RoomFolderDetails: View {
                     }
                 }
                 if let hold {
-                    Text("Why it stays").fontWeight(.semibold).accessibilityAddTraits(.isHeader)
+                    Text(hold.title).fontWeight(.semibold).accessibilityAddTraits(.isHeader)
                     Text(hold.line)
-                } else if let loss {
+                }
+                if hold == nil || hold == .readOnly, let loss {
                     Text("If it goes").fontWeight(.semibold).accessibilityAddTraits(.isHeader)
                     Text(loss.line)
                 }
@@ -49,7 +51,7 @@ struct RoomFolderDetails: View {
                         described: described?.formatted(date: .abbreviated, time: .omitted)))
                         .foregroundStyle(RoomTokens.Ink.tertiary)
                 }
-                if hold != .changed { RoomFolderActions(url: item.url, subject: subject) }
+                if hold != .changed { RoomFolderActions(url: item.url, subject: subject, showOnMap: showOnMap) }
             }
         }
         .font(RoomTokens.Typography.caption)

@@ -763,7 +763,7 @@ struct RoomDiskMapView: View {
 
     // MARK: Room map (nav-v3)
 
-    private var ticksAvailable: Bool { RoomFolderTrashModel.isAvailable && folderTrash != nil }
+    private var ticksAvailable: Bool { RoomFolderTrashModel.movesPicked && folderTrash != nil }
 
     /// Folders that are in Trash now and were moved after this map was made. Restore or a rescan brings them back.
     private var trashedPaths: Set<String> {
@@ -1081,14 +1081,21 @@ struct RoomDiskMapView: View {
         let chosen = rooms.compactMap { room in
             model.url(for: room.path).map { url in
                 (url: url, name: names[room.name, default: 0] > 1 ? "\(room.name) in \(url.deletingLastPathComponent().lastPathComponent)" : room.name,
-                 bytes: room.bytes)
+                 bytes: room.bytes, scanned: model.current?.tree.descendant(at: room.path)?.scannedID)
             }
         }
-        if let review = folderTrash.review(chosen) {
+        #if ROOM_APP_STORE
+        let review = RoomFolderTrashModel.readingShared { folderTrash.review(chosen) }
+        #else
+        let review = folderTrash.review(chosen)
+        #endif
+        if let review {
             folderReview = review
             // Unverifiable rooms leave the selection; the review says how many.
             let kept = Set(review.requests.map(\.url))
             model.ticks.keep { path in model.url(for: path).map(kept.contains) ?? false }
+        } else if chosen.allSatisfy({ $0.scanned == nil }) {
+            protectionNote = "Scan again before moving from this map"
         } else {
             protectionNote = chosen.count == 1 ? "Room could not check this, so it stays"
                                                : "Room could not check these, so they stay"

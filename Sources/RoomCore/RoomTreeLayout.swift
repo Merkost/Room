@@ -13,6 +13,21 @@ public nonisolated struct RoomTreeNode: Sendable, Codable, Equatable {
     public var other: OtherGroup?
     /// Known when this node and its measured contents stayed on one device.
     package var scannedDevice: UInt64? = nil
+    /// The item's own device and inode when it was scanned, so a move can tell it from something put at its path later.
+    /// Maps saved before this existed decode as nil and need a new scan before anything on them can move.
+    package var scannedID: ScannedID? = nil
+    /// Whether Room has a size for everything inside, from the same day as the rest of the map. False when something
+    /// couldn't be read, Room left this folder out, a file with several names has one outside it (its bytes may
+    /// count in either place), or a folder here, above or below was scanned again on its own; nil in maps saved
+    /// before 1.5.0. Links, special files and vanished items are false themselves but, unlike for `isPartial`, don't
+    /// count against the folder, and nor do left-out folders inside.
+    package var readInFull: Bool? = nil
+
+    package struct ScannedID: Sendable, Codable, Equatable {
+        package let device: UInt64
+        package let inode: UInt64
+        package init(device: UInt64, inode: UInt64) { self.device = device; self.inode = inode }
+    }
 
     public init(name: String, relativePath: String, allocatedBytes: Int64, fileCount: Int,
                 kindBytes: [String: Int64], isPartial: Bool, isDirectory: Bool,

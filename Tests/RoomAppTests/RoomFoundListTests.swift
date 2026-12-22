@@ -222,6 +222,7 @@ struct RoomFoundListTests {
         let groups = list([item("blob", gb: 4)], ["blob": .cache], canMove: false)
         #expect(groups.map(\.category) == [.cache])
         #expect(!groups[0].rows[0].tickable)
+        #expect(groups[0].rows[0].hold?.line == "Pick it on the Disk Map to move it.")
     }
 
     @Test func onlyWhatIsStillTickableCountsAsTicked() {

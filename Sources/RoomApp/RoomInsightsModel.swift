@@ -87,6 +87,8 @@ final class RoomInsightsModel {
     var requestedWelcome = false
     /// A disk-filling notice was opened: Overview shows where the space is.
     var requestedSpace = false
+    /// Go to asked for Exact copies: Clean Up asks for the folder.
+    var requestedCopies = false
     var requestedSpacePlan: RoomSpacePlanRequest?
 
     func takeSpacePlanRequest(whenAvailable available: Bool) -> RoomSpacePlanRequest? {
@@ -690,8 +692,8 @@ final class RoomInsightsModel {
             self.diskReport = result
             self.isReviewingCompletedDiskScan = !result.cancelled
             if mapsHome {
-                // Disk Map can display a partial walk while Overview retains the last complete reading.
-                if self.diskMap.current?.isPartial == false || self.homeTree?.isPartial != false {
+                // Disk Map can display an unfinished walk while Overview retains the last finished reading.
+                if self.diskMap.current?.isFinished == true || self.homeTree?.isFinished != true {
                     self.replaceHomeTree(self.diskMap.current)
                 }
                 self.isMappingHome = false
@@ -736,7 +738,7 @@ final class RoomInsightsModel {
         diskTask?.cancel()
         guard isReviewingCompletedDiskScan, let diskReport else { return }
         finishDiskScan()
-        let message = diskReport.isPartial
+        let message = diskReport.cancelled || diskReport.lostRoot
             ? "Source review stopped. What was scanned so far is kept."
             : "Source review stopped. The scan is complete."
         analysisStatus = message
@@ -946,9 +948,27 @@ final class RoomInsightsModel {
         NSWorkspace.shared.open(url)
     }
 
+    /// Opens the Disk Map at something Clean Up found, where it can be ticked: in the folder it is in, or `inside` it
+    /// when its contents are what to pick. False when it is outside the home folder.
+    @discardableResult
+    func showOnDiskMap(_ url: URL, inside: Bool = false) -> Bool {
+        let home = suggestedHome
+        guard RoomFileAccess.contains(parent: home, child: url) else { return false }
+        let path = String(RoomFileAccess.lexicalPath(url).dropFirst(RoomFileAccess.lexicalPath(home).count + 1))
+        guard !path.isEmpty else { return false }
+        if canChooseDiskLocation, homeTree?.tree.descendant(at: path) != nil {
+            openHomeLocation(path, inside: inside)
+        } else {
+            // The home map groups small things, so scan the folder to name them. During a scan this only goes there.
+            requestedDestination = .disk
+            scanDisk(url: inside ? url : url.deletingLastPathComponent())
+        }
+        return true
+    }
+
     /// Restore the measured Home map even if the last open map was for another folder.
     /// When a grant has expired, ask for only the requested folder.
-    func openHomeLocation(_ path: String) {
+    func openHomeLocation(_ path: String, inside: Bool = true) {
         let home = suggestedHome
         guard canChooseDiskLocation,
               let target = RoomTreeLocation(approvalID: "", relativePath: path).resolve(under: home) else { return }
@@ -963,7 +983,7 @@ final class RoomInsightsModel {
             return
         }
         if diskMap.current == measured, diskMap.rootURL?.standardizedFileURL == home.standardizedFileURL {
-            diskMap.show(path)
+            diskMap.show(path, inside: inside)
             requestedDestination = .disk
             return
         }
@@ -975,7 +995,7 @@ final class RoomInsightsModel {
             if let saved, saved.current.rootID == measured.rootID, saved.current.volumeUUID == measured.volumeUUID,
                saved.current.tree.descendant(at: path) != nil {
                 showStored(saved)
-                diskMap.show(path)
+                diskMap.show(path, inside: inside)
                 requestedDestination = .disk
                 await treeStore.open(saved.current.rootID)
             } else {
@@ -1104,11 +1124,11 @@ final class RoomInsightsModel {
     func largeFilesForReview() -> [DiskMapItem] {
         guard let volume = volumeCapacity?.volumeID else { return [] }
         var files: [DiskMapItem] = []
-        if let map = homeTree, map.volumeUUID == volume, !map.isPartial,
+        if let map = homeTree, map.volumeUUID == volume, map.isFinished,
            mappingScope(for: suggestedHome) != nil {
             files = map.metadataReport(for: suggestedHome).largestFiles
         }
-        if let map = diskMap.current, let root = diskMap.rootURL, map.volumeUUID == volume, !map.isPartial,
+        if let map = diskMap.current, let root = diskMap.rootURL, map.volumeUUID == volume, map.isFinished,
            !isHomeFolder(root), mappingScope(for: root) != nil {
             files += map.metadataReport(for: root).largestFiles
         }
@@ -1118,10 +1138,10 @@ final class RoomInsightsModel {
     }
 
     func previousHomeTreeForHistory() async -> RoomStoredTree? {
-        guard !savedHistorySuspended, let homeTree, !homeTree.isPartial,
+        guard !savedHistorySuspended, let homeTree, homeTree.isFinished,
               let volume = homeTree.volumeUUID, volume == volumeCapacity?.volumeID,
               let previous = await treeStore.previous(rootID: homeTree.rootID),
-              self.homeTree == homeTree, previous.rootID == homeTree.rootID, !previous.isPartial,
+              self.homeTree == homeTree, previous.rootID == homeTree.rootID, previous.isFinished,
               previous.scannedAt < homeTree.scannedAt, previous.volumeUUID == volume else { return nil }
         return previous
     }

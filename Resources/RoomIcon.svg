@@ -1,5 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <title>Room — app icon (reference; the shipped icon is Resources/Room.icon)</title>
-  <rect width="64" height="64" rx="15.5" fill="#0E0E0F"/>
-  <path d="M22 12H42C47.5 12 52 16.5 52 22V28.5C52 30.975 49.975 33 47.5 33H39C35.7 33 33 35.7 33 39V47.5C33 49.975 30.975 52 28.5 52H22C16.5 52 12 47.5 12 42V22C12 16.5 16.5 12 22 12ZM42 37H47C49.75 37 52 39.25 52 42V47C52 49.75 49.75 52 47 52H42C39.25 52 37 49.75 37 47V42C37 39.25 39.25 37 42 37Z" fill="#FFFFFF"/>
-</svg>

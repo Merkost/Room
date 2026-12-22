@@ -42,6 +42,33 @@ expected_arch="$(/usr/bin/awk '$1 == "ARCHS:" { print $2; exit }' "$source_dir/p
 scratch="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/room-store-verify.XXXXXX")"
 trap '/bin/rm -rf -- "$scratch"' EXIT
 
+# The free-space widget: sandboxed, the same App Group, nothing else.
+check_widget() {
+    local widget="$1/Contents/PlugIns/RoomWidget.appex"
+    [[ -d "$widget" ]] || fail "The free-space widget is missing."
+    [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$widget/Contents/Info.plist" 2>/dev/null)" == "$expected_version" \
+        && "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$widget/Contents/Info.plist" 2>/dev/null)" == "$expected_build" ]] \
+        || fail "The widget's version and build must match Room's (project.yml, RoomWidget)."
+    /usr/bin/codesign --verify --strict "$widget" >/dev/null 2>&1 || fail "The widget's signature does not verify."
+    /usr/bin/codesign --display --xml --entitlements - "$widget" > "$scratch/widget-entitlements.plist" 2>/dev/null \
+        || fail "Could not extract the widget's signed entitlements."
+    /usr/bin/python3 - "$scratch/widget-entitlements.plist" "$expected_team" "$expected_bundle" <<'PY' || fail "The widget's entitlements are not the expected sandbox and App Group."
+import plistlib
+import sys
+
+path, team, bundle = sys.argv[1:]
+with open(path, "rb") as file:
+    actual = plistlib.load(file)
+allowed = {"com.apple.security.app-sandbox", "com.apple.security.application-groups",
+           "com.apple.developer.team-identifier", "com.apple.application-identifier", "application-identifier",
+           "get-task-allow", "com.apple.security.get-task-allow"}
+ok = actual.get("com.apple.security.app-sandbox") is True \
+    and actual.get("com.apple.security.application-groups") == [f"{team}.{bundle}"] \
+    and not (actual.keys() - allowed)
+sys.exit(0 if ok else 1)
+PY
+}
+
 check_entitlements() {
     /usr/bin/python3 - "$entitlements" "$1" "$mode" "$expected_team" "$expected_bundle" <<'PY'
 import plistlib
@@ -63,10 +90,14 @@ unrestricted = {
     "com.apple.security.files.user-selected.read-write",
     "com.apple.security.files.bookmarks.app-scope",
 }
-if expected.keys() != unrestricted or any(expected[key] is not True for key in unrestricted):
+# The one App Group the widget shares Hide sizes through: team-prefixed, so it needs no registered group.
+groups_key = "com.apple.security.application-groups"
+groups = [f"{team}.{bundle}"]
+if expected.keys() != unrestricted | {groups_key} or any(expected[key] is not True for key in unrestricted) \
+        or expected[groups_key] != groups:
     sys.exit("Review the verifier's provisioning rule for the updated entitlement contract.")
-if any(actual.get(key) is not True for key in expected):
-    sys.exit("The required sandbox, folder selection or bookmark entitlement is missing.")
+if any(actual.get(key) is not True for key in unrestricted) or actual.get(groups_key) != groups:
+    sys.exit("The required sandbox, folder selection, bookmark or App Group entitlement is missing.")
 if actual.keys() - expected.keys() - identifiers.keys() - debug:
     sys.exit("The signed app contains an unexpected entitlement.")
 if any(key in actual and actual[key] != value for key, value in identifiers.items()):
@@ -161,6 +192,7 @@ check_app() {
     /usr/bin/codesign --display --xml --entitlements - "$app" > "$scratch/entitlements.plist" 2>/dev/null \
         || fail "Could not extract signed entitlements."
     check_entitlements "$scratch/entitlements.plist"
+    check_widget "$app"
 
     profile="$app/Contents/embedded.provisionprofile"
     if [[ -e "$profile" ]]; then

@@ -80,7 +80,6 @@ nonisolated struct RoomCopyOptions: Sendable {
             for file in group.files {
                 options.locations[file.url] = parents[file.url.deletingLastPathComponent()]
             }
-            #if !ROOM_APP_STORE
             if eligible.count < group.files.count {
                 if let home, group.files.allSatisfy({ !home.contains(RoomProtectionPath($0.url.path)) }) {
                     options.finderReasons[group.id] = "Outside your home folder. Review in Finder."
@@ -90,7 +89,6 @@ nonisolated struct RoomCopyOptions: Sendable {
                 }
             }
             if !eligible.isEmpty { options.addFolders(group, root: root, eligible: eligible) }
-            #endif
         }
         if options.allowed.isEmpty, let reason = options.finderReasons.values.first,
            options.finderReasons.values.allSatisfy({ $0 == reason }) {

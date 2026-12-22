@@ -10,7 +10,7 @@ Room is a Swift package with an executable and two test targets.
 | `Tests/RoomAppTests` | Selection, permission, cancellation, and action boundaries |
 | `Resources` | Application metadata, icon, and Store entitlements |
 | `scripts` | Local build and packaging |
-| `website` | Static public marketing, support, and privacy pages |
+| `Sources/RoomWidget` | The App Store edition's free-space widget (built by `project.yml`, not SwiftPM) |
 
 ## Editions
 
@@ -44,9 +44,9 @@ An owner label never qualifies a folder for cleanup. When owners conflict, Room 
 
 Direct’s cache scanner combines executable paths with registered bundle identifiers. It matches the process list once per cache during a scan. Singleton locks stay live, and both plan review and the final move get a fresh process list. The Store edition keeps guarded caches unavailable when its sandbox cannot verify activity.
 
-Disk Map reads metadata. Its catalog retains the current complete map, a dated reference and the previous complete scan when distinct. Comparisons require the same root and volume. [Quick Refresh](MAP-REFRESH.md) verifies eligible branches in memory. Analysis cannot bypass cleanup protections. Memory guidance requires sustained pressure across fresh readings.
+Disk Map reads metadata. Its catalog retains the current map, a dated reference and the previous finished scan when distinct. A scan is finished unless it was stopped or the scanned folder itself was lost; folders inside it may still be unread. In the catalog an unfinished scan never replaces a finished one, and comparisons require finished scans of the same root and volume. [Quick Refresh](MAP-REFRESH.md) verifies eligible branches in memory. Analysis cannot bypass cleanup protections. Memory guidance requires sustained pressure across fresh readings.
 
-Exact copies runs only after a folder selection. It groups ordinary local files by size, then uses SHA-256 and a byte comparison. Search filters whole groups by relative path in memory. Trash review uses the full selection, including any ticks outside the search. The Store edition only reveals matches in Finder. A folder preference lasts for one scan. It can suggest a single eligible keeper and never ticks files. Explicit choices take priority. Direct repeats identity and content checks against the chosen keeper before each move. Hashes, queries and keeper choices are never persisted.
+Exact copies runs only after a folder selection. It groups ordinary local files by size, then uses SHA-256 and a byte comparison. Search filters whole groups by relative path in memory. Trash review uses the full selection, including any ticks outside the search. The Store edition moves the same selection once macOS has allowed each exact folder for that review. A folder preference lasts for one scan. It can suggest a single eligible keeper and never ticks files. Explicit choices take priority. Room repeats identity and content checks against the chosen keeper before each move. Hashes, queries and keeper choices are never persisted.
 
 Direct also offers **Share space** for verified local APFS copies. Its separate, initially empty selection covers only the displayed groups. The source is the chosen keeper or a compatible file with the fewest private bytes. Estimates count only fully private destinations. Each operation holds the window's cleanup slot and invalidates allocation estimates after a change. Sharing creates no Trash receipt.
 

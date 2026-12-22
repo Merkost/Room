@@ -48,7 +48,7 @@ final class RoomDiskMapModel {
         guard let current, let entry = catalog.entries[current.rootID] else { return [] }
         return [entry.previous, entry.recent].compactMap { candidate in
             guard let candidate, RoomCompare.isAvailable(current: current, previous: candidate),
-                  let folder = candidate.tree.descendant(at: levelPath), folder.isDirectory, !folder.isPartial
+                  let folder = candidate.tree.descendant(at: levelPath), folder.isDirectory
             else { return nil }
             return (folder, candidate.scannedAt)
         }
@@ -104,7 +104,8 @@ final class RoomDiskMapModel {
     func record(_ mapped: DiskTreeReport, rootID: String, displayPath: String, isHome: Bool) {
         let map = RoomStoredTree(rootID: rootID, displayPath: displayPath, scannedAt: mapped.report.scannedAt,
             cancelled: mapped.report.cancelled, volumeUUID: mapped.volumeID,
-            issueCount: mapped.report.unreadableItemCount, tree: RoomTreeBudget.trim(mapped.tree))
+            issueCount: mapped.report.unreadableItemCount, tree: RoomTreeBudget.trim(mapped.tree),
+            lostRoot: mapped.report.lostRoot)
         if map.cancelled { blueprint?.stop(at: map.scannedAt) }
         else { blueprint?.finish(at: map.scannedAt) }
         install(map, url: mapped.report.url, isHome: isHome)
@@ -163,9 +164,9 @@ final class RoomDiskMapModel {
         return true
     }
 
-    /// Opens a folder, or the folder a thing is in with that thing chosen.
-    func show(_ relativePath: String) {
-        if go(to: relativePath) { return }
+    /// Opens a folder, or the folder a thing is in with that thing chosen. `inside` false chooses a folder too.
+    func show(_ relativePath: String, inside: Bool = true) {
+        if inside, go(to: relativePath) { return }
         guard current?.tree.descendant(at: relativePath) != nil,
               go(to: relativePath.split(separator: "/").dropLast().joined(separator: "/")) else { return }
         selectedPath = relativePath

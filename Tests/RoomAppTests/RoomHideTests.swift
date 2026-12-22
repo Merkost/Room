@@ -60,13 +60,15 @@ struct RoomHideTests {
         let suite = "RoomHideTests-\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: roomTestSuite(suite)))
         defer { defaults.removePersistentDomain(forName: roomTestSuite(suite)) }
-        let control = RoomHideControl(defaults: defaults)
+        var shared: [Bool] = []
+        let control = RoomHideControl(defaults: defaults, share: { shared.append($0) })
         #expect(control.state == .off)
         control.toggle()
         #expect(defaults.bool(forKey: RoomHideControl.preferenceKey))
         control.beginPress()
         control.cancelPeek()
-        let relaunched = RoomHideControl(defaults: defaults)
+        let relaunched = RoomHideControl(defaults: defaults, share: { shared.append($0) })
         #expect(relaunched.state.isOn && !relaunched.state.isPeeking)
+        #expect(shared == [false, true, true], "the widget hears at launch and on every switch, never a peek")
     }
 }

@@ -33,6 +33,26 @@ for asset in Fraunces-Variable.ttf OFL-Fraunces.txt; do
     cp "$resources/$asset" "$staged_app/Contents/Resources/"
 done
 cp "$source_dir/Resources/Info.plist" "$staged_app/Contents/Info.plist"
+# Shortcuts finds Room's actions through this file. Xcode makes it; a SwiftPM build has to ask for it.
+build_config="${(C)configuration}"
+objects="$task_build_dir/out/Intermediates.noindex/Room.build/$build_config/Room-p.build/Objects-normal/arm64"
+if [[ ! -d "$objects" ]]; then
+    print -u2 "error: compiler output for Shortcuts actions is missing at $objects"
+    exit 1
+fi
+find "$objects" -name '*.swiftconstvalues' > "$task_bundle_stage/constvalues.txt"
+find "$source_dir/Sources/RoomApp" -name '*.swift' > "$task_bundle_stage/sources.txt"
+swiftc_path="$(xcrun --find swiftc)"
+xcrun appintentsmetadataprocessor --output "$staged_app/Contents/Resources" \
+    --toolchain-dir "${swiftc_path:h:h:h}" --module-name RoomApp --sdk-root "$(xcrun --show-sdk-path)" \
+    --xcode-version "$(xcodebuild -version | awk '/Build version/ { print $3 }')" --platform-family macOS \
+    --deployment-target 26.0 --target-triple arm64-apple-macos26.0 \
+    --source-file-list "$task_bundle_stage/sources.txt" --swift-const-vals-list "$task_bundle_stage/constvalues.txt" \
+    --force --quiet-warnings >/dev/null 2>&1
+if [[ ! -f "$staged_app/Contents/Resources/Metadata.appintents/extract.actionsdata" ]]; then
+    print -u2 "error: Shortcuts actions were not described; Room's App Intents would be missing"
+    exit 1
+fi
 # Sparkle installs updates. Room is not sandboxed, so its sandbox helpers are left out.
 mkdir -p "$staged_app/Contents/Frameworks"
 sparkle="$staged_app/Contents/Frameworks/Sparkle.framework"

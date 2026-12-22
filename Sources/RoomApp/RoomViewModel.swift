@@ -927,7 +927,6 @@ final class RoomViewModel {
         lastStoreMoveCompleted = receipt.trashedCount > 0
         #endif
         if receipt.trashedCount > 0 {
-            movedReceiptID = receipt.id
             movedEntryIDs.formUnion(receipt.items.filter { $0.status == .trashed }.map(\.id))
             if let report { apply(report, selectInitially: false) }
         }
@@ -943,6 +942,8 @@ final class RoomViewModel {
             if !receipt.issues.isEmpty { errorMessage = receipt.issues.prefix(4).map(\.message).joined(separator: "\n\n") }
         }
         await refreshHistory()
+        // Whoever hears of the move looks its receipt up in History, so it has to be there first.
+        if receipt.trashedCount > 0 { movedReceiptID = receipt.id }
         return receipt
     }
 

@@ -45,7 +45,7 @@ Actions can also run separately:
 
 The application archives with automatic signing and an Apple Development identity. Xcode re-signs the app with the Store distribution identity during export and signs the package with a Mac Installer Distribution identity. The static library is linked into the app.
 
-Room’s current sandbox, user-selected read/write and app-scoped bookmark entitlements are unrestricted on macOS. The Mac App Store accepts apps with this entitlement contract without a provisioning profile. TestFlight and apps with restricted entitlements have different requirements. [Apple’s provisioning profile guidance](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles), [Apple’s installer signing guidance](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution?changes=__3)
+Room’s current sandbox, user-selected read/write and app-scoped bookmark entitlements are unrestricted on macOS. Room and its free-space widget also share one team-prefixed App Group (`P47X2292CM.com.merkost.room`) so the widget follows Hide sizes. The Mac App Store accepts apps with this entitlement contract without a provisioning profile. TestFlight and apps with restricted entitlements have different requirements. [Apple’s provisioning profile guidance](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles), [Apple’s installer signing guidance](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution?changes=__3)
 
 Signing secrets are not part of this repository. Configure the authorized publisher account and certificates in Xcode or supply signing settings through the normal Xcode build environment. `--allow-provisioning-updates` explicitly permits Xcode to contact Apple and manage signing assets; it is off by default:
 
@@ -55,7 +55,7 @@ Signing secrets are not part of this repository. Configure the authorized publis
 
 The export template `scripts/ExportOptions-AppStore.plist` uses `app-store-connect` with destination `export`. It preserves the checked-in version/build numbers and requests symbols plus App Store information. It does not upload. `ROOM_STORE_EXPORT_OPTIONS` can point to a publisher-reviewed alternative plist for manual signing or a different local export configuration. The script rejects an upload destination, including in an alternative plist.
 
-Version values in `Resources/Info-Store.plist` are authoritative in the built bundle. Keep the matching `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` values in `project.yml` in sync when preparing a new release.
+Version values in `Resources/Info-Store.plist` are authoritative in the built bundle. Keep the matching `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` values in `project.yml` in sync when preparing a new release, for both the `Room` and `RoomWidget` targets; the verifier fails when the widget's version differs.
 
 ## Verify local artifacts
 

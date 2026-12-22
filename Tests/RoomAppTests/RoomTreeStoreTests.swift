@@ -24,7 +24,7 @@ struct RoomTreeStoreTests {
         #expect(pair.recent?.scannedAt == firstDate + 6 * day)
         #expect(RoomCompare.isAvailable(current: pair.current, previous: pair.recent))
         var partial = makeMap("root", date: firstDate + 8 * day)
-        partial.tree.isPartial = true
+        partial.lostRoot = true
         await store.record(partial, location: root, isHome: true)
         #expect(await store.home()?.scannedAt == firstDate + 7 * day)
     }
@@ -39,7 +39,7 @@ struct RoomTreeStoreTests {
         alien.volumeUUID = nil
         #expect(!RoomCompare.isAvailable(current: current, previous: alien))
         var partial = earlier
-        partial.tree.isPartial = true
+        partial.lostRoot = true
         #expect(!RoomCompare.isAvailable(current: current, previous: partial))
         var catalog = RoomTreeCatalog()
         catalog.record(alien, now: firstDate)
@@ -56,12 +56,12 @@ struct RoomTreeStoreTests {
         let unknownSaved = catalog.record(next, now: next.scannedAt)
         #expect(!unknownSaved)
         next.volumeUUID = "volume"
-        next.issueCount = 1
+        next.lostRoot = true
         let partialSaved = catalog.record(next, now: next.scannedAt)
         #expect(!partialSaved)
         #expect(catalog.entries["home"]?.current == saved)
         next.volumeUUID = "other"
-        next.issueCount = 0
+        next.lostRoot = nil
         let otherDiskSaved = catalog.record(next, now: next.scannedAt)
         #expect(otherDiskSaved)
         #expect(catalog.entries["home"]?.previous == nil)
@@ -202,7 +202,7 @@ struct RoomTreeStoreTests {
             var fresh = makeMap("new", date: firstDate + day)
             fresh.tree.scannedDevice = device
             fresh.tree.allocatedBytes = 12_288
-            fresh.issueCount = partial ? 1 : 0
+            fresh.lostRoot = partial
             let result = DiskTreeReport(report: fresh.metadataReport(for: child), tree: fresh.tree, volumeID: volume)
             model.replaceSubtree(at: "cache", with: result)
             #expect(model.current == original)
@@ -318,8 +318,10 @@ struct RoomTreeStoreTests {
     }
 
     private func leaf(_ path: String, directory: Bool) -> RoomTreeNode {
-        RoomTreeNode(name: path.split(separator: "/").last.map(String.init) ?? "Projects",
+        var node = RoomTreeNode(name: path.split(separator: "/").last.map(String.init) ?? "Projects",
             relativePath: path, allocatedBytes: 4_096, fileCount: 1,
             kindBytes: ["documents": 4_096], isPartial: false, isDirectory: directory, children: [], other: nil)
+        node.readInFull = true
+        return node
     }
 }
