@@ -621,25 +621,23 @@ public enum DeveloperProjectScanner {
                 for _ in 0..<count {
                     let length = Int(entry.loadUnaligned(as: UInt32.self))
                     defer { entry = entry.advanced(by: length) }
+                    // length (4), returned set (20: common, volume, directory, file, fork), name reference (8),
+                    // device (4), kind (4), modification time (16) and file id (8): every entry has these.
+                    guard length >= 64 else { return nil }
                     let nameOffset = Int(entry.loadUnaligned(fromByteOffset: 24, as: Int32.self))
                     let namePointer = entry.advanced(by: 24 + nameOffset).assumingMemoryBound(to: CChar.self)
                     if !skipping.isEmpty, skipping.contains(folder + "/" + String(cString: namePointer)) { continue }
                     size.entries += 1
                     if size.entries > maximumEntries { size.partial = true; break walk }
-                    // length (4), returned set (20: common, volume, directory, file, fork), then the values in order.
                     let returnedFork = entry.loadUnaligned(fromByteOffset: 20, as: UInt32.self)
                     let device = entry.loadUnaligned(fromByteOffset: 32, as: Int32.self)
                     let kind = entry.loadUnaligned(fromByteOffset: 36, as: UInt32.self)
                     // FSOPT_PACK_INVAL_ATTRS reserves the 16-byte timespec even on unsupported volumes.
-                    guard length >= 84 else { return nil }
                     let returnedCommon = entry.loadUnaligned(fromByteOffset: 4, as: UInt32.self)
                     guard returnedCommon & UInt32(ATTR_CMN_MODTIME) != 0 else { return nil }
                     let modified = entry.loadUnaligned(fromByteOffset: 40, as: timespec.self)
                     size.newest = max(size.newest, modified.tv_sec)
                     let fileID = entry.loadUnaligned(fromByteOffset: 56, as: UInt64.self)
-                    let linkCount = entry.loadUnaligned(fromByteOffset: 64, as: UInt32.self)
-                    let allocated = max(0, entry.loadUnaligned(fromByteOffset: 68, as: Int64.self))
-                    let unshared = entry.loadUnaligned(fromByteOffset: 76, as: Int64.self)
                     guard device == root.st_dev else { size.partial = true; continue }   // another volume mounted inside
                     if !toolCheckouts, strcmp(namePointer, ".git") == 0 { size.containsCheckout = true }
                     switch kind {
@@ -648,6 +646,11 @@ public enum DeveloperProjectScanner {
                         if name.lowercased().hasSuffix(".xcarchive") { size.containsArchive = true }
                         pending.append((folder + "/" + name, toolCheckouts || holdsToolCheckouts(namePointer)))
                     case 1: // a regular file
+                        // Only a file is sure to have these: macOS 27 leaves them out of a folder's entry.
+                        guard length >= 84 else { return nil }
+                        let linkCount = entry.loadUnaligned(fromByteOffset: 64, as: UInt32.self)
+                        let allocated = max(0, entry.loadUnaligned(fromByteOffset: 68, as: Int64.self))
+                        let unshared = entry.loadUnaligned(fromByteOffset: 76, as: Int64.self)
                         size.files += 1
                         let bytes = returnedFork & privateBit != 0 ? min(allocated, max(0, unshared)) : allocated
                         if linkCount > 1 {
@@ -704,6 +707,11 @@ public enum DeveloperProjectScanner {
             if size.entries & 2047 == 0, Date() >= deadline || stop.isStopped { size.partial = true; break }
             let kind = Int32(entry.pointee.fts_info)
             if kind == FTS_D || kind == FTS_F, let info = entry.pointee.fts_statp?.pointee {
+                // FTS_XDEV doesn't enter another volume, so what's on it goes unmeasured.
+                if entry.pointee.fts_level > 0, UInt64(UInt32(bitPattern: info.st_dev)) != size.scannedDevice {
+                    size.partial = true
+                    continue
+                }
                 size.newest = max(size.newest, info.st_mtimespec.tv_sec)
                 if kind == FTS_D, let path = entry.pointee.fts_path,
                    String(cString: path).lowercased().hasSuffix(".xcarchive") { size.containsArchive = true }
