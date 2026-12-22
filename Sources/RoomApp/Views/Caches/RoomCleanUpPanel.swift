@@ -507,6 +507,7 @@ struct RoomCleanUpPanel: View {
 
     private var pickTip: String {
         switch state.pick {
+        case .ready where !draft.isAmount: ""
         case .ready: "Ticks what Room suggests until there’s enough. You review before anything moves."
         case .nothingMissing: "There’s nothing to add."
         case .noScan: RoomCleanUpPanelState.noScanLine
