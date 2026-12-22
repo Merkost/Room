@@ -49,6 +49,51 @@ enum WorktreeBuildCheck {
         return newest > now.addingTimeInterval(-quiet) ? .written(newest) : nil
     }
 
+    /// Why the folder can't move now, or nil. Everything the scan learned is asked again: the worktree, what Git
+    /// ignores in it, what proves the folder, who is using the worktree and what the folder holds.
+    static func problem(_ url: URL, worktree: WorktreeOrigin, home: URL, environment: [String: String],
+                        now: Date) async -> String? {
+        let unchecked = "Room could not check this folder, so it stays."
+        let changed = "It no longer looks like build output, so it stays."
+        // As Git writes paths, through no /var alias.
+        let home = home.roomLexicallyNormalized.roomWithoutSystemAliases
+        let tree = worktree.tree
+        let above = tree.pathComponents, parts = url.pathComponents
+        // A ".." would let the path say one folder and reach another.
+        guard tree.path == tree.roomLexicallyNormalized.path, url.path == url.roomLexicallyNormalized.path,
+              parts.count > above.count, parts.starts(with: above),
+              WorktreePlaces.holds(tree, repository: worktree.repository, home: home, environment: environment),
+              let linked = LinkedWorktree(tree, home: home),
+              linked.repository.path == worktree.repository.path else { return changed }
+        let name = parts.dropFirst(above.count).joined(separator: "/")
+        guard let ignored = await WorktreeGit.ignoredFolders(in: linked) else { return unchecked }
+        return await DeveloperProjectScanner.offPool { stop -> String? in
+            guard proved(in: linked.tree, ignored: ignored).contains(where: { $0.name == name }) else { return changed }
+            let inUse = "Something is using it now, so it stays."
+            func look() -> CopyShareActivity? {
+                CopyShareActivity(stop: stop, tracking: [linked.tree], scope: .otherApps)
+            }
+            guard let before = look() else { return unchecked }
+            if before.isUsed(linked.tree) { return inUse }
+            let limits = DeveloperProjectScanner.Limits()
+            let size = DeveloperProjectScanner.measure(url, maximumEntries: limits.maximumEntriesPerFolder,
+                                                       deadline: Date().addingTimeInterval(limits.measureTime), stop: stop)
+            // The walk can take a while, and someone may have started working meanwhile.
+            if before.expired {
+                guard let after = look() else { return unchecked }
+                if after.isUsed(linked.tree) { return inUse }
+            }
+            return switch hold(size, inUse: false, now: now) {
+            case nil: nil
+            case .inUse: inUse
+            case .written: "Something wrote to it in the last hour, so it stays."
+            case .checkout: "It holds a Git checkout, so it stays."
+            case .archive: "It holds an Xcode archive, so it stays."
+            case .unread: unchecked
+            }
+        }
+    }
+
     private static func isInside<Value>(_ name: String, of folders: [String: Value]) -> Bool {
         var path = name
         while let slash = path.lastIndex(of: "/") {

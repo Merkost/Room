@@ -147,7 +147,7 @@ public enum WorktreeBuildScanner {
             proved.append((found, builds))
         }
         guard !proved.isEmpty else { return [] }
-        // Room's own scans open folders in worktrees, so its own process doesn't count.
+        // Room's own scans open folders in worktrees, so its own open files don't count.
         let activity = CopyShareActivity(stop: stop, tracking: Set(proved.map(\.found.worktree.tree)), scope: .otherApps)
         if stop.isStopped { return [] }
         return proved.map {

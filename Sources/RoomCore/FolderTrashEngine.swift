@@ -95,6 +95,17 @@ public nonisolated struct FolderTrashStamp: Codable, Equatable, Sendable {
     }
 }
 
+/// The worktree a build folder is in, as the scan saw it. The move asks everything about it again.
+package struct WorktreeOrigin: Equatable, Sendable {
+    package let tree: URL
+    package let repository: URL
+
+    package init(tree: URL, repository: URL) {
+        self.tree = tree
+        self.repository = repository
+    }
+}
+
 /// One item chosen on the Disk Map, with the identity Room saw when the review opened.
 public struct FolderTrashRequest: Equatable, Sendable {
     public let url: URL
@@ -112,6 +123,8 @@ public struct FolderTrashRequest: Equatable, Sendable {
     package var scannedIdentity: FileIdentity?
     package var chosenCategory: FolderCategory?
     package var copyKeeper: ExactCopyFile?
+    /// Set for a build folder in a linked worktree. Such a request has checks of its own and passes no others.
+    package var worktree: WorktreeOrigin?
 
     public init(url: URL, bytes: Int64, device: UInt64, inode: UInt64, project: URL? = nil,
                 accepted: Set<FolderCaution> = [], offer: FolderOffer? = nil, expectedStamp: FolderTrashStamp? = nil) {
@@ -177,11 +190,15 @@ public actor FolderTrashEngine {
     private let trash: @Sendable (URL) throws -> URL
     private let usesSystemTrash: Bool
     private let now: @Sendable () -> Date
+    /// Says where tools keep their worktrees.
+    private let environment: [String: String]
     private static let session = RoomReceiptSession<FolderTrashReceipt>()
 
     public init(home: URL = FileManager.default.homeDirectoryForCurrentUser, directory: URL, records: URL? = nil,
-                trash: (@Sendable (URL) throws -> URL)? = nil, now: @escaping @Sendable () -> Date = Date.init) {
+                trash: (@Sendable (URL) throws -> URL)? = nil, now: @escaping @Sendable () -> Date = Date.init,
+                environment: [String: String] = ProcessInfo.processInfo.environment) {
         self.now = now
+        self.environment = environment
         self.home = home.standardizedFileURL.resolvingSymlinksInPath()
         self.directory = directory
         self.records = (records ?? directory).standardizedFileURL.resolvingSymlinksInPath()
@@ -509,7 +526,8 @@ public actor FolderTrashEngine {
 
     // MARK: Move and restore
 
-    public func move(_ requests: [FolderTrashRequest], origin: String? = nil) throws -> FolderTrashReceipt {
+    /// Suspends only while a worktree's build is checked, and the actor serves other calls meanwhile.
+    public func move(_ requests: [FolderTrashRequest], origin: String? = nil) async throws -> FolderTrashReceipt {
         var receipt = FolderTrashReceipt(id: UUID(), date: Date(), items: requests.map {
             FolderTrashItem(originalPath: $0.url.standardizedFileURL.path, trashPath: nil, bytes: $0.bytes,
                             device: $0.device, inode: $0.inode, status: .pending, message: nil)
@@ -544,7 +562,12 @@ public actor FolderTrashEngine {
             } else {
                 URL(fileURLWithPath: item.originalPath)
             }
-            if let problem = check(url, request) {
+            var refusal: String?
+            #if !ROOM_APP_STORE
+            if let worktree = request.worktree { refusal = await worktreeProblem(url, request, worktree) }
+            #endif
+            // No await from here to the Trash call, so what was just checked is what moves.
+            if let problem = refusal ?? check(url, request) {
                 receipt.items[index].status = .failed
                 receipt.items[index].message = problem
                 continue
@@ -824,7 +847,7 @@ public actor FolderTrashEngine {
     }
 
     private func check(_ url: URL, _ request: FolderTrashRequest) -> String? {
-        guard request.expectedStamp != nil else { return checkRequest(url, request) }
+        guard request.expectedStamp != nil, request.worktree == nil else { return checkRequest(url, request) }
         do {
             return try withoutDatalessMaterialization {
                 guard localSortMetadata(url, under: home) != nil else { return "Room could not check this, so it stays." }
@@ -834,6 +857,8 @@ public actor FolderTrashEngine {
     }
 
     private func checkRequest(_ url: URL, _ request: FolderTrashRequest) -> String? {
+        // The rules below are for projects and the Disk Map. A worktree's build never reaches them.
+        if request.worktree != nil { return checkWorktreeFolder(url, request) }
         let resolved = url.standardizedFileURL
         if let keeper = request.copyKeeper {
             guard request.project == nil, Self.protection(for: resolved, home: home) == nil,
@@ -895,6 +920,34 @@ public actor FolderTrashEngine {
             return "A copy changed or is missing. Scan again."
         }
         return nil
+    }
+
+    #if !ROOM_APP_STORE
+    /// Everything that takes a while: the worktree, Git, the running processes and the folder's contents.
+    private func worktreeProblem(_ url: URL, _ request: FolderTrashRequest, _ worktree: WorktreeOrigin) async -> String? {
+        guard request.project == nil, request.offer == nil, request.expectedStamp == nil,
+              request.scannedIdentity == nil, request.copyKeeper == nil else {
+            return "Room could not check this folder, so it stays."
+        }
+        // The request's own path: `url` may have had a ".." resolved away.
+        return await WorktreeBuildCheck.problem(request.url, worktree: worktree, home: home,
+                                                environment: environment, now: now())
+    }
+    #endif
+
+    /// The last look at a worktree's build: still no link on the way, still the folder that was reviewed.
+    private func checkWorktreeFolder(_ url: URL, _ request: FolderTrashRequest) -> String? {
+        #if ROOM_APP_STORE
+        return "Room could not check this folder, so it stays."
+        #else
+        let descriptor = open(url.roomWithoutSystemAliases.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
+        guard descriptor >= 0 else { return "Room could not check this folder, so it stays." }
+        defer { close(descriptor) }
+        guard let now = Self.identity(of: url) else { return "Room could not check this folder, so it stays." }
+        guard now.device == request.device, now.inode == request.inode else { return "The folder changed since the review. It stays." }
+        guard !directory.standardizedFileURL.path.hasPrefix(url.path + "/") else { return "Room keeps its own records here." }
+        return nil
+        #endif
     }
 
     /// Looks inside again, the same way the check did: a repository or a document may have arrived since.

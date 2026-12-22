@@ -64,7 +64,7 @@ struct CopyShareActivity {
         // PROC_PIDPATHINFO_MAXSIZE, which Swift doesn't import.
         var program = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
         let stride = MemoryLayout<proc_fdinfo>.stride
-        for pid in pids where pid > 0 && (scope != .otherApps || pid != getpid()) {
+        for pid in pids where pid > 0 {
             guard !stop.isStopped else { return nil }
             if !watched.isEmpty {
                 var paths = proc_vnodepathinfo()
@@ -75,6 +75,9 @@ struct CopyShareActivity {
                 let written = proc_pidpath(pid, &program, UInt32(program.count))
                 if written > 0 { observe(String(decoding: program.prefix(Int(written)), as: UTF8.self)) }
             }
+            // Room's own open files are its scans and previews. The program it runs from and its folder count,
+            // so that a build of Room kept in a worktree is never moved from under it.
+            if scope == .otherApps && pid == getpid() { continue }
             let length = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
             // macOS hides protected processes. The per-file locks and final identity
             // and byte comparisons apply even to files absent from this snapshot.
