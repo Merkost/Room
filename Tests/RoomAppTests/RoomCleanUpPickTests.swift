@@ -168,6 +168,9 @@ final class PickWorld {
     var holdsDependencies: Bool {
         cleanUp.holdsDependencies(cache: cache, developer: developer, folderTrash: trash, disk: disk, keeps: [], found: rows)
     }
+    func question(keeps: [RoomSortKeep] = []) -> RoomCleanUpModel.AddQuestion? {
+        cleanUp.addQuestion(cache: cache, developer: developer, folderTrash: trash, disk: disk, keeps: keeps, found: rows)
+    }
 
     func rescan() async throws {
         cache.scan()

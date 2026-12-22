@@ -376,12 +376,13 @@ extension RoomCleanUpModel {
                                           taken: tickedPaths(cache: cache, developer: developer, found: found))
     }
 
-    /// Everything the two answers above depend on. A view asks them again when this changes, and not on every redraw.
+    /// Everything the two answers above depend on; how large the amount is isn't part of it. A view asks them again when
+    /// this changes, and not on every redraw.
     func addQuestion(cache: RoomViewModel, developer: RoomDeveloperModel, folderTrash: RoomFolderTrashModel?,
                      disk: RoomVolumeCapacity?, keeps: [RoomSortKeep], found: [RoomFoundRow]) -> AddQuestion? {
-        guard let amount else { return nil }
+        guard amount != nil else { return nil }
         return AddQuestion(
-            amount: amount, device: disk?.device, moment: PickMoment(cache: cache, developer: developer), usedUp: usedUp,
+            device: disk?.device, moment: PickMoment(cache: cache, developer: developer), usedUp: usedUp,
             ticks: [cache.selection, cache.found.ticked, developer.buildSelection, ticked],
             ready: [cache.canEditSelection, developer.isScanning, folderTrash?.isMoving == true, developer.keepDependencies],
             buildsStopped: developer.buildFoldersState == .stopped, keptProjects: developer.keptDependencyProjects,
@@ -390,7 +391,6 @@ extension RoomCleanUpModel {
     }
 
     struct AddQuestion: Equatable {
-        fileprivate let amount: RoomSpaceAmount
         fileprivate let device: UInt64?
         fileprivate let moment: PickMoment
         fileprivate let usedUp: UsedUp?

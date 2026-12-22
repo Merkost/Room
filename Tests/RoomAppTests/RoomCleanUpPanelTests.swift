@@ -138,7 +138,8 @@ struct RoomCleanUpPanelTests {
     }
 
     @Test func theAppStoreEdition() {
-        let short = state(hundred, items: ticked, canAdd: false, help: [.bigFiles(0)])
+        let offered = State.offers(bigFiles: 0, share: 0, cloud: false, waiting: 0, store: true)
+        let short = state(hundred, items: ticked, canAdd: false, help: offered)
         #expect(short.pick == .nothingLeft && short.line == "12 GB short")
         #expect(short.help.map { $0.title(store: true) } == ["See large files on Disk Map ›"])
         #expect(state(hundred, items: ticked).pick == .ready)
@@ -226,10 +227,27 @@ struct RoomCleanUpPanelTests {
 
     @Test func undoAndTheLinksShowTogether() {
         let picked = state(hundred, items: ticked, canAdd: false, picked: true, help: links)
-        #expect(picked.pick == .undo && picked.line == "12 GB short" && picked.help.count == 3)
+        #expect(picked.undoes && picked.pick == .nothingLeft && picked.line == "12 GB short" && picked.help.count == 3)
         // `picked` is the model's own answer. Without it nothing brings Undo back.
-        #expect(state(hundred, items: ticked, picked: false).pick == .ready)
-        #expect(state(hundred, items: [item("a", .caches, going: 40 * gb)], picked: true).pick == .undo)
+        #expect(!state(hundred, items: ticked, picked: false).undoes)
+        let enough = state(hundred, items: [item("a", .caches, going: 40 * gb)], picked: true)
+        #expect(enough.undoes && enough.pick == .nothingMissing)
+    }
+
+    @Test func aLargerAmountCanBePickedForAgain() {
+        // 24 GB covered the first amount. The next one needs 86.
+        let more = state(RoomSpaceAmount(wanted: 150 * gb), items: ticked, canAdd: true, picked: true)
+        #expect(more.pick == .ready && more.undoes, "the first pick can still be taken back")
+        #expect(state(RoomSpaceAmount(wanted: 150 * gb), items: ticked, picked: true, hide: masked).undoes == false)
+    }
+
+    @Test func everyFigureInThePanelIsCutTheSameWay() {
+        #expect(State.size(9_160_000_000) == "9.1 GB" && State.size(3_360_000_000) == "3.3 GB")
+        let items = [item("caches", .caches, going: 9_160_000_000), item("builds", .builds, going: 3_360_000_000)]
+        #expect(state(hundred, items: items).middle == .chosen(12_400_000_000, of: 36 * gb))
+        let waits = state(hundred, items: [], waiting: 27_960_000_000, canAdd: false)
+        #expect(waits.middle == .inTrash(27_900_000_000) && waits.spoken == "27.9 GB in Trash" && waits.line == "8.1 GB short")
+        #expect(state(nil, items: [], waiting: 950_000_000).middle == .inTrash(950_000_000), "under a gigabyte nothing is cut")
     }
 
     @Test func reachingItSaysWhatIsFree() {
@@ -249,6 +267,9 @@ struct RoomCleanUpPanelTests {
         #expect((links + [.trash(4 * gb)]).map { $0.title(store: false) } == [
             "Go through 14 big files ›", "Share space, up to 6 GB ›", "See iCloud downloads ›", "4 GB is waiting in Trash ›"])
         #expect(State.Help.bigFiles(1).title(store: false) == "Go through 1 big file ›")
+        #expect(State.offers(bigFiles: 14, share: 6 * gb, cloud: true, waiting: 4 * gb, store: false) == links + [.trash(4 * gb)])
+        #expect(State.offers(bigFiles: 0, share: 0, cloud: false, waiting: 0, store: false).isEmpty)
+        #expect(State.offers(bigFiles: nil, share: 0, cloud: false, waiting: 0, store: true).isEmpty)
     }
 
     @Test func theStoreEditionPointsToDiskMap() {
@@ -312,6 +333,80 @@ struct RoomCleanUpPanelTests {
     }
 }
 
+/// The amount field: what each way into and out of it leaves behind.
+struct RoomAmountDraftTests {
+    private let gb: Int64 = 1_000_000_000, capacity: Int64 = 494_384_795_648
+
+    private func typing(_ text: String, from amount: Int64?) -> RoomAmountDraft {
+        var draft = RoomAmountDraft()
+        draft.amountChanged(to: amount)
+        draft.begin(amount)
+        draft.text = text
+        return draft
+    }
+
+    @Test func typingIsFollowed() {
+        var draft = typing("100", from: nil)
+        #expect(draft.follow(nil, capacityBytes: capacity) == 100 * gb)
+        // The amount comes back from the model while more is typed. It leaves the text alone.
+        draft.text = "1005"
+        draft.amountChanged(to: 100 * gb)
+        #expect(draft.text == "1005")
+        draft.text = "120.5"
+        #expect(draft.follow(100 * gb, capacityBytes: capacity) == 121 * gb && draft.text == "120.5")
+        #expect(draft.end(121 * gb, capacityBytes: capacity) == 121 * gb && draft.text == "121")
+        draft.begin(121 * gb)
+        draft.text = "0"
+        #expect(draft.follow(121 * gb, capacityBytes: capacity) == nil)
+    }
+
+    @Test func leavingTakesWhatIsInTheField() {
+        var typed = typing("2 TB", from: 100 * gb)
+        #expect(typed.end(100 * gb, capacityBytes: capacity) == 494 * gb && typed.text == "494")
+        var erased = typing(" ", from: 100 * gb)
+        #expect(erased.end(100 * gb, capacityBytes: capacity) == nil && erased.text.isEmpty)
+        var nonsense = typing("a lot", from: 100 * gb)
+        #expect(nonsense.end(100 * gb, capacityBytes: capacity) == 100 * gb && nonsense.text == "100")
+        // Left once, it has nothing more to say.
+        #expect(erased.end(80 * gb, capacityBytes: capacity) == 80 * gb)
+    }
+
+    @Test func escapeGoesBack() {
+        var draft = typing("300", from: 100 * gb)
+        _ = draft.follow(100 * gb, capacityBytes: capacity)
+        #expect(draft.revert() == 100 * gb && draft.text == "100" && !draft.isTyping)
+        var empty = typing("300", from: nil)
+        #expect(empty.revert() == nil && empty.text.isEmpty)
+    }
+
+    @Test func anAmountReachedWithTheCursorInTheFieldStaysForgotten() {
+        var draft = typing("100", from: nil)
+        _ = draft.follow(nil, capacityBytes: capacity)
+        draft.amountChanged(to: 100 * gb)
+        draft.amountChanged(to: nil)
+        #expect(draft.text.isEmpty)
+        var escaped = draft
+        #expect(escaped.revert() == nil)
+        #expect(draft.end(nil, capacityBytes: capacity) == nil)
+        // A link's amount wins over a half-typed one.
+        var linked = typing("3", from: 100 * gb)
+        linked.amountChanged(to: 250 * gb)
+        #expect(linked.text == "250" && linked.end(250 * gb, capacityBytes: capacity) == 250 * gb)
+    }
+
+    @Test func theStepsGoFromWhatIsShown() {
+        #expect(typing("100", from: nil).stepped(nil, up: true, capacityBytes: capacity) == 110 * gb)
+        #expect(typing("a lot", from: 50 * gb).stepped(50 * gb, up: false, capacityBytes: capacity) == 40 * gb)
+        #expect(RoomAmountDraft().stepped(nil, up: true, capacityBytes: capacity) == 10 * gb)
+    }
+
+    @Test func nothingIsPickedForAnAmountNobodySees() {
+        #expect(!typing("", from: 100 * gb).isAmount && !typing("a lot", from: 100 * gb).isAmount)
+        #expect(typing("90", from: 100 * gb).isAmount)
+        #expect(RoomAmountDraft().isAmount, "the field isn't in use")
+    }
+}
+
 /// The same panel over a checked home in a temporary folder.
 @MainActor
 struct RoomCleanUpPanelWorldTests {
@@ -356,6 +451,42 @@ struct RoomCleanUpPanelWorldTests {
         #expect(!world.holdsDependencies)
         #expect(world.canAdd, "the project may go again")
         #endif
+    }
+
+    @Test func aNewScanKeepsTheAmount() async throws {
+        let world = try await PickWorld()
+        defer { world.remove() }
+        world.wantMuch()
+        let amount = try #require(world.cleanUp.amount)
+        await world.pick()
+        world.cache.debugInstall(await world.engine.scan())
+        #expect(world.cleanUp.amount == amount && !world.canUndo)
+    }
+
+    /// The view asks again only when this changes, so each of these must change it.
+    @Test func whateverChangesTheAnswerChangesTheQuestion() async throws {
+        let world = try await PickWorld()
+        defer { world.remove() }
+        #expect(world.question() == nil, "without an amount there is nothing to ask")
+        world.wantMuch()
+        var last = try #require(world.question())
+        let kept = RoomSortItem(url: world.installer, bytes: gb, changedAt: .distantPast, fileCount: 1, kind: .documents,
+                                installer: true, stamp: .init(device: 1, inode: 2, modifiedAt: .init(seconds: 100),
+                                                              changedAt: .init(seconds: 100), isDirectory: false))
+        func changed(_ what: String, _ change: () async throws -> Void) async throws {
+            #expect(world.question() == last, "nothing changed before: \(what)")
+            try await change()
+            let next = try #require(world.question())
+            #expect(next != last, "\(what)")
+            last = next
+        }
+        // How large the amount is changes nothing.
+        world.cleanUp.setAmount(60 * gb, disk: world.disk)
+        try await changed("a tick") { world.cache.toggleSelection(id: "go") }
+        try await changed("Keep dependencies") { world.developer.keepDependencies.toggle() }
+        try await changed("a new scan") { world.cache.debugInstall(await world.engine.scan()) }
+        try await changed("a pick") { await world.pick() }
+        #expect(world.question(keeps: [.init(kept, keptAt: .now)]) != last)
     }
 
     enum Change: CaseIterable { case tick, otherAmount, newScan, move }

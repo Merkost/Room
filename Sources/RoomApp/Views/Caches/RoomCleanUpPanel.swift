@@ -3,8 +3,8 @@ import SwiftUI
 
 /// What the panel beside Clean Up's list says and offers. Pure, so each case is tested without a window.
 nonisolated struct RoomCleanUpPanelState: Equatable, Sendable {
-    /// What the main button and its neighbour do. Only `ready` lets Room pick, and `undo` puts Undo where Clear is.
-    enum Pick: Equatable, Sendable { case ready, undo, noScan, nothingMissing, nothingLeft, hidden }
+    /// What the main button does. Only `ready` lets Room pick.
+    enum Pick: Equatable, Sendable { case ready, noScan, nothingMissing, nothingLeft, hidden }
 
     /// What else could help. One with nothing in it isn't passed.
     enum Help: Equatable, Sendable {
@@ -29,6 +29,8 @@ nonisolated struct RoomCleanUpPanelState: Equatable, Sendable {
 
     let middle: Middle
     let pick: Pick
+    /// Undo stands where Clear is. Room may still have more to add, when the amount went up after the pick.
+    let undoes: Bool
     let help: [Help]
     /// "8 GB short", "You have 100 GB free" or "You have 142 GB free, that’s enough".
     let line: String?
@@ -55,8 +57,8 @@ nonisolated struct RoomCleanUpPanelState: Equatable, Sendable {
         waitsInTrash = places == 0 && waiting > 0
         opensTrash = waitsInTrash && !dockOpensTrash
 
+        undoes = picked && !hidden
         pick = if hidden { .hidden }
-            else if picked { .undo }
             else if !isMissing { .nothingMissing }
             else if !hasScan { .noScan }
             else { canAdd ? .ready : .nothingLeft }
@@ -67,8 +69,8 @@ nonisolated struct RoomCleanUpPanelState: Equatable, Sendable {
         }
 
         if waitsInTrash {
-            middle = .inTrash(waiting)
-            spoken = "\(RoomFormat.tenths(waiting)) in Trash"
+            middle = .inTrash(Self.shown(waiting))
+            spoken = "\(Self.size(waiting)) in Trash"
         } else if let figures {
             middle = .chosen(figures.chosen, of: figures.needed)
             spoken = figures.spoken
@@ -129,10 +131,10 @@ nonisolated struct RoomCleanUpPanelState: Equatable, Sendable {
 
     private static let tenth: Int64 = 100_000_000
 
-    /// Never more than there is.
-    private static func size(_ bytes: Int64) -> String {
-        RoomFormat.tenths(bytes >= 1_000_000_000 ? bytes - bytes % tenth : bytes)
-    }
+    /// Never more than there is. Everything in the panel is cut the same way, so its figures add up.
+    private static func shown(_ bytes: Int64) -> Int64 { bytes >= 1_000_000_000 ? bytes - bytes % tenth : bytes }
+
+    static func size(_ bytes: Int64) -> String { RoomFormat.tenths(shown(bytes)) }
 }
 
 nonisolated extension RoomCleanUpPanelState {
@@ -147,6 +149,17 @@ nonisolated extension RoomCleanUpPanelState {
     /// The person's big files and old installers on this disk that can be ticked and aren't.
     static func bigFiles(_ items: [RoomCleanUpItem], on disk: RoomVolumeCapacity?) -> Int {
         items.count { $0.part == .untouched && $0.tickable && !$0.isTicked && disk?.includes(device: $0.scannedDevice) == true }
+    }
+
+    /// What could help from outside Clean Up's list. `bigFiles` is nil where nothing leads to them. The App Store edition
+    /// shows them on the Disk Map without counting them first.
+    static func offers(bigFiles: Int?, share: Int64, cloud: Bool, waiting: Int64, store: Bool = isStore) -> [Help] {
+        var help: [Help] = []
+        if let bigFiles, bigFiles > 0 || store { help.append(.bigFiles(bigFiles)) }
+        if share > 0 { help.append(.share(share)) }
+        if cloud { help.append(.cloud) }
+        if waiting > 0 { help.append(.trash(waiting)) }
+        return help
     }
 
     /// The one move Put Back can take back. With several, or one that can't go back as it is, History has the answer.
@@ -226,9 +239,7 @@ struct RoomCleanUpPanel: View {
     @FocusState private var typing: Bool
     /// The field is open without an amount in it.
     @State private var asks = false
-    @State private var draft = ""
-    /// What Escape goes back to.
-    @State private var before: Int64?
+    @State private var draft = RoomAmountDraft()
     /// The height of everything but the ring.
     @State private var besides: CGFloat = 0
 
@@ -254,19 +265,17 @@ struct RoomCleanUpPanel: View {
             .roomScrollFade()
         }
         .animation(motion.animation(RoomTokens.Motion.ui), value: showsField)
-        .onChange(of: amount, initial: true) { _, amount in
-            if !typing { draft = text(amount) }
-        }
+        .onChange(of: amount, initial: true) { _, amount in draft.amountChanged(to: amount?.wanted) }
         .onChange(of: typing) { _, typing in typing ? begin() : end() }
         .onChange(of: hide.masksNow) { _, masked in if masked { typing = false; asks = false } }
         .onChange(of: isPicking) { was, picking in
             guard was, !picking, let said = state.line ?? state.spoken else { return }
             AccessibilityNotification.Announcement(said).post()
         }
-        .task(id: draft) {
+        .task(id: draft.text) {
             guard typing else { return }
             do { try await Task.sleep(for: RoomTokens.CleanUp.typingPause) } catch { return }
-            follow()
+            set(draft.follow(amount?.wanted, capacityBytes: capacityBytes))
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("RoomCleanUpPanel")
@@ -282,9 +291,9 @@ struct RoomCleanUpPanel: View {
             HStack(spacing: RoomTokens.Space.row) {
                 HStack(spacing: 0) {
                     if hide.masksNow {
-                        RoomMaskable("\(text(amount)) GB")
+                        RoomMaskable("\(RoomAmountDraft.text(amount?.wanted)) GB")
                     } else {
-                        RoomAmountEditor(draft: $draft, highest: highest, label: "Free space you need in gigabytes",
+                        RoomAmountEditor(draft: $draft.text, highest: highest, label: "Free space you need in gigabytes",
                                          unitFont: RoomTokens.Screen2.listValue)
                             .textFieldStyle(.plain)
                             .focused($typing)
@@ -318,11 +327,11 @@ struct RoomCleanUpPanel: View {
     }
 
     private func step(up: Bool) -> some View {
-        let next = RoomCleanUpPanelState.stepped(amount?.wanted ?? 0, up: up, capacityBytes: capacityBytes)
+        let next = draft.stepped(amount?.wanted, up: up, capacityBytes: capacityBytes)
         return Button {
             guard let next else { return }
-            draft = text(RoomSpaceAmount(wanted: next))
-            act.setAmount(next)
+            draft.show(next)
+            set(next)
         } label: {
             Image(systemName: up ? "plus" : "minus")
                 .font(RoomTokens.Typography.bodyStrong)
@@ -341,44 +350,30 @@ struct RoomCleanUpPanel: View {
         Int(RoomCleanUpPanelState.highest(capacityBytes: capacityBytes) / RoomGoalRulerBridge.bytesPerGB)
     }
 
-    private func text(_ amount: RoomSpaceAmount?) -> String {
-        amount.map { RoomGoalRulerBridge.gb($0.wanted).formatted(.number.grouping(.never).precision(.fractionLength(0...1))) } ?? ""
+    private func set(_ next: Int64?) {
+        if next != amount?.wanted { act.setAmount(next) }
     }
 
     private func begin() {
         asks = true
-        before = amount?.wanted
+        draft.begin(amount?.wanted)
     }
 
-    /// Leaving the field takes what is in it. Left empty it holds no amount, and anything else goes back to what it was.
     private func end() {
         asks = false
-        if draft.trimmingCharacters(in: .whitespaces).isEmpty {
-            if amount != nil { act.setAmount(nil) }
-        } else if let bytes = RoomCleanUpPanelState.typed(draft, capacityBytes: capacityBytes) {
-            follow()
-            draft = bytes > 0 ? text(RoomSpaceAmount(wanted: bytes)) : ""
-        } else {
-            draft = text(amount)
-        }
-    }
-
-    private func follow() {
-        guard draft != text(amount), let bytes = RoomCleanUpPanelState.typed(draft, capacityBytes: capacityBytes),
-              bytes != amount?.wanted ?? 0 else { return }
-        act.setAmount(bytes)
+        set(draft.end(amount?.wanted, capacityBytes: capacityBytes))
+        typing = false
     }
 
     private func revert() {
-        draft = text(before.map(RoomSpaceAmount.init(wanted:)))
-        if amount?.wanted != before { act.setAmount(before) }
+        set(draft.revert())
         typing = false
     }
 
     private func clear() {
         asks = false
-        draft = ""
-        act.setAmount(nil)
+        draft = RoomAmountDraft()
+        set(nil)
         typing = false
     }
 
@@ -481,16 +476,16 @@ struct RoomCleanUpPanel: View {
             }
             HStack {
                 Button("Pick for me") {
-                    follow()
+                    end()
                     act.pick()
                 }
                 .roomQuiet()
-                .disabled(state.pick != .ready || isPicking || isBusy)
+                .disabled(state.pick != .ready || !draft.isAmount || isPicking || isBusy)
                 .help(pickTip)
                 .accessibilityHint(pickTip)
                 .accessibilityIdentifier("RoomCleanUpPick")
                 Spacer(minLength: RoomTokens.Space.row)
-                if state.pick == .undo {
+                if state.undoes {
                     Button("Undo", action: act.undo)
                         .roomLink(accent)
                         .help("Unticks what Room just picked.")
@@ -513,7 +508,7 @@ struct RoomCleanUpPanel: View {
     private var pickTip: String {
         switch state.pick {
         case .ready: "Ticks what Room suggests until there’s enough. You review before anything moves."
-        case .undo, .nothingMissing: "There’s nothing to add."
+        case .nothingMissing: "There’s nothing to add."
         case .noScan: RoomCleanUpPanelState.noScanLine
         case .nothingLeft: "Room has nothing left to add."
         case .hidden: "Show sizes to let Room pick."

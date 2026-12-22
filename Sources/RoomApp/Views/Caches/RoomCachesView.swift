@@ -96,7 +96,7 @@ struct RoomCachesView: View {
     @State private var pointer = RoomCleanUpPointer()
     @State private var cloud = RoomCloudSearch()
     /// Whether Room could tick more, and whether Keep dependencies holds some of it back.
-    @State private var additions = (canAdd: false, held: false)
+    @State private var additions = (canAdd: true, held: false)
     private struct MixedReview: Identifiable {
         let folders: RoomFolderTrashModel.Review
         let caches: RoomCleanupReview.CacheSnapshot?
@@ -205,9 +205,9 @@ struct RoomCachesView: View {
         }
         .roomDock(dockMain(items), side: dockSide(items))
         .onChange(of: question, initial: true) { _, question in
-            // Nothing can be ticked during a move. Until it ends the last answer stands, so the panel doesn’t say “short”.
-            guard question == nil || !model.isWorking else { return }
-            additions = question == nil ? (false, false) : askAdditions(groups.flatMap(\.rows))
+            // While nothing can be ticked, as during a move, the last answer stands, so the panel doesn’t say “short”.
+            guard question == nil || model.canEditSelection else { return }
+            additions = question == nil ? (true, false) : askAdditions(groups.flatMap(\.rows))
         }
         .onChange(of: report) { find.close() }
         .onDisappear { find.close() }
@@ -292,13 +292,8 @@ struct RoomCachesView: View {
     }
 
     private func help(_ items: [RoomCleanUpItem], waiting: Int64) -> [RoomCleanUpPanelState.Help] {
-        var help: [RoomCleanUpPanelState.Help] = []
-        let files = RoomCleanUpPanelState.bigFiles(items, on: disk)
-        if doors.bigFiles != nil, files > 0 || RoomCleanUpPanelState.isStore { help.append(.bigFiles(files)) }
-        if let share = doors.share, share.bytes > 0 { help.append(.share(share.bytes)) }
-        if cloud.offer != nil { help.append(.cloud) }
-        if waiting > 0 { help.append(.trash(waiting)) }
-        return help
+        RoomCleanUpPanelState.offers(bigFiles: doors.bigFiles == nil ? nil : RoomCleanUpPanelState.bigFiles(items, on: disk),
+                                     share: doors.share?.bytes ?? 0, cloud: cloud.offer != nil, waiting: waiting)
     }
 
     private func follow(_ help: RoomCleanUpPanelState.Help) {

@@ -215,7 +215,7 @@ struct RoomCleanUpLegend: View {
                             .frame(width: RoomTokens.CleanUp.legendDot, height: RoomTokens.CleanUp.legendDot)
                         Text(group.part.title).font(RoomTokens.Typography.bodyStrong)
                         Spacer(minLength: 0)
-                        RoomMaskable(tenths ? RoomFormat.tenths(group.bytes) : RoomFormat.gb(group.bytes))
+                        RoomMaskable(tenths ? RoomCleanUpPanelState.size(group.bytes) : RoomFormat.gb(group.bytes))
                             .font(RoomTokens.Screen2.listValue)
                         if !hide.masksNow {
                             Image(systemName: "chevron.right").font(RoomTokens.Typography.micro)
