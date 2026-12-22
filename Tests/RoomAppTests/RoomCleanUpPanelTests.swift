@@ -513,7 +513,11 @@ struct RoomCleanUpPanelWorldTests {
         switch change {
         case .tick: world.cache.toggleSelection(id: "go")
         case .otherAmount: world.cleanUp.setAmount(40 * gb, disk: world.disk)
-        case .newScan: world.cache.debugInstall(await world.engine.scan()); world.untickAll()
+        case .newScan:
+            // A scan sees open tools itself, so theirs can go only once they are closed.
+            world.search.running.withLock { $0 = [] }
+            world.cache.debugInstall(await world.engine.scan())
+            world.untickAll()
         case .move: world.cleanUp.forgetPick()
         }
         #expect(world.canAdd)
