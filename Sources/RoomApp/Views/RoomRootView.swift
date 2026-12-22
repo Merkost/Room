@@ -175,7 +175,7 @@ struct RoomRootView: View {
                                        unreadable: model.scanIssues.count),
          .developer: RoomRowSignals.developer(isScanning: developer.isScanning,
                                               progress: RoomDeveloperWords.progress(developer.progress, hidden: hide.masksNow),
-                                              totalBytes: developer.headline.total,
+                                              totalBytes: developer.headlineBytes,
                                               projects: developer.report?.projects.count ?? 0,
                                               error: developer.errorMessage),
          .disk: RoomRowSignals.diskMap(isScanning: insights.isScanningDisk,
@@ -659,7 +659,7 @@ struct RoomRootView: View {
                 RoomCachesView(model: model, review: openCacheReview,
                     inspect: { sheet = .source($0) }, showHidden: { sheet = .protectedSources },
                     restore: restoreFromCaches,
-                    agentWorktreeBytes: heavyAgentWorktreeBytes, reviewWorktrees: reviewAgentWorktrees,
+                    agentWorktreeLine: agentWorktreeLine, reviewWorktrees: reviewAgentWorktrees,
                     cleanUp: cleanUp, developer: developer, insights: insights,
                     folderTrash: RoomFolderTrashModel.isAvailable ? folderTrash : nil,
                     copiesTrash: RoomFolderTrashModel.movesPicked ? folderTrash : nil, check: checkCleanUp,
@@ -739,13 +739,16 @@ struct RoomRootView: View {
         }
     }
 
-    /// Heavy agent worktrees for the Clean Up line; Store has no Worktrees view, so no line.
-    private var heavyAgentWorktreeBytes: Int64? {
+    /// Clean Up's line about agent worktrees; Store has no Worktrees view, so no line.
+    private var agentWorktreeLine: String? {
         #if ROOM_APP_STORE
         nil
         #else
-        RoomAgentWorktreeHint.suggestedBytes(scanned: RoomAgentWorktreeHint.scannedBytes(agentWork.report),
-            measured: RoomAgentWorktreeHint.measuredBytes(model.protectedSources.map { ($0.id, $0.bytes) }))
+        RoomAgentWorktreeHint.line(
+            builds: developer.worktreeScan.map { RoomWorktreeBuildRows.buildBytes($0) },
+            total: RoomAgentWorktreeHint.total(scanned: RoomAgentWorktreeHint.scannedBytes(agentWork.report),
+                measured: RoomAgentWorktreeHint.measuredBytes(model.protectedSources.map { ($0.id, $0.bytes) })),
+            hidden: hide.masksNow)
         #endif
     }
 
@@ -754,7 +757,7 @@ struct RoomRootView: View {
         nil
         #else
         {
-            developer.showingWorktrees = true
+            developer.openWorktrees()
             navigation.select(.screen(.developer), origin: .controlActivation)
         }
         #endif

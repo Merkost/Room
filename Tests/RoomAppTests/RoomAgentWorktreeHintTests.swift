@@ -5,15 +5,25 @@ import Testing
 
 @MainActor
 struct RoomAgentWorktreeHintTests {
-    @Test func thresholdIsFiveGigabytes() {
-        #expect(RoomAgentWorktreeHint.heavyBytes == 5_000_000_000)
-        #expect(RoomAgentWorktreeHint.suggestedBytes(scanned: nil, measured: 4_999_999_999) == nil)
-        #expect(RoomAgentWorktreeHint.suggestedBytes(scanned: nil, measured: 5_000_000_000) == 5_000_000_000)
+    @Test func aScanWinsOverTheCachesMeasurement() {
+        #expect(RoomAgentWorktreeHint.total(scanned: nil, measured: 7) == 7)
+        #expect(RoomAgentWorktreeHint.total(scanned: 1_000, measured: 12_000_000_000) == 1_000)
     }
 
-    @Test func scanWinsOverCachesMeasurement() {
-        #expect(RoomAgentWorktreeHint.suggestedBytes(scanned: 1_000, measured: 12_000_000_000) == nil)
-        #expect(RoomAgentWorktreeHint.suggestedBytes(scanned: 12_000_000_000, measured: 0) == 12_000_000_000)
+    @Test func knownBuildsSpeakFromFiveGigabytes() {
+        #expect(RoomAgentWorktreeHint.heavyBytes == 5_000_000_000)
+        #expect(line(builds: 12_000_000_000, total: 22_000_000_000) == "12 GB of builds in agent worktrees")
+        #expect(line(builds: 5_000_000_000, total: nil) == "5 GB of builds in agent worktrees")
+        // The list would have little to give, however much the worktrees hold.
+        #expect(line(builds: 4_999_999_999, total: 22_000_000_000) == nil)
+        #expect(line(builds: 0, total: 22_000_000_000) == nil)
+    }
+
+    @Test func untilTheBuildsAreKnownTheWholeSizeSpeaks() {
+        #expect(line(builds: nil, total: 22_000_000_000) == "Agent worktrees take 22 GB")
+        #expect(line(builds: nil, total: 5_000_000_000) == "Agent worktrees take 5 GB")
+        #expect(line(builds: nil, total: 4_999_999_999) == nil)
+        #expect(line(builds: nil, total: nil) == nil)
     }
 
     @Test func cachesMeasurementCountsOnlyAgentWorktreeFolders() {
@@ -35,10 +45,15 @@ struct RoomAgentWorktreeHintTests {
         #expect(RoomAgentWorktreeHint.scannedBytes(nil) == nil)
     }
 
-    @Test func copyIsOneLineAndHideMasksTheSize() {
-        #expect(RoomAgentWorktreeHint.line(bytes: 12_000_000_000, hidden: false) == "Agent worktrees take 12 GB")
-        let hidden = RoomAgentWorktreeHint.line(bytes: 12_000_000_000, hidden: true)
-        #expect(!hidden.contains { $0.isNumber })
+    @Test func hideMasksTheFigureInBothSentences() throws {
+        let builds = try #require(RoomAgentWorktreeHint.line(builds: 12_000_000_000, total: nil, hidden: true))
+        let total = try #require(RoomAgentWorktreeHint.line(builds: nil, total: 22_000_000_000, hidden: true))
+        #expect(builds.hasSuffix("of builds in agent worktrees") && total.hasPrefix("Agent worktrees take"))
+        #expect(!(builds + total).contains { $0.isNumber })
         #expect(RoomAgentWorktreeHint.actionTitle == "Review in Developer")
+    }
+
+    private func line(builds: Int64?, total: Int64?) -> String? {
+        RoomAgentWorktreeHint.line(builds: builds, total: total, hidden: false)
     }
 }

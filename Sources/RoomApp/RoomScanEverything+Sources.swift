@@ -54,7 +54,7 @@ extension RoomScanEverything {
         }, needsAccess: { !insights.hasRememberedHomeAccess })
     }
 
-    private static func developer(_ model: RoomDeveloperModel) -> Source {
+    static func developer(_ model: RoomDeveloperModel) -> Source {
         Source(unavailable: {
             model.isScanning || model.canScan ? nil : "Add a folder in Developer"
         }, start: model.scan, stop: model.stop, read: { _ in
@@ -66,7 +66,7 @@ extension RoomScanEverything {
             } else if model.scanParts.isEmpty {
                 figure = model.worktreesFigure ?? "Scanned"
             } else {
-                figure = RoomFormat.gb(model.headline.total)
+                figure = RoomFormat.gb(model.headlineBytes)
             }
             return Reading(
                 running: model.isScanning,

@@ -281,6 +281,29 @@ struct RoomDeveloperWorktreeBuildsTests {
         #expect(f.model.worktreeSelection.isEmpty, "nothing ticks while it reads")
     }
 
+    @Test func cleanUpsLinkScansOnlyWhenThereIsNoListYet() async throws {
+        let f = try WorktreeModelFixture()
+        defer { f.remove() }
+        f.answer([Made.tree("a", in: f.home, builds: [(".next", gb, nil)])])
+        f.model.openWorktrees()
+        #expect(f.model.requestedKind == .worktrees && f.model.isScanning)
+        try await f.wait { !f.model.isScanning }
+        #expect(f.model.worktreeScan != nil)
+        f.model.requestedKind = nil
+        f.model.openWorktrees()
+        #expect(f.model.requestedKind == .worktrees && !f.model.isScanning)
+    }
+
+    @Test func scanEverythingCountsWorktreesInDevelopersTotal() async throws {
+        let f = try WorktreeModelFixture()
+        defer { f.remove() }
+        f.answer([Made.tree("a", in: f.home, builds: [(".next", 3 * gb, nil)])])
+        try await f.scan()
+        let source = RoomScanEverything.developer(f.model)
+        #expect(!f.model.scanParts.isEmpty)
+        #expect(source.read(.distantPast).figure == RoomFormat.gb(3 * gb))
+    }
+
     @Test func aWorktreeMovedByTheSheetLeavesTheScan() async throws {
         let f = try WorktreeModelFixture()
         defer { f.remove() }

@@ -8,7 +8,7 @@ nonisolated enum RoomWorktreeBuildRows {
         /// The worktree's path.
         let id: String
         let name: String
-        let meta: String
+        var meta: String
         /// The whole worktree, its builds included.
         let bytes: Int64
         let movable: [WorktreeBuild], held: [(build: WorktreeBuild, reason: String)]
@@ -50,7 +50,7 @@ nonisolated enum RoomWorktreeBuildRows {
             }
             let quiet: [String?]
             if !movable.isEmpty {
-                quiet = ["\(RoomFormat.gb(RoomDeveloperPresentation.sum(movable.map(\.bytes)))) builds",
+                quiet = [builds(RoomFormat.gb(RoomDeveloperPresentation.sum(movable.map(\.bytes)))),
                          worktree.lastChanged.map { age($0, now: now) }, worktree.project]
             } else {
                 // The biggest build speaks for the row.
@@ -113,6 +113,36 @@ nonisolated enum RoomWorktreeBuildRows {
     private static func line(_ parts: [String?]) -> String {
         parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
+
+    /// The rows the filter leaves. It reads the name, the quiet line, the project and the branch.
+    static func matching(_ rows: (ready: [Row], none: [Row]), _ filter: String) -> (ready: [Row], none: [Row]) {
+        guard !filter.isEmpty else { return rows }
+        func matches(_ row: Row) -> Bool {
+            [row.name, row.meta, row.project, row.branch ?? ""].contains { $0.localizedStandardContains(filter) }
+        }
+        return (rows.ready.filter(matches), rows.none.filter(matches))
+    }
+
+    /// A ticked row whose size has to add up to the review's figure says it with that figure's decimal.
+    static func shown(_ row: Row, precise: Bool) -> Row {
+        guard precise, !row.movable.isEmpty else { return row }
+        let bytes = RoomDeveloperPresentation.sum(row.movable.map(\.bytes))
+        let whole = builds(RoomFormat.gb(bytes))
+        guard row.meta.hasPrefix(whole) else { return row }
+        var row = row
+        row.meta = builds(RoomFormat.precise(bytes)) + row.meta.dropFirst(whole.count)
+        return row
+    }
+
+    private static func builds(_ figure: String) -> String { "\(figure) builds" }
+
+    /// Whether keeping dependencies would change anything listed.
+    static func offersKeepDependencies(_ ready: [Row]) -> Bool {
+        ready.contains { row in (row.movable + row.held.map(\.build)).contains { !$0.content.canRebuildOffline } }
+    }
+
+    /// Why nothing in a row can be ticked: its biggest build speaks for it.
+    static func lockReason(_ row: Row) -> String? { row.movable.isEmpty ? row.held.first?.reason : nil }
 
     /// What the worktrees hold, each counted once.
     static func total(_ rows: (ready: [Row], none: [Row])) -> (bytes: Int64, partial: Bool) {

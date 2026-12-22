@@ -165,5 +165,66 @@ struct RoomWorktreeBuildRowsTests {
         let masked = RoomHideMask.display(row.meta, kind: row.metaMask, hide: RoomHideState(isOn: true))
         #expect(!masked.contains { $0.isLetter || $0.isNumber })
     }
+
+    @Test func theFilterReadsNameQuietLineProjectAndBranch() {
+        let found = rows([
+            Made.tree("fix-login", project: "shop", branch: "feature/oauth", builds: [(".next", gb, nil)]),
+            Made.tree("dark-mode", project: "notes", branch: "theme", builds: [(".next", gb, .inUse)]),
+            Made.tree("docs-pass", project: "atlas", branch: nil, other: gb),
+        ])
+        func names(_ filter: String) -> [String] {
+            let matching = RoomWorktreeBuildRows.matching(found, filter)
+            return (matching.ready + matching.none).map(\.name)
+        }
+        #expect(names("") == ["fix-login", "dark-mode", "docs-pass"])
+        #expect(names("LOGIN") == ["fix-login"])
+        #expect(names("in use") == ["dark-mode"])
+        #expect(names("atlas") == ["docs-pass"])
+        #expect(names("oauth") == ["fix-login"])
+        #expect(names("nothing like it").isEmpty)
+    }
+
+    @Test func aTickedRowSaysTheDecimalItsTotalNeeds() throws {
+        let found = rows([
+            Made.tree("a", builds: [("node_modules", 1_800_000_000, nil), (".next", 400_000_000, nil),
+                                    ("dist", gb, .inUse)]),
+            Made.tree("locked", builds: [(".next", gb + gb / 5, .inUse)]),
+        ])
+        let row = try #require(found.ready.first)
+        #expect(row.meta == "2 GB builds · yesterday · shop")
+        #expect(RoomWorktreeBuildRows.shown(row, precise: true).meta == "2.2 GB builds · yesterday · shop")
+        #expect(RoomWorktreeBuildRows.shown(row, precise: false) == row)
+        // A locked row holds no figure that adds up to anything.
+        let locked = try #require(found.ready.last)
+        #expect(RoomWorktreeBuildRows.shown(locked, precise: true) == locked)
+    }
+
+    @Test func keepingDependenciesIsOfferedWhenABuildMustBeDownloadedAgain() {
+        func offers(_ folder: String, _ hold: WorktreeBuildHold? = nil) -> Bool {
+            RoomWorktreeBuildRows.offersKeepDependencies(rows([Made.tree("a", builds: [(folder, gb, hold)])]).ready)
+        }
+        #expect(offers("node_modules"))
+        #expect(offers("node_modules", .inUse), "held now, but still listed")
+        #expect(!offers(".next"))
+        #expect(!RoomWorktreeBuildRows.offersKeepDependencies([]))
+    }
+
+    @Test func onlyALockedRowHasALockReason() throws {
+        let found = rows([Made.tree("part", builds: [(".next", gb, nil), ("dist", gb, .inUse)]),
+                          Made.tree("locked", builds: [(".next", gb, .written(now - 12 * 60))])])
+        #expect(RoomWorktreeBuildRows.lockReason(try #require(found.ready.first)) == nil)
+        #expect(RoomWorktreeBuildRows.lockReason(try #require(found.ready.last)) == "Written 12 minutes ago")
+    }
+
+    @Test func uncheckedWorktreesAreSaidBesideTheirListOrWhenTheyHaveNone() {
+        func said(_ unchecked: Int, _ shown: RoomDeveloperPage.Kind, listed: Bool) -> Bool {
+            RoomDeveloperWords.saysUnchecked(unchecked, shown: shown, listed: listed)
+        }
+        #expect(said(1, .worktrees, listed: true))
+        #expect(!said(1, .projects, listed: true))
+        #expect(said(1, .projects, listed: false), "with no Worktrees category it could not be seen")
+        #expect(!said(0, .worktrees, listed: true))
+        #expect(!said(0, .projects, listed: false))
+    }
 }
 #endif

@@ -71,12 +71,14 @@ The App Store edition is sandboxed. The direct edition, [downloaded from GitHub]
 | | Mac App Store | Direct (GitHub or source) |
 | --- | --- | --- |
 | What can move to Trash | Files and folders you tick on the Disk Map, copies you pick in Exact copies, and npm downloads older than 30 days that pass a local SHA-512 check. You approve the folder each one is in, for that review only. | Files or folders you tick on the Disk Map, a wider cache catalog and project build folders, each after a review. |
-| Developer | Reports sizes and leaves everything in place. | Also moves ticked build folders, reviews finished Git worktrees, and shows commands for tools that clean themselves (Room never runs them). |
+| Developer | Reports sizes and leaves everything in place. | Also moves ticked build folders, including the ones in agents' worktrees, reviews finished Git worktrees, and shows commands for tools that clean themselves (Room never runs them). |
 | Exact copies | Choose a keeper and select copies to move to Trash. You can also prefer a folder for this comparison. | Also share space between identical files on APFS. |
 | Memory | Monitoring and suggestions. | Also a review for quitting ticked apps and your own background tools normally. Room asks each to stop once and never forces it. |
 | Alerts | None. | Optional disk-filling, build readiness and weekly alerts. |
 | Access | Folders you choose. | Your home folder; Full Disk Access is optional. |
 | Updates | Through the App Store. | Room asks to check GitHub once a day, then offers each new release. Every update is signature-checked. |
+
+In the Direct edition, **Developer → Worktrees** lets you move build folders out of the Git worktrees coding agents make, and leaves the worktree and your code where they are. Room looks in `~/.codex/worktrees`, `~/.claude/worktrees`, `~/.t3/worktrees`, `~/.grok/worktrees` and `~/.worktrees`, where `CODEX_HOME` and `CLAUDE_CONFIG_DIR` point inside your home folder, and in `.claude/worktrees` and `.worktrees` inside the projects it finds. A folder is offered only when both are true: Git ignores it, and a project rule or a cache marker shows a tool made it. A folder that is in use, or was written in the last hour, waits. Nothing starts ticked.
 
 ## Keep every copy on less space
 

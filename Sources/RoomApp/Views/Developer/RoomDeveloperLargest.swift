@@ -39,6 +39,11 @@ nonisolated enum RoomDeveloperWords {
         return hidden ? "Review selected \(words)" : "Review \(words)"
     }
 
+    /// Said beside the Worktrees list; with no Worktrees category it could never be seen, so then beside any.
+    static func saysUnchecked(_ unchecked: Int, shown: RoomDeveloperPage.Kind, listed: Bool) -> Bool {
+        unchecked > 0 && (shown == .worktrees || !listed)
+    }
+
     /// The running scan's line, which names the project being measured.
     static func progress(_ progress: String, hidden: Bool) -> String {
         hidden && progress.hasPrefix("Measuring ") ? "Measuring build folders…" : progress

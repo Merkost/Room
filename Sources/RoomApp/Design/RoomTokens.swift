@@ -361,6 +361,8 @@ enum RoomTokens {
         /// A row's name column: its tick, icon, name and quiet line.
         static let nameColumnMin: CGFloat = 190
         static let nameColumnMax: CGFloat = 280
+        /// A worktree's quiet line says what would go, when it last changed and whose it is, so it may run further.
+        static let worktreeNameColumnMax: CGFloat = 440
         /// What a row keeps beside the name for its bar and size.
         static let besideName: CGFloat = 182
         /// Narrower than this, a list has no room for bars beside readable names.

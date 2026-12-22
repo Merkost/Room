@@ -302,6 +302,12 @@ final class RoomDeveloperModel {
     /// The list Clean Up asked Developer to open.
     var requestedKind: RoomDeveloperPage.Kind?
 
+    /// Clean Up's way in. With no check yet there is no list to open, so this starts the scan, which only reads.
+    func openWorktrees() {
+        requestedKind = .worktrees
+        if worktreeScan == nil, canScan, !isScanning { scan() }
+    }
+
     /// Folding every path again is slow, and one redraw asks for the rows many times.
     private struct RowsInput: Equatable {
         let scan: WorktreeBuildScan?
@@ -683,6 +689,10 @@ final class RoomDeveloperModel {
     }
 
     #if DEBUG
+    #if !ROOM_APP_STORE
+    /// Screenshot fixture only: a finished check of worktree builds.
+    func debugInstall(worktreeScan scan: WorktreeBuildScan) { replaceWorktreeScan(scan) }
+    #endif
     func debugRemember(_ url: URL, role: RoomDeveloperFolderRole) { remember(url, role: role) }
     /// Screenshot fixture only: finished reports for every room without reading any folder.
     func debugInstall(review: DeveloperResourcesReport?, devices: DeveloperResourcesReport?,
