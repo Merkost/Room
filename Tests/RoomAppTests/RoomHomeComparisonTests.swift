@@ -129,6 +129,8 @@ struct RoomHomeComparisonTests {
         let current = try await home.map(at: 2)
         let model = RoomDiskMapModel()
         model.install(current, url: home.root)
+        #expect(RoomOverviewHistoryGrowth.largest(earlier, current, volume: current.volumeUUID, now: current.scannedAt)
+            .map(\.path) == ["Library/Developer/build"])
 
         try home.lock("Library/Developer/build/cache")
         defer { try? home.unlock("Library/Developer/build/cache") }
@@ -140,6 +142,52 @@ struct RoomHomeComparisonTests {
         #expect(spliced.isFinished)
         #expect(RoomOverviewHistoryGrowth.ranked(earlier, spliced, volume: spliced.volumeUUID, now: spliced.scannedAt)
             .isEmpty)
+    }
+
+    /// The new size goes into Monday's map under Monday's date, and that map is what Thursday is compared with.
+    @Test func refillingAFolderScannedOnItsOwnIsNotGrowth() async throws {
+        let home = try MadeUpHome()
+        defer { home.remove() }
+        let store = RoomTreeStore(state: RoomStateStore(directory: home.state))
+        let build = "Library/Developer/build", file = "Library/Developer/build/more.o"
+        try home.write(file, bytes: 10_000_000)
+        let monday = try await home.record(at: 1, in: store)
+        try home.write(file, bytes: 2_000_000)
+        try await home.rescan(build, in: store)
+        try home.write(file, bytes: 10_000_000)
+        try await home.record(at: 4, in: store)
+
+        var pair = try #require(await store.homeEntry())
+        var previous = try #require(pair.previous)
+        #expect(previous.scannedAt == monday.scannedAt, "three days on, Monday's map is the reference")
+        #expect(RoomOverviewHistoryGrowth.largest(previous, pair.current,
+            volume: pair.current.volumeUUID, now: Date()).isEmpty)
+
+        // The next full scans compare as usual.
+        try home.write(file, bytes: 13_000_000)
+        try await home.record(at: 7, in: store)
+        pair = try #require(await store.homeEntry())
+        previous = try #require(pair.previous)
+        #expect(RoomOverviewHistoryGrowth.largest(previous, pair.current,
+            volume: pair.current.volumeUUID, now: Date()).map(\.path) == [build])
+    }
+
+    /// Monday to Tuesday, as the popover would say: what happened on Friday isn't part of it.
+    @Test func growthAfterTheLastScanIsNotDatedByIt() async throws {
+        let home = try MadeUpHome()
+        defer { home.remove() }
+        let store = RoomTreeStore(state: RoomStateStore(directory: home.state))
+        try await home.record(at: 1, in: store)
+        try home.write("Projects/app/assets", bytes: 3_000_000)
+        try await home.record(at: 2, in: store)
+        try home.write("Library/Developer/build/more.o", bytes: 5_000_000)
+        try await home.rescan("Library/Developer/build", in: store)
+
+        let pair = try #require(await store.homeEntry())
+        let previous = try #require(pair.previous)
+        let rows = RoomOverviewHistoryGrowth.largest(previous, pair.current,
+            volume: pair.current.volumeUUID, now: Date())
+        #expect(rows.map(\.path) == ["Projects/app"], "beside the folder scanned on its own")
     }
 
     @Test func removingOneNameOfALinkedFileIsNotGrowth() async throws {
@@ -247,7 +295,8 @@ struct RoomHomeComparisonTests {
 
         model.diskMap.install(old, url: home.root, isHome: true)
         #expect(model.diskMap.replaceSubtree(at: "Projects", with: await home.scan("Projects")))
-        #expect(!model.diskMap.canCompare)
+        older.rootID = scanned.rootID
+        #expect(!RoomCompare.isAvailable(current: try #require(model.diskMap.current), previous: older))
     }
 
     @Test func compareShowsTwoSizesAndNoChangeForAPartlyReadFolder() {
@@ -342,6 +391,20 @@ private struct MadeUpHome {
         var map = try #require(model.current)
         map.scannedAt = Date(timeIntervalSince1970: 1_795_000_000 + Double(day) * 86_400)
         return map
+    }
+
+    @discardableResult
+    func record(at day: Int, in store: RoomTreeStore) async throws -> RoomStoredTree {
+        let map = try await map(at: day)
+        await store.record(map, location: location, isHome: true)
+        return map
+    }
+
+    /// Scan this folder again, into the saved map.
+    func rescan(_ path: String, in store: RoomTreeStore) async throws {
+        let current = try #require(await store.homeEntry()).current
+        let result = await scan(path)
+        try #require(await store.splice(replacing: current, at: path, with: result) != nil)
     }
 
     func app() throws -> MadeUpApp { try MadeUpApp(home: self) }

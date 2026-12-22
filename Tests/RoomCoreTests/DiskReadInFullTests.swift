@@ -167,24 +167,16 @@ struct DiskReadInFullTests {
         #expect(result.tree.readInFull == true)
     }
 
-    @Test(arguments: [
-        (before: true, fresh: false, root: false, folder: false),
-        (before: false, fresh: true, root: false, folder: true),
-        (before: nil, fresh: true, root: nil, folder: true),
-    ] as [(before: Bool?, fresh: Bool, root: Bool?, folder: Bool)])
-    func aSpliceKeepsTheWorseMarkAndNeverInventsOne(before: Bool?, fresh: Bool, root: Bool?, folder: Bool) throws {
-        let tree = node("root", mark: before, children: [node("a", mark: before)])
-        let result = try #require(RoomTreeSplice.replace(in: tree, at: "a", with: node("a", mark: fresh)))
-        #expect(result.readInFull == root)
-        #expect(result.descendant(at: "a")?.readInFull == folder)
-    }
-
-    /// A full scan leaves that folder out again, so the folders above must not be compared with its bytes in them.
-    @Test func splicingIntoALeftOutFolderMarksTheFoldersAbove() throws {
-        let tree = node("root", mark: true, children: [node("a", mark: false)])
-        let result = try #require(RoomTreeSplice.replace(in: tree, at: "a", with: node("a", mark: true)))
-        #expect(result.readInFull == false)
-        #expect(result.descendant(at: "a")?.readInFull == true)
+    @Test(arguments: [(true, false), (false, false), (nil, nil)] as [(Bool?, Bool?)])
+    func aSpliceUnmarksItsPathAndNeverInventsAMarkAbove(before: Bool?, after: Bool?) throws {
+        let tree = node("root", mark: before, children: [
+            node("a", mark: before, children: [node("b", mark: before)]), node("beside", mark: before),
+        ])
+        let fresh = node("b", mark: true, children: [node("inside", mark: true)])
+        let result = try #require(RoomTreeSplice.replace(in: tree, at: "a/b", with: fresh))
+        for path in ["", "a"] { #expect(result.descendant(at: path)?.readInFull == after) }
+        for path in ["a/b", "a/b/inside"] { #expect(result.descendant(at: path)?.readInFull == false) }
+        #expect(result.descendant(at: "beside")?.readInFull == before)
     }
 
     @Test(arguments: [(true, true), (false, false), (nil, false)] as [(Bool?, Bool)])

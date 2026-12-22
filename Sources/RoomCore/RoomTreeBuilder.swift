@@ -297,10 +297,10 @@ nonisolated extension RoomTreeNode {
 public nonisolated enum RoomTreeSplice {
     /// Replaces the node at `relativePath` with `fresh` (scanned with that folder as its own root, so its paths are
     /// rebased). Ancestors change by the byte, file and kind delta and are re-sorted. A splice never clears "partial"
-    /// on an ancestor: only a rescan of the whole root can show that every other part was read. In the same way an
-    /// ancestor's `readInFull` can only get worse. It also does when the old node wasn't read in full although the
-    /// ancestor was: a full scan leaves that folder out or counts its shared files elsewhere, so the ancestor must
-    /// not be compared with its bytes added.
+    /// on an ancestor: only a rescan of the whole root can show that every other part was read.
+    /// The new sizes are from another day than the map, so the rescanned folder, everything in it and every folder
+    /// above it stop being read in full: nothing claims a change for them until the next full scan. A folder without
+    /// a mark, from a map saved by an earlier version, gains none.
     public static func replace(in root: RoomTreeNode, at relativePath: String, with fresh: RoomTreeNode) -> RoomTreeNode? {
         guard !relativePath.isEmpty, let old = root.descendant(at: relativePath) else { return nil }
         let rebased = rebase(fresh, name: old.name, path: relativePath)
@@ -321,7 +321,7 @@ public nonisolated enum RoomTreeSplice {
                 copy.kindBytes[k] = value > 0 ? value : nil
             }
             copy.isPartial = copy.isPartial || rebased.isPartial
-            if copy.readInFull == true { copy.readInFull = old.readInFull == false ? false : rebased.readInFull }
+            copy.readInFull = copy.readInFull.map { _ in false }
             copy.children = node.children.map { $0.name == components[index] ? apply($0, index + 1) : $0 }
                 .sorted(by: RoomTreeBuilder.largestFirst)
             return copy
@@ -333,6 +333,7 @@ public nonisolated enum RoomTreeSplice {
         var copy = node
         copy.name = name
         copy.relativePath = path
+        copy.readInFull = node.readInFull.map { _ in false }
         copy.children = node.children.map { rebase($0, name: $0.name, path: RoomTreeBuilder.join(path, $0.name)) }
         return copy
     }

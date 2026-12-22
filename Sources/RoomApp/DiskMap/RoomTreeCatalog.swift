@@ -14,7 +14,8 @@ nonisolated struct RoomStoredTree: Codable, Equatable, Sendable {
     var volumeUUID: String?          // URLResourceValues.volumeUUIDString of the root at scan time
     var issueCount: Int
     var tree: RoomTreeNode
-    /// The scanned folder itself couldn't be opened, was replaced or disappeared. nil in maps saved before 1.5.0.
+    /// The scanned folder itself couldn't be opened or listed to the end, was replaced or disappeared. nil in maps
+    /// saved before 1.5.0.
     var lostRoot: Bool? = nil
     var isPartial: Bool { cancelled || issueCount > 0 || tree.isPartial }
     /// Neither stopped nor lost. A finished map can still hold folders Room couldn't read: see `readInFull`.

@@ -258,7 +258,10 @@ private struct DiskMapReferenceWalker {
             errno = 0
             guard let entry = readdir(directory) else {
                 let code = errno
-                if code != 0 { recordIssue(url, "This folder could not be completely read: \(systemMessage(code)).", unread: true) }
+                if code != 0 {
+                    if depth == 0 { lostRoot = true }
+                    recordIssue(url, "This folder could not be completely read: \(systemMessage(code)).", unread: true)
+                }
                 break
             }
             let name = withUnsafePointer(to: entry.pointee.d_name) { pointer in

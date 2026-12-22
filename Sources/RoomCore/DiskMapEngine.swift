@@ -139,7 +139,8 @@ public struct DiskMapReport: Identifiable, Equatable, Sendable {
     /// Items that could not be read or changed while being read. Skipped symbolic links, special items and
     /// shared hardlink notes are in `issues` but are not counted here: they are excluded by design.
     public let unreadableItemCount: Int
-    /// The scanned folder itself couldn't be opened or inspected, or was moved or replaced during the scan.
+    /// The scanned folder itself couldn't be opened, inspected or listed to the end, or was moved or replaced during the
+    /// scan.
     public let lostRoot: Bool
     public let categories: [StorageCategorySummary]
     public let hiddenAllocatedBytes: Int64
@@ -550,7 +551,11 @@ private struct DiskMapWalker {
             errno = 0
             guard let entry = readdir(directory) else {
                 let code = errno
-                if code != 0 { recordIssue(url, "This folder could not be completely read: \(systemMessage(code)).", unread: true) }
+                if code != 0 {
+                    // At the top, whole folders may be missing from the map: not a finished scan.
+                    if depth == 0 { lostRoot = true }
+                    recordIssue(url, "This folder could not be completely read: \(systemMessage(code)).", unread: true)
+                }
                 break
             }
             let name = withUnsafePointer(to: &entry.pointee.d_name) { pointer in
