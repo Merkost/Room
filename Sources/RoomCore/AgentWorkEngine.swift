@@ -968,11 +968,14 @@ enum AgentFilesystem {
               !text.dropLast().contains("\n"), !text.contains("\0") else { return nil }
         return String(text.dropLast())
     }
+    /// A folder `skipping` names is never opened, and neither is anything below it.
     static func discover(_ root: URL, owner: AgentWorkOwner,
-                         directoryReader: AgentDirectoryReader = AgentDirectoryReader()) throws -> [(URL, AgentWorkOwner)] {
+                         directoryReader: AgentDirectoryReader = AgentDirectoryReader(),
+                         skipping: (URL) -> Bool = { _ in false }) throws -> [(URL, AgentWorkOwner)] {
         if !exists(root) { return [] }
         var results: [(URL, AgentWorkOwner)] = [], visits = 0
         func visit(_ url: URL, depth: Int) throws {
+            if skipping(url) { return }
             try Task.checkCancellation(); visits += 1
             guard visits <= 512 else { throw AgentWorkError.message("Agent worktree discovery exceeded its folder limit.") }
             let fd = try openDirectory(url, readable: true); defer { close(fd) }
