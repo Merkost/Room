@@ -74,9 +74,11 @@ struct RoomOverviewHistoryTests {
 
     @Test func growthFindsThreeDistinctPathsAndAccountsForTheDatesActuallySeen() {
         func folder(_ path: String, _ size: Int64, _ children: [RoomTreeNode] = []) -> RoomTreeNode {
-            RoomTreeNode(name: path.split(separator: "/").last.map(String.init) ?? "~", relativePath: path,
-                         allocatedBytes: size, fileCount: 1, kindBytes: [:], isPartial: false,
-                         isDirectory: true, children: children, other: nil)
+            var node = RoomTreeNode(name: path.split(separator: "/").last.map(String.init) ?? "~", relativePath: path,
+                                    allocatedBytes: size, fileCount: 1, kindBytes: [:], isPartial: false,
+                                    isDirectory: true, children: children, other: nil)
+            node.readInFull = true
+            return node
         }
         func map(_ when: Date, multiplier m: Int64) -> RoomStoredTree {
             let top = folder("", 20 * m, [
@@ -104,13 +106,15 @@ struct RoomOverviewHistoryTests {
 
     @Test func attributionRequiresTwoCompleteComparableMapsAndAKnownFolder() {
         func map(_ when: Date, bytes: Int64, root: String = "home", partial: Bool = false) -> RoomStoredTree {
-            let folder = RoomTreeNode(name: "Build artifacts", relativePath: "Build artifacts",
+            var folder = RoomTreeNode(name: "Build artifacts", relativePath: "Build artifacts",
                 allocatedBytes: bytes, fileCount: 1, kindBytes: [:], isPartial: false, isDirectory: true,
                 children: [], other: nil)
-            let top = RoomTreeNode(name: "Home", relativePath: "", allocatedBytes: bytes, fileCount: 1,
-                kindBytes: [:], isPartial: partial, isDirectory: true, children: [folder], other: nil)
+            folder.readInFull = true
+            var top = RoomTreeNode(name: "Home", relativePath: "", allocatedBytes: bytes, fileCount: 1,
+                kindBytes: [:], isPartial: false, isDirectory: true, children: [folder], other: nil)
+            top.readInFull = true
             return RoomStoredTree(rootID: root, displayPath: "~", scannedAt: when, cancelled: false,
-                volumeUUID: "disk", issueCount: 0, tree: top)
+                volumeUUID: "disk", issueCount: 0, tree: top, lostRoot: partial)
         }
         let lastWeek = map(date(15), bytes: 3 * gb)
         let new = map(date(17), bytes: 10 * gb)

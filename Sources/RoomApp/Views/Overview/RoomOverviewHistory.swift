@@ -121,7 +121,7 @@ nonisolated struct RoomOverviewHistoryGrowth: Equatable, Sendable {
     static func between(_ earlier: RoomStoredTree?, _ current: RoomStoredTree?, volume: String?,
                         now: Date, calendar: Calendar) -> Self? {
         guard let earlier, let current, let volume,
-              !earlier.isPartial, !current.isPartial, earlier.rootID == current.rootID,
+              earlier.isFinished, current.isFinished, earlier.rootID == current.rootID,
               earlier.volumeUUID == volume, current.volumeUUID == volume else { return nil }
         let monday = RoomSizeLog.weekStart(containing: now, calendar: calendar)
         guard let floor = calendar.date(byAdding: .day, value: -7, to: monday),
@@ -143,11 +143,12 @@ nonisolated struct RoomOverviewHistoryGrowth: Equatable, Sendable {
         guard let earlier, let current, RoomCompare.isAvailable(current: current, previous: earlier),
               current.volumeUUID == volume, current.scannedAt <= now else { return [] }
 
+        // A folder with something unread inside is never reported itself; the folders in it still are.
         func indexedFolders(_ node: RoomTreeNode) -> [String: RoomTreeNode] {
             var index: [String: RoomTreeNode] = [:]
             func visit(_ parent: RoomTreeNode) {
-                for folder in parent.children where folder.isDirectory && !folder.isPartial {
-                    index[folder.relativePath] = folder
+                for folder in parent.children where folder.isDirectory {
+                    if folder.readInFull == true { index[folder.relativePath] = folder }
                     visit(folder)
                 }
             }

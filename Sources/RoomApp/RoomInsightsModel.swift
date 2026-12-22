@@ -690,8 +690,8 @@ final class RoomInsightsModel {
             self.diskReport = result
             self.isReviewingCompletedDiskScan = !result.cancelled
             if mapsHome {
-                // Disk Map can display a partial walk while Overview retains the last complete reading.
-                if self.diskMap.current?.isPartial == false || self.homeTree?.isPartial != false {
+                // Disk Map can display an unfinished walk while Overview retains the last finished reading.
+                if self.diskMap.current?.isFinished == true || self.homeTree?.isFinished != true {
                     self.replaceHomeTree(self.diskMap.current)
                 }
                 self.isMappingHome = false
@@ -736,7 +736,7 @@ final class RoomInsightsModel {
         diskTask?.cancel()
         guard isReviewingCompletedDiskScan, let diskReport else { return }
         finishDiskScan()
-        let message = diskReport.isPartial
+        let message = diskReport.cancelled || diskReport.lostRoot
             ? "Source review stopped. What was scanned so far is kept."
             : "Source review stopped. The scan is complete."
         analysisStatus = message
@@ -1122,11 +1122,11 @@ final class RoomInsightsModel {
     func largeFilesForReview() -> [DiskMapItem] {
         guard let volume = volumeCapacity?.volumeID else { return [] }
         var files: [DiskMapItem] = []
-        if let map = homeTree, map.volumeUUID == volume, !map.isPartial,
+        if let map = homeTree, map.volumeUUID == volume, map.isFinished,
            mappingScope(for: suggestedHome) != nil {
             files = map.metadataReport(for: suggestedHome).largestFiles
         }
-        if let map = diskMap.current, let root = diskMap.rootURL, map.volumeUUID == volume, !map.isPartial,
+        if let map = diskMap.current, let root = diskMap.rootURL, map.volumeUUID == volume, map.isFinished,
            !isHomeFolder(root), mappingScope(for: root) != nil {
             files += map.metadataReport(for: root).largestFiles
         }
@@ -1136,10 +1136,10 @@ final class RoomInsightsModel {
     }
 
     func previousHomeTreeForHistory() async -> RoomStoredTree? {
-        guard !savedHistorySuspended, let homeTree, !homeTree.isPartial,
+        guard !savedHistorySuspended, let homeTree, homeTree.isFinished,
               let volume = homeTree.volumeUUID, volume == volumeCapacity?.volumeID,
               let previous = await treeStore.previous(rootID: homeTree.rootID),
-              self.homeTree == homeTree, previous.rootID == homeTree.rootID, !previous.isPartial,
+              self.homeTree == homeTree, previous.rootID == homeTree.rootID, previous.isFinished,
               previous.scannedAt < homeTree.scannedAt, previous.volumeUUID == volume else { return nil }
         return previous
     }

@@ -47,7 +47,7 @@ extension RoomScanEverything {
             let fresh = report.map { $0.scannedAt >= since && !$0.cancelled } ?? false
             return Reading(
                 running: insights.isScanningDisk && insights.isMappingHome, pending: insights.isChoosingDiskFolder && !insights.isScanningDisk,
-                finished: fresh, problem: fresh && report?.isPartial == true ? "Some folders couldn’t be read" : nil,
+                finished: fresh, problem: fresh && report?.lostRoot == true ? "Some folders couldn’t be read" : nil,
                 fraction: total > 0 ? Double(measured) / Double(total) : nil,
                 detail: total > 0 ? "\(measured) of \(total) folders" : "Scanning",
                 figure: report.map { RoomFormat.gb($0.allocatedBytes) })
