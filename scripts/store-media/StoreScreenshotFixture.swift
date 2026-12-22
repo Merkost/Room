@@ -132,8 +132,10 @@ struct StoreScreenshotEntry {
         withExtendedLifetime(window) { app.run() }
     }
 
+    /// An open sheet is a window of its own, and then it is what the picture is about.
     @MainActor private static func save(_ window: NSWindow, to path: String) {
-        guard let view = window.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        guard let view = (window.attachedSheet ?? window).contentView,
+              let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
     }
