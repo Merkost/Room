@@ -29,6 +29,8 @@ struct RoomCachesPlaces: View {
     /// Ticked and unticked here, so their rows don't leave from under the pointer.
     var staying: Set<String> = []
     @Binding var showsAllFiles: Bool
+    /// The link to One by one, for the heading of the person's own files.
+    var oneByOne: AnyView?
     /// Where this edition ticks what it can't tick here. `inside` opens the folder itself.
     var showOnMap: (URL, _ inside: Bool) -> Void = { _, _ in }
 
@@ -117,7 +119,7 @@ struct RoomCachesPlaces: View {
                 if !items.isEmpty {
                     head(part.title, bytes: RoomCleanUpList.bytes(items),
                          hint: items.allSatisfy(\.tickable) ? part == .builds ? "your tools make these again" : "yours to tick" : "",
-                         first: noCaches && items.first == others.first)
+                         first: noCaches && items.first == others.first, link: part == .untouched ? oneByOne : nil)
                     // Only the person's own files run long. Find shows every match.
                     let drawn = part == .untouched
                         ? RoomCleanUpList.drawn(items, all: showsAllFiles || matches != nil, staying: staying)
@@ -148,9 +150,9 @@ struct RoomCachesPlaces: View {
         RoomCachesPlaceWords.note(loss: model.lossLabel(of: sourceID, matches).loss.title, rest: rest, hidden: hide.masksNow)
     }
 
-    private func head(_ title: String, bytes: Int64, hint: String, first: Bool) -> some View {
+    private func head(_ title: String, bytes: Int64, hint: String, first: Bool, link: AnyView? = nil) -> some View {
         // A hint about ticking would be false while nothing can be ticked.
-        RoomCachesHead(title: title, bytes: bytes, hint: model.canEditSelection ? hint : "", first: first)
+        RoomCachesHead(title: title, bytes: bytes, hint: model.canEditSelection ? hint : "", first: first, link: link)
     }
 
     private func row(key: String, source: RoomSource?, name: String, note: String, url: URL?, bytes: Int64) -> some View {
@@ -289,20 +291,35 @@ struct RoomCachesHead: View {
     var atLeast = false
     let hint: String
     let first: Bool
+    /// Takes the hint's place at the end of the line. The hint then follows the size.
+    var link: AnyView?
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: RoomTokens.Space.inner) {
-            Text(title).font(RoomTokens.Screen2.listName).foregroundStyle(RoomTokens.Ink.graphite)
-            RoomMaskable(atLeast ? RoomFormat.lowerBound(RoomFormat.gb(bytes)) : RoomFormat.gb(bytes))
-                .font(RoomTokens.Screen2.listMeta).foregroundStyle(RoomTokens.Ink.secondary)
-            Spacer(minLength: RoomTokens.Space.row)
-            Text(hint).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.tertiary)
+            words
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+            link?.fixedSize()
         }
         .padding(.top, first ? 0 : RoomTokens.Space.group)
         .padding(.bottom, RoomTokens.Space.tight)
         .overlay(alignment: .bottom) { Rectangle().fill(RoomTokens.Surface.line).frame(height: 1) }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
+    }
+
+    private var words: some View {
+        HStack(alignment: .firstTextBaseline, spacing: RoomTokens.Space.inner) {
+            Text(title).font(RoomTokens.Screen2.listName).foregroundStyle(RoomTokens.Ink.graphite)
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                RoomMaskable(atLeast ? RoomFormat.lowerBound(RoomFormat.gb(bytes)) : RoomFormat.gb(bytes))
+                    .fixedSize()
+                if link != nil, !hint.isEmpty {
+                    Text(", \(hint)").lineLimit(1).accessibilityLabel(hint)
+                }
+            }
+            .font(RoomTokens.Screen2.listMeta).foregroundStyle(RoomTokens.Ink.secondary)
+            Spacer(minLength: link == nil ? RoomTokens.Space.row : 0)
+            if link == nil { Text(hint).font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.tertiary) }
+        }
     }
 }
 

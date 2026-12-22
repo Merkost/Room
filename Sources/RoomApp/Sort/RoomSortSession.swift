@@ -82,6 +82,7 @@ nonisolated struct RoomSortSession: Equatable, Sendable {
 
     var current: RoomSortItem? { pending.first }
     var position: Int { queue.count - pending.count + 1 }
+    var left: Int { pending.count }
     var canUndo: Bool { !history.isEmpty }
     var pile: [RoomSortItem] { decided(.trash) }
     var later: [RoomSortItem] { decided(.later) }
@@ -100,6 +101,18 @@ nonisolated struct RoomSortSession: Equatable, Sendable {
         pending.removeAll { $0.id == step.item.id }
         pending.insert(step.item, at: 0)
         return step
+    }
+
+    /// Every item with what was chosen for it. Nil while its card waits.
+    var choices: [(item: RoomSortItem, choice: Choice?)] {
+        pending.map { ($0, nil) } + history.map { ($0.item, $0.choice) }
+    }
+
+    /// Takes items out of the cards to come and out of what Undo brings back.
+    mutating func remove(_ ids: Set<String>) {
+        queue.removeAll { ids.contains($0.id) }
+        pending.removeAll { ids.contains($0.id) }
+        history.removeAll { ids.contains($0.item.id) }
     }
 
     mutating func retryLater() {

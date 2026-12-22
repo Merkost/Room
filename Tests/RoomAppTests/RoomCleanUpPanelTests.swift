@@ -17,8 +17,15 @@ struct RoomCleanUpPanelTests {
 
     private func item(_ id: String, _ part: RoomCleanUpItem.Part, going: Int64, bytes: Int64? = nil, device: UInt64? = 14,
                       tickable: Bool = true, comesBack: Bool = true) -> RoomCleanUpItem {
-        RoomCleanUpItem(id: id, part: part, name: id, note: "", url: nil, bytes: bytes ?? max(going, Self.gb), goingBytes: going,
-                        kind: .developer, tickable: tickable, scannedDevice: device, comesBack: comesBack)
+        var item = RoomCleanUpItem(id: id, part: part, name: id, note: "", url: nil, bytes: bytes ?? max(going, Self.gb), goingBytes: going,
+                                   kind: .developer, tickable: tickable, scannedDevice: device, comesBack: comesBack)
+        if part == .untouched {
+            item.card = RoomSortItem(url: URL(fileURLWithPath: "/sample/" + id), bytes: item.bytes, changedAt: .distantPast,
+                                     fileCount: 1, kind: .media, installer: false,
+                                     stamp: .init(device: 14, inode: 1, modifiedAt: .init(seconds: 1), changedAt: .init(seconds: 1),
+                                                  isDirectory: false))
+        }
+        return item
     }
 
     /// 24 GB on this disk: 13 of caches and 11 of builds.
@@ -264,6 +271,9 @@ struct RoomCleanUpPanelTests {
                      item("elsewhere", .untouched, going: 0, device: 42), item("map only", .untouched, going: 0, tickable: false),
                      item("cache", .caches, going: 0)]
         #expect(State.bigFiles(items, on: disk()) == 2)
+        var kept = item("kept", .untouched, going: 0)
+        kept.keptUntil = .now
+        #expect(State.bigFiles(items + [kept], on: disk()) == 2)
         #expect((links + [.trash(4 * gb)]).map { $0.title(store: false) } == [
             "Go through 14 big files ›", "Share space, up to 6 GB ›", "See iCloud downloads ›", "4 GB is waiting in Trash ›"])
         #expect(State.Help.bigFiles(1).title(store: false) == "Go through 1 big file ›")

@@ -15,12 +15,18 @@ final class RoomCleanUpModel {
     private(set) var reached: Int64?
     /// Overview asked for the review. Clean Up presses its own button for it, once.
     private(set) var reviewRequested = false
+    #if !ROOM_APP_STORE
+    /// A door asked for One by one. It waits here while Room still looks for big files.
+    private(set) var oneByOneRequested = false
+    #endif
     /// What the last pick ticked. `canUndoPick` says whether Undo still stands.
     private(set) var lastPick: Set<String> = []
     private(set) var isPicking = false
     /// Tests change things here while a pick waits.
     @ObservationIgnored var duringPick: (@MainActor () async -> Void)?
     @ObservationIgnored private var generation = 0
+    /// The date of the home map last searched, which is nil where there was no map. Nothing before the first search.
+    private var searched: Date??
     @ObservationIgnored private var wasMissing = false
     @ObservationIgnored private var picked: PickMoment?
     /// When a pick fell short because the rest was in use. Until something changes there is nothing to add.
@@ -65,12 +71,38 @@ final class RoomCleanUpModel {
         case .amount(let bytes?): setAmount(bytes, disk: disk)
         case .amount(nil): break
         case .review: reviewRequested = true
+        #if !ROOM_APP_STORE
+        case .oneByOne: oneByOneRequested = true
+        #endif
         }
     }
 
     func takeReviewRequest() -> Bool {
         defer { reviewRequested = false }
         return reviewRequested
+    }
+
+    #if !ROOM_APP_STORE
+    func takeOneByOneRequest() -> Bool {
+        defer { oneByOneRequested = false }
+        return oneByOneRequested
+    }
+
+    func forgetOneByOne() { oneByOneRequested = false }
+
+    /// The file changed since the list found it, or is gone.
+    func drop(_ item: RoomSortItem, cache: RoomViewModel) {
+        if item.installer {
+            Task { await cache.refreshInstallers() }
+        } else {
+            install(untouched.filter { $0.url.standardizedFileURL.path != item.id })
+        }
+    }
+    #endif
+
+    /// Whether big files in this map are still to be found. A new map is here a moment before its search starts.
+    func isSearching(_ map: RoomStoredTree?) -> Bool {
+        isLooking || searched != .some(map?.scannedAt)
     }
 
     /// What a review says it works towards, while the disk doesn't have the amount yet.
@@ -136,6 +168,7 @@ final class RoomCleanUpModel {
 
     /// Reads dates on disk, off the main thread. `scopes` are the folders macOS lets Room read.
     func look(in map: RoomStoredTree?, home: URL, excluding: Set<String>, scopes: [URL], now: Date = Date()) async {
+        searched = .some(map?.scannedAt)
         #if DEBUG
         if debugHolds { return }
         #endif
@@ -186,16 +219,15 @@ extension RoomCleanUpModel {
     func items(cache: RoomViewModel, developer: RoomDeveloperModel, folderTrash: RoomFolderTrashModel?, home: URL,
                now: Date = Date(), foundGroups: [RoomFoundGroup]? = nil, keeps: [RoomSortKeep] = []) -> [RoomCleanUpItem] {
         guard cache.hasReport, !cache.isScanning, !cache.isPartialScan else { return [] }
-        let byPath = Dictionary(grouping: keeps) { RoomProtectionPath($0.path) }
-        func keptUntil(_ item: RoomSortItem?) -> Date? {
-            item.flatMap { item in byPath[RoomProtectionPath(item.id)]?.first { $0.matches(item, now: now) }?.until }
-        }
+        let kept = RoomSortKeeps(keeps)
+        func keptUntil(_ card: RoomSortItem?) -> Date? { card.flatMap { kept.keep(for: $0, now: now)?.until } }
         let groups = foundGroups ?? cache.foundGroups(folderTrash)
         var items = cacheItems(cache)
         items += groups.flatMap(\.rows).filter(\.tickable).map { row in
             let label = row.category == .installers ? nil
                 : RoomLossLabel.of(cache.descriptions.description(of: row.item), cache.descriptions.subject(of: row.item))
-            let until = row.category == .installers ? keptUntil(RoomSortItem(row.item)) : nil
+            let card = row.category == .installers ? RoomSortItem(row.item) : nil
+            let until = keptUntil(card)
             let note = until.map { RoomCleanUpList.keptNote($0) } ?? label.map { $0.loss.title + "." }
                 ?? "An installer you can probably download again. \(row.item.reason ?? "")"
             return RoomCleanUpItem(id: Self.foundID(row.id), part: row.category == .installers ? .untouched : .caches,
@@ -203,7 +235,7 @@ extension RoomCleanUpModel {
                                    goingBytes: cache.found.isTicked(row) ? row.item.bytes : 0,
                                    kind: row.category == .installers ? .archives : .apps, changedAt: row.item.modifiedAt,
                                    isFound: true, scannedDevice: row.item.scannedDevice, comesBack: label?.comesBack == true,
-                                   keptUntil: until)
+                                   keptUntil: until, card: card)
         }
         let canMove = folderTrash != nil
         let selected = developer.buildSelection
@@ -227,15 +259,21 @@ extension RoomCleanUpModel {
         let trashed = folderTrash?.trashedPaths ?? []
         items += availableUntouched(cache: cache).filter { !trashed.contains($0.url.standardizedFileURL.path)
                 || FileManager.default.fileExists(atPath: $0.url.path) }.map { item in
-            let until = keptUntil(RoomSortItem(item))
+            let card = RoomSortItem(item)
+            let until = keptUntil(card)
             let note = until.map { RoomCleanUpList.keptNote($0) } ?? RoomCleanUpList.untouchedNote(item, home: home, now: now)
             return RoomCleanUpItem(id: Self.own + item.id, part: .untouched, name: item.url.lastPathComponent,
                             note: note, url: item.url, bytes: item.bytes,
                             goingBytes: canMove && ticked.contains(item.id) ? item.bytes : 0,
                             kind: item.kind.flatMap(StorageKind.init(rawValue:)) ?? .documents, changedAt: item.changedAt,
-                            tickable: canMove, scannedDevice: item.scannedDevice, keptUntil: until)
+                            tickable: canMove, scannedDevice: item.scannedDevice, keptUntil: until, card: card)
         }
         return RoomCleanUpList.sorted(items)
+    }
+
+    /// The rows One by one goes through: what can be ticked and is neither ticked nor kept.
+    nonisolated static func cards(_ rows: [RoomCleanUpItem]) -> [RoomSortItem] {
+        rows.filter { $0.part == .untouched && $0.tickable && !$0.isTicked && $0.keptUntil == nil }.compactMap(\.card)
     }
 
     /// What a scan has found so far, so its rooms fill in while it runs. Nothing is chosen until it ends.

@@ -316,6 +316,10 @@ extension RoomTokens {
         static let swipeThreshold: CGFloat = 64
         static let dragTravel: CGFloat = 0.7
         static let flightScale: CGFloat = 0.24
+        /// How far a chosen card goes while it fades.
+        static let cardExit: CGFloat = 48
+        /// What One by one shows around the preview: the card's words, the choices and the line below them.
+        static let cardDetailsHeight: CGFloat = 212
     }
 
     enum CleanUp {

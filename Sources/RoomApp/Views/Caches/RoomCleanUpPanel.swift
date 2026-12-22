@@ -146,9 +146,9 @@ nonisolated extension RoomCleanUpPanelState {
 
     static let noScanLine = "Pick for me waits for the scan."
 
-    /// The person's big files and old installers on this disk that can be ticked and aren't.
+    /// The cards One by one has for this disk.
     static func bigFiles(_ items: [RoomCleanUpItem], on disk: RoomVolumeCapacity?) -> Int {
-        items.count { $0.part == .untouched && $0.tickable && !$0.isTicked && disk?.includes(device: $0.scannedDevice) == true }
+        RoomCleanUpModel.cards(items.filter { disk?.includes(device: $0.scannedDevice) == true }).count
     }
 
     /// What could help from outside Clean Up's list. `bigFiles` is nil where nothing leads to them. The App Store edition
@@ -198,7 +198,7 @@ struct RoomCleanUpDoors {
 
     var pick: () async -> Void = {}
     var history: () -> Void = {}
-    /// Sort through. In the App Store edition, the Disk Map's big untouched files.
+    /// One by one. In the App Store edition, the Disk Map's big untouched files.
     var bigFiles: (() -> Void)?
     var share: Share?
     /// iCloud Drive, where Finder can remove downloads.

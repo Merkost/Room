@@ -230,6 +230,8 @@ struct StoreScreenshotFixture: View {
     static var scanning: Bool { CommandLine.arguments.contains("--scanning") }
     static var stopped: Bool { CommandLine.arguments.contains("--stopped") }
     private static var shortPlan: Bool { CommandLine.arguments.contains("--short") }
+    /// Opens One by one the way the panel does, on a picture that can be previewed.
+    private static var oneByOne: Bool { CommandLine.arguments.contains("--one-by-one") }
     /// Clean Up's panel: `--need <GB>` sets an amount, `--unticked` leaves some of what Room suggests to pick, and
     /// `--picked` lets it pick. `--nothing` ticks nothing at all. Overview counts the same ticks. `--short` adds what
     /// else could help, and `--trash <GB>` is one move that waits in Trash.
@@ -717,6 +719,9 @@ struct StoreScreenshotFixture: View {
             if let picked = Self.option("--pick") { insights.diskMap.select(picked) }
         case .caches, .overview:
             await prepareAmount()
+            #if !ROOM_APP_STORE
+            if Self.oneByOne { insights.requestedCleanUp = .oneByOne }
+            #endif
         case .cachesReview:
             #if ROOM_APP_STORE
             // The Store review asks for write access to folders the engine found itself, so check the sample npm cache.
@@ -1163,11 +1168,19 @@ struct StoreScreenshotFixture: View {
             ("Pictures/Spring raw photos", 6.1, 8, true, 212, "media"),
             ("Downloads/Course videos", 4.2, 11, true, 38, "media"),
             ("Documents/Thesis scans", 1.8, 19, true, 640, "documents")]
-        return samples.map { path, size, months, directory, files, kind in
+            + (oneByOne ? [("Pictures/North coast panorama.png", 14.2, 14, false, 1, "media")] : [])
+        if oneByOne {
+            try? FileManager.default.createDirectory(at: home.appendingPathComponent("Pictures"), withIntermediateDirectories: true)
+            try? sampleCoast(at: home.appendingPathComponent("Pictures/North coast panorama.png"), phase: 0)
+        }
+        return samples.enumerated().map { index, sample in
+            let (path, size, months, directory, files, kind) = sample
             var item = UntouchedItem(url: home.appendingPathComponent(path), bytes: gb(size),
                                      changedAt: Date().addingTimeInterval(-months * 30.4 * 86_400), isDirectory: directory,
                                      fileCount: files, kind: kind)
             item.scannedDevice = sampleDevice
+            item.stamp = FolderTrashStamp(device: sampleDevice, inode: UInt64(index + 1), modifiedAt: .init(seconds: 1),
+                                          changedAt: .init(seconds: 1), isDirectory: directory)
             return item
         }
     }

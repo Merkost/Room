@@ -86,6 +86,7 @@ struct RoomCachesView: View {
     var doors = RoomCleanUpDoors()
     /// Told of a move from a review that worked towards an amount.
     var planMoved: (RoomSpacePlanProgress) -> Void = { _ in }
+    var keeps = RoomSortStore.shared
 
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomMotion) private var motion
@@ -187,20 +188,7 @@ struct RoomCachesView: View {
                         } else if starts {
                             RoomCleanUpStart(parts: Self.preview)
                         } else {
-                            ScrollView {
-                                Group {
-                                    if model.isScanning {
-                                        RoomCleanUpScanList(items: shown)
-                                    } else {
-                                        list(items, groups: groups)
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, alignment: .topLeading)
-                                .padding(.horizontal, RoomTokens.Space.row)
-                                .padding(.bottom, RoomTokens.Space.group)
-                            }
-                            .padding(.horizontal, -RoomTokens.Space.row)
-                            .roomScrollFade()
+                            listColumn(items, groups: groups, shown: shown)
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -252,7 +240,62 @@ struct RoomCachesView: View {
                   let button = dockMain(items), button.enabled, !button.waiting else { return }
             button.perform()
         }
+        #if !ROOM_APP_STORE
+        .onChange(of: cleanUp.oneByOneRequested && !isFindingBigFiles, initial: true) { _, ready in
+            if ready { showListForOneByOne(items) }
+        }
+        #endif
     }
+
+    // MARK: The list
+
+    private func listColumn(_ items: [RoomCleanUpItem], groups: [RoomFoundGroup], shown: [RoomCleanUpItem]) -> some View {
+        #if ROOM_APP_STORE
+        scrollingList(items, groups: groups, shown: shown, oneByOne: nil)
+        #else
+        RoomOneByOneColumn(cleanUp: cleanUp, cache: model, developer: developer, insights: insights, keeps: keeps, items: items,
+                           covered: coversFind, isFinding: isFindingBigFiles, rows: currentRows, toggle: { toggle($0) }) { link in
+            scrollingList(items, groups: groups, shown: shown, oneByOne: link)
+        }
+        #endif
+    }
+
+    private func scrollingList(_ items: [RoomCleanUpItem], groups: [RoomFoundGroup], shown: [RoomCleanUpItem],
+                               oneByOne: AnyView?) -> some View {
+        ScrollView {
+            Group {
+                if model.isScanning {
+                    RoomCleanUpScanList(items: shown)
+                } else {
+                    list(items, groups: groups, oneByOne: oneByOne)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .padding(.horizontal, RoomTokens.Space.row)
+            .padding(.bottom, RoomTokens.Space.group)
+        }
+        .padding(.horizontal, -RoomTokens.Space.row)
+        .roomScrollFade()
+    }
+
+    #if !ROOM_APP_STORE
+    private func currentRows() -> [RoomCleanUpItem] {
+        cleanUp.items(cache: model, developer: developer, folderTrash: folderTrash, home: insights.suggestedHome, keeps: sortKeeps)
+    }
+
+    private var isFindingBigFiles: Bool {
+        model.isScanning || model.isFindingInstallers || insights.isMappingHome || cleanUp.isSearching(insights.homeTree)
+    }
+
+    /// One by one takes the list's place, so the list comes first. With nothing to go through what is on screen stays,
+    /// and the request is dropped.
+    private func showListForOneByOne(_ items: [RoomCleanUpItem]) {
+        guard cleanUp.oneByOneRequested else { return }
+        guard !RoomCleanUpModel.cards(items).isEmpty else { return cleanUp.forgetOneByOne() }
+        find.close()
+        mode = .list
+    }
+    #endif
 
     private func drawing(_ shown: [RoomCleanUpItem], report: UUID?) -> some View {
         VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
@@ -270,7 +313,7 @@ struct RoomCachesView: View {
 
     // MARK: The panel
 
-    private var sortKeeps: [RoomSortKeep] { RoomFolderTrashModel.isAvailable ? RoomSortStore.shared.records : [] }
+    private var sortKeeps: [RoomSortKeep] { RoomFolderTrashModel.isAvailable ? keeps.records : [] }
 
     private func askAdditions(_ found: [RoomFoundRow]) -> (canAdd: Bool, held: Bool) {
         (cleanUp.canAdd(cache: model, developer: developer, folderTrash: folderTrash, disk: disk, keeps: sortKeeps, found: found),
@@ -445,26 +488,26 @@ struct RoomCachesView: View {
         }
     }
 
-    private func placesList(_ items: [RoomCleanUpItem], groups: [RoomFoundGroup],
-                            matches: RoomCleanUpSearch.Results? = nil) -> some View {
+    private func placesList(_ items: [RoomCleanUpItem], groups: [RoomFoundGroup], matches: RoomCleanUpSearch.Results? = nil,
+                            oneByOne: AnyView? = nil) -> some View {
         RoomCachesPlaces(model: model, inspect: inspect,
                          neverSuggest: model.ignoreStore != nil ? { neverSuggest($0) } : nil,
                          groups: matches?.groups(in: groups) ?? groups, matches: matches,
                          others: items.filter { $0.part != .caches && !$0.isFound },
-                         toggle: { toggle($0) }, tickFound: { cleanUp.toggle($0, cache: model) },
+                         toggle: { toggle($0) }, tickFound: { cleanUp.toggle($0, cache: model, keeps: keeps) },
                          keptUntil: Dictionary(items.compactMap { item in item.keptUntil.map { (item.id, $0) } },
                                                uniquingKeysWith: { first, _ in first }),
-                         staying: staying, showsAllFiles: $showsAllFiles, showOnMap: showOnMap)
+                         staying: staying, showsAllFiles: $showsAllFiles, oneByOne: oneByOne, showOnMap: showOnMap)
             .opacity(model.isAfterRestore ? 0.6 : 1)
     }
 
-    private func list(_ items: [RoomCleanUpItem], groups: [RoomFoundGroup]) -> some View {
+    private func list(_ items: [RoomCleanUpItem], groups: [RoomFoundGroup], oneByOne: AnyView?) -> some View {
         VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
             #if ROOM_APP_STORE
             npmBatch
             #endif
             if model.hasReport || model.isPartialScan {
-                placesList(items, groups: groups)
+                placesList(items, groups: groups, oneByOne: oneByOne)
             }
             if let line = agentWorktreeLine, let reviewWorktrees, !model.isScanning {
                 worktreeHint(line, review: reviewWorktrees)
@@ -490,7 +533,7 @@ struct RoomCachesView: View {
 
     private func toggle(_ item: RoomCleanUpItem) {
         staying.insert(item.id)
-        cleanUp.toggle(item, cache: model, developer: developer, folderTrash: folderTrash)
+        cleanUp.toggle(item, cache: model, developer: developer, folderTrash: folderTrash, keeps: keeps)
     }
 
     /// The map covers the home folder. Anything elsewhere is shown in Finder.

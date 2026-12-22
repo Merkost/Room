@@ -33,6 +33,17 @@ nonisolated struct RoomSortKeep: Codable, Equatable, Sendable {
     }
 }
 
+/// The keeps by place, to ask about a whole list.
+nonisolated struct RoomSortKeeps {
+    private let byPath: [RoomProtectionPath: [RoomSortKeep]]
+
+    init(_ keeps: [RoomSortKeep]) { byPath = Dictionary(grouping: keeps) { RoomProtectionPath($0.path) } }
+
+    func keep(for item: RoomSortItem, now: Date) -> RoomSortKeep? {
+        byPath[RoomProtectionPath(item.id)]?.first { $0.matches(item, now: now) }
+    }
+}
+
 @Observable @MainActor
 final class RoomSortStore {
     static let shared = RoomSortStore()

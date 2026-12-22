@@ -215,6 +215,9 @@ final class RoomViewModel {
     private(set) var undoRevision = 0
     /// Installers left in Downloads, as of the last finished check. Never ticked.
     private(set) var installers: [RoomLeftItem] = []
+    private var installerSearches = 0
+    /// A scan looks for old installers after it ends.
+    var isFindingInstallers: Bool { installerSearches > 0 }
     private(set) var downloadedInstallerPaths: Set<String> = []
     /// What came back after cleanups, so Pick for me tries it last.
     @ObservationIgnored let regrowth: RoomRegrowthStore
@@ -1343,7 +1346,11 @@ final class RoomViewModel {
             let scopes: [URL] = []
             #endif
             descriptions.update(Self.leftItems(in: groups, excluding: movedEntryIDs.union(ignoredEntryIDs)), scopes: scopes)
-            Task { await refreshInstallers() }
+            installerSearches += 1
+            Task {
+                await refreshInstallers()
+                installerSearches -= 1
+            }
         } else {
             descriptions.reset()
             installers = []

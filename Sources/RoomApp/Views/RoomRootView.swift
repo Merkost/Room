@@ -441,7 +441,12 @@ struct RoomRootView: View {
             if let map, let root = insights.diskMap.rootURL { rooms.applyMap(map, root: root) }
         }
         .onChange(of: navigation.route, initial: true) { _, route in
-            if route != .screen(.clean) { sort = nil }
+            if route != .screen(.clean) {
+                sort = nil
+                #if !ROOM_APP_STORE
+                cleanUp.forgetOneByOne()
+                #endif
+            }
             if destination != .overview { showingCustomise = false }
             if let place = route.highlightedScreen { rowActivity.open(place) }
             RoomHideControl.shared.cancelPeek()
@@ -857,7 +862,7 @@ struct RoomRootView: View {
             navigation.select(.screen(.disk), origin: .controlActivation)
         }
         #else
-        doors.bigFiles = screenSortEntry
+        doors.bigFiles = screenActionVisibility.includes(.sortThrough) ? { insights.requestedCleanUp = .oneByOne } : nil
         doors.share = bestShare.map { best in
             .init(bytes: best.bytes, place: best.location.title) {
                 guard !hide.masksNow else { return }

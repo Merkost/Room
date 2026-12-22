@@ -36,6 +36,8 @@ nonisolated struct RoomCleanUpItem: Identifiable, Equatable, Sendable {
     var comesBack = false
     /// The day a current keep of it ends.
     var keptUntil: Date?
+    /// How One by one shows it. Only the person's own files and old installers have one.
+    var card: RoomSortItem?
 
     var isTicked: Bool { goingBytes > 0 }
     var isPartial: Bool { isTicked && goingBytes < bytes }
