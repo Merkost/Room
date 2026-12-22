@@ -16,7 +16,7 @@ Updated 22 December 2026. Order is the plan; dates are not promises.
    **Widget.** Done for the App Store edition: free space, following Hide sizes through a team App Group. The direct download has no widget yet (it would need the extension built and notarized outside Xcode).
 5. **macOS 27.3 Full Disk Access.** Done: Room checks protected places folder by folder and names the ones it can't see.
 6. **Housekeeping.** Done: unused views deleted (about 1,700 lines), CI builds and tests both editions. Kept: the three route types, which do different jobs (a screen, a saved place, a menu-bar request). Later: split the largest files; decide on models now used only by tests (`RoomOverviewModel`, `RoomOverviewPlanPresentation`) and the Disk Map zoom step nothing draws.
-7. **What grew, for home folders.** Done: two finished home scans compare. A folder Room couldn't read in full shows no change, and a stopped scan no longer replaces the last finished map.
+7. **What grew, for home folders.** Done: two finished home scans compare. A folder Room couldn't read in full shows no change, and if you stop a scan, Overview and History keep the last finished one.
 8. **The promise, checked.** Done: Room keeps a list of the known calls that remove a file or move it to Trash, and GitHub fails the build when one more appears.
 9. **Fewer questions on Put Back** (Store edition). Built: it asks for the original folder, and for an item in Trash only when the saved access no longer works. Not yet tried in a signed build.
 10. **Exact copies in Go to.** Done.

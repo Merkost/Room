@@ -9,15 +9,18 @@ Do these in order. Nothing is merged, published or submitted until the owner say
 3. Run `swift test --no-parallel`, `zsh scripts/check-promise.sh Sources` and `zsh scripts/check-design-gates.sh --report`.
 4. Push, and wait until both editions are green on GitHub.
 5. Check the direct edition on a real Mac, using test folders for anything that moves:
-    - Scan your home folder, change a folder in it by a few GB, then scan again. Overview names the folder.
-    - Open Compare on Disk Map. Without Full Disk Access, `Library` shows two sizes and no change.
-    - Stop a scan halfway. The earlier map stays.
-    - Press ⌘K, type "copies" and choose a test folder.
-6. Merge the pull request.
-7. Release the direct edition: run `./scripts/release-direct.sh <tag> <new folder> <notes.md>`, then publish with the command it prints. See [Direct releases and updates](#direct-releases-and-updates). Check that the previous version offers the update.
+    - In System Settings, turn Full Disk Access off for Room, then quit and reopen Room.
+    - Scan your home folder. Add a few GB to a folder that was already there, for example one in Documents, then scan again. Open the change line on Overview, or **Your week**. Under **Folders that grew**, the folder is named.
+    - Open Disk Map and choose **Compare**. `Library` shows two sizes and no change.
+    - Add a few GB to another folder that was there at the first scan. On the map, select it and choose **Scan this folder again**. Its size changes. Compare shows no change for it, and **Folders that grew** does not list it.
+    - Stop a home scan halfway. Overview and History keep your last finished one.
+    - Make a test folder with two identical files. With Hide sizes off and no scan running, press ⌘K, type "copies" and choose **Exact copies…**. Clean Up opens and asks for a folder. Choose the test folder. The **Exact copies** sheet lists the two files together.
+6. Merge the pull request, then run `git switch main && git pull`. Build both releases from this merged, up-to-date `main`.
+7. Release the direct edition: with the version already raised in step 1 and the team's account signed in to Xcode, run `./scripts/release-direct.sh <tag> <new folder> <notes.md>`, then publish with the command it prints. Check that the previous version offers the update.
 8. Make the signed App Store archive and verify it, as in [Store archive](../scripts/STORE-ARCHIVE.md): `./scripts/archive-store.sh all`, then `./scripts/verify-store.sh archive` and `./scripts/verify-store.sh package <exported Room.pkg>`.
 9. Check the signed App Store build on a test folder:
-    - Move ten files from one folder, then put them back. Room asks for the folder once.
+    - On Disk Map, tick ten files in one folder and move them to Trash. Quit and reopen Room, then restore them from History. Room asks for the original folder only.
+    - Scan the folder again, move two of the files and quit Room. In Finder, press ⇧⌘G and open `~/Library/Containers/com.merkost.room/Data/Library/Application Support/Room/FolderReceipts`. Open the newest file in a text editor, change the first `trashAccessBookmark` to `x` and save. Reopen Room and restore both from History. Room asks for the original folder and for that one item in Trash, and restores nothing until both are allowed.
     - Turn on Hide sizes. The Free Space widget shows no figure.
 10. In App Store Connect, upload the package (the scripts never upload), enter the texts, choose free or paid, and submit to App Review. For 1.5.0, submit it in place of 1.4.0, which was not submitted.
 

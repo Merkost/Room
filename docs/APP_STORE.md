@@ -68,7 +68,7 @@ What grew now works for your home folder. In 1.4 it never appeared.
 • Find exact copies in a folder you choose. Keep one and move the others to Trash.
 • Put moved items back from History, one item or a whole receipt.
 • See which folders grew this week and open them in Disk Map.
-• A stopped scan no longer replaces your last finished map.
+• If you stop a scan, Overview and History keep your last finished one.
 • Press ⌘F to find things in Disk Map, Clean Up and History.
 • Go to (⌘K) now offers Exact copies.
 • See why Room keeps a folder.
@@ -103,7 +103,9 @@ For the GitHub release, saved as the notes file that `release-direct.sh` takes. 
 What grew now works for your home folder. In 1.4 it never appeared. Your first comparison needs two scans with 1.5.0.
 
 • Compare shows two sizes and no change for a folder Room couldn’t read in full on both dates, or one that shares a linked file with a place outside it.
-• A stopped scan no longer replaces your last finished map.
+• So does a folder you scanned on its own since the earlier scan, and the folders above it.
+• If you stop a scan, Overview and History keep your last finished one.
+• Large files in Make room and Scan this folder again now work for your home folder.
 • After moving a file or folder, Room checks what arrived in Trash.
 • Room checks that what it moves is still what it scanned.
 • Go to (⌘K) now offers Exact copies.
@@ -145,7 +147,7 @@ Primary category **Utilities**. Secondary category **Developer Tools**.
 | Keywords | 96 | 100 UTF-8 bytes |
 | Promotional text | 148 | 170 characters |
 | Description | 2,053 | 4,000 characters |
-| What’s New | 1,100 | 4,000 characters |
+| What’s New | 1,112 | 4,000 characters |
 
 [App Store search](https://developer.apple.com/app-store/search/) · [Product page](https://developer.apple.com/app-store/product-page/) · [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/#accurate-metadata)
 
