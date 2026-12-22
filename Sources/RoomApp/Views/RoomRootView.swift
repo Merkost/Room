@@ -445,6 +445,8 @@ struct RoomRootView: View {
                 sort = nil
                 #if !ROOM_APP_STORE
                 cleanUp.forgetOneByOne()
+                // One that still waits for a move or a sheet to end would bring people back here.
+                if insights.requestedCleanUp == .oneByOne { insights.requestedCleanUp = nil }
                 #endif
             }
             if destination != .overview { showingCustomise = false }

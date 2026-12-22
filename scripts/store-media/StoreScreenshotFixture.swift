@@ -1169,10 +1169,12 @@ struct StoreScreenshotFixture: View {
             ("Downloads/Course videos", 4.2, 11, true, 38, "media"),
             ("Documents/Thesis scans", 1.8, 19, true, 640, "documents")]
             + (oneByOne ? [("Pictures/North coast panorama.png", 14.2, 14, false, 1, "media")] : [])
+        #if !ROOM_APP_STORE
         if oneByOne {
             try? FileManager.default.createDirectory(at: home.appendingPathComponent("Pictures"), withIntermediateDirectories: true)
             try? sampleCoast(at: home.appendingPathComponent("Pictures/North coast panorama.png"), phase: 0)
         }
+        #endif
         return samples.enumerated().map { index, sample in
             let (path, size, months, directory, files, kind) = sample
             var item = UntouchedItem(url: home.appendingPathComponent(path), bytes: gb(size),

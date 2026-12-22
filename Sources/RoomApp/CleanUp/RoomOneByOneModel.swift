@@ -15,17 +15,25 @@ final class RoomOneByOneModel {
     /// The card whose file is being read.
     @ObservationIgnored private var reading: UUID?
     @ObservationIgnored private var isClosed = false
+    /// A sheet is in front or something is moving. A file still being read then stays as it is.
+    @ObservationIgnored var isPaused = false
+    /// The last card's file had changed, so it left the list instead of being ticked.
+    private(set) var lastDropped = false
     private let store: RoomSortStore
-    private let isCurrent: (RoomSortItem) async -> Bool
+    private let read: (RoomSortItem) async -> RoomSortItem?
+    private let renew: (RoomSortItem) -> Void
     private let setTick: (RoomSortItem, Bool) -> Void
     private let didKeep: (RoomSortItem) -> Void
     private let drop: (RoomSortItem) -> Void
 
-    init(store: RoomSortStore, isCurrent: @escaping (RoomSortItem) async -> Bool,
+    /// `read` gives the file as it is now, or nil when it's no longer what the list found. `renew` tells the list about a
+    /// file that was only opened since.
+    init(store: RoomSortStore, read: @escaping (RoomSortItem) async -> RoomSortItem?, renew: @escaping (RoomSortItem) -> Void,
          setTick: @escaping (RoomSortItem, Bool) -> Void, didKeep: @escaping (RoomSortItem) -> Void,
          drop: @escaping (RoomSortItem) -> Void) {
         self.store = store
-        self.isCurrent = isCurrent
+        self.read = read
+        self.renew = renew
         self.setTick = setTick
         self.didKeep = didKeep
         self.drop = drop
@@ -48,17 +56,24 @@ final class RoomOneByOneModel {
     /// Trash looks at the file first, which can take a moment for a folder. Whatever is chosen meanwhile is ignored.
     func choose(_ choice: RoomSortSession.Choice, forCard card: UUID?, now: Date = Date()) async {
         let shown = cardID
-        guard !isClosed, !isReading, card == nil || card == shown, let item = session.current else { return }
+        guard !isClosed, !isPaused, !isReading, card == nil || card == shown, var item = session.current else { return }
         if choice == .trash {
             reading = shown
-            let current = await isCurrent(item)
+            let current = await read(item)
             guard !isClosed, shown == cardID else { return }
             reading = nil
-            guard current else {
+            guard !isPaused else { return }
+            guard let current else {
                 session.remove([item.id])
                 show(after: nil)
+                lastDropped = true
                 drop(item)
                 return
+            }
+            if current != item {
+                item = current
+                session.renew(item)
+                renew(item)
             }
         }
         session.choose(choice)
@@ -73,7 +88,7 @@ final class RoomOneByOneModel {
     }
 
     func undo(now: Date = Date()) {
-        guard !isClosed, !isReading, let step = session.undo() else { return }
+        guard !isClosed, !isPaused, !isReading, let step = session.undo() else { return }
         show(after: nil)
         switch step.choice {
         case .trash: setTick(step.item, false)
@@ -100,6 +115,7 @@ final class RoomOneByOneModel {
 
     private func show(after choice: RoomSortSession.Choice?) {
         lastChoice = choice
+        lastDropped = false
         cardID = UUID()
     }
 }
@@ -108,8 +124,8 @@ extension RoomOneByOneModel {
     /// Over Clean Up's list. `rows` reads it as it is now, and `toggle` is the list's own.
     convenience init(cleanUp: RoomCleanUpModel, cache: RoomViewModel, developer: RoomDeveloperModel, diskMap: RoomDiskMapModel,
                      store: RoomSortStore, rows: @escaping () -> [RoomCleanUpItem], toggle: @escaping (RoomCleanUpItem) -> Void,
-                     isCurrent: @escaping (RoomSortItem) async -> Bool, dropped: @escaping () -> Void) {
-        self.init(store: store, isCurrent: isCurrent, setTick: { item, ticked in
+                     read: @escaping (RoomSortItem) async -> RoomSortItem?, dropped: @escaping () -> Void) {
+        self.init(store: store, read: read, renew: { cleanUp.renew($0, cache: cache) }, setTick: { item, ticked in
             guard let row = rows().first(where: { $0.card?.id == item.id }), row.isTicked != ticked else { return }
             toggle(row)
         }, didKeep: { item in
@@ -127,23 +143,39 @@ extension RoomOneByOneModel {
 }
 
 extension RoomSortItem {
-    /// Whether it is still what the list found, by the check it would meet on its way to Trash.
-    func isCurrent(under home: URL, now: Date = Date()) async -> Bool {
+    /// The file as it is now, by the check it would meet on its way to Trash. Nil when it's no longer what the list found.
+    func current(under home: URL, now: Date = Date()) async -> RoomSortItem? {
         let scope = RoomFileAccess.shared.scope(for: url)
         return await Task.detached(priority: .userInitiated) { [self] in
             let held = scope?.startAccessingSecurityScopedResource() == true
             defer { if held { scope?.stopAccessingSecurityScopedResource() } }
             var remaining = 50_001
             let age = installer ? OldInstallerFinder.minimumAge : UntouchedFinder.minimumAge
-            let live = FolderTrashEngine.observe(url, offering: installer ? .installer : .untouched,
-                                                 olderThan: now.addingTimeInterval(-age), under: home, remaining: &remaining)
-            return live?.stamp == stamp
+            guard let live = FolderTrashEngine.observe(url, offering: installer ? .installer : .untouched,
+                                                       olderThan: now.addingTimeInterval(-age), under: home, remaining: &remaining)
+            else { return nil }
+            return isSame(as: live) ? with(live.stamp) : nil
         }.value
+    }
+
+    /// Opening a file writes the day it was last used, and that moves its stamp. What is in it is the same as long as the
+    /// date it was changed, its size and its number of files are.
+    private nonisolated func isSame(as live: FolderTrashEngine.Observation) -> Bool {
+        live.stamp == stamp || (stamp.isSameFile(as: live.stamp) && live.bytes == bytes && live.files == fileCount
+                                    && live.newest == changedAt)
+    }
+
+    private nonisolated func with(_ stamp: FolderTrashStamp) -> RoomSortItem {
+        var item = self
+        item.stamp = stamp
+        return item
     }
 }
 
 /// What a card says about its file. The view masks all of it but the caution, which names nothing.
 nonisolated struct RoomOneByOneWords: Equatable, Sendable {
+    static let dropped = "The last one changed, so it’s off the list."
+
     let name: String
     let size: String
     let place: String

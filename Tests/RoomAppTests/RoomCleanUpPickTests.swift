@@ -9,6 +9,7 @@ import Testing
 final class SearchHold: Sendable {
     let holds = Mutex(false)
     let running = Mutex<[String]>([])
+    let installerSearches = Mutex(0)
 }
 
 /// A checked home in a temporary folder: two caches, and where this edition can tick them, an installer and a project.
@@ -92,7 +93,10 @@ final class PickWorld {
         if stamped { found.stamp = FolderTrashEngine.stamp(of: installer) }
         let installers = [found]
         cache = RoomViewModel(engine: engine, cachesCheckStore: RoomCachesCheckStore(defaults: defaults),
-                              findInstallers: { installers })
+                              findInstallers: {
+                                  hold.installerSearches.withLock { $0 += 1 }
+                                  return installers
+                              })
         var folder = DeveloperBuildFolder(url: build, name: "node_modules", kind: .node, bytes: Self.gb,
                                           partial: false, sharesFiles: false)
         folder.scannedDevice = device

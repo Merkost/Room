@@ -108,6 +108,13 @@ nonisolated struct RoomSortSession: Equatable, Sendable {
         pending.map { ($0, nil) } + history.map { ($0.item, $0.choice) }
     }
 
+    /// The same file with a newer stamp.
+    mutating func renew(_ item: RoomSortItem) {
+        func renewed(_ old: RoomSortItem) -> RoomSortItem { old.id == item.id ? item : old }
+        queue = queue.map(renewed)
+        pending = pending.map(renewed)
+    }
+
     /// Takes items out of the cards to come and out of what Undo brings back.
     mutating func remove(_ ids: Set<String>) {
         queue.removeAll { ids.contains($0.id) }

@@ -1382,6 +1382,12 @@ final class RoomViewModel {
         Set(protectedCleanUpPaths).union(installers.lazy.map(\.id))
     }
 
+    /// The same installer with a newer stamp.
+    func renewInstaller(_ item: RoomSortItem) {
+        guard let index = installers.firstIndex(where: { $0.url.standardizedFileURL.path == item.id }) else { return }
+        installers[index].stamp = item.stamp
+    }
+
     /// Looks for old installers again. The folder walk runs off the main thread.
     func refreshInstallers() async {
         guard let findInstallers, !isScanning else { return }

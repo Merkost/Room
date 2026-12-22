@@ -90,6 +90,15 @@ final class RoomCleanUpModel {
 
     func forgetOneByOne() { oneByOneRequested = false }
 
+    /// The file was opened since the list found it, and is otherwise the same.
+    func renew(_ item: RoomSortItem, cache: RoomViewModel) {
+        if item.installer {
+            cache.renewInstaller(item)
+        } else if let index = untouched.firstIndex(where: { $0.url.standardizedFileURL.path == item.id }) {
+            untouched[index].stamp = item.stamp
+        }
+    }
+
     /// The file changed since the list found it, or is gone.
     func drop(_ item: RoomSortItem, cache: RoomViewModel) {
         if item.installer {

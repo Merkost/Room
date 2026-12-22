@@ -27,9 +27,13 @@ nonisolated struct RoomSortKeep: Codable, Equatable, Sendable {
             && (stamp == item.stamp || (!path.utf8.elementsEqual(item.id.utf8) && sameFileAndModification(as: item.stamp)))
     }
 
-    func sameFileAndModification(as live: FolderTrashStamp) -> Bool {
-        stamp.device == live.device && stamp.inode == live.inode && stamp.isDirectory == live.isDirectory
-            && stamp.modifiedAt == live.modifiedAt
+    func sameFileAndModification(as live: FolderTrashStamp) -> Bool { stamp.isSameFile(as: live) }
+}
+
+nonisolated extension FolderTrashStamp {
+    /// The same file, not modified since. Its name, attributes or what is inside a folder may differ.
+    func isSameFile(as live: Self) -> Bool {
+        device == live.device && inode == live.inode && isDirectory == live.isDirectory && modifiedAt == live.modifiedAt
     }
 }
 

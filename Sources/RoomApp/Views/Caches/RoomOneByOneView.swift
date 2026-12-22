@@ -75,6 +75,8 @@ struct RoomOneByOneColumn<Rows: View>: View {
     }
 
     private func open() {
+        // The link can be quicker than a request still waiting, which would open the cards again after Done.
+        cleanUp.forgetOneByOne()
         Task {
             // A keep made before the saved ones are read would write over them.
             await keeps.load()
@@ -83,8 +85,8 @@ struct RoomOneByOneColumn<Rows: View>: View {
             let home = insights.suggestedHome
             let model = RoomOneByOneModel(
                 cleanUp: cleanUp, cache: cache, developer: developer, diskMap: insights.diskMap, store: keeps, rows: rows,
-                toggle: toggle, isCurrent: { await $0.isCurrent(under: home) },
-                dropped: { Self.announce("It changed, so it’s off the list.", priority: .high) })
+                toggle: toggle, read: { await $0.current(under: home) },
+                dropped: { Self.announce(RoomOneByOneWords.dropped, priority: .high) })
             model.start(waiting)
             withAnimation(RoomTokens.Motion.fade) { cards = model }
         }
@@ -130,6 +132,7 @@ struct RoomOneByOneView: View {
         }
         .onExitCommand { if !covered { close() } }
         .onKeyPress(keys: [.leftArrow, .downArrow, .rightArrow, "z"], phases: [.down, .repeat], action: key)
+        .onChange(of: canChoose, initial: true) { _, canChoose in model.isPaused = !canChoose }
         .onChange(of: covered, initial: true) { _, covered in
             guard !covered else { return }
             cardFocused = true
@@ -170,11 +173,12 @@ struct RoomOneByOneView: View {
             VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
                 choices
                 shortcuts
-                if model.keepWriteFailed {
-                    Text("Room couldn’t remember your last Keep choice.")
-                        .font(RoomTokens.Typography.caption)
-                        .foregroundStyle(RoomTokens.Ink.secondary)
+                Group {
+                    if model.lastDropped { Text(RoomOneByOneWords.dropped).accessibilityHidden(true) }
+                    if model.keepWriteFailed { Text("Room couldn’t remember your last Keep choice.") }
                 }
+                .font(RoomTokens.Typography.caption)
+                .foregroundStyle(RoomTokens.Ink.secondary)
             }
         }
         .frame(width: width)

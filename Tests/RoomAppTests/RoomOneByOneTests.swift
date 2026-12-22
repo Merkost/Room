@@ -1,4 +1,5 @@
 #if !ROOM_APP_STORE
+import Darwin
 import Foundation
 import Testing
 @testable import RoomApp
@@ -11,8 +12,10 @@ private final class CardWorld {
     let store: RoomSortStore
     let film: URL
     let song: URL
-    /// The answer to whether a card's file is still the one the list found.
+    /// Whether a card's file is still the one the list found.
     var isCurrent = true
+    /// The file is opened before it's read.
+    var opens = false
     /// Runs while that is being read.
     var whileReading: () -> Void = {}
     private(set) var toggled: [String] = []
@@ -21,7 +24,7 @@ private final class CardWorld {
     private(set) lazy var model = RoomOneByOneModel(
         cleanUp: world.cleanUp, cache: world.cache, developer: world.developer, diskMap: diskMap, store: store,
         rows: { [unowned self] in rows }, toggle: { [unowned self] in toggle($0) },
-        isCurrent: { [unowned self] _ in await read() }, dropped: { [unowned self] in dropped += 1 })
+        read: { [unowned self] in await read($0) }, dropped: { [unowned self] in dropped += 1 })
 
     init() async throws {
         world = try await PickWorld(stamped: true)
@@ -33,11 +36,19 @@ private final class CardWorld {
         world.cleanUp.debugInstall([try Self.file(film, bytes: 3 * PickWorld.gb), try Self.file(song, bytes: 2 * PickWorld.gb)])
     }
 
-    private func read() async -> Bool {
+    private func read(_ item: RoomSortItem) async -> RoomSortItem? {
         whileReading()
         // Long enough for whatever that started to be turned away.
         for _ in 0..<5 { await Task.yield() }
-        return isCurrent
+        guard isCurrent else { return nil }
+        var item = item
+        if opens, Self.open(item.url), let stamp = FolderTrashEngine.stamp(of: item.url) { item.stamp = stamp }
+        return item
+    }
+
+    /// macOS writes the day a file was last used beside it, which counts as a change of the file but not of what's in it.
+    static func open(_ url: URL) -> Bool {
+        setxattr(url.path, "com.apple.lastuseddate#PS", UUID().uuidString, 16, 0, 0) == 0
     }
 
     static func file(_ url: URL, bytes: Int64) throws -> UntouchedItem {
@@ -170,13 +181,12 @@ struct RoomOneByOneTests {
         #expect(!world.projectTicked, "nothing kept stays ticked")
         #expect(cards.showing == film && cards.names == [film, song, installer])
         #expect(try cards.row(world.project.lastPathComponent).keptUntil != nil, "the list still has it")
+        cards.undo()
+        #expect(try cards.row(world.project.lastPathComponent).keptUntil == nil)
+        #expect(!world.projectTicked, "what Keep took away elsewhere stays away")
+        await cards.choose(.keep)
         cards.start()
         #expect(cards.showing == film)
-        // What Keep took away elsewhere stays away.
-        cards.start()
-        await cards.choose(.keep)
-        cards.undo()
-        #expect(!world.projectTicked)
     }
 
     @Test func undoRestoresTickAndKeep() async throws {
@@ -280,9 +290,10 @@ struct RoomOneByOneTests {
         #expect(!cards.rows.contains { $0.name == film } && cards.rows.contains { $0.name == song })
         #expect(cards.showing == song && cards.model.cardID != card)
         #expect(!cards.model.session.canUndo, "a dropped card isn't a step")
+        #expect(cards.model.lastDropped, "the next card says so")
         // Only Trash asks.
         await cards.choose(.keep)
-        #expect(cards.showing == installer && cards.dropped == 1)
+        #expect(cards.showing == installer && cards.dropped == 1 && !cards.model.lastDropped)
     }
 
     @Test func aDroppedInstallerIsReadAgain() async throws {
@@ -292,9 +303,57 @@ struct RoomOneByOneTests {
         await cards.choose(.later)
         await cards.choose(.later)
         cards.isCurrent = false
+        let search = cards.world.search
+        let before = search.installerSearches.withLock { $0 }
         await cards.choose(.trash)
         #expect(cards.dropped == 1 && cards.model.isFinished && !cards.world.installerTicked)
         #expect(cards.world.cleanUp.untouched.count == 2)
+        #expect(await RoomTestWait.until { search.installerSearches.withLock { $0 } == before + 1 })
+    }
+
+    @Test func aFileThatWasOnlyOpenedIsTickedAsItIsNow() async throws {
+        let cards = try await CardWorld()
+        defer { cards.remove() }
+        cards.opens = true
+        cards.start()
+        for name in [film, song, installer] {
+            let found = try #require(try cards.row(name).card)
+            await cards.choose(.trash)
+            let row = try cards.row(name)
+            #expect(row.isTicked && row.card?.stamp != found.stamp, "\(name)")
+            #expect(cards.model.session.canUndo && cards.dropped == 0)
+            cards.undo()
+            #expect(try !cards.row(name).isTicked && cards.showing == name, "\(name)")
+            await cards.choose(.later)
+        }
+        // What the review would ask to move is the file as it is now.
+        cards.start()
+        await cards.choose(.trash)
+        let chosen = cards.world.cleanUp.folderSelection(cache: cards.world.cache, developer: cards.world.developer,
+                                                         found: cards.world.rows).review(using: cards.world.trash)
+        #expect(try chosen?.requests.map(\.expectedStamp) == [cards.row(film).card?.stamp])
+    }
+
+    @Test func aReviewOrMoveThatBeginsDuringTheReadLeavesTheCard() async throws {
+        let cards = try await CardWorld()
+        defer { cards.remove() }
+        cards.start()
+        let card = cards.model.cardID
+        for current in [true, false] {
+            cards.isCurrent = current
+            cards.whileReading = { cards.model.isPaused = true }
+            await cards.choose(.trash)
+            #expect(cards.world.nothingTicked && cards.dropped == 0 && cards.toggled.isEmpty)
+            #expect(cards.model.cardID == card && cards.showing == film && !cards.model.isReading)
+            await cards.choose(.keep)
+            cards.undo()
+            #expect(cards.store.records.isEmpty && cards.model.cardID == card, "nothing answers behind a sheet")
+            cards.model.isPaused = false
+        }
+        cards.whileReading = {}
+        cards.isCurrent = true
+        await cards.choose(.trash)
+        #expect(cards.world.cleanUp.ticked == [cards.film.path], "and it can be chosen afterwards")
     }
 
     /// The check a move to Trash makes, months from now so that today's files are old enough.
@@ -304,18 +363,38 @@ struct RoomOneByOneTests {
         let later = Date().addingTimeInterval(200 * 86_400), home = cards.world.home
         let items = cards.cards
         for item in items {
-            #expect(await item.isCurrent(under: home, now: later), "\(item.name)")
-            #expect(await !item.isCurrent(under: home), "\(item.name) is too new")
+            #expect(await item.current(under: home, now: later) == item, "\(item.name)")
+            #expect(await item.current(under: home) == nil, "\(item.name) is too new")
         }
         let handle = try FileHandle(forWritingTo: cards.film)
         try handle.seekToEnd()
         try handle.write(contentsOf: Data("more".utf8))
         try handle.close()
-        #expect(await !items[0].isCurrent(under: home, now: later), "edited")
+        #expect(await items[0].current(under: home, now: later) == nil, "edited")
         try FileManager.default.removeItem(at: cards.song)
-        #expect(await !items[1].isCurrent(under: home, now: later), "gone")
+        #expect(await items[1].current(under: home, now: later) == nil, "gone")
         try Data("another".utf8).write(to: cards.song)
-        #expect(await !items[1].isCurrent(under: home, now: later), "another file under the same name")
+        #expect(await items[1].current(under: home, now: later) == nil, "another file under the same name")
+    }
+
+    @Test(arguments: [false, true]) func openingAFileIsNotAChange(_ inFolder: Bool) async throws {
+        let cards = try await CardWorld()
+        defer { cards.remove() }
+        let later = Date().addingTimeInterval(200 * 86_400), home = cards.world.home
+        let url = inFolder ? cards.film.deletingLastPathComponent() : cards.film
+        var remaining = 100
+        let live = try #require(FolderTrashEngine.observe(url, offering: .untouched, under: home, remaining: &remaining))
+        let item = RoomSortItem(url: url, bytes: live.bytes, changedAt: live.newest, fileCount: live.files, kind: .media,
+                                installer: false, stamp: live.stamp)
+        try #require(CardWorld.open(cards.film))
+        let opened = try #require(await item.current(under: home, now: later))
+        #expect(opened.stamp != item.stamp && opened.id == item.id && opened.bytes == item.bytes)
+        #expect(await opened.current(under: home, now: later) == opened)
+
+        try Data("other words".utf8).write(to: cards.film, options: [])
+        #expect(await item.current(under: home, now: later) == nil, "written to")
+        try Data("one more".utf8).write(to: home.appendingPathComponent("Movies/second.mov"))
+        #expect(await item.current(under: home, now: later) == nil)
     }
 
     @Test func nothingQueuesWhileAFileIsRead() async throws {
