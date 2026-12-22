@@ -333,7 +333,12 @@ private struct DiskMapWalker {
     private var specialItems = 0
     private var repeatedDirectories = 0
     private var sawSharedAllocation = false
-    private var seenHardLinks: Set<DiskInode> = []
+    private var linkedFiles: [DiskInode: DiskLinkedFile] = [:]
+    /// Linked files that still have names this walk hasn't met.
+    private var openLinks = 0
+    /// The earliest first meeting among the linked files met in the open folder.
+    private var oldestLink = Int.max
+    private var rootSharesLinks = false
     private var seenDirectories: Set<DiskInode> = []
     private(set) var rootIdentity: DiskRootIdentity?
     private var cancelled = false
@@ -362,7 +367,7 @@ private struct DiskMapWalker {
 
     mutating func finishTree(partial: Bool) -> RoomTreeNode {
         guard var builder = treeBuilder else { preconditionFailure("A retained scan must supply a tree builder.") }
-        return builder.finish(partial: partial, unread: cancelled || unreadCount > 0)
+        return builder.finish(partial: partial, unread: cancelled || unreadCount > 0, sharesLinks: rootSharesLinks)
     }
 
     mutating func run() -> DiskMapReport {
@@ -504,12 +509,20 @@ private struct DiskMapWalker {
         var totals = DiskTotals()
         var leafLargest = proof == nil ? nil : LargestDiskFiles()
         var verified = false
+        let firstNewLink = linkedFiles.count
+        let openLinksBefore = openLinks
+        let oldestLinkBefore = oldestLink
+        oldestLink = .max
         if depth > 0 { treeBuilder?.enterDirectory(directoryName, device: expected.device, inode: expected.inode.inode) }
         defer {
+            // A linked file met here was met before this folder was opened, or still has names that weren't met.
+            let sharesLinks = oldestLink < firstNewLink || openLinks != openLinksBefore
+            oldestLink = min(oldestLinkBefore, oldestLink)
+            if depth == 0 { rootSharesLinks = sharesLinks }
             if depth > 0 {
                 let isPartial = cancelled || partialEventCount != partialBefore
                 let node = treeBuilder?.leaveDirectory(partial: isPartial, capture: verified,
-                    unread: cancelled || unreadCount != unreadBefore)
+                    unread: cancelled || unreadCount != unreadBefore, sharesLinks: sharesLinks)
                 if verified, !isPartial, let node, let proof, let leafLargest, let refresh, refresh.canCollect {
                     refresh.next.leaves[url.path] = DiskRefreshLeaf(identity: expected.directoryIdentity, hidden: inheritedHidden,
                         signature: proof, totals: totals, node: node, largest: leafLargest.sorted())
@@ -620,14 +633,14 @@ private struct DiskMapWalker {
             var isFirstAllocation = true
             if metadata.linkCount > 1 {
                 sawSharedAllocation = true
-                isFirstAllocation = seenHardLinks.insert(metadata.inode).inserted
+                isFirstAllocation = meetLinkedFile(metadata)
                 if !isFirstAllocation { attributedBytes = 0 }
             }
             totals.addFile(allocated: attributedBytes, logical: metadata.logicalBytes, category: category, kind: kind, hidden: hidden)
             visitedFiles += 1
             visitedBytes += attributedBytes
             treeBuilder?.measureFile(name, bytes: attributedBytes, kind: kind?.rawValue, device: metadata.device,
-                                     inode: metadata.inode.inode)
+                                     inode: metadata.inode.inode, linked: metadata.linkCount > 1)
             let keepLargest = isFirstAllocation && largest.couldKeep(allocated: attributedBytes, logical: metadata.logicalBytes,
                 path: pathPrefix + name)
             var result: DiskMapItem?
@@ -696,6 +709,20 @@ private struct DiskMapWalker {
             classification: classification.appending(name.lowercased()))
         totals.add(child)
         return retain ? item(url, isDirectory: true, totals: child, isHidden: hidden, modifiedAt: metadata.modifiedAt) : nil
+    }
+
+    /// Counts one name of a linked file and says whether it is the first one met. The link count can change
+    /// during a walk, so each meeting decides again whether all names have been met.
+    private mutating func meetLinkedFile(_ metadata: DiskMetadata) -> Bool {
+        let known = linkedFiles[metadata.inode]
+        var file = known ?? DiskLinkedFile(order: linkedFiles.count)
+        file.namesMet += 1
+        let isOpen = file.namesMet != Int(metadata.linkCount)
+        if isOpen != file.isOpen { openLinks += isOpen ? 1 : -1 }
+        file.isOpen = isOpen
+        linkedFiles[metadata.inode] = file
+        oldestLink = min(oldestLink, file.order)
+        return known == nil
     }
 
     private func item(_ url: URL, isDirectory: Bool, totals: DiskTotals, isHidden: Bool? = nil, modifiedAt: Date? = nil) -> DiskMapItem {
@@ -795,6 +822,13 @@ private struct DiskTotals {
 private struct DiskInode: Hashable {
     let device: Int32
     let inode: UInt64
+}
+
+private struct DiskLinkedFile {
+    /// Its place among the linked files in the order they were first met.
+    let order: Int
+    var namesMet = 0
+    var isOpen = false
 }
 
 private struct DiskDirectoryIdentity: Equatable {

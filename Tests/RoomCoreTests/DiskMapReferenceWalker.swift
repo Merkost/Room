@@ -91,6 +91,9 @@ private struct DiskMapReferenceWalker {
     private var sawSharedAllocation = false
     private var seenHardLinks: Set<DiskInode> = []
     private var seenDirectories: Set<DiskInode> = []
+    /// Every name of a linked file, in the order met. A folder's own are the ones added while it was open.
+    private var linkedNames: [(inode: DiskInode, names: UInt16)] = []
+    private var rootSharesLinks = false
     private var cancelled = false
     private var lastProgress = Date.distantPast
     private var currentName: String
@@ -115,7 +118,7 @@ private struct DiskMapReferenceWalker {
 
     mutating func finishTree(partial: Bool) -> RoomTreeNode {
         guard var builder = treeBuilder else { preconditionFailure("A retained scan must supply a tree builder.") }
-        return builder.finish(partial: partial, unread: cancelled || unreadCount > 0)
+        return builder.finish(partial: partial, unread: cancelled || unreadCount > 0, sharesLinks: rootSharesLinks)
     }
 
     mutating func run() -> DiskMapReport {
@@ -222,11 +225,18 @@ private struct DiskMapReferenceWalker {
                                         depth: Int, collectChildren: Bool, inheritedHidden: Bool) -> DiskTotals {
         let partialBefore = partialEventCount
         let unreadBefore = unreadCount
+        let linkedBefore = linkedNames.count
         if depth > 0 { treeBuilder?.enterDirectory(url.lastPathComponent) }
         defer {
+            let sharesLinks = Dictionary(grouping: linkedNames[linkedBefore...], by: \.inode).values.contains {
+                $0.count != Int($0[0].names)
+            }
             if depth > 0 {
                 let isPartial = cancelled || partialEventCount != partialBefore
-                treeBuilder?.leaveDirectory(partial: isPartial, unread: cancelled || unreadCount != unreadBefore)
+                treeBuilder?.leaveDirectory(partial: isPartial, unread: cancelled || unreadCount != unreadBefore,
+                                            sharesLinks: sharesLinks)
+            } else {
+                rootSharesLinks = sharesLinks
             }
         }
         guard let directory = fdopendir(descriptor) else {
@@ -317,6 +327,7 @@ private struct DiskMapReferenceWalker {
             var isFirstAllocation = true
             if metadata.linkCount > 1 {
                 sawSharedAllocation = true
+                linkedNames.append((metadata.inode, metadata.linkCount))
                 isFirstAllocation = seenHardLinks.insert(metadata.inode).inserted
                 if !isFirstAllocation { attributedBytes = 0 }
             }
@@ -324,7 +335,8 @@ private struct DiskMapReferenceWalker {
             let totals = DiskTotals.file(allocatedBytes: attributedBytes, logicalBytes: metadata.logicalBytes,
                 category: category, isHidden: hidden)
             measured.add(totals)
-            treeBuilder?.file(name, bytes: attributedBytes, kind: StorageKind.kind(category: category, isHidden: hidden)?.rawValue)
+            treeBuilder?.file(name, bytes: attributedBytes, kind: StorageKind.kind(category: category, isHidden: hidden)?.rawValue,
+                              linked: metadata.linkCount > 1)
             let result = item(url, isDirectory: false, totals: totals, isHidden: hidden, modifiedAt: metadata.modifiedAt)
             if isFirstAllocation { largest.offer(result) }
             publishProgress()

@@ -45,6 +45,31 @@ struct DiskScanDifferentialTests {
         try Self.requireMatchingReports(await DiskMapEngine().scan(url: fixture.root), reference)
     }
 
+    @Test func linkedFilesInsideAcrossAndOutOfFoldersMatch() async throws {
+        let fixture = try ScanFixture()
+        defer { fixture.remove() }
+        func link(_ file: URL, _ path: String) throws {
+            let other = fixture.root.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: other.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.linkItem(at: file, to: other)
+        }
+        let inside = try fixture.write("inside/a/file.bin", bytes: 9_000)
+        try link(inside, "inside/b/c/file.bin")
+        let across = try fixture.write("across/one/file.jpg", bytes: 8_000)
+        try link(across, "across/two/file.jpg")
+        let three = try fixture.write("three/one/file.txt", bytes: 7_000)
+        try link(three, "three/one/again.txt")
+        try link(three, "three/two/file.txt")
+        let out = try fixture.write("out/a/b/file.zip", bytes: 6_000)
+        try link(out, "../outside.zip")
+        try link(try fixture.write("top.bin", bytes: 5_000), "kept/top.bin")
+        for index in 0..<40 {
+            let file = try fixture.write("many/\(index % 4)/file-\(index)", bytes: 4_096)
+            try link(file, "many/\(index % 3)/link-\(index)")
+        }
+        try await expectBothScansMatch(fixture.root)
+    }
+
     @Test func deniedAttributesRemainAnUnreadableItem() async throws {
         let fixture = try ScanFixture()
         defer { fixture.remove() }

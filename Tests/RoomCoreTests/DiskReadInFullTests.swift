@@ -71,6 +71,61 @@ struct DiskReadInFullTests {
         #expect(result.tree.descendant(at: "folder")?.readInFull == true)
     }
 
+    @Test func aFolderHoldingEveryNameOfALinkedFileIsReadInFull() async throws {
+        let home = try Home()
+        defer { home.remove() }
+        try home.write("project/target/debug/lib")
+        try home.link("project/target/debug/lib", as: "project/target/release/lib")
+
+        let tree = await home.tree().tree
+        for path in ["", "project", "project/target"] { #expect(tree.descendant(at: path)?.readInFull == true) }
+        for path in ["project/target/debug", "project/target/release", "project/target/debug/lib",
+                     "project/target/release/lib"] {
+            #expect(tree.descendant(at: path)?.readInFull == false)
+        }
+    }
+
+    @Test func foldersSharingALinkedFileAreNotReadInFullButTheirParentIs() async throws {
+        let home = try Home()
+        defer { home.remove() }
+        try home.write("pair/one/lib")
+        try home.link("pair/one/lib", as: "pair/two/lib")
+
+        let result = await home.tree()
+        #expect(result.tree.readInFull == true)
+        #expect(result.tree.descendant(at: "pair")?.readInFull == true)
+        #expect(result.tree.descendant(at: "pair/one")?.readInFull == false)
+        #expect(result.tree.descendant(at: "pair/two")?.readInFull == false)
+    }
+
+    @Test func aNameOutsideTheScannedFolderMarksEveryFolderAboveTheFile() async throws {
+        let home = try Home()
+        defer { home.remove() }
+        try home.write("a/b/lib")
+        try home.write("beside/plain")
+        try FileManager.default.linkItem(at: home.url("a/b/lib"), to: home.base.appendingPathComponent("outside"))
+
+        let result = await home.tree()
+        for path in ["", "a", "a/b", "a/b/lib"] { #expect(result.tree.descendant(at: path)?.readInFull == false) }
+        #expect(result.tree.descendant(at: "beside")?.readInFull == true)
+        #expect(!result.report.lostRoot)
+        #expect(result.report.unreadableItemCount == 0)
+        #expect(!result.tree.isPartial)
+    }
+
+    @Test func aFolderHoldingTwoOfThreeNamesIsNotReadInFull() async throws {
+        let home = try Home()
+        defer { home.remove() }
+        try home.write("one/lib")
+        try home.link("one/lib", as: "one/again")
+        try home.link("one/lib", as: "two/lib")
+
+        let tree = await home.tree().tree
+        #expect(tree.readInFull == true)
+        #expect(tree.descendant(at: "one")?.readInFull == false)
+        #expect(tree.descendant(at: "two")?.readInFull == false)
+    }
+
     @Test func aMissingRootIsLost() async throws {
         let home = try Home()
         defer { home.remove() }
@@ -171,6 +226,11 @@ private struct Home: Sendable {
         let file = url(path)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(repeating: 0x5A, count: 4_096).write(to: file)
+    }
+
+    func link(_ path: String, as other: String) throws {
+        try FileManager.default.createDirectory(at: url(other).deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.linkItem(at: url(path), to: url(other))
     }
 
     func fill(_ folder: String, files: Int) throws {

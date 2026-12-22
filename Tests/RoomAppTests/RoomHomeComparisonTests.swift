@@ -142,6 +142,70 @@ struct RoomHomeComparisonTests {
             .isEmpty)
     }
 
+    @Test func removingOneNameOfALinkedFileIsNotGrowth() async throws {
+        let home = try MadeUpHome()
+        defer { home.remove() }
+        let (one, two) = try home.foldersInReadOrder("Projects", "one", "two")
+        try home.write("\(one)/lib", bytes: 5_000_000)
+        try home.link("\(one)/lib", as: "\(two)/lib")
+        let earlier = try await home.map(at: 1)
+        #expect(try #require(earlier.tree.descendant(at: one)).allocatedBytes >= 5_000_000, "read first")
+        try FileManager.default.removeItem(at: home.url(one))
+        let current = try await home.map(at: 2)
+
+        #expect(try #require(current.tree.descendant(at: two)).allocatedBytes >= 5_000_000)
+        #expect(RoomOverviewHistoryGrowth.ranked(earlier, current, volume: current.volumeUUID, now: current.scannedAt)
+            .isEmpty)
+    }
+
+    @Test func scanningOneFolderOfALinkedPairAloneIsNotGrowth() async throws {
+        let home = try MadeUpHome()
+        defer { home.remove() }
+        let (one, two) = try home.foldersInReadOrder("Projects", "one", "two")
+        try home.write("\(one)/lib", bytes: 5_000_000)
+        try home.link("\(one)/lib", as: "\(two)/lib")
+        let earlier = try await home.map(at: 1)
+        let current = try await home.map(at: 2)
+        #expect(current.tree.descendant(at: "Projects")?.readInFull == true, "it holds both names")
+        let model = RoomDiskMapModel()
+        model.install(current, url: home.root)
+
+        #expect(model.replaceSubtree(at: two, with: await home.scan(two)))
+        let spliced = try #require(model.current)
+        #expect(try #require(spliced.tree.descendant(at: two)).allocatedBytes >= 5_000_000)
+        #expect(RoomOverviewHistoryGrowth.ranked(earlier, spliced, volume: spliced.volumeUUID, now: spliced.scannedAt)
+            .isEmpty)
+        for path in ["", "Projects", two] { #expect(spliced.tree.descendant(at: path)?.readInFull == false) }
+    }
+
+    @Test func aNewNameInAFolderReadEarlierIsNotGrowth() async throws {
+        let home = try MadeUpHome()
+        defer { home.remove() }
+        let (early, late) = try home.foldersInReadOrder("Projects", "one", "two")
+        try home.write("\(early)/notes")
+        try home.write("\(late)/lib", bytes: 5_000_000)
+        let earlier = try await home.map(at: 1)
+        try home.link("\(late)/lib", as: "\(early)/lib")
+        let current = try await home.map(at: 2)
+
+        #expect(try #require(current.tree.descendant(at: early)).allocatedBytes >= 5_000_000, "read first")
+        #expect(RoomOverviewHistoryGrowth.ranked(earlier, current, volume: current.volumeUUID, now: current.scannedAt)
+            .isEmpty)
+    }
+
+    @Test func aFolderHoldingBothNamesStillShowsWhatGrew() async throws {
+        let home = try MadeUpHome()
+        defer { home.remove() }
+        try home.write("Library/Developer/target/debug/lib", bytes: 5_000_000)
+        try home.link("Library/Developer/target/debug/lib", as: "Library/Developer/target/release/lib")
+        let earlier = try await home.map(at: 1)
+        try home.write("Library/Developer/target/new.o", bytes: 3_000_000)
+        let current = try await home.map(at: 2)
+
+        let rows = RoomOverviewHistoryGrowth.largest(earlier, current, volume: current.volumeUUID, now: current.scannedAt)
+        #expect(rows.map(\.path) == ["Library/Developer/target"])
+    }
+
     @Test func aMapFrom14StaysUsefulButIsNotCompared() async throws {
         let home = try MadeUpHome()
         defer { home.remove() }
@@ -239,6 +303,21 @@ private struct MadeUpHome {
         let file = url(path)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(repeating: 0x5A, count: bytes).write(to: file)
+    }
+
+    func link(_ path: String, as other: String) throws {
+        try FileManager.default.createDirectory(at: url(other).deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.linkItem(at: url(path), to: url(other))
+    }
+
+    /// Two folders in `parent`, in the order a scan reads them, which the file system decides.
+    func foldersInReadOrder(_ parent: String, _ a: String, _ b: String) throws -> (String, String) {
+        for name in [a, b] {
+            try FileManager.default.createDirectory(at: url("\(parent)/\(name)"), withIntermediateDirectories: true)
+        }
+        let paths = try FileManager.default.contentsOfDirectory(atPath: url(parent).path)
+            .filter { $0 == a || $0 == b }.map { "\(parent)/\($0)" }
+        return (paths[0], paths[1])
     }
 
     func lock(_ path: String) throws { try #require(chmod(url(path).path, 0) == 0) }

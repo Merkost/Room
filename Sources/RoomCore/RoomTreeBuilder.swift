@@ -61,7 +61,8 @@ nonisolated struct RoomTreeBuilder: Sendable {
     /// One regular file (its attributed bytes: a repeated hardlink passes 0). Returns the node when it is a
     /// top-level child, so the walker can report it in `DiskScanProgress.completedTopLevel`.
     @discardableResult
-    mutating func file(_ name: String, bytes: Int64, kind: String?, partial: Bool = false) -> RoomTreeNode? {
+    mutating func file(_ name: String, bytes: Int64, kind: String?, partial: Bool = false,
+                       linked: Bool = false) -> RoomTreeNode? {
         var totals = RoomTreeTotals(bytes: max(0, bytes), files: 1, kinds: [:], partial: partial)
         if let kind, bytes > 0 { totals.kinds[kind] = bytes }
         let parent = stack[stack.count - 1]
@@ -70,13 +71,14 @@ nonisolated struct RoomTreeBuilder: Sendable {
                            fileCount: 1, kindBytes: totals.kinds, isPartial: partial, isDirectory: false,
                            children: [], other: nil)
             : nil
-        node?.readInFull = true
+        node?.readInFull = !linked
         attach(node, totals: totals)
         return stack.count == 1 ? node : nil
     }
 
     /// Updates scalar totals without creating a kind dictionary or a node for a file that will be folded.
-    mutating func measureFile(_ name: String, bytes: Int64, kind: String?, device: UInt64? = nil, inode: UInt64? = nil) {
+    mutating func measureFile(_ name: String, bytes: Int64, kind: String?, device: UInt64? = nil, inode: UInt64? = nil,
+                              linked: Bool = false) {
         var parent = stack.removeLast()
         if device != parent.scannedDevice { parent.scannedDevice = nil }
         parent.totals.bytes += bytes
@@ -90,7 +92,7 @@ nonisolated struct RoomTreeBuilder: Sendable {
                 isDirectory: false, children: [], other: nil)
             node.scannedDevice = device
             node.scannedID = device.flatMap { device in inode.map { .init(device: device, inode: $0) } }
-            node.readInFull = true
+            node.readInFull = !linked
             parent.kept.append(node)
             Self.compact(&parent)
         } else if parent.depth <= RoomTreeRetention.maxDepth {
@@ -113,14 +115,17 @@ nonisolated struct RoomTreeBuilder: Sendable {
     }
 
     /// Closes the open directory. `partial` is this directory's own state (unreadable, changed during the scan);
-    /// `unread` says something in it couldn't be read.
+    /// `unread` says something in it couldn't be read. `sharesLinks` says a linked file in it has a name elsewhere,
+    /// which marks this folder alone: a folder above may hold every name.
     @discardableResult
-    mutating func leaveDirectory(partial: Bool = false, capture: Bool = false, unread: Bool = false) -> RoomTreeNode? {
+    mutating func leaveDirectory(partial: Bool = false, capture: Bool = false, unread: Bool = false,
+                                 sharesLinks: Bool = false) -> RoomTreeNode? {
         precondition(stack.count > 1, "leaveDirectory without enterDirectory")
         var frame = stack.removeLast()
         frame.totals.partial = frame.totals.partial || partial
         frame.totals.unread = frame.totals.unread || unread
-        let node = frame.depth <= RoomTreeRetention.maxDepth ? Self.close(frame) : nil
+        var node = frame.depth <= RoomTreeRetention.maxDepth ? Self.close(frame) : nil
+        if sharesLinks { node?.readInFull = false }
         if frame.scannedDevice != stack[stack.count - 1].scannedDevice {
             stack[stack.count - 1].scannedDevice = nil
         }
@@ -137,12 +142,14 @@ nonisolated struct RoomTreeBuilder: Sendable {
     }
 
     /// The pruned root. Any directory still open (a cancelled walk) is closed as partial first.
-    mutating func finish(partial: Bool = false, unread: Bool = false) -> RoomTreeNode {
+    mutating func finish(partial: Bool = false, unread: Bool = false, sharesLinks: Bool = false) -> RoomTreeNode {
         while stack.count > 1 { leaveDirectory(partial: true, unread: true) }
         var root = stack[0]
         root.totals.partial = root.totals.partial || partial
         root.totals.unread = root.totals.unread || unread
-        return Self.close(root)
+        var node = Self.close(root)
+        if sharesLinks { node.readInFull = false }
+        return node
     }
 
     private mutating func attach(_ node: RoomTreeNode?, totals: RoomTreeTotals) {
@@ -292,7 +299,8 @@ public nonisolated enum RoomTreeSplice {
     /// rebased). Ancestors change by the byte, file and kind delta and are re-sorted. A splice never clears "partial"
     /// on an ancestor: only a rescan of the whole root can show that every other part was read. In the same way an
     /// ancestor's `readInFull` can only get worse. It also does when the old node wasn't read in full although the
-    /// ancestor was: a full scan leaves that folder out, so the ancestor must not be compared with its bytes added.
+    /// ancestor was: a full scan leaves that folder out or counts its shared files elsewhere, so the ancestor must
+    /// not be compared with its bytes added.
     public static func replace(in root: RoomTreeNode, at relativePath: String, with fresh: RoomTreeNode) -> RoomTreeNode? {
         guard !relativePath.isEmpty, let old = root.descendant(at: relativePath) else { return nil }
         let rebased = rebase(fresh, name: old.name, path: relativePath)

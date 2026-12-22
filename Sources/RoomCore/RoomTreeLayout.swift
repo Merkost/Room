@@ -16,8 +16,9 @@ public nonisolated struct RoomTreeNode: Sendable, Codable, Equatable {
     /// The item's own device and inode when it was scanned, so a move can tell it from something put at its path later.
     /// Maps saved before this existed decode as nil and need a new scan before anything on them can move.
     package var scannedID: ScannedID? = nil
-    /// Whether Room has a size for everything inside. False when something couldn't be read or Room left this
-    /// folder out; nil in maps saved before 1.5.0. Unlike `isPartial`, links and left-out folders inside don't count.
+    /// Whether Room has a size for everything inside. False when something couldn't be read, Room left this
+    /// folder out, or a file with several names has one outside it, so its bytes may count in either place; nil
+    /// in maps saved before 1.5.0. Unlike `isPartial`, symbolic links and left-out folders inside don't count.
     package var readInFull: Bool? = nil
 
     package struct ScannedID: Sendable, Codable, Equatable {
