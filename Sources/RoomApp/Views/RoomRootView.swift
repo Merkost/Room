@@ -957,7 +957,10 @@ struct RoomRootView: View {
             }
         }
         switch item.target {
-        case .place(let place): go(place)
+        case .place(let place):
+            // Sort through stands in for Clean Up, so asking for Clean Up leaves it.
+            if place == .clean { sort = nil }
+            go(place)
         case .action(.settings):
             openSettings()
         case .action(.checkCaches):

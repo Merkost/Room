@@ -100,6 +100,8 @@ struct RoomCachesView: View {
     private struct MixedReview: Identifiable {
         let folders: RoomFolderTrashModel.Review
         let caches: RoomCleanupReview.CacheSnapshot?
+        /// The scans its rows came from. A project may have been built again since an older one.
+        let scan: RoomSpacePlanScan?
         let goal: RoomSpacePlanGoal?
         var id: UUID { folders.id }
     }
@@ -278,7 +280,7 @@ struct RoomCachesView: View {
         let reading = disk.flatMap { cleanUp.amount?.reading(disk: $0, items: items, waiting: waits) }
         let state = RoomCleanUpPanelState(
             amount: cleanUp.amount, reached: cleanUp.reached, reading: reading, disk: disk,
-            hasScan: RoomSpacePlanScan.current(cache: model, developer: developer, folderTrash: folderTrash, disk: disk) != nil,
+            hasScan: currentScan != nil,
             canAdd: additions.canAdd, picked: cleanUp.canUndoPick(cache: model, developer: developer), places: selection.count,
             help: help(items, waiting: waits), dockOpensTrash: dock(items).main == .trash, hide: hide)
         return RoomCleanUpPanel(
@@ -487,12 +489,17 @@ struct RoomCachesView: View {
         if !insights.showOnDiskMap(url, inside: inside) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
     }
 
+    private var currentScan: RoomSpacePlanScan? {
+        .current(cache: model, developer: developer, folderTrash: folderTrash, disk: disk)
+    }
+
     /// Caches alone keep their own review, where single items can be unticked. Anything else joins one review.
     private func reviewChosen() {
         if let folderTrash {
             let found = model.foundGroups(folderTrash).flatMap(\.rows)
             if let chosen = cleanUp.folderSelection(cache: model, developer: developer, found: found).review(using: folderTrash) {
-                folderReview = MixedReview(folders: chosen, caches: model.cacheReviewSnapshot, goal: cleanUp.reviewGoal(on: disk))
+                folderReview = MixedReview(folders: chosen, caches: model.cacheReviewSnapshot, scan: currentScan,
+                                           goal: cleanUp.reviewGoal(on: disk))
                 return
             }
         }
@@ -508,7 +515,7 @@ struct RoomCachesView: View {
                 guard let snapshot = review.caches, !chosen.isEmpty, chosen.isSubset(of: ids) else { return false }
                 return model.isCurrentCleanupReview(snapshot) && !RoomHideControl.shared.state.masksNow
             }
-        }, goal: review.goal, stillAllowed: { requests in
+        }, scanIsCurrent: { currentScan == review.scan }, goal: review.goal, stillAllowed: { requests in
             let found = requests.filter { request in
                 switch request.offer {
                 case .installer, .folder: true

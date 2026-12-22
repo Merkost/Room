@@ -314,7 +314,7 @@ struct RoomCleanUpPickTests {
     }
     #endif
 
-    enum Change: CaseIterable { case newScan, otherDisk }
+    enum Change: CaseIterable { case newScan, otherDisk, otherAmount }
 
     @Test(arguments: Change.allCases) func aChangeWhilePickingAddsNothing(_ change: Change) async throws {
         let world = try await PickWorld()
@@ -327,6 +327,8 @@ struct RoomCleanUpPickTests {
                 world.untickAll()
             case .otherDisk:
                 world.volume = "other"
+            case .otherAmount:
+                world.cleanUp.setAmount(90 * PickWorld.gb, disk: world.disk)
             }
         }
         await world.pick()

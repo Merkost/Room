@@ -327,7 +327,7 @@ extension RoomCleanUpModel {
         func currentScan() -> RoomSpacePlanScan? {
             .current(cache: cache, developer: developer, folderTrash: folderTrash, disk: disk())
         }
-        guard !isPicking, amount != nil, cache.canEditSelection, disk() != nil, let scan = currentScan() else { return }
+        guard !isPicking, let amount, cache.canEditSelection, disk() != nil, let scan = currentScan() else { return }
         isPicking = true
         defer { isPicking = false }
         let liveCaches = await cache.liveSpacePlanCandidates()
@@ -337,8 +337,9 @@ extension RoomCleanUpModel {
             [RoomFoundGroup]()
         }
         await duringPick?()
-        guard !Task.isCancelled, cache.canEditSelection, currentScan() == scan,
-              let amount, let disk = disk() else { return }
+        // An amount that came in meanwhile, from a link for example, isn't the one that was asked for.
+        guard !Task.isCancelled, cache.canEditSelection, currentScan() == scan, self.amount == amount,
+              let disk = disk() else { return }
 
         let listed = items(cache: cache, developer: developer, folderTrash: folderTrash, home: home, now: now,
                            foundGroups: groups)

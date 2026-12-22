@@ -279,6 +279,26 @@ struct RoomCleanUpRequestTests {
         #expect(world.cleanUp.reviewGoal(on: world.disk) == nil)
     }
 
+    /// A review of build folders holds this and closes its button when it changes.
+    @Test func aNewScanOfEitherKindIsNotTheReviewsScan() async throws {
+        let world = try await PickWorld()
+        defer { world.remove() }
+        func scan() -> RoomSpacePlanScan? {
+            .current(cache: world.cache, developer: world.developer, folderTrash: world.trash, disk: world.disk)
+        }
+        let reviewed = try #require(scan())
+        world.cache.toggleSelection(id: "go")
+        #expect(scan() == reviewed, "a tick isn't a scan")
+        #if !ROOM_APP_STORE
+        world.developer.debugInstall(projects: .init(projects: world.projects.projects, partial: false,
+                                                     scannedAt: .now.addingTimeInterval(60)))
+        #expect(scan() != reviewed)
+        #endif
+        let projects = scan()
+        world.cache.debugInstall(await world.engine.scan())
+        #expect(scan() != projects)
+    }
+
     @Test func anAmountAddsNoTicksToTheReview() async throws {
         let world = try await PickWorld()
         defer { world.remove() }
