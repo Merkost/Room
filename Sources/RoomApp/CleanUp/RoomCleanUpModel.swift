@@ -13,6 +13,8 @@ final class RoomCleanUpModel {
     private(set) var amount: RoomSpaceAmount?
     /// The amount the disk has since come to have.
     private(set) var reached: Int64?
+    /// Overview asked for the review. Clean Up presses its own button for it, once.
+    private(set) var reviewRequested = false
     /// What the last pick ticked. `canUndoPick` says whether Undo still stands.
     private(set) var lastPick: Set<String> = []
     private(set) var isPicking = false
@@ -37,6 +39,30 @@ final class RoomCleanUpModel {
         usedUp = nil
         amount = bytes.flatMap { $0 > 0 ? RoomSpaceAmount(wanted: min($0, disk?.capacityBytes ?? $0)) : nil }
         if let disk { diskChanged(disk) }
+    }
+
+    /// The one way from a door to Clean Up. An amount is only filled in: ticking is up to Pick for me and the person.
+    func take(_ request: RoomCleanUpRequest, disk: RoomVolumeCapacity?, navigation: RoomWindowNavigation,
+              sort: inout RoomSortModel?) {
+        // Sort through stands in for Clean Up.
+        sort = nil
+        navigation.select(.screen(.clean), origin: .controlActivation)
+        switch request {
+        case .amount(let bytes?): setAmount(bytes, disk: disk)
+        case .amount(nil): break
+        case .review: reviewRequested = true
+        }
+    }
+
+    func takeReviewRequest() -> Bool {
+        defer { reviewRequested = false }
+        return reviewRequested
+    }
+
+    /// What a review says it works towards, while the disk doesn't have the amount yet.
+    func reviewGoal(on disk: RoomVolumeCapacity?) -> RoomSpacePlanGoal? {
+        guard let disk, let wanted = amount?.wanted, wanted > disk.freeBytes else { return nil }
+        return RoomSpacePlanGoal(disk: disk, freeTarget: wanted)
     }
 
     /// Only free space counts. An amount the disk had from the start is never "reached".
@@ -452,21 +478,6 @@ extension RoomCleanUpModel {
         }
     }
 
-    func applySpacePlan(_ plan: RoomMakeRoomPlan, cache: RoomViewModel, developer: RoomDeveloperModel,
-                        found: [RoomFoundRow]) {
-        guard cache.canEditSelection else { return }
-        cache.applySpacePlan(plan)
-        guard RoomFolderTrashModel.isAvailable else { return }
-        let picked = plan.pickedIDs
-        let rows = found.filter { plan.managedIDs.contains(Self.found + $0.id) }
-        cache.found.tick(rows.filter { picked.contains(Self.found + $0.id) })
-        cache.found.untick(Set(rows.map(\.id).filter { !picked.contains(Self.found + $0) }))
-        developer.keepDependencies = plan.keepDependencies
-        let projects = (developer.projectScan?.projects ?? []).map(\.id).filter { plan.managedIDs.contains(Self.build + $0) }
-        developer.tick(Set(projects.filter { picked.contains(Self.build + $0) }))
-        developer.untick(Set(projects.filter { !picked.contains(Self.build + $0) }))
-    }
-
     nonisolated struct FolderSelection: Sendable {
         let builds: [(url: URL, project: URL, name: String, bytes: Int64)]
         let found: [RoomFoundRow]
@@ -477,27 +488,23 @@ extension RoomCleanUpModel {
                      chosen: builds.map { ($0.url, $0.name) } + found.map { ($0.item.url, $0.item.name) }
                          + own.map { ($0.url, $0.url.lastPathComponent) })
         }
-
-        @concurrent func prepareReview(using trash: RoomFolderTrashModel) async -> RoomFolderTrashModel.Review? {
-            review(using: trash)
-        }
     }
 
-    /// Snapshot the selected rows. Both a plan's picks and hand ticks make the same requests from here.
+    /// Snapshot the selected rows.
     func folderSelection(cache: RoomViewModel, developer: RoomDeveloperModel, found: [RoomFoundRow],
-                         picked: Set<String>? = nil, now: Date = Date(), keepDependencies: Bool? = nil) -> FolderSelection {
+                         now: Date = Date()) -> FolderSelection {
         let selected = developer.buildSelection
         let protected = developer.buildProtections + (cache.ignoreStore?.rules ?? []).map { RoomProtectionPath($0.path) }
         let builds = (developer.projectScan?.projects ?? []).filter { project in
             developer.buildFoldersState != .stopped && RoomDeveloperBuildFolders.eligible(project, now: now, protected: protected)
-                && (picked?.contains(Self.build + project.id) ?? selected.contains(project.id))
+                && selected.contains(project.id)
         }.flatMap { project in
-            RoomDeveloperBuildFolders.movable(project, keepingDependencies: keepDependencies ?? developer.keepDependencies,
+            RoomDeveloperBuildFolders.movable(project, keepingDependencies: developer.keepDependencies,
                                               keptProjects: developer.keptDependencyProjects)
                 .map { ($0.url, project.url, project.name + " · " + $0.name, $0.bytes) }
         }
-        let chosen = found.filter { $0.tickable && (picked?.contains(Self.found + $0.id) ?? cache.found.isTicked($0)) }
-        let own = picked == nil ? availableUntouched(cache: cache).filter { ticked.contains($0.id) } : []
+        let chosen = found.filter { $0.tickable && cache.found.isTicked($0) }
+        let own = availableUntouched(cache: cache).filter { ticked.contains($0.id) }
         return FolderSelection(builds: builds, found: chosen, own: own)
     }
 }

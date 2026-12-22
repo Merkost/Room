@@ -1,10 +1,10 @@
 import Foundation
 
-/// What a `room://` link asks for. A link only opens a place or a sheet; it never scans, moves or changes anything,
-/// so a script, Shortcut or launcher can send people to the right screen and nothing more.
+/// What a `room://` link asks for. A link only opens a place or fills in an amount; it never scans, ticks or moves
+/// anything, so a script, Shortcut or launcher can send people to the right screen and nothing more.
 nonisolated enum RoomURLRoute: Equatable, Sendable {
     case open(RoomDestination)
-    /// Make Room, optionally sized so the disk ends with this much free space.
+    /// Clean Up, optionally with the free space the disk should end up with.
     case makeRoom(freeBytes: Int64?)
 
     static let scheme = "room"

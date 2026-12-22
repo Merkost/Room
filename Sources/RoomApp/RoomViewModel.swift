@@ -216,7 +216,7 @@ final class RoomViewModel {
     /// Installers left in Downloads, as of the last finished check. Never ticked.
     private(set) var installers: [RoomLeftItem] = []
     private(set) var downloadedInstallerPaths: Set<String> = []
-    /// What came back after cleanups, for Make Room's ranking.
+    /// What came back after cleanups, so Pick for me tries it last.
     @ObservationIgnored let regrowth: RoomRegrowthStore
     @ObservationIgnored private let findInstallers: (@Sendable () -> [OldInstaller])?
     var heldBytes: Int64 { max(0, totalBytes - clearableBytes) }
@@ -796,58 +796,6 @@ final class RoomViewModel {
         guard !Task.isCancelled, canEditSelection, scan == spacePlanReportID else { return [] }
         let available = Set(idsBySource.filter { $0.1.isDisjoint(with: held) }.map(\.0))
         return spacePlanCandidates.filter { available.contains($0.id) }
-    }
-
-    /// Replace only the source ticks the plan manages, including any partial ticks within them.
-    func applySpacePlan(_ plan: RoomMakeRoomPlan) {
-        guard canEditSelection else { return }
-        let managed = plan.managedIDs.intersection(candidateIndex.keys)
-        selection = plan.replacingTicks(selection).intersection(candidateIndex.keys)
-        for id in managed {
-            if let items = candidateIndex[id] { excludedEntryIDs.subtract(items.ids) }
-        }
-        selectionChanged()
-    }
-
-    func makeSpacePlanCacheReview(_ plan: RoomMakeRoomPlan) -> RoomSpacePlanCacheReview? {
-        guard canEditSelection, let scan = plan.scan, spacePlanReportID == scan.caches else { return nil }
-        let sources = spacePlanCandidates.filter { $0.tier != nil && plan.pickedIDs.contains($0.id) }
-        var seen: Set<UUID> = []
-        let rows = sources.flatMap { source in
-            cleanupCandidates(for: source.id).filter { seen.insert($0.id).inserted }.map { item in
-                RoomCleanupReview.Row(id: item.id.uuidString, name: item.name, bytes: item.bytes, consequence: "",
-                                      entryIDs: [item.id], parentFolders: [item.url.deletingLastPathComponent().path],
-                                      location: item.url.path, sourceID: source.id)
-            }
-        }
-        guard !rows.isEmpty else { return nil }
-        return RoomSpacePlanCacheReview(scan: scan, sourceIDs: Set(sources.map(\.id)), rows: rows, goal: plan.reviewGoal)
-    }
-
-    func isCurrentSpacePlanReview(_ review: RoomSpacePlanCacheReview, entryIDs: Set<UUID>) -> Bool {
-        guard spacePlanReportID == review.scan.caches, entryIDs.isSubset(of: review.entryIDs) else { return false }
-        let available = review.sourceIDs.reduce(into: Set<UUID>()) { ids, sourceID in
-            if !putBack.contains(sourceID), let index = candidateIndex[sourceID] { ids.formUnion(index.ids) }
-        }
-        return entryIDs.isSubset(of: available)
-    }
-
-    func setSpacePlanReviewSelection(_ review: RoomSpacePlanCacheReview, row: RoomCleanupReview.Row, selected: Bool) {
-        guard canEditSelection, review.rows.contains(row),
-              isCurrentSpacePlanReview(review, entryIDs: row.entryIDs) else { return }
-        if selected {
-            for key in review.sourceIDs {
-                guard let index = candidateIndex[key], !index.ids.isDisjoint(with: row.entryIDs) else { continue }
-                if selection.insert(key).inserted { excludedEntryIDs.formUnion(index.ids) }
-            }
-            excludedEntryIDs.subtract(row.entryIDs)
-        } else {
-            excludedEntryIDs.formUnion(row.entryIDs)
-            selection = selection.filter { !selectedIDs(for: $0).isEmpty }
-        }
-        for key in review.sourceIDs where candidateIndex[key]?.ids.isDisjoint(with: row.entryIDs) == false {
-            noteByHand(key, unticked: !selected)
-        }
     }
 
     func source(containing path: String) -> RoomSource? {
@@ -1651,11 +1599,6 @@ final class RoomViewModel {
     func updateStoreMapCleanupReview(_ request: RoomMapCleanup, entryIDs: Set<UUID>) {
         guard entryIDs.isEmpty || canCleanMapSelection(request, entryIDs: entryIDs) else { return }
         updateStoreCleanupReview(reportID: request.reportID, entryIDs: entryIDs, rows: request.rows)
-    }
-
-    func updateStoreSpacePlanReview(_ review: RoomSpacePlanCacheReview, entryIDs: Set<UUID>) {
-        guard isCurrentSpacePlanReview(review, entryIDs: entryIDs) else { return }
-        updateStoreCleanupReview(reportID: review.scan.caches, entryIDs: entryIDs, rows: review.rows)
     }
 
     private func updateStoreCleanupReview(reportID: UUID, entryIDs: Set<UUID>, rows: [RoomCleanupReview.Row]) {

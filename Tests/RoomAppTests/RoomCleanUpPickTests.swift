@@ -398,7 +398,7 @@ struct RoomCleanUpPickTests {
     enum Ending: CaseIterable {
         case cacheRow, cacheEntry, ownFile, newScan
         #if !ROOM_APP_STORE
-        case cacheMove, foundFolder, project, planReview, folderMove
+        case cacheMove, foundFolder, project, cacheReview, folderMove
         #endif
     }
 
@@ -430,12 +430,9 @@ struct RoomCleanUpPickTests {
             world.cache.found.toggle(try #require(world.row))
         case .project:
             world.developer.toggleBuildFolders(world.project.path)
-        case .planReview:
-            let plan = RoomMakeRoomPlan.plan(from: world.cache.spacePlanCandidates, target: gb,
-                                             scan: .init(caches: try #require(world.cache.spacePlanReportID), projects: nil))
-            let review = try #require(world.cache.makeSpacePlanCacheReview(plan))
-            let row = try #require(review.rows.first)
-            world.cache.setSpacePlanReviewSelection(review, row: row, selected: false)
+        case .cacheReview:
+            let review = try #require(world.cache.cacheReviewSnapshot)
+            #expect(world.cache.setReviewSelection(in: review, id: "go", selected: false))
             #expect(!world.cache.untickedByHand.isEmpty)
         case .folderMove:
             let folder = world.home.appendingPathComponent("Other", isDirectory: true)

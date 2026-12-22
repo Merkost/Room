@@ -388,14 +388,6 @@ extension RoomTokens {
         static let dots: CGFloat = 31
     }
 
-    enum SpacePlan {
-        static let sheetWidth: CGFloat = 492
-        static let barHeight: CGFloat = 24
-        static let dotDiameter: CGFloat = 5
-        static let goalLabelHeight: CGFloat = 16
-        static let goalStroke: CGFloat = 1
-    }
-
     #if !ROOM_APP_STORE
     enum UnusedApps {
         static let width: CGFloat = 584

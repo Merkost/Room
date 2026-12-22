@@ -99,7 +99,7 @@ struct RoomPopoverActionTests {
         let view = RoomMenuBarView(insights: fixture.insights, cacheModel: fixture.cache,
                                    rooms: fixture.rooms, openRoom: {}, showSettings: {})
         view.openMakeRoom(goal: 50_000_000_000)
-        #expect(fixture.insights.requestedSpacePlan == .free(50_000_000_000))
+        #expect(fixture.insights.requestedCleanUp == .amount(50_000_000_000))
         #expect(fixture.insights.requestedDestination == nil)
         #expect(!fixture.cache.isScanning)
     }

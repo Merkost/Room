@@ -15,20 +15,17 @@ nonisolated enum RoomGoalRuler {
     static func upperGB(capacityGB: Double) -> Double { min(maximumGB, max(minimumGB, capacityGB - stepGB)) }
 
     /// Value shown while dragging: 1:1 inside the range, rubber-banded outside it.
-    static func dragValue(startGB: Double, dragPoints: Double, capacityGB: Double, amountLimit: Double? = nil) -> Double {
-        let lo = amountLimit == nil ? minimumGB : 0
-        let v = startGB - dragPoints / pointsPerGB, hi = amountLimit ?? upperGB(capacityGB: capacityGB)
-        if v < lo { return lo - RoomPure.rubber(lo - v, dimension: rubberDimension) }
+    static func dragValue(startGB: Double, dragPoints: Double, capacityGB: Double) -> Double {
+        let v = startGB - dragPoints / pointsPerGB, hi = upperGB(capacityGB: capacityGB)
+        if v < minimumGB { return minimumGB - RoomPure.rubber(minimumGB - v, dimension: rubberDimension) }
         if v > hi { return hi + RoomPure.rubber(v - hi, dimension: rubberDimension) }
         return v
     }
 
     /// Where a release comes to rest: Apple's projection, then the nearest 10 GB detent inside the range.
-    static func restingGB(currentGB: Double, releaseVelocityPtPerMS v: Double, capacityGB: Double,
-                          amountLimit: Double? = nil) -> Double {
+    static func restingGB(currentGB: Double, releaseVelocityPtPerMS v: Double, capacityGB: Double) -> Double {
         let clamped = max(-maxReleaseVelocity, min(maxReleaseVelocity, v))
         let target = currentGB - RoomPure.project(velocityPtPerMS: clamped) / pointsPerGB
-        if let amountLimit { return RoomPure.nearestStep(target, step: 1, min: 0, max: amountLimit) }
         return RoomPure.nearestStep(target, step: stepGB, min: minimumGB, max: upperGB(capacityGB: capacityGB))
     }
 
@@ -75,20 +72,9 @@ nonisolated enum RoomGoalRulerBridge {
         return storedBytes(restingGB: RoomPure.nearestStep(next, step: 10, min: RoomGoalRuler.minimumGB, max: hi), capacityGB: capacityGB)
     }
 
-    /// A one-time plan can use the whole disk. Keep an existing larger target editable,
-    /// including after sharing space. The recurring menu-bar goal keeps its own range.
+    /// An amount can be the whole disk. The recurring menu-bar goal keeps its own range.
     static let maximumAmountGB = 100_000
     static let maximumAmountBytes = Int64(maximumAmountGB) * bytesPerGB
-
-    static func amountLimit(capacityBytes: Int64, requested: Int64) -> Double {
-        let disk = gb(max(0, capacityBytes)).rounded(.down)
-        let current = gb(max(0, requested)).rounded(.up)
-        return min(Double(maximumAmountGB), max(RoomGoalRuler.maximumGB, disk, current))
-    }
-
-    static func amountBytes(_ gb: Double, limit: Double) -> Int64 {
-        Int64(min(limit, max(0, gb.rounded()))) * bytesPerGB
-    }
 
     /// Accept decimal Finder units when pasting. Bare numbers are gigabytes.
     static func typedAmount(_ text: String, separator: String = Locale.current.decimalSeparator ?? ".",

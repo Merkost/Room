@@ -75,7 +75,6 @@ struct RoomHomeComparisonTests {
         let finished = try #require(model.homeTree)
         #expect(finished.isFinished && finished.tree.isPartial, "links and left-out folders still mark the map")
         #expect(await model.previousHomeTreeForHistory() != nil)
-        #expect(!model.largeFilesForReview().isEmpty)
 
         try await aSecondLater()
         if lost { try home.lock("") }
@@ -284,7 +283,6 @@ struct RoomHomeComparisonTests {
         await model.refreshHomeMap()
         model.recordCapacityOnLaunch()
         #expect(model.homeTree == old)
-        #expect(!model.largeFilesForReview().isEmpty)
 
         model.scanHome()
         model.cancelDiskScan()
