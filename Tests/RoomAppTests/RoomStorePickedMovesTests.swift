@@ -90,6 +90,13 @@ struct RoomStorePickedMovesTests {
         #expect(model.storeTrashPaths.isEmpty)
         #expect(await model.restore(plan) == nil, "Put Back waits for the folder")
         model.prepareStoreRestore(plan)
+        // The same folder, allowed for a move instead, is no approval to put back: that review drops the list.
+        model.prepareStoreMove(review)
+        picker.selected = parent
+        await model.allowStoreReviewLocation(parent)
+        #expect(model.storeAllows(review))
+        #expect(!model.storeAllowsRestore(plan))
+        model.prepareStoreRestore(plan)
         picker.asked = []
         picker.selected = parent
         await model.allowStoreReviewLocation(parent)
@@ -97,7 +104,6 @@ struct RoomStorePickedMovesTests {
         #expect(model.storeAllowsRestore(plan))
         let restored = try #require(await model.restore(plan))
         #expect(restored.restoredCount == 1)
-        #expect(!model.storeAllowsRestore(plan), "the list ends with the review")
         #expect(FileManager.default.fileExists(atPath: box.folder.appendingPathComponent("clip.mov").path))
     }
 
@@ -133,15 +139,54 @@ struct RoomStorePickedMovesTests {
         picker.selected = inTrash
         await model.allowStoreReviewLocation(inTrash)
         #expect(model.storeAllowsRestore(plan))
-        model.prepareStoreMove(review)
-        #expect(!model.storeAllowsRestore(plan), "another review leaves no list behind")
-        model.prepareStoreRestore(plan)
-        for url in [parent, inTrash] {
-            picker.selected = url
-            await model.allowStoreReviewLocation(url)
-        }
         let restored = try #require(await model.restore(plan))
         #expect(restored.restoredCount == 1)
+    }
+
+    @Test func onlyTheItemThatLostItsSavedAccessIsAskedFor() async throws {
+        let box = try Box()
+        defer { box.remove() }
+        let other = box.folder.deletingLastPathComponent().appendingPathComponent("Takes", isDirectory: true)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        try Data(repeating: 2, count: 64).write(to: other.appendingPathComponent("take.mov"))
+        let picker = Picker()
+        let model = box.model(picker)
+        let parent = box.folder.deletingLastPathComponent()
+        let review = try #require(model.review([
+            (url: box.folder, name: "Renders", bytes: 64, scanned: .live(box.folder)),
+            (url: other, name: "Takes", bytes: 64, scanned: .live(other)),
+        ]))
+        model.prepareStoreMove(review)
+        picker.selected = parent
+        await model.allowStoreReviewLocation(parent)
+        let receipt = try #require(await model.move(review))
+        #expect(receipt.movedCount == 2)
+        let file = box.root.appendingPathComponent("receipts/\(receipt.id.uuidString).json")
+        var saved = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        var items = try #require(saved["items"] as? [[String: Any]])
+        let lost = try #require(items.firstIndex { ($0["originalPath"] as? String)?.hasSuffix("/Takes") == true })
+        let removed = items[lost].removeValue(forKey: "trashAccessBookmark")
+        #expect(removed is String, "there was saved access to lose")
+        saved["items"] = items
+        try JSONSerialization.data(withJSONObject: saved).write(to: file)
+        await model.look()
+
+        let plan = try #require(model.activity.first?.restorePlan)
+        model.prepareStoreRestore(plan)
+        let inTrash = box.trash.appendingPathComponent("Takes", isDirectory: true)
+        #expect(Set(model.storeReviewLocations.map(\.path)) == [parent.path, inTrash.path])
+        #expect(model.storeTrashPaths == [inTrash.path])
+        #expect(await model.restore(plan) == nil, "neither is allowed yet")
+        picker.selected = parent
+        await model.allowStoreReviewLocation(parent)
+        #expect(await model.restore(plan) == nil, "the item in Trash is still to be allowed")
+        picker.selected = inTrash
+        await model.allowStoreReviewLocation(inTrash)
+        let restored = try #require(await model.restore(plan))
+        #expect(restored.restoredCount == 2)
+        for path in ["Renders/clip.mov", "Takes/take.mov"] {
+            #expect(FileManager.default.fileExists(atPath: parent.appendingPathComponent(path).path))
+        }
     }
 
     @Test func anExactCopyMovesOnceItsFolderIsAllowedAndTheKeeperStays() async throws {

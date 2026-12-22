@@ -28,6 +28,12 @@ struct DiskScanDifferentialTests {
             #expect(retained.volumeID == reference.volumeID)
             #expect(retained.volumeID == (try fixture.root.resourceValues(forKeys: [.volumeUUIDStringKey])).volumeUUIDString)
         }
+
+        // The reference has the same rules, so say outright what stopping at 128 does. Alone, nothing else in
+        // "deep" is unread, and nodes are kept only for the top few levels.
+        let deep = await engine.scanTree(url: fixture.root.appendingPathComponent("deep")).tree
+        #expect(deep.readInFull == false)
+        #expect(deep.descendant(at: "d/d/d/d")?.readInFull == false)
     }
 
     @Test func firstReadPathOwnsHardLinkAllocation() async throws {
@@ -83,6 +89,10 @@ struct DiskScanDifferentialTests {
         #expect(reference.isPartial)
         #expect(reference.fileCount == 1)
         #expect(reference.largestFiles.map(\.url) == [readable])
+        let tree = await DiskMapEngine().scanTree(url: fixture.root).tree
+        #expect(tree.descendant(at: "denied.bin")?.readInFull == false)
+        #expect(tree.descendant(at: "readable.bin")?.readInFull == true)
+        #expect(tree.readInFull == false)
         try await expectBothScansMatch(fixture.root)
     }
 
