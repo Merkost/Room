@@ -653,6 +653,11 @@ enum AgentGit {
         guard result.count <= 256 else { throw AgentWorkError.message("The worktree registry exceeds the review limit.") }
         return result
     }
+    /// A setting that brings in another file or moves the working folder, so Git may answer about something else.
+    static func isRedirectingSetting(_ name: String) -> Bool {
+        let name = name.lowercased()
+        return name.hasPrefix("include.") || name.hasPrefix("includeif.") || name == "core.worktree"
+    }
     static func isOID(_ value: String) -> Bool {
         [40, 64].contains(value.count) && value.allSatisfy { $0.isHexDigit && $0.isASCII }
     }
@@ -956,6 +961,12 @@ enum AgentFilesystem {
         var final = stat()
         guard fstat(fd, &final) == 0, identity(info) == identity(final) else { throw AgentWorkError.message("Git metadata changed while reading.") }
         return data
+    }
+    /// The only line of a small Git file such as `.git` or `HEAD`, without its newline.
+    static func singleLine(_ url: URL) -> String? {
+        guard let data = try? smallFile(url), let text = String(data: data, encoding: .utf8), text.hasSuffix("\n"),
+              !text.dropLast().contains("\n"), !text.contains("\0") else { return nil }
+        return String(text.dropLast())
     }
     static func discover(_ root: URL, owner: AgentWorkOwner,
                          directoryReader: AgentDirectoryReader = AgentDirectoryReader()) throws -> [(URL, AgentWorkOwner)] {

@@ -3,7 +3,8 @@ import Foundation
 
 enum WorktreeGit {
     /// Relative paths of whole folders Git ignores, without the trailing "/". nil: Git refused, was slow, or the settings aren't safe.
-    /// Git can list a folder and also folders inside it, so the paths may overlap.
+    /// A folder is listed when a rule names it, or when every file in it is ignored. Nothing in it is committed.
+    /// The paths may overlap: a folder can be listed along with folders inside it.
     static func ignoredFolders(in worktree: LinkedWorktree, timeout: TimeInterval = 8) async -> [String]? {
         func run(_ arguments: [String]) async -> Data? {
             let result = try? await AgentCommand.run(URL(fileURLWithPath: "/usr/bin/git"),
@@ -17,9 +18,8 @@ enum WorktreeGit {
         if AgentFilesystem.exists(own) { scopes.append(["--file", own.path]) }
         for scope in scopes {
             guard let names = await run(["config"] + scope + ["--no-includes", "--null", "--name-only", "--list"]),
-                  names.split(separator: 0).allSatisfy({
-                      let name = String(decoding: $0, as: UTF8.self).lowercased()
-                      return !name.hasPrefix("include.") && !name.hasPrefix("includeif.") && name != "core.worktree"
+                  !names.split(separator: 0).contains(where: {
+                      AgentGit.isRedirectingSetting(String(decoding: $0, as: UTF8.self))
                   }) else { return nil }
         }
         // Always the whole worktree: asked about a path below an ignored folder, Git stops with an error.

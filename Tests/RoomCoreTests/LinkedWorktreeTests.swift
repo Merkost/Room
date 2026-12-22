@@ -135,6 +135,45 @@ struct LinkedWorktreeTests {
         #expect(try await ignored(tree, fixture) == ["node_modules"])
     }
 
+    @Test func aRuleForWhatAFolderHoldsListsTheFolder() async throws {
+        let (fixture, tree) = try await linked(ignoring: ["build/*"])
+        defer { fixture.remove() }
+        try fixture.write("build/a", in: tree)
+        #expect(try await ignored(tree, fixture) == ["build"])
+    }
+
+    @Test func aFolderNoRuleNamesIsListedOnlyWhileAllItsFilesAreIgnored() async throws {
+        let (fixture, tree) = try await linked(ignoring: ["*.log"])
+        defer { fixture.remove() }
+        try fixture.write("p/a/x.log", in: tree)
+        #expect(try await ignored(tree, fixture) == ["p", "p/a"])
+        try fixture.write("p/b/mine.txt", in: tree)
+        #expect(try await ignored(tree, fixture) == ["p/a"])
+    }
+
+    @Test func aFolderHoldingAnotherRepositoryWithItsOwnFileIsNotListed() async throws {
+        let (fixture, tree) = try await linked(ignoring: ["*.log"])
+        defer { fixture.remove() }
+        try fixture.write("p/x.log", in: tree)
+        #expect(try await ignored(tree, fixture) == ["p"])
+        try fixture.write("p/inner/mine.txt", in: tree)
+        try await fixture.git(["init"], in: tree.appendingPathComponent("p/inner"))
+        #expect(try await ignored(tree, fixture) == [])
+    }
+
+    /// A folder Git can't open may hold anything, so a partial list is no answer.
+    @Test func aGitWarningGivesNoAnswer() async throws {
+        let (fixture, tree) = try await linked(ignoring: ["build"])
+        defer { fixture.remove() }
+        try fixture.write("build/a", in: tree)
+        try fixture.write("closed/a", in: tree)
+        #expect(try await ignored(tree, fixture) == ["build"])
+        let closed = tree.appendingPathComponent("closed").path
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: closed)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: closed) }
+        #expect(try await ignored(tree, fixture) == nil)
+    }
+
     @Test func settingsThatPointElsewhereGiveNoAnswer() async throws {
         let (fixture, tree) = try await linked(ignoring: ["build"])
         defer { fixture.remove() }

@@ -15,11 +15,8 @@ struct CopyShareCheckout: Equatable, Sendable {
     init?(scope: URL, tree: URL, home: URL) {
         let pointer = tree.appendingPathComponent(".git")
         func read(_ url: URL) -> String? {
-            guard let info = localSortMetadata(url, under: home), info.st_mode & S_IFMT == S_IFREG,
-                  let data = try? AgentFilesystem.smallFile(url),
-                  let line = String(data: data, encoding: .utf8), line.hasSuffix("\n"),
-                  !line.dropLast().contains("\n"), !line.contains("\0") else { return nil }
-            return String(line.dropLast())
+            guard let info = localSortMetadata(url, under: home), info.st_mode & S_IFMT == S_IFREG else { return nil }
+            return AgentFilesystem.singleLine(url)
         }
         guard tree.path.hasPrefix(scope.path + "/"),
               FolderTrashEngine.protection(for: tree, home: scope) == nil,
@@ -106,9 +103,10 @@ struct CopyShareCheckout: Equatable, Sendable {
         }
         let config = try await run(["config", "--local"] + optionsOnly)
         for key in config.data.split(separator: 0) {
-            let name = String(decoding: key, as: UTF8.self).lowercased()
-            if name.hasPrefix("include.") || name.hasPrefix("includeif.")
-                || name == "core.worktree" || name.hasPrefix("filter.") { throw Inspection.unavailable }
+            let name = String(decoding: key, as: UTF8.self)
+            if AgentGit.isRedirectingSetting(name) || name.lowercased().hasPrefix("filter.") {
+                throw Inspection.unavailable
+            }
         }
         let list = try AgentGit.parseWorktrees(try await run(["worktree", "list", "--porcelain", "-z"]))
         guard list.first?.url.path == common.deletingLastPathComponent().path,

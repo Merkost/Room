@@ -21,10 +21,7 @@ struct LinkedWorktree: Equatable, Sendable {
             return info
         }
         func line(_ url: URL) -> String? {
-            guard owned(url, S_IFREG) != nil, let data = try? AgentFilesystem.smallFile(url),
-                  let text = String(data: data, encoding: .utf8), text.hasSuffix("\n"),
-                  !text.dropLast().contains("\n"), !text.contains("\0") else { return nil }
-            return String(text.dropLast())
+            owned(url, S_IFREG) == nil ? nil : AgentFilesystem.singleLine(url)
         }
         let pointer = tree.appendingPathComponent(".git")
         guard let info = owned(tree, S_IFDIR), let link = line(pointer), link.hasPrefix("gitdir: /") else { return nil }
