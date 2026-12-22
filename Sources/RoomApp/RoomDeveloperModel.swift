@@ -295,6 +295,12 @@ final class RoomDeveloperModel {
 
     /// Builds in agents' worktrees, from the last check.
     private(set) var worktreeScan: WorktreeBuildScan?
+    /// Whether that check got through; a stopped first one holds only part of the worktrees.
+    private var worktreeScanFinished = false
+    /// Nil until a complete check says what the builds in worktrees come to.
+    var worktreeBuildBytes: Int64? {
+        worktreeScanFinished ? worktreeScan.map { RoomWorktreeBuildRows.buildBytes($0) } : nil
+    }
     /// Where that check is: nil when this scan does not include it.
     private(set) var worktreeBuildsState: RoomDeveloperScanPart.State?
     /// Worktrees whose builds are ticked, by path. Nothing is ticked for the person.
@@ -302,10 +308,10 @@ final class RoomDeveloperModel {
     /// The list Clean Up asked Developer to open.
     var requestedKind: RoomDeveloperPage.Kind?
 
-    /// Clean Up's way in. With no check yet there is no list to open, so this starts the scan, which only reads.
+    /// Clean Up's way in. With no complete check yet, this starts the scan, which only reads.
     func openWorktrees() {
         requestedKind = .worktrees
-        if worktreeScan == nil, canScan, !isScanning { scan() }
+        if worktreeBuildBytes == nil, canScan, !isScanning { scan() }
     }
 
     /// Folding every path again is slow, and one redraw asks for the rows many times.
@@ -319,12 +325,15 @@ final class RoomDeveloperModel {
         let minute: Int
     }
     @ObservationIgnored private var lastRows: (input: RowsInput,
-                                               rows: (ready: [RoomWorktreeBuildRows.Row], none: [RoomWorktreeBuildRows.Row]))?
+                                               rows: WorktreeRows)?
 
     /// The rows under today's rules, with what the older sheet knows.
-    var worktreeRows: (ready: [RoomWorktreeBuildRows.Row], none: [RoomWorktreeBuildRows.Row]) { worktreeRows(at: Date()) }
+    typealias WorktreeRows = (ready: [RoomWorktreeBuildRows.Row], none: [RoomWorktreeBuildRows.Row],
+                              unchecked: [RoomWorktreeBuildRows.Row])
 
-    func worktreeRows(at now: Date) -> (ready: [RoomWorktreeBuildRows.Row], none: [RoomWorktreeBuildRows.Row]) {
+    var worktreeRows: WorktreeRows { worktreeRows(at: Date()) }
+
+    func worktreeRows(at now: Date) -> WorktreeRows {
         // Every input is read on every call, so a view that drew cached rows still hears of a change.
         let input = RowsInput(scan: worktreeScan, others: worktrees?.measuredItems ?? [], keepDependencies: keepDependencies,
                               keptProjects: keptDependencyProjects, protected: sharingProtections,
@@ -385,14 +394,26 @@ final class RoomDeveloperModel {
         resourceProgress = "Checking worktree builds…"
         activityCenter?.reportScanLabel(.developer, label: "Worktree builds", files: 0, bytes: 0)
         movedDuringCheck = []
-        let result = await check(home, knownProjects, skippedPaths, { _ in })
+        let result = await check(home, knownProjects, skippedPaths) { [weak self] count in
+            Task { @MainActor [weak self] in self?.noteWorktreeProgress(count, token: token) }
+        }
         await sortKeeps?.load()
         await ignoreStore?.load()
         guard generation == token else { return }
         let stopped = Task.isCancelled
         worktreeBuildsState = stopped ? .stopped : .done
         // A stopped check holds finished worktrees only, so its rows are true; an older complete one is worth more.
-        if !stopped || worktreeScan == nil { replaceWorktreeScan(without(movedDuringCheck, in: result)) }
+        if !stopped || worktreeScan == nil {
+            replaceWorktreeScan(without(movedDuringCheck, in: result))
+            worktreeScanFinished = !stopped
+        }
+    }
+
+    private func noteWorktreeProgress(_ count: Int, token: UUID) {
+        // Stop has its own words, and the state stays reading until the check returns.
+        guard generation == token, worktreeBuildsState == .reading, task?.isCancelled == false, count > 0 else { return }
+        resourceProgress = "Checking worktree builds · \(count.formatted()) worktree\(count == 1 ? "" : "s")"
+        activityCenter?.reportScanLabel(.developer, label: "Worktree builds", files: count, bytes: 0)
     }
 
     /// Tools reuse folder names, so a tick stays only on a worktree of the same repository.
@@ -691,7 +712,10 @@ final class RoomDeveloperModel {
     #if DEBUG
     #if !ROOM_APP_STORE
     /// Screenshot fixture only: a finished check of worktree builds.
-    func debugInstall(worktreeScan scan: WorktreeBuildScan) { replaceWorktreeScan(scan) }
+    func debugInstall(worktreeScan scan: WorktreeBuildScan) {
+        replaceWorktreeScan(scan)
+        worktreeScanFinished = true
+    }
     #endif
     func debugRemember(_ url: URL, role: RoomDeveloperFolderRole) { remember(url, role: role) }
     /// Screenshot fixture only: finished reports for every room without reading any folder.

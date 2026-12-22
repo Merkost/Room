@@ -745,7 +745,7 @@ struct RoomRootView: View {
         nil
         #else
         RoomAgentWorktreeHint.line(
-            builds: developer.worktreeScan.map { RoomWorktreeBuildRows.buildBytes($0) },
+            builds: developer.worktreeBuildBytes,
             total: RoomAgentWorktreeHint.total(scanned: RoomAgentWorktreeHint.scannedBytes(agentWork.report),
                 measured: RoomAgentWorktreeHint.measuredBytes(model.protectedSources.map { ($0.id, $0.bytes) })),
             hidden: hide.masksNow)

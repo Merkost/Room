@@ -20,7 +20,8 @@ struct RoomDeveloperWorktreeList: View {
         let all = model.worktreeRows
         let filter = hide.masksNow ? "" : query.trimmingCharacters(in: .whitespacesAndNewlines)
         let rows = Rows.matching(all, filter)
-        let field = hide.masksNow || (all.ready.isEmpty && all.none.isEmpty) ? nil :
+        let empty = all.ready.isEmpty && all.none.isEmpty && all.unchecked.isEmpty
+        let field = hide.masksNow || empty ? nil :
             AnyView(RoomInventoryFilter(title: RoomDeveloperPage.Kind.worktrees.title, query: $query,
                                         identifier: "RoomDeveloperFilter"))
         let selection = model.worktreeSelection
@@ -30,7 +31,7 @@ struct RoomDeveloperWorktreeList: View {
                 Button("Review worktrees ›") { model.showingWorktrees = true }.roomLink(accent)
             }
         } rows: {
-            if rows.ready.isEmpty && rows.none.isEmpty {
+            if rows.ready.isEmpty && rows.none.isEmpty && rows.unchecked.isEmpty {
                 Text(filter.isEmpty ? "Nothing here." : "No matches").font(RoomTokens.Typography.body)
                     .foregroundStyle(RoomTokens.Ink.secondary)
                     .padding(.top, RoomTokens.Space.row)
@@ -39,6 +40,10 @@ struct RoomDeveloperWorktreeList: View {
             if !rows.none.isEmpty {
                 RoomListPart(title: "No builds to move").padding(.top, RoomTokens.Space.group)
                 ForEach(rows.none) { plainRow($0) }
+            }
+            if !rows.unchecked.isEmpty {
+                RoomListPart(title: "Not checked").padding(.top, RoomTokens.Space.group)
+                ForEach(rows.unchecked) { plainRow($0) }
             }
         }
     }
@@ -83,7 +88,7 @@ struct RoomDeveloperWorktreeList: View {
     private func evidence<Mark: View>(_ row: Rows.Row, going: Int64, @ViewBuilder mark: @escaping () -> Mark) -> some View {
         RoomEvidenceRow(name: row.name, meta: row.meta, metaMask: row.metaMask, bytes: row.bytes,
                         value: row.partial ? RoomFormat.lowerBound(row.bytes) : nil,
-                        barColor: RoomDeveloperPage.Kind.worktrees.color, going: going,
+                        barColor: RoomDeveloperPage.Kind.worktrees.color, dimmed: row.unchecked, going: going,
                         nameColumn: RoomDeveloperView.nameColumn(width: width, most: RoomTokens.Developer.worktreeNameColumnMax),
                         showsBar: width >= RoomTokens.Developer.barsBreak, namesFirst: true) {
             HStack(spacing: RoomTokens.Space.row) {

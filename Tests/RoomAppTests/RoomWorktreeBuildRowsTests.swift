@@ -44,7 +44,7 @@ struct RoomWorktreeBuildRowsTests {
 
     private func rows(_ worktrees: [WorktreeBuilds], others: [AgentWorkItem] = [], keepDependencies: Bool = false,
                       keptProjects: RoomProjectKeeps = [], protected: [String] = [])
-        -> (ready: [RoomWorktreeBuildRows.Row], none: [RoomWorktreeBuildRows.Row]) {
+        -> RoomDeveloperModel.WorktreeRows {
         RoomWorktreeBuildRows.rows(Made.scan(worktrees), others: others, keepDependencies: keepDependencies,
                                    keptProjects: keptProjects, protected: protected.map(RoomProtectionPath.init), now: now)
     }
@@ -76,8 +76,8 @@ struct RoomWorktreeBuildRowsTests {
             Made.item(known, bytes: 9 * gb),
             Made.item(only, bytes: 2 * gb, repository: URL(fileURLWithPath: "/sample/code/shop"), partial: true),
         ])
-        #expect(both.ready.isEmpty && both.none.map(\.name) == ["gone", "docs"])
-        #expect(both.none.map(\.meta) == ["shop", "notes"])
+        #expect(both.ready.isEmpty && both.none.map(\.name) == ["docs"] && both.unchecked.map(\.name) == ["gone"])
+        #expect(both.none.first?.meta == "notes" && both.unchecked.first?.meta == "shop")
         let total = RoomWorktreeBuildRows.total(both)
         #expect(total.bytes == 3 * gb && total.partial)
 
@@ -85,10 +85,38 @@ struct RoomWorktreeBuildRowsTests {
         #expect(RoomWorktreeBuildRows.buildBytes(scan) == 2 * gb && RoomWorktreeBuildRows.buildBytes(nil) == 0)
     }
 
+    /// Git gave no answer, relative links, a repository that is gone, a skipped folder or a stopped check: whatever
+    /// the cause, the scan lacks the worktree and only the older sheet still lists it.
+    @Test func whatTheCheckNeverLookedAtIsNotChecked() throws {
+        let code = URL(fileURLWithPath: "/sample/code", isDirectory: true)
+        func item(_ name: String, _ bytes: Int64, partial: Bool = false) -> AgentWorkItem {
+            Made.item(URL(fileURLWithPath: "/sample/.codex/worktrees/\(name)", isDirectory: true), bytes: bytes,
+                      repository: code.appendingPathComponent("atlas"), partial: partial)
+        }
+        let found = rows([Made.tree("seen", other: gb), Made.tree("built", builds: [(".next", gb, nil)])],
+                         others: [item("small", gb, partial: true), item("seen", 9 * gb), item("big", 3 * gb)])
+        #expect(found.ready.map(\.name) == ["built"] && found.none.map(\.name) == ["seen"])
+        #expect(found.unchecked.map(\.name) == ["big", "small"])
+        #expect(found.unchecked.allSatisfy { $0.meta == "atlas" && $0.movable.isEmpty && $0.held.isEmpty })
+
+        let total = RoomWorktreeBuildRows.total(found)
+        #expect(total.bytes == 6 * gb && total.partial)
+        let matching = RoomWorktreeBuildRows.matching(found, "big")
+        #expect(matching.ready.isEmpty && matching.none.isEmpty && matching.unchecked.map(\.name) == ["big"])
+
+        let row = try #require(found.unchecked.first)
+        #expect(RoomWorktreeBuildRows.help(row, hidden: false) == "Not checked\nBranch main")
+        #expect(RoomWorktreeBuildRows.label(row, on: false, hidden: false).contains("not checked"))
+        #expect(RoomWorktreeBuildRows.help(row, hidden: true) == "Not checked")
+        #expect(RoomWorktreeBuildRows.label(row, on: false, hidden: true) == "Worktree, name hidden, not checked")
+        let seen = try #require(found.none.first)
+        #expect(!RoomWorktreeBuildRows.label(seen, on: false, hidden: false).contains("not checked"))
+    }
+
     @Test func aLockSaysWhy() {
         let cases: [(WorktreeBuildHold, String)] = [
             (.inUse, "In use now"), (.written(now - 12 * 60), "Written 12 minutes ago"),
-            (.written(now - 20), "Written 1 minute ago"), (.unread, "Room couldn’t read it"),
+            (.written(now - 20), "Written 1 minute ago"), (.unread, "Room couldn’t check it"),
             (.checkout, "Holds a Git checkout"), (.archive, "Holds an Xcode archive"),
         ]
         for (hold, words) in cases {
@@ -100,7 +128,7 @@ struct RoomWorktreeBuildRowsTests {
         }
         // The biggest build speaks for the row.
         let mixed = rows([Made.tree("a", builds: [(".next", gb, .inUse), ("node_modules", 2 * gb, .unread)])])
-        #expect(mixed.ready.first?.meta == "Room couldn’t read it · shop")
+        #expect(mixed.ready.first?.meta == "Room couldn’t check it · shop")
         #expect(rows([Made.tree("a", builds: [(".next", 0, nil)])]).ready.first?.movable.isEmpty == true)
     }
 

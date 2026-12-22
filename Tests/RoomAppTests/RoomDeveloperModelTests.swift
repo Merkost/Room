@@ -270,6 +270,7 @@ struct RoomDeveloperWorktreeBuildsTests {
         let finished = Made.tree("a", in: f.home, builds: [(".next", gb, nil)])
         f.answer([finished])
         f.holds = true
+        f.sheet.worktreeItems = [Made.item(f.home.appendingPathComponent("unread"), bytes: gb)]
         f.model.scan()
         try await f.wait { f.model.worktreeBuildsState == .reading }
         #expect(f.model.isScanning && f.model.progress == "Checking worktree builds…")
@@ -279,6 +280,54 @@ struct RoomDeveloperWorktreeBuildsTests {
         try await f.wait { !f.model.isScanning }
         #expect(f.model.worktreeBuildsState == .stopped && f.model.worktreeScan?.worktrees == [finished])
         #expect(f.model.worktreeSelection.isEmpty, "nothing ticks while it reads")
+        #expect(f.model.worktreeRows.unchecked.map(\.name) == ["unread"] && f.model.worktreeRows.none.isEmpty)
+    }
+
+    /// Part of the worktrees is no total: Clean Up says what they take instead, and its link reads them again.
+    @Test func aStoppedFirstCheckIsNotTheBuildsTotal() async throws {
+        let f = try WorktreeModelFixture()
+        defer { f.remove() }
+        f.answer([Made.tree("a", in: f.home, builds: [(".next", gb, nil)])])
+        try await f.stopDuringCheck()
+        #expect(f.model.worktreeScan != nil && f.model.worktreeBuildBytes == nil)
+        #expect(RoomAgentWorktreeHint.line(builds: f.model.worktreeBuildBytes, total: 22 * gb, hidden: false)
+            == "Agent worktrees take \(RoomFormat.gb(22 * gb))")
+        f.model.openWorktrees()
+        #expect(f.model.isScanning, "no complete check yet, so the link reads")
+        try await f.wait { !f.model.isScanning }
+        #expect(f.model.worktreeBuildBytes == gb)
+    }
+
+    @Test func aStoppedRescanKeepsTheCompleteChecksTotal() async throws {
+        let f = try WorktreeModelFixture()
+        defer { f.remove() }
+        f.answer([Made.tree("a", in: f.home, builds: [(".next", 6 * gb, nil)])])
+        try await f.scan()
+        f.answer([])
+        try await f.stopDuringCheck()
+        #expect(f.model.worktreeBuildsState == .stopped && f.model.worktreeBuildBytes == 6 * gb)
+        #expect(RoomAgentWorktreeHint.line(builds: f.model.worktreeBuildBytes, total: nil, hidden: false)
+            == "\(RoomFormat.gb(6 * gb)) of builds in agent worktrees")
+        f.model.openWorktrees()
+        #expect(!f.model.isScanning)
+    }
+
+    @Test(arguments: [(1, "1 worktree"), (12, "12 worktrees")])
+    func theCheckSaysHowManyWorktreesItHasRead(count: Int, words: String) async throws {
+        let f = try WorktreeModelFixture()
+        defer { f.remove() }
+        f.reports = count
+        f.holds = true
+        f.model.scan()
+        try await f.wait { f.model.progress == "Checking worktree builds · \(words)" }
+        f.model.stop()
+        #expect(f.model.progress == "Stopping…")
+        try await f.wait { !f.model.isScanning }
+        // A count that arrives late says nothing about the scan on screen.
+        let finished = f.model.progress
+        f.lastProgress?(count + 1)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(f.model.progress == finished)
     }
 
     @Test func cleanUpsLinkScansOnlyWhenThereIsNoListYet() async throws {
@@ -386,7 +435,7 @@ struct RoomDeveloperWorktreeBuildsTests {
         _ = try await ignore.add([(url: tree.repository, accessFolderID: nil)])
         #expect(reasons() == ["Kept by your rules", "Kept by your rules"])
         f.sheet.worktreeItems = [Made.item(f.home.appendingPathComponent("c"), bytes: gb)]
-        #expect(f.model.worktreeRows(at: now).none.map(\.name) == ["c"], "what the sheet lists")
+        #expect(f.model.worktreeRows(at: now).unchecked.map(\.name) == ["c"], "what the sheet lists")
         f.answer([])
         try await f.scan()
         #expect(rows(now) == nil, "a new scan")
@@ -569,7 +618,8 @@ struct RoomDeveloperWorktreeBuildsTests {
 
 /// A class, so the check's closure and the fixture share the one lock.
 private final class Answers: Sendable {
-    let state = Mutex((scan: MadeUpWorktrees.scan([]), holds: false))
+    let state = Mutex((scan: MadeUpWorktrees.scan([]), holds: false, reports: 0))
+    let progress = Mutex<(@Sendable (Int) -> Void)?>(nil)
 }
 
 /// A model that reads nothing but the made-up scan it is given, from a home of its own.
@@ -585,6 +635,12 @@ private final class Answers: Sendable {
         get { answers.state.withLock { $0.holds } }
         set { answers.state.withLock { $0.holds = newValue } }
     }
+    /// How many worktrees the check says it has read.
+    var reports: Int {
+        get { answers.state.withLock { $0.reports } }
+        set { answers.state.withLock { $0.reports = newValue } }
+    }
+    var lastProgress: (@Sendable (Int) -> Void)? { answers.progress.withLock { $0 } }
     private let answers = Answers()
 
     init() throws {
@@ -593,7 +649,10 @@ private final class Answers: Sendable {
             .resolvingSymlinksInPath()
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         var discovery = RoomDeveloperDiscovery(projects: { _, _ in .init(projects: [], partial: false) })
-        discovery.worktreeBuilds = { [answers] _, _, _, _ in
+        discovery.worktreeBuilds = { [answers] _, _, _, progress in
+            answers.progress.withLock { $0 = progress }
+            let reports = answers.state.withLock { $0.reports }
+            if reports > 0 { progress(reports) }
             while answers.state.withLock({ $0.holds }), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
             return answers.state.withLock { $0.scan }
         }

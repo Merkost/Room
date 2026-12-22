@@ -15,25 +15,28 @@ nonisolated enum RoomWorktreeBuildRows {
         let branch: String?, project: String
         /// `bytes` is a lower bound.
         var partial = false
+        /// Only the older sheet knows it: the check never looked inside.
+        var unchecked = false
         /// The quiet line names the project, so Hide masks its letters too.
         var metaMask: RoomMaskKind { .name }
 
         static func == (a: Row, b: Row) -> Bool {
             a.id == b.id && a.name == b.name && a.meta == b.meta && a.bytes == b.bytes && a.movable == b.movable
                 && a.held.map(\.build) == b.held.map(\.build) && a.held.map(\.reason) == b.held.map(\.reason)
-                && a.branch == b.branch && a.project == b.project && a.partial == b.partial
+                && a.branch == b.branch && a.project == b.project && a.partial == b.partial && a.unchecked == b.unchecked
         }
     }
 
     private static let keptByRules = "Kept by your rules"
     private static let kept = "Kept"
 
-    /// `ready` rows have builds, those with something to tick first. `none` is every other worktree, including
-    /// what only the older sheet knows. Biggest first in each.
+    /// `ready` rows have builds, those with something to tick first. `none` were looked at and have no builds.
+    /// `unchecked` are the ones only the older sheet knows. Biggest first in each.
     static func rows(_ scan: WorktreeBuildScan?, others: [AgentWorkItem], keepDependencies: Bool,
-                     keptProjects: RoomProjectKeeps, protected: [RoomProtectionPath], now: Date) -> (ready: [Row], none: [Row]) {
+                     keptProjects: RoomProjectKeeps, protected: [RoomProtectionPath], now: Date)
+        -> (ready: [Row], none: [Row], unchecked: [Row]) {
         let keptPaths = keptProjects.paths.map { RoomProtectionPath($0) }
-        var ready: [Row] = [], none: [Row] = []
+        var ready: [Row] = [], none: [Row] = [], unchecked: [Row] = []
         var seen: Set<RoomProtectionPath> = []
         for worktree in scan?.worktrees ?? [] {
             seen.insert(RoomProtectionPath(worktree.tree.path))
@@ -64,13 +67,15 @@ nonisolated enum RoomWorktreeBuildRows {
         }
         for item in others where seen.insert(RoomProtectionPath(item.url.path)).inserted {
             let project = item.repositoryURL?.lastPathComponent ?? ""
-            none.append(Row(id: item.url.path, name: item.url.lastPathComponent, meta: project, bytes: item.allocatedBytes,
-                            movable: [], held: [], branch: item.branch, project: project, partial: item.isPartial))
+            unchecked.append(Row(id: item.url.path, name: item.url.lastPathComponent, meta: project,
+                                 bytes: item.allocatedBytes, movable: [], held: [], branch: item.branch, project: project,
+                                 partial: item.isPartial, unchecked: true))
         }
         func bigger(_ a: Row, _ b: Row) -> Bool { a.bytes == b.bytes ? a.id < b.id : a.bytes > b.bytes }
         ready.sort { $0.movable.isEmpty == $1.movable.isEmpty ? bigger($0, $1) : !$0.movable.isEmpty }
         none.sort(by: bigger)
-        return (ready, none)
+        unchecked.sort(by: bigger)
+        return (ready, none, unchecked)
     }
 
     /// Whether a rule, a keep or a skipped folder covers a worktree's build. What someone set for a folder of the
@@ -93,7 +98,7 @@ nonisolated enum RoomWorktreeBuildRows {
         switch build.hold {
         case .inUse: return "In use now"
         case .written(let date): return "Written \(age(date, now: now))"
-        case .unread: return "Room couldn’t read it"
+        case .unread: return "Room couldn’t check it"
         case .checkout: return "Holds a Git checkout"
         case .archive: return "Holds an Xcode archive"
         case nil:
@@ -115,12 +120,13 @@ nonisolated enum RoomWorktreeBuildRows {
     }
 
     /// The rows the filter leaves. It reads the name, the quiet line, the project and the branch.
-    static func matching(_ rows: (ready: [Row], none: [Row]), _ filter: String) -> (ready: [Row], none: [Row]) {
+    static func matching(_ rows: (ready: [Row], none: [Row], unchecked: [Row]), _ filter: String)
+        -> (ready: [Row], none: [Row], unchecked: [Row]) {
         guard !filter.isEmpty else { return rows }
         func matches(_ row: Row) -> Bool {
             [row.name, row.meta, row.project, row.branch ?? ""].contains { $0.localizedStandardContains(filter) }
         }
-        return (rows.ready.filter(matches), rows.none.filter(matches))
+        return (rows.ready.filter(matches), rows.none.filter(matches), rows.unchecked.filter(matches))
     }
 
     /// A ticked row whose size has to add up to the review's figure says it with that figure's decimal.
@@ -145,8 +151,8 @@ nonisolated enum RoomWorktreeBuildRows {
     static func lockReason(_ row: Row) -> String? { row.movable.isEmpty ? row.held.first?.reason : nil }
 
     /// What the worktrees hold, each counted once.
-    static func total(_ rows: (ready: [Row], none: [Row])) -> (bytes: Int64, partial: Bool) {
-        let all = rows.ready + rows.none
+    static func total(_ rows: (ready: [Row], none: [Row], unchecked: [Row])) -> (bytes: Int64, partial: Bool) {
+        let all = rows.ready + rows.none + rows.unchecked
         return (RoomDeveloperPresentation.sum(all.map(\.bytes)), all.contains(where: \.partial))
     }
 
@@ -158,14 +164,18 @@ nonisolated enum RoomWorktreeBuildRows {
     /// VoiceOver's label for a row: what it shows and what pointing at it lists.
     static func label(_ row: Row, on: Bool, hidden: Bool) -> String {
         let choice = row.movable.isEmpty ? [] : [on ? "chosen" : "not chosen"]
-        if hidden { return (["Worktree, name hidden"] + choice).joined(separator: ", ") }
+        let skipped = row.unchecked ? ["not checked"] : []
+        if hidden { return (["Worktree, name hidden"] + choice + skipped).joined(separator: ", ") }
         let size = row.partial ? RoomFormat.lowerBound(row.bytes) : RoomFormat.gb(row.bytes)
-        return ([row.name, row.meta, size] + choice + details(row)).filter { !$0.isEmpty }.joined(separator: ", ")
+        return ([row.name, row.meta, size] + choice + skipped + details(row)).filter { !$0.isEmpty }
+            .joined(separator: ", ")
     }
 
-    /// The folders that go with their sizes, the ones that stay with the reason, and the branch.
+    /// The folders that go with their sizes, the ones that stay with the reason, and the branch. That a worktree
+    /// wasn't checked names nothing, so Hide leaves it.
     static func help(_ row: Row, hidden: Bool) -> String {
-        hidden ? "" : details(row).joined(separator: "\n")
+        let skipped = row.unchecked ? ["Not checked"] : []
+        return (skipped + (hidden ? [] : details(row))).joined(separator: "\n")
     }
 
     private static func details(_ row: Row) -> [String] {

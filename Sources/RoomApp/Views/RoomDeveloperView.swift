@@ -62,7 +62,7 @@ struct RoomDeveloperView: View {
         #if ROOM_APP_STORE
         0
         #else
-        RoomWorktreeBuildRows.buildBytes(model.worktreeScan)
+        model.worktreeBuildBytes ?? 0
         #endif
     }
 
