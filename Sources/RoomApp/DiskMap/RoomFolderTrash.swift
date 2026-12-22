@@ -245,7 +245,8 @@ final class RoomFolderTrashModel {
         var found: [Set<FolderCaution>] = []
         for request in review.requests {
             guard !Task.isCancelled else { return [] }
-            found.append(request.project == nil ? await engine.cautions(for: request) : [])
+            // A project's or a worktree's build is proven by what made it.
+            found.append(request.project == nil && request.worktree == nil ? await engine.cautions(for: request) : [])
         }
         return Task.isCancelled ? [] : found
     }
@@ -420,23 +421,56 @@ final class RoomFolderTrashModel {
     }
 
     /// Builds the review for project build folders chosen on Developer. Each is checked again on disk when it moves.
+    #if ROOM_APP_STORE
     nonisolated func review(buildFolders: [(url: URL, project: URL, name: String, bytes: Int64)]) -> Review? {
-        guard Self.isAvailable else { return nil }
-        var requests: [FolderTrashRequest] = []
-        var names: [String] = []
-        var dropped: [String] = []
-        for folder in buildFolders {
+        guard Self.isAvailable, let projects = projectRequests(buildFolders) else { return nil }
+        return Self.developerReview(projects)
+    }
+    #else
+    /// One review for those and for the builds ticked in agents' worktrees.
+    nonisolated func review(buildFolders: [(url: URL, project: URL, name: String, bytes: Int64)],
+        worktreeBuilds: [(build: WorktreeBuild, origin: WorktreeOrigin, name: String)] = []) -> Review? {
+        guard Self.isAvailable, var found = projectRequests(buildFolders) else { return nil }
+        for (build, origin, name) in worktreeBuilds {
+            guard !Task.isCancelled else { return nil }
+            // What the scan saw, never a fresh reading: the folder must still be that one.
+            guard let identity = FolderTrashEngine.identity(of: build.url),
+                  identity.device == build.device, identity.inode == build.inode else {
+                found.dropped.append(name)
+                continue
+            }
+            var request = FolderTrashRequest(url: build.url, bytes: build.bytes, device: build.device, inode: build.inode)
+            request.worktree = origin
+            found.requests.append(request)
+            found.names.append(name)
+        }
+        return Self.developerReview(found)
+    }
+    #endif
+
+    private typealias DeveloperEntries = (requests: [FolderTrashRequest], names: [String], dropped: [String])
+
+    /// nil when the task is cancelled.
+    private nonisolated func projectRequests(
+        _ folders: [(url: URL, project: URL, name: String, bytes: Int64)]) -> DeveloperEntries? {
+        var found: DeveloperEntries = ([], [], [])
+        for folder in folders {
             guard !Task.isCancelled else { return nil }
             guard DeveloperProjectScanner.isBuildFolder(folder.url, project: folder.project),
                   let identity = FolderTrashEngine.identity(of: folder.url) else {
-                dropped.append(folder.name)
+                found.dropped.append(folder.name)
                 continue
             }
-            requests.append(FolderTrashRequest(url: folder.url, bytes: folder.bytes, device: identity.device,
-                                               inode: identity.inode, project: folder.project))
-            names.append(folder.name)
+            found.requests.append(FolderTrashRequest(url: folder.url, bytes: folder.bytes, device: identity.device,
+                                                     inode: identity.inode, project: folder.project))
+            found.names.append(folder.name)
         }
-        return requests.isEmpty ? nil : Review(requests: requests, names: names, dropped: dropped, origin: Review.developer)
+        return found
+    }
+
+    private nonisolated static func developerReview(_ found: DeveloperEntries) -> Review? {
+        found.requests.isEmpty ? nil
+            : Review(requests: found.requests, names: found.names, dropped: found.dropped, origin: Review.developer)
     }
 
     func move(_ review: Review) async -> FolderTrashReceipt? {
@@ -445,9 +479,15 @@ final class RoomFolderTrashModel {
             return nil
         }
         if let rules = ignoreStore?.rules,
-           review.requests.contains(where: {
-               ($0.offer != nil || $0.project != nil || review.origin == "copies")
-                   && RoomIgnoreFilter.keeps(path: $0.url.path, rules: rules)
+           review.requests.contains(where: { request in
+               #if !ROOM_APP_STORE
+               // A worktree's build names no project, and a rule on the project's folder covers it too.
+               if let worktree = request.worktree {
+                   return RoomWorktreeBuildRows.isKept(request.url, worktree, by: rules.map { RoomProtectionPath($0.path) })
+               }
+               #endif
+               return (request.offer != nil || request.project != nil || review.origin == "copies")
+                   && RoomIgnoreFilter.keeps(path: request.url.path, rules: rules)
            }) {
             message = "Your exclusions changed. Review the selection again."
             return nil

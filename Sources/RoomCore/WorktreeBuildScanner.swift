@@ -29,7 +29,8 @@ public struct WorktreeBuilds: Equatable, Sendable, Identifiable {
     public let branch: String?
     /// The tool that keeps the worktree, or nil.
     public let tool: String?
-    public let builds: [WorktreeBuild]
+    /// The app takes a build out once it has moved to Trash.
+    public package(set) var builds: [WorktreeBuild]
     /// What the worktree holds besides the listed builds.
     public let otherBytes: Int64
     /// The rest of the worktree couldn't be measured completely, so `otherBytes` is a lower bound.
@@ -42,7 +43,7 @@ public struct WorktreeBuilds: Equatable, Sendable, Identifiable {
 }
 
 public struct WorktreeBuildScan: Equatable, Sendable {
-    public let worktrees: [WorktreeBuilds]
+    public package(set) var worktrees: [WorktreeBuilds]
     /// Worktrees Git gave no answer for or that were past the limit, and places that couldn't be listed.
     public let unchecked: Int
     public let scannedAt: Date

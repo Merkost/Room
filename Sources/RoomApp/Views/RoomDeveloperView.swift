@@ -58,19 +58,31 @@ struct RoomDeveloperView: View {
             || model.projectScan != nil
     }
 
-    private var worktreesBytes: Int64 {
+    /// What the worktrees hold: the new check's rows once there are any, the older sheet's reading before that.
+    private var worktreesSize: (bytes: Int64, partial: Bool) {
+        #if ROOM_APP_STORE
+        return (0, false)
+        #else
+        if model.worktreeScan != nil { return RoomWorktreeBuildRows.total(model.worktreeRows) }
+        return (agentWork.report?.items.reduce(Int64(0)) { $0 + $1.allocatedBytes } ?? 0, false)
+        #endif
+    }
+
+    private var worktreeBuildBytes: Int64 {
         #if ROOM_APP_STORE
         0
         #else
-        agentWork.report?.items.reduce(Int64(0)) { $0 + $1.allocatedBytes } ?? 0
+        RoomWorktreeBuildRows.buildBytes(model.worktreeScan)
         #endif
     }
 
     private var page: RoomDeveloperPage {
-        .make(headline: model.headline, worktreesBytes: worktreesBytes, projects: projectCount,
+        let worktrees = worktreesSize
+        return .make(headline: model.headline, worktreesBytes: worktrees.bytes, projects: projectCount,
               clearable: canTick ? RoomDeveloperBuildFolders.bytes(model.projectScan, selection: model.suggestedProjects,
                                                                        keepingDependencies: model.keepDependencies,
-                                                                       keptProjects: model.keptDependencyProjects) : 0)
+                                                                       keptProjects: model.keptDependencyProjects) : 0,
+              worktreeBuilds: worktreeBuildBytes, worktreesPartial: worktrees.partial)
     }
 
     /// Projects of every kind: the build-folder search and the Gradle and Xcode review, counted once.
@@ -218,12 +230,23 @@ struct RoomDeveloperView: View {
         if scanStopped, !unread.isEmpty { return "Not scanned yet: \(unread.formatted(.list(type: .and)))." }
         #if !ROOM_APP_STORE
         if !model.isScanning, model.sharedAssets?.incomplete == true { return "Some worktrees couldn’t be compared." }
+        if !model.isScanning, (model.worktreeScan?.unchecked ?? 0) > 0 { return "Some worktrees couldn’t be checked." }
         #endif
-        if canTick, !model.isScanning, page.shown(chosen) != .projects, !model.buildSelection.isEmpty {
-            let count = model.buildSelection.count
-            return hide.masksNow ? "Review selected projects" : "Review \(count) \(count == 1 ? "project" : "projects")"
+        if canTick, !model.isScanning,
+           let line = RoomDeveloperWords.reviewNote(shown: page.shown(chosen), projects: model.buildSelection.count,
+                                                    worktrees: tickedWorktreeCount, hidden: hide.masksNow) {
+            return line
         }
-        return model.headline.partial || model.projectSearchPartial ? "Sizes marked ≥ are lower bounds." : nil
+        return model.headline.partial || model.projectSearchPartial || worktreesSize.partial
+            ? "Sizes marked ≥ are lower bounds." : nil
+    }
+
+    private var tickedWorktreeCount: Int {
+        #if ROOM_APP_STORE
+        0
+        #else
+        model.worktreeSelection.count
+        #endif
     }
 
     /// What a stopped scan never reached.
@@ -249,8 +272,13 @@ struct RoomDeveloperView: View {
     }
 
     private func reviewBuildFolders() {
-        guard let folderTrash, let review = folderTrash.review(buildFolders: model.selectedBuildFolders) else { return }
-        buildReview = review
+        guard let folderTrash else { return }
+        #if ROOM_APP_STORE
+        buildReview = folderTrash.review(buildFolders: model.selectedBuildFolders)
+        #else
+        buildReview = folderTrash.review(buildFolders: model.selectedBuildFolders,
+                                         worktreeBuilds: model.selectedWorktreeBuilds)
+        #endif
     }
 
     private var dockMain: RoomDockAction {
@@ -419,8 +447,15 @@ struct RoomDeveloperView: View {
     /// Whole-unit sizes of the ticked projects would not add up to the review's figure, so both show one decimal.
     private var preciseSelection: Bool {
         let selection = model.buildSelection
-        let rows = rows(.projects).filter { selection.contains($0.id) && $0.buildBytes > 0 }
-        return RoomFormat.disagrees(rows.map(\.buildBytes), total: model.selectedBuildBytes)
+        let projects = rows(.projects).filter { selection.contains($0.id) && $0.buildBytes > 0 }.map(\.buildBytes)
+        #if ROOM_APP_STORE
+        let parts = projects
+        #else
+        // Each ticked worktree shows its builds' size too.
+        let parts = projects + Dictionary(grouping: model.selectedWorktreeBuilds, by: \.origin.tree)
+            .values.map { RoomDeveloperPresentation.sum($0.map(\.build.bytes)) }
+        #endif
+        return RoomFormat.disagrees(parts, total: model.selectedBuildBytes)
     }
 
     private func evidence<Leading: View>(_ row: RoomDeveloperLargestRow, kind: RoomDeveloperPage.Kind, width: CGFloat, going: Int64? = nil,

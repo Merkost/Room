@@ -27,6 +27,18 @@ nonisolated enum RoomDeveloperWords {
         hidden ? "Project, name hidden" : "\(name), \(summary), \(meta ?? "")"
     }
 
+    /// Said when ticks sit in a list that isn't showing; it counts everything the review will hold.
+    static func reviewNote(shown: RoomDeveloperPage.Kind, projects: Int, worktrees: Int, hidden: Bool) -> String? {
+        guard (projects > 0 && shown != .projects) || (worktrees > 0 && shown != .worktrees) else { return nil }
+        func part(_ count: Int, _ noun: String) -> String? {
+            guard count > 0 else { return nil }
+            return hidden ? noun + "s" : "\(count) \(noun)\(count == 1 ? "" : "s")"
+        }
+        // Hidden, the counts go too.
+        let words = [part(projects, "project"), part(worktrees, "worktree")].compactMap { $0 }.joined(separator: " and ")
+        return hidden ? "Review selected \(words)" : "Review \(words)"
+    }
+
     /// The running scan's line, which names the project being measured.
     static func progress(_ progress: String, hidden: Bool) -> String {
         hidden && progress.hasPrefix("Measuring ") ? "Measuring build folders…" : progress

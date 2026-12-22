@@ -246,7 +246,8 @@ struct RoomFolderReviewSheet: View {
     private var parts: (own: [Int], rebuilt: [Int]) {
         let requests = visible.requests
         let all = Array(requests.indices)
-        return (all.filter { requests[$0].project == nil }, all.filter { requests[$0].project != nil })
+        let rebuilt = all.filter { requests[$0].project != nil || requests[$0].worktree != nil }
+        return (all.filter { !rebuilt.contains($0) }, rebuilt)
     }
 
     /// The App Store edition moves nothing until macOS has allowed every folder in the review.

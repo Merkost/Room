@@ -122,6 +122,9 @@ extension RoomDeveloperModel {
             var tile = RoomScanTile(id: "Worktrees", title: "Worktrees", glyph: .branch, state: state)
             tile.value = worktrees?.measuredBytes.map { RoomFormat.gb($0) } ?? "Scanned"
             tile.detail = Self.scanDetail(state)
+            #if !ROOM_APP_STORE
+            addBuildCheck(to: &tile)
+            #endif
             tiles.append(tile)
         }
         #if !ROOM_APP_STORE
@@ -142,6 +145,18 @@ extension RoomDeveloperModel {
         #endif
         return tiles
     }
+
+    #if !ROOM_APP_STORE
+    /// The check of their builds is part of reading the worktrees, and what it measured is their size.
+    private func addBuildCheck(to tile: inout RoomScanTile) {
+        if worktreeBuildsState == .waiting || worktreeBuildsState == .reading { tile.state = .reading(fraction: nil) }
+        else if worktreeBuildsState == .stopped, tile.state == .done { tile.state = .stopped }
+        tile.detail = Self.scanDetail(tile.state)
+        guard worktreeScan != nil else { return }
+        let total = RoomWorktreeBuildRows.total(worktreeRows)
+        tile.value = total.partial ? RoomFormat.lowerBound(total.bytes) : RoomFormat.gb(total.bytes)
+    }
+    #endif
 
     var scanProblem: String? {
         if projectScan?.partial == true { return "Some projects weren’t fully measured" }

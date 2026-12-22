@@ -111,6 +111,9 @@ protocol RoomDeveloperWorktreeScanning: AnyObject {
     func scan()
     func stop()
     func waitForScan() async
+    #if !ROOM_APP_STORE
+    var items: [AgentWorkItem] { get }
+    #endif
 }
 
 @Observable @MainActor
@@ -165,6 +168,9 @@ final class RoomDeveloperModel {
             // Turning protection off must not add dependencies to an earlier build-only pick.
             let changed = RoomProtectionPath(projectID)
             tickedProjects = tickedProjects.filter { RoomProtectionPath($0) != changed }
+            #if !ROOM_APP_STORE
+            untickWorktrees { RoomProtectionPath($0.repository.path).overlaps(changed) }
+            #endif
         }
         saveProjectKeeps()
         return true
@@ -225,6 +231,9 @@ final class RoomDeveloperModel {
 
     func reconcileBuildSelection() {
         tickedProjects = buildSelection
+        #if !ROOM_APP_STORE
+        tickedWorktrees = worktreeSelection
+        #endif
     }
 
     @ObservationIgnored private var buildTask: Task<Void, Never>?
@@ -265,6 +274,84 @@ final class RoomDeveloperModel {
         guard let home = searchableHome, RoomProtectionPath(home.path) == RoomProtectionPath(scanner.folders.home.path),
               sharing?.folders !== scanner.folders else { return }
         sharing = scanner
+    }
+
+    /// Project folders this scan knows of: found, measured or chosen.
+    private var knownProjects: [URL] {
+        foundProjects + (projectScan?.projects.map(\.url) ?? [])
+            + manualLocations.filter { $0.role == .project }.map(\.folder.url)
+    }
+
+    // MARK: Worktree builds
+
+    /// Builds in agents' worktrees, from the last check.
+    private(set) var worktreeScan: WorktreeBuildScan?
+    /// Where that check is: nil when this scan does not include it.
+    private(set) var worktreeBuildsState: RoomDeveloperScanPart.State?
+    /// Worktrees whose builds are ticked, by path. Nothing is ticked for the person.
+    private var tickedWorktrees: Set<String> = []
+    /// The list Clean Up asked Developer to open.
+    var requestedKind: RoomDeveloperPage.Kind?
+
+    /// The rows under today's rules, with what the older sheet knows.
+    var worktreeRows: (ready: [RoomWorktreeBuildRows.Row], none: [RoomWorktreeBuildRows.Row]) {
+        RoomWorktreeBuildRows.rows(worktreeScan, others: worktrees?.items ?? [], keepDependencies: keepDependencies,
+                                   keptProjects: keptDependencyProjects, protected: sharingProtections, now: Date())
+    }
+
+    /// Read through the current rules, as `buildSelection` is.
+    var worktreeSelection: Set<String> {
+        guard !tickedWorktrees.isEmpty else { return [] }
+        return Set(worktreeRows.ready.filter { !$0.movable.isEmpty && tickedWorktrees.contains($0.id) }.map(\.id))
+    }
+
+    func toggleWorktree(_ id: String) {
+        guard !isScanning, worktreeRows.ready.contains(where: { $0.id == id && !$0.movable.isEmpty }) else { return }
+        if tickedWorktrees.remove(id) == nil { tickedWorktrees.insert(id) }
+    }
+
+    /// The ticked folders, for the review sheet, in the list's order.
+    var selectedWorktreeBuilds: [(build: WorktreeBuild, origin: WorktreeOrigin, name: String)] {
+        let selection = worktreeSelection
+        guard !selection.isEmpty, let worktrees = worktreeScan?.worktrees else { return [] }
+        let origins = Dictionary(worktrees.map { ($0.id, WorktreeOrigin(tree: $0.tree, repository: $0.repository)) },
+                                 uniquingKeysWith: { first, _ in first })
+        return worktreeRows.ready.filter { selection.contains($0.id) }.flatMap { row in
+            guard let origin = origins[row.id] else { return [(build: WorktreeBuild, origin: WorktreeOrigin, name: String)]() }
+            return row.movable.map { (build: $0, origin: origin, name: row.name + " · " + $0.name) }
+        }
+    }
+
+    private func untickWorktrees(where matches: (WorktreeBuilds) -> Bool) {
+        tickedWorktrees.subtract((worktreeScan?.worktrees ?? []).filter(matches).map(\.id))
+    }
+
+    /// Runs after the project folders are measured, so it knows the projects and doesn't compete with that walk.
+    private func checkWorktreeBuilds(token: UUID) async {
+        guard generation == token, !Task.isCancelled, worktreeBuildsState == .waiting,
+              let home = searchableHome, let check = discovery?.worktreeBuilds else { return }
+        worktreeBuildsState = .reading
+        resourceProgress = "Checking worktree builds…"
+        activityCenter?.reportScanLabel(.developer, label: "Worktree builds", files: 0, bytes: 0)
+        let result = await check(home, knownProjects, skippedPaths, { _ in })
+        await sortKeeps?.load()
+        await ignoreStore?.load()
+        guard generation == token else { return }
+        let stopped = Task.isCancelled
+        worktreeBuildsState = stopped ? .stopped : .done
+        // A stopped check holds finished worktrees only, so its rows are true; an older complete one is worth more.
+        if !stopped || worktreeScan == nil { replaceWorktreeScan(result) }
+    }
+
+    /// Tools reuse folder names, so a tick stays only on a worktree of the same repository.
+    private func replaceWorktreeScan(_ scan: WorktreeBuildScan) {
+        func repositories(_ scan: WorktreeBuildScan?) -> [String: URL] {
+            Dictionary((scan?.worktrees ?? []).map { ($0.id, $0.repository) }, uniquingKeysWith: { first, _ in first })
+        }
+        let before = repositories(worktreeScan), after = repositories(scan)
+        worktreeScan = scan
+        tickedWorktrees = tickedWorktrees.filter { before[$0] == after[$0] }
+        tickedWorktrees = worktreeSelection
     }
     #endif
     /// Savings are a separate review and can overlap storage already in the inventory.
@@ -457,6 +544,9 @@ final class RoomDeveloperModel {
         buildMeasurement.reset()
         report = nil; devicesReport = nil; storageReport = nil; aiToolsReport = nil; summary = nil
         projectScan = nil; tickedProjects = []
+        #if !ROOM_APP_STORE
+        worktreeScan = nil; worktreeBuildsState = nil; tickedWorktrees = []
+        #endif
         discardOthers()
     }
 
@@ -587,6 +677,7 @@ final class RoomDeveloperModel {
         scanParts = []; scanIncludedWorktrees = false
         #if !ROOM_APP_STORE
         sharing?.reset()
+        worktreeScan = nil; worktreeBuildsState = nil; tickedWorktrees = []
         #endif
         generation = UUID()
         task?.cancel(); task = nil; isScanningResources = false
@@ -628,6 +719,7 @@ final class RoomDeveloperModel {
         scanIncludedWorktrees = worktrees != nil
         #if !ROOM_APP_STORE
         sharing?.reset(scheduled: includingSharing && comparesWorktreeAssets)
+        worktreeBuildsState = search != nil && discovery?.worktreeBuilds != nil ? .waiting : nil
         #endif
         isScanningResources = true
         resourceProgress = search != nil ? "Looking for projects…"
@@ -670,6 +762,7 @@ final class RoomDeveloperModel {
                 await builds.value
             }
             #if !ROOM_APP_STORE
+            if !cancelled { await self?.checkWorktreeBuilds(token: token) }
             if !cancelled, !Task.isCancelled, self?.generation == token, self?.sharing?.state == .waiting {
                 await self?.compareAssets(token: token)
                 if self?.sharedAssets?.incomplete == true { partial = true }
@@ -689,9 +782,7 @@ final class RoomDeveloperModel {
         guard generation == token, !Task.isCancelled, let sharing else { return }
         resourceProgress = "Checking worktree assets…"
         activityCenter?.reportScanLabel(.developer, label: "Worktree assets", files: 0, bytes: 0)
-        let projects = foundProjects + (projectScan?.projects.map(\.url) ?? [])
-            + manualLocations.filter { $0.role == .project }.map(\.folder.url)
-        await sharing.scan(projects: projects, protecting: sharingProtections) { [weak self] count in
+        await sharing.scan(projects: knownProjects, protecting: sharingProtections) { [weak self] count in
             Task { @MainActor [weak self] in
                 guard let self, self.generation == token, self.sharing?.state == .reading, count > 0 else { return }
                 self.resourceProgress = "Checking worktree assets · \(count.formatted()) files"
@@ -782,6 +873,7 @@ final class RoomDeveloperModel {
         guard generation == token else { return }
         #if !ROOM_APP_STORE
         sharing?.stop()
+        if worktreeBuildsState == .reading || worktreeBuildsState == .waiting { worktreeBuildsState = .stopped }
         #endif
         isScanningResources = false
         task = nil
@@ -856,11 +948,23 @@ final class RoomDeveloperModel {
             tickedProjects.contains($0.id) && RoomDeveloperBuildFolders.overlaps($0, keptPaths: [kept])
         }
         tickedProjects.subtract(projects.map(\.id))
+        #if !ROOM_APP_STORE
+        untickWorktrees { worktree in
+            let origin = WorktreeOrigin(tree: worktree.tree, repository: worktree.repository)
+            return worktree.builds.contains { RoomWorktreeBuildRows.isKept($0.url, origin, by: [kept]) }
+        }
+        #endif
     }
 
+    /// Everything ticked: project build folders and, in the Direct edition, worktree builds.
     var selectedBuildBytes: Int64 {
-        RoomDeveloperBuildFolders.bytes(projectScan, selection: buildSelection, keepingDependencies: keepDependencies,
-                                        keptProjects: keptDependencyProjects)
+        let projects = RoomDeveloperBuildFolders.bytes(projectScan, selection: buildSelection,
+                                                       keepingDependencies: keepDependencies, keptProjects: keptDependencyProjects)
+        #if ROOM_APP_STORE
+        return projects
+        #else
+        return RoomDeveloperPresentation.sum([projects] + selectedWorktreeBuilds.map(\.build.bytes))
+        #endif
     }
 
     /// The ticked folders, for the review sheet.
@@ -874,9 +978,17 @@ final class RoomDeveloperModel {
 
     /// Takes what moved to Trash off the page, so it never counts twice.
     func removeMoved(_ receipt: FolderTrashReceipt) {
-        guard let scan = projectScan else { return }
         let moved = Set(receipt.items.filter { $0.status == .trashed }.map(\.originalPath))
         guard !moved.isEmpty else { return }
+        #if !ROOM_APP_STORE
+        if var scan = worktreeScan {
+            for index in scan.worktrees.indices {
+                scan.worktrees[index].builds.removeAll { moved.contains($0.url.standardizedFileURL.path) }
+            }
+            replaceWorktreeScan(scan)
+        }
+        #endif
+        guard let scan = projectScan else { return }
         buildMeasurement.reset()
         projectScan = RoomDeveloperBuildFolders.removing(moved, from: scan)
         tickedProjects = buildSelection.filter { id in projectScan?.projects.contains { $0.id == id && $0.buildBytes > 0 } == true }
