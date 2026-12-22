@@ -165,10 +165,16 @@ private final class PickWorld {
         cache.scan()
         try #require(await RoomTestWait.until { !self.cache.isScanning && self.cache.hasReport })
         await cache.refreshInstallers()
+        #if ROOM_APP_STORE
+        // A search there needs access to the home, which this temporary one has none of.
+        developer.debugInstall(projects: projects)
+        #else
         try await searchProjects()
+        #endif
         untickAll()
     }
 
+    #if !ROOM_APP_STORE
     /// A real project search, as a check runs it, finished or stopped part-way.
     func searchProjects(stopped: Bool = false) async throws {
         search.holds.withLock { $0 = stopped }
@@ -178,6 +184,7 @@ private final class PickWorld {
         try #require(await RoomTestWait.until { !self.developer.isScanning })
         try #require(developer.buildFoldersState == (stopped ? .stopped : .done))
     }
+    #endif
 }
 
 @MainActor
@@ -378,9 +385,9 @@ struct RoomCleanUpPickTests {
     }
 
     enum Ending: CaseIterable {
-        case cacheRow, cacheEntry, ownFile, newScan, cacheMove
+        case cacheRow, cacheEntry, ownFile, newScan
         #if !ROOM_APP_STORE
-        case foundFolder, project, planReview, folderMove
+        case cacheMove, foundFolder, project, planReview, folderMove
         #endif
     }
 
@@ -403,11 +410,11 @@ struct RoomCleanUpPickTests {
             world.cleanUp.toggle(film.id)
         case .newScan:
             world.cache.debugInstall(await world.engine.scan())
+        #if !ROOM_APP_STORE
         case .cacheMove:
             let ids = Set(world.cache.cleanupCandidates(for: "ccache").map(\.id))
             let receipt = try #require(await world.cache.cleanSelected(reviewedIDs: ids, showsAlert: false))
             try #require(receipt.trashedCount == 1)
-        #if !ROOM_APP_STORE
         case .foundFolder:
             world.cache.found.toggle(try #require(world.row))
         case .project:
@@ -473,6 +480,8 @@ struct RoomCleanUpPickTests {
         #expect(world.cleanUp.amount == RoomSpaceAmount(wanted: 50 * gb))
     }
 
+    // The App Store edition moves nothing until macOS has granted each folder.
+    #if !ROOM_APP_STORE
     @Test func movingToTrashIsntReachingIt() async throws {
         let world = try await PickWorld()
         defer { world.remove() }
@@ -484,6 +493,7 @@ struct RoomCleanUpPickTests {
         #expect(world.cleanUp.amount == RoomSpaceAmount(wanted: gb + 1))
         #expect(world.cleanUp.reached == nil)
     }
+    #endif
 
     @Test func reachingItForgetsIt() async throws {
         let world = try await PickWorld()
