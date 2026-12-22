@@ -16,6 +16,18 @@ nonisolated struct RoomSpacePlanScan: Equatable, Sendable {
     }
 }
 
+extension RoomSpacePlanScan {
+    /// The finished scans a choice may be made from. Nil while either is running or after a stopped check.
+    @MainActor static func current(cache: RoomViewModel, developer: RoomDeveloperModel,
+                                   folderTrash: RoomFolderTrashModel?, disk: RoomVolumeCapacity?) -> Self? {
+        let folders = folderTrash != nil && RoomFolderTrashModel.isAvailable
+        guard let caches = cache.spacePlanReportID, !folders || !developer.isScanning else { return nil }
+        return Self(caches: caches, projects: folders ? developer.projectScan?.scannedAt : nil,
+                    volumeID: disk?.volumeID, device: disk?.device,
+                    protectedProjects: folders ? developer.keptDependencyProjects : [])
+    }
+}
+
 /// A proposal made from completed scan results. It can change ticks and open a review, never move anything.
 nonisolated struct RoomMakeRoomPlan: Equatable, Sendable {
     static let preferenceKey = "RoomLastSpacePlanBytes"
@@ -179,7 +191,8 @@ nonisolated struct RoomMakeRoomPlan: Equatable, Sendable {
                 item.tier == .downloadsAgain || item.preservingDependencies == nil || (item.kind == .oldBuild &&
                     (item.buildFolders?.contains { !$0.content.canRebuildOffline } ?? true))
             }
-            let taken = taken.map { RoomProtectionPath($0).comparisonKey }
+            // A folder written with a trailing slash still holds what's inside it.
+            let taken = taken.map { RoomProtectionPath($0.count > 1 && $0.hasSuffix("/") ? String($0.dropLast()) : $0).comparisonKey }
             standard = Self.grouped(here, taken: taken)
             // Dropping a dependency can also make an overlapping path eligible.
             offline = hasDependencies ? Self.grouped(here.compactMap(\.preservingDependencies), taken: taken) : standard

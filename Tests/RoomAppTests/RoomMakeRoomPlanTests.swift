@@ -173,6 +173,7 @@ struct RoomMakeRoomPlanTests {
         same.paths = ["/tmp/room"]
         sibling.paths = ["/tmp/room-other"]
         #expect(try additions([child, same, sibling], missing: 20, taken: ["/tmp/room"]) == ["sibling"])
+        #expect(try additions([child, same, sibling], missing: 20, taken: ["/tmp/room/"]) == ["sibling"])
     }
 
     @Test func aTickedChildBlocksItsParent() throws {

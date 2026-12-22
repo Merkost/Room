@@ -198,11 +198,31 @@ nonisolated struct RoomFoundSelection: Equatable, Sendable {
     private var ticks: [String: RoomFoundRow.Choice] = [:]
 
     var ticked: Set<String> { Set(ticks.keys) }
+    /// Unticked by hand since the last finished check, so Room doesn't tick it again.
+    private(set) var untickedByHand: Set<String> = []
+    /// Moves on with each tick by hand.
+    private(set) var handRevision = 0
 
     mutating func toggle(_ row: RoomFoundRow) {
         guard row.tickable else { return }
-        ticks[row.id] = isTicked(row) ? nil : row.choice
+        if isTicked(row) {
+            ticks[row.id] = nil
+            untickedByHand.insert(row.id)
+        } else {
+            ticks[row.id] = row.choice
+            untickedByHand.remove(row.id)
+        }
+        handRevision += 1
     }
+
+    /// Room's own ticking and unticking, which says nothing about what the person wants.
+    mutating func tick(_ rows: [RoomFoundRow]) {
+        for row in rows where row.tickable { ticks[row.id] = row.choice }
+    }
+
+    mutating func untick(_ ids: Set<String>) { ticks = ticks.filter { !ids.contains($0.key) } }
+
+    mutating func forgetHandUnticks() { untickedByHand = [] }
 
     mutating func clear() { ticks = [:] }
 

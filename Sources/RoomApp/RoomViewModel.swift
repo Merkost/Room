@@ -209,6 +209,10 @@ final class RoomViewModel {
     let descriptions: RoomDescribeModel
     /// What the person ticked among the folders Clean Up sorted into groups.
     var found = RoomFoundSelection()
+    /// Cache rows the person unticked, in whole or in part, since the last finished check.
+    private(set) var untickedByHand: Set<String> = []
+    /// Moves on with each tick by hand and each move, either of which ends Undo in Clean Up.
+    private(set) var undoRevision = 0
     /// Installers left in Downloads, as of the last finished check. Never ticked.
     private(set) var installers: [RoomLeftItem] = []
     private(set) var downloadedInstallerPaths: Set<String> = []
@@ -596,19 +600,42 @@ final class RoomViewModel {
         } else {
             selection.remove(id)
         }
+        noteByHand(id, unticked: !selected)
         selectionChanged()
         return true
     }
 
     func setSelection(id: String, selected: Bool) {
-        guard canEditSelection, let index = candidateIndex[id] else { return }
-        if selected {
+        guard canEditSelection, candidateIndex[id] != nil else { return }
+        if selected { tick([id]) } else { untick([id]) }
+        noteByHand(id, unticked: !selected)
+    }
+
+    /// Room's own ticking and unticking, which says nothing about what the person wants.
+    func tick(_ ids: Set<String>) {
+        guard canEditSelection else { return }
+        for id in ids {
+            guard let index = candidateIndex[id] else { continue }
             selection.insert(id)
             excludedEntryIDs.subtract(index.ids)
-        } else {
-            selection.remove(id)
         }
         selectionChanged()
+    }
+
+    func untick(_ ids: Set<String>) {
+        guard canEditSelection else { return }
+        selection.subtract(ids)
+        selectionChanged()
+    }
+
+    /// An unticked row stays remembered until all of it is ticked again.
+    private func noteByHand(_ id: String, unticked: Bool) {
+        if unticked {
+            untickedByHand.insert(id)
+        } else if !partiallySelectedSource(id) {
+            untickedByHand.remove(id)
+        }
+        undoRevision += 1
     }
 
     func selectRecommended() {
@@ -618,6 +645,8 @@ final class RoomViewModel {
     }
 
     private func setRecommendedSelection() {
+        untickedByHand = []
+        undoRevision += 1
         selection = Set(candidateIndex.keys.filter(isTickedForYou))
         excludedEntryIDs = []
         if let sortKeeps { untickCaches(overlapping: RoomSortKeep.currentPaths(sortKeeps.records, at: .now)) }
@@ -816,6 +845,9 @@ final class RoomViewModel {
             excludedEntryIDs.formUnion(row.entryIDs)
             selection = selection.filter { !selectedIDs(for: $0).isEmpty }
         }
+        for key in review.sourceIDs where candidateIndex[key]?.ids.isDisjoint(with: row.entryIDs) == false {
+            noteByHand(key, unticked: !selected)
+        }
     }
 
     func source(containing path: String) -> RoomSource? {
@@ -857,6 +889,7 @@ final class RoomViewModel {
             excludedEntryIDs.insert(id)
         }
         if index.ids.isSubset(of: excludedEntryIDs) { selection.remove(sourceID) }
+        noteByHand(sourceID, unticked: !isEntrySelected(id, sourceID: sourceID))
         selectionChanged()
     }
 
@@ -927,6 +960,7 @@ final class RoomViewModel {
         lastStoreMoveCompleted = receipt.trashedCount > 0
         #endif
         if receipt.trashedCount > 0 {
+            undoRevision += 1
             movedEntryIDs.formUnion(receipt.items.filter { $0.status == .trashed }.map(\.id))
             if let report { apply(report, selectInitially: false) }
         }
@@ -1348,6 +1382,7 @@ final class RoomViewModel {
         candidateIndex = candidates
         if selectInitially {
             setRecommendedSelection()
+            found.forgetHandUnticks()
         } else {
             selection.formIntersection(candidateIndex.keys)
             excludedEntryIDs.formIntersection(candidateIndex.values.reduce(into: Set<UUID>()) { $0.formUnion($1.ids) })

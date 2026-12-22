@@ -861,6 +861,8 @@ struct RoomRootView: View {
     }
 
     private func showMoved(_ receipt: FolderTrashReceipt, with caches: UUID?) {
+        // Every folder move ends here, the Disk Map's too.
+        cleanUp.forgetPick()
         guard receipt.canRestore else { return }
         let cached = caches.flatMap { id in model.activity.first { $0.id == id } }
         showToast(RoomMadeToastState(receiptID: receipt.id, alsoReceiptID: cached?.id,
@@ -900,10 +902,7 @@ struct RoomRootView: View {
     }
 
     private var spacePlanScan: RoomSpacePlanScan? {
-        guard let caches = model.spacePlanReportID, planFolderTrash == nil || !developer.isScanning else { return nil }
-        return RoomSpacePlanScan(caches: caches, projects: planFolderTrash == nil ? nil : developer.projectScan?.scannedAt,
-                                 volumeID: displayedDisk?.volumeID, device: displayedDisk?.device,
-                                 protectedProjects: planFolderTrash == nil ? [] : developer.keptDependencyProjects)
+        .current(cache: model, developer: developer, folderTrash: planFolderTrash, disk: displayedDisk)
     }
 
     private struct SpacePlanAvailabilityRequest: Equatable {
