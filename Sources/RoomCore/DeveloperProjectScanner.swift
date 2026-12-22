@@ -251,24 +251,30 @@ public enum DeveloperProjectScanner {
     /// Whether `url` is, on disk now, a build folder of the project that holds it. Cleanup checks this again just
     /// before anything moves, so a rescan's word is never the only proof.
     public static func isBuildFolder(_ url: URL, project: URL) -> Bool {
+        buildKind(url, project: project) != nil
+    }
+
+    /// The kind of the rule that makes `url` a build folder of `project`, or nil when none does.
+    static func buildKind(_ url: URL, project: URL) -> DeveloperProjectKind? {
         let project = project.roomLexicallyNormalized, url = url.roomLexicallyNormalized
-        guard url.path.hasPrefix(project.path + "/") else { return false }
+        guard url.path.hasPrefix(project.path + "/") else { return nil }
         let relative = String(url.path.dropFirst(project.path.count + 1))
         let parts = relative.split(separator: "/").map(String.init)
         // The folder itself, or one inside a module or workspace package (at most this many levels down).
         // No project is found at the home itself, so nothing directly in it is a build folder.
         guard project.path != FileManager.default.homeDirectoryForCurrentUser.roomLexicallyNormalized.path,
-              !parts.contains(where: { $0 == "." || $0 == ".." }) else { return false }
+              !parts.contains(where: { $0 == "." || $0 == ".." }) else { return nil }
         for split in 0..<min(parts.count, 4) {
             let owner = parts.prefix(split).reduce(project) { $0.appendingPathComponent($1, isDirectory: true) }
             let name = parts.dropFirst(split).joined(separator: "/")
-            guard let names = try? FileManager.default.contentsOfDirectory(atPath: owner.path) else { return false }
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: owner.path) else { return nil }
             let set = Set(names)
-            if match(name: name, in: owner, names: set, kinds: kinds(names: set, folder: owner), projectRoot: project) != nil {
-                return true
+            if let rule = match(name: name, in: owner, names: set, kinds: kinds(names: set, folder: owner),
+                                projectRoot: project) {
+                return rule.kind
             }
         }
-        return false
+        return nil
     }
 
     private static let ruleNames = Set(rules.map(\.name))
@@ -555,19 +561,29 @@ public enum DeveloperProjectScanner {
         var scannedDevice: UInt64?
         var newest: time_t = 0
         var containsArchive = false
+        /// An entry called .git, other than in the checkouts a build tool makes for itself.
+        var containsCheckout = false
     }
 
     /// Space moving `url` frees: allocated bytes of every regular file below it, without following links or leaving
     /// its volume. Files with more than one link count once, and only when every link is inside. A copy-on-write
     /// clone (pnpm, Bun and uv make these from their stores) counts only the blocks it doesn't share.
-    static func measure(_ url: URL, maximumEntries: Int, deadline: Date, stop: StopFlag = StopFlag()) -> Size {
-        bulkMeasure(url, maximumEntries: maximumEntries, deadline: deadline, stop: stop)
-            ?? walkMeasure(url, maximumEntries: maximumEntries, deadline: deadline, stop: stop)
+    /// `skipping` holds full paths below `url` that are neither entered nor counted.
+    static func measure(_ url: URL, maximumEntries: Int, deadline: Date, stop: StopFlag = StopFlag(),
+                        skipping: Set<String> = []) -> Size {
+        bulkMeasure(url, maximumEntries: maximumEntries, deadline: deadline, stop: stop, skipping: skipping)
+            ?? walkMeasure(url, maximumEntries: maximumEntries, deadline: deadline, stop: stop, skipping: skipping)
+    }
+
+    /// Folders where SwiftPM and CMake keep the checkouts they make for themselves.
+    private static func holdsToolCheckouts(_ name: UnsafePointer<CChar>) -> Bool {
+        strcmp(name, "checkouts") == 0 || strcmp(name, "_deps") == 0
     }
 
     /// One `getattrlistbulk` call reads a whole batch of a folder's entries: kind, file id, links, allocated size
     /// and the bytes no clone shares. nil when the volume does not support it, so the slower walk runs instead.
-    static func bulkMeasure(_ url: URL, maximumEntries: Int, deadline: Date, stop: StopFlag) -> Size? {
+    static func bulkMeasure(_ url: URL, maximumEntries: Int, deadline: Date, stop: StopFlag,
+                            skipping: Set<String> = []) -> Size? {
         var request = attrlist()
         request.bitmapcount = u_short(ATTR_BIT_MAP_COUNT)
         func bits(_ values: [Int64]) -> attrgroup_t { values.reduce(0) { $0 | attrgroup_t(truncatingIfNeeded: $1) } }
@@ -581,12 +597,12 @@ public enum DeveloperProjectScanner {
         guard lstat(url.path, &root) == 0, root.st_mode & S_IFMT == S_IFDIR else { return nil }
         var size = Size(scannedDevice: UInt64(UInt32(bitPattern: root.st_dev)), newest: root.st_mtimespec.tv_sec)
         var links: [UInt64: (count: Int, total: Int, bytes: Int64)] = [:]
-        var pending = [url.path]
+        var pending: [(path: String, toolCheckouts: Bool)] = [(url.path, false)]
         let capacity = 256 * 1024
         let buffer = UnsafeMutableRawPointer.allocate(byteCount: capacity, alignment: 16)
         defer { buffer.deallocate() }
         var first = true
-        walk: while let folder = pending.popLast() {
+        walk: while let (folder, toolCheckouts) = pending.popLast() {
             if Date() >= deadline || stop.isStopped { size.partial = true; break }
             let descriptor = open(folder, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
             guard descriptor >= 0 else { size.partial = true; continue }
@@ -605,11 +621,13 @@ public enum DeveloperProjectScanner {
                 for _ in 0..<count {
                     let length = Int(entry.loadUnaligned(as: UInt32.self))
                     defer { entry = entry.advanced(by: length) }
+                    let nameOffset = Int(entry.loadUnaligned(fromByteOffset: 24, as: Int32.self))
+                    let namePointer = entry.advanced(by: 24 + nameOffset).assumingMemoryBound(to: CChar.self)
+                    if !skipping.isEmpty, skipping.contains(folder + "/" + String(cString: namePointer)) { continue }
                     size.entries += 1
                     if size.entries > maximumEntries { size.partial = true; break walk }
                     // length (4), returned set (20: common, volume, directory, file, fork), then the values in order.
                     let returnedFork = entry.loadUnaligned(fromByteOffset: 20, as: UInt32.self)
-                    let nameOffset = Int(entry.loadUnaligned(fromByteOffset: 24, as: Int32.self))
                     let device = entry.loadUnaligned(fromByteOffset: 32, as: Int32.self)
                     let kind = entry.loadUnaligned(fromByteOffset: 36, as: UInt32.self)
                     // FSOPT_PACK_INVAL_ATTRS reserves the 16-byte timespec even on unsupported volumes.
@@ -623,11 +641,12 @@ public enum DeveloperProjectScanner {
                     let allocated = max(0, entry.loadUnaligned(fromByteOffset: 68, as: Int64.self))
                     let unshared = entry.loadUnaligned(fromByteOffset: 76, as: Int64.self)
                     guard device == root.st_dev else { size.partial = true; continue }   // another volume mounted inside
+                    if !toolCheckouts, strcmp(namePointer, ".git") == 0 { size.containsCheckout = true }
                     switch kind {
                     case 2: // a folder
-                        let name = String(cString: entry.advanced(by: 24 + nameOffset).assumingMemoryBound(to: CChar.self))
+                        let name = String(cString: namePointer)
                         if name.lowercased().hasSuffix(".xcarchive") { size.containsArchive = true }
-                        pending.append(folder + "/" + name)
+                        pending.append((folder + "/" + name, toolCheckouts || holdsToolCheckouts(namePointer)))
                     case 1: // a regular file
                         size.files += 1
                         let bytes = returnedFork & privateBit != 0 ? min(allocated, max(0, unshared)) : allocated
@@ -651,7 +670,8 @@ public enum DeveloperProjectScanner {
     }
 
     /// The portable walk: fts plus one attribute read per file for its unshared bytes.
-    static func walkMeasure(_ url: URL, maximumEntries: Int, deadline: Date, stop: StopFlag) -> Size {
+    static func walkMeasure(_ url: URL, maximumEntries: Int, deadline: Date, stop: StopFlag,
+                            skipping: Set<String> = []) -> Size {
         var size = Size()
         guard let path = strdup(url.path) else { size.partial = true; return size }
         defer { free(path) }
@@ -659,7 +679,26 @@ public enum DeveloperProjectScanner {
         guard let fts = fts_open(&paths, FTS_PHYSICAL | FTS_NOCHDIR | FTS_XDEV, nil) else { size.partial = true; return size }
         defer { fts_close(fts) }
         var links: [UInt64: (count: Int, total: Int, bytes: Int64)] = [:]
+        let nameOffset = MemoryLayout<FTSENT>.offset(of: \FTSENT.fts_name)!
+        func name(_ entry: UnsafeMutablePointer<FTSENT>) -> UnsafePointer<CChar> {
+            UnsafeRawPointer(entry).advanced(by: nameOffset).assumingMemoryBound(to: CChar.self)
+        }
+        func toolCheckouts(above entry: UnsafeMutablePointer<FTSENT>) -> Bool {
+            var parent = entry.pointee.fts_parent
+            while let folder = parent, folder.pointee.fts_level > 0 {
+                if holdsToolCheckouts(name(folder)) { return true }
+                parent = folder.pointee.fts_parent
+            }
+            return false
+        }
         while let entry = fts_read(fts) {
+            if !skipping.isEmpty, let path = entry.pointee.fts_path, skipping.contains(String(cString: path)) {
+                fts_set(fts, entry, FTS_SKIP)
+                continue
+            }
+            if entry.pointee.fts_level > 0, strcmp(name(entry), ".git") == 0, !toolCheckouts(above: entry) {
+                size.containsCheckout = true
+            }
             size.entries += 1
             if size.entries > maximumEntries { size.partial = true; break }
             if size.entries & 2047 == 0, Date() >= deadline || stop.isStopped { size.partial = true; break }

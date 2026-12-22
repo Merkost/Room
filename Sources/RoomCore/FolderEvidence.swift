@@ -147,7 +147,7 @@ public enum FolderEvidence {
         return url.path.hasPrefix(prefix) ? "~/" + url.path.dropFirst(prefix.count) : "…/" + url.lastPathComponent
     }
 
-    private static func hasCacheTag(in descriptor: Int32) -> Bool {
+    static func hasCacheTag(in descriptor: Int32) -> Bool {
         let file = openat(descriptor, "CACHEDIR.TAG", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard file >= 0 else { return false }
         defer { close(file) }

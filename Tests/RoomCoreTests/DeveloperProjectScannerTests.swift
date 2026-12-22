@@ -268,6 +268,50 @@ struct DeveloperProjectScannerTests {
         #expect(scan.partial)
     }
 
+    @Test func measuringSkipsWhatItIsToldToAndNoticesCheckouts() throws {
+        let home = try Home()
+        defer { home.remove() }
+        try home.file("build/x/.git/HEAD")
+        try home.file("build/kept/a")
+        try home.write("build/skip/big", String(repeating: "x", count: 20_000))
+        try home.file("build/kept/alone")
+        try home.file("tools/checkouts/x/.git/HEAD")
+        try home.file("tools/_deps/x-src/.git")
+        try home.file("linked/keep")
+        try FileManager.default.createSymbolicLink(at: home.url.appendingPathComponent("linked/.git"),
+                                                   withDestinationURL: home.url.appendingPathComponent("tools"))
+        func path(_ relative: String) -> String { home.url.appendingPathComponent(relative).path }
+        typealias Scanner = DeveloperProjectScanner
+        // `measure` takes the bulk read where the system answers it, so the two ways of reading are compared.
+        let walks: [(URL, Set<String>) -> Scanner.Size] = [
+            { Scanner.measure($0, maximumEntries: 1_000, deadline: .distantFuture, skipping: $1) },
+            { Scanner.walkMeasure($0, maximumEntries: 1_000, deadline: .distantFuture, stop: .init(), skipping: $1) },
+        ]
+        var results: [[Scanner.Size]] = []
+        for walk in walks {
+            let build = home.url.appendingPathComponent("build")
+            let whole = walk(build, [])
+            let less = walk(build, [path("build/skip"), path("build/kept/alone")])
+            #expect(!whole.partial && !less.partial)
+            #expect(whole.containsCheckout && less.containsCheckout)
+            #expect(whole.files == 4 && less.files == 2)
+            #expect(less.bytes < whole.bytes - 16_000)
+            #expect(less.entries < whole.entries)
+            #expect(!walk(build, [path("build/x")]).containsCheckout)
+            #expect(!walk(home.url.appendingPathComponent("tools"), []).containsCheckout)
+            // Only a folder inside the measured one excuses a checkout.
+            #expect(walk(home.url.appendingPathComponent("tools/checkouts"), []).containsCheckout)
+            #expect(walk(home.url.appendingPathComponent("linked"), []).containsCheckout)
+            results.append([whole, less])
+        }
+        for (bulk, portable) in zip(results[0], results[1]) {
+            #expect(bulk.bytes == portable.bytes)
+            #expect(bulk.files == portable.files)
+            #expect(bulk.newest == portable.newest)
+            #expect(bulk.containsCheckout == portable.containsCheckout)
+        }
+    }
+
     private struct Home {
         let url: URL
         init() throws {
