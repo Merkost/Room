@@ -152,7 +152,7 @@ struct RoomRootView: View {
         #endif
         return RoomCommandBar.Availability(overviewScanVisible: scanEverything.isPresented, cleanUpScanning: model.isScanning,
             canChooseFolder: insights.canChooseDiskLocation, hasCapacity: insights.volumeCapacity != nil,
-            hide: hide, foundUnusedApps: foundUnusedApps)
+            hide: hide, foundUnusedApps: foundUnusedApps, isMoving: model.isWorking)
     }
 
     /// Every receipt, with what is still in Trash of it.
@@ -1181,6 +1181,11 @@ struct RoomRootView: View {
             go(.disk)
         case .action(.sortThrough):
             startSorting()
+        case .action(.exactCopies):
+            // Sort through stands in for Clean Up, where the folder is asked for.
+            sort = nil
+            go(.clean)
+            insights.requestedCopies = true
         #if !ROOM_APP_STORE
         case .action(.unusedApps):
             openUnusedApps(keyboard: keyboard)

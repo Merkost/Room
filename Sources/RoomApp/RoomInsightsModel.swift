@@ -87,6 +87,8 @@ final class RoomInsightsModel {
     var requestedWelcome = false
     /// A disk-filling notice was opened: Overview shows where the space is.
     var requestedSpace = false
+    /// Go to asked for Exact copies: Clean Up asks for the folder.
+    var requestedCopies = false
     var requestedSpacePlan: RoomSpacePlanRequest?
 
     func takeSpacePlanRequest(whenAvailable available: Bool) -> RoomSpacePlanRequest? {

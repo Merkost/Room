@@ -244,6 +244,14 @@ struct RoomCachesView: View {
             undo = nil
         }
         .task { await insights.refreshHomeMap() }
+        .onChange(of: insights.requestedCopies, initial: true) { _, requested in
+            guard requested else { return }
+            insights.requestedCopies = false
+            // What changed since Go to was used drops the request; it isn't kept for later.
+            guard !coversFind, RoomCommandBar.Availability(cleanUpScanning: model.isScanning, hide: hide,
+                                                           isMoving: model.isWorking).includes(.exactCopies) else { return }
+            Task { await chooseCopiesFolder() }
+        }
     }
 
     private var coversFind: Bool {
@@ -303,19 +311,8 @@ struct RoomCachesView: View {
                 accessLink
             }
             if !model.isScanning {
-                Button("Exact copies…") {
-                    Task {
-                        let start = insights.suggestedHome.appendingPathComponent("Downloads", isDirectory: true)
-                        #if ROOM_APP_STORE
-                        let shortcuts: [RoomFolderShortcut] = []
-                        #else
-                        let shortcuts = await folderTrash?.worktreeShortcuts() ?? []
-                        #endif
-                        guard let folder = await RoomNativeFolderPicker.shared.choose(title: "Find exact copies",
-                            message: "Room compares local file contents in this folder. Nothing moves.",
-                            prompt: "Compare", initialURL: start, shortcuts: shortcuts) else { return }
-                        copyScope = RoomCopyScope(folder)
-                    }
+                Button(RoomCommandBar.Action.exactCopies.title) {
+                    Task { await chooseCopiesFolder() }
                 }
                 .roomLink(accent)
                 .disabled(hidden || model.isWorking)
@@ -325,6 +322,19 @@ struct RoomCachesView: View {
             RoomUnusedAppsLink()
             #endif
         }
+    }
+
+    private func chooseCopiesFolder() async {
+        let start = insights.suggestedHome.appendingPathComponent("Downloads", isDirectory: true)
+        #if ROOM_APP_STORE
+        let shortcuts: [RoomFolderShortcut] = []
+        #else
+        let shortcuts = await folderTrash?.worktreeShortcuts() ?? []
+        #endif
+        guard let folder = await RoomNativeFolderPicker.shared.choose(title: "Find exact copies",
+            message: "Room compares local file contents in this folder. Nothing moves.",
+            prompt: "Compare", initialURL: start, shortcuts: shortcuts) else { return }
+        copyScope = RoomCopyScope(folder)
     }
 
     private func readout(_ items: [RoomCleanUpItem]) -> some View {

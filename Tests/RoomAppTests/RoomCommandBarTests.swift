@@ -50,6 +50,28 @@ struct RoomCommandBarTests {
         #expect(bar.results(in: items).map(\.title) == ["Share a picture"])
         bar.type("choose a folder to scan")
         #expect(bar.results(in: items).map(\.title) == ["Choose a folder to scan…"])
+        bar.type("exact copies")
+        #expect(bar.results(in: items).map(\.title) == ["Exact copies…"])
+    }
+
+    @Test func goToOffersExactCopies() {
+        var bar = RoomCommandBar()
+        bar.type("copies")
+        func found(_ availability: RoomCommandBar.Availability) -> [RoomCommandBar.Target] {
+            bar.results(in: RoomCommandBar.items(values: .init(), availability: availability)).map(\.target)
+        }
+
+        let item = bar.results(in: RoomCommandBar.items(values: .init())).first
+        #expect(item?.title == "Exact copies…")
+        #expect(item?.glyph == .layers)
+        #expect(item?.value == .words("Clean Up"))
+        #expect(found(.init()) == [.action(.exactCopies)])
+        #expect(found(.init(canOpenFlows: false)).isEmpty)
+        #expect(found(.init(overviewScanVisible: true)).isEmpty)
+        #expect(found(.init(cleanUpScanning: true)).isEmpty)
+        #expect(found(.init(isMoving: true)).isEmpty)
+        #expect(found(.init(hide: .init(isOn: true))).isEmpty)
+        #expect(found(.init(hide: .init(isOn: true, isPeeking: true))).isEmpty, "Hide on, even while peeking")
     }
 
     @Test func goToOffersOnlyTheActionsAvailableOnScreen() {
