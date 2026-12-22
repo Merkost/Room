@@ -1,8 +1,14 @@
 import Darwin
 import Foundation
+import Synchronization
 import Testing
 @testable import RoomApp
 @testable import RoomCore
+
+/// Keeps a project search running until it is stopped.
+private final class SearchHold: Sendable {
+    let holds = Mutex(false)
+}
 
 /// A checked home in a temporary folder: two caches, and where this edition can tick them, an installer and a project.
 @MainActor
@@ -18,6 +24,7 @@ private final class PickWorld {
     let project: URL
     let projects: DeveloperProjectScan
     private let suite = roomTestSuite(UUID().uuidString)
+    let search = SearchHold()
     var free = PickWorld.gb
     var volume = "sample"
     private let device: UInt64
@@ -81,12 +88,26 @@ private final class PickWorld {
         let installers = [found]
         cache = RoomViewModel(engine: engine, cachesCheckStore: RoomCachesCheckStore(defaults: defaults),
                               findInstallers: { installers })
-        developer = RoomDeveloperModel(defaults: defaults, home: home)
         var folder = DeveloperBuildFolder(url: build, name: "node_modules", kind: .node, bytes: Self.gb,
                                           partial: false, sharesFiles: false)
         folder.scannedDevice = device
         projects = DeveloperProjectScan(projects: [.init(url: project, kinds: [.node], buildFolders: [folder],
                                                          lastChanged: old)], partial: false)
+        let searched = projects
+        let hold = search
+        developer = RoomDeveloperModel(
+            defaults: defaults, unreferencedStore: .init(directory: home), home: home,
+            discovery: RoomDeveloperDiscovery(projects: { _, _ in .init(projects: [], partial: false) },
+                                              buildFolders: { _, _, _ in
+                                                  while hold.holds.withLock({ $0 }) && !Task.isCancelled {
+                                                      try? await Task.sleep(for: .milliseconds(2))
+                                                  }
+                                                  return searched
+                                              }),
+            scanner: { _, _ in
+                DeveloperResourcesReport(id: UUID(), scannedAt: Date(), androidDevices: [], gradleResources: [],
+                                         projectWrappers: [], issues: [], cancelled: false, isPartial: false)
+            })
         trash = RoomFolderTrashModel(home: home, directory: home.appendingPathComponent("Folder receipts"), trash: move)
 
         let report = await engine.scan()
@@ -144,8 +165,18 @@ private final class PickWorld {
         cache.scan()
         try #require(await RoomTestWait.until { !self.cache.isScanning && self.cache.hasReport })
         await cache.refreshInstallers()
-        developer.debugInstall(projects: projects)
+        try await searchProjects()
         untickAll()
+    }
+
+    /// A real project search, as a check runs it, finished or stopped part-way.
+    func searchProjects(stopped: Bool = false) async throws {
+        search.holds.withLock { $0 = stopped }
+        developer.scanForBuilds()
+        try #require(developer.isScanning)
+        if stopped { developer.stop() }
+        try #require(await RoomTestWait.until { !self.developer.isScanning })
+        try #require(developer.buildFoldersState == (stopped ? .stopped : .done))
     }
 }
 
@@ -171,6 +202,25 @@ struct RoomCleanUpPickTests {
         world.cleanUp.setAmount(world.free, disk: world.disk)
         await world.pick()
         #expect(world.ticks == ticks)
+    }
+
+    @Test func aPickStopsAtWhatIsMissing() async throws {
+        let world = try await PickWorld()
+        defer { world.remove() }
+        world.cleanUp.setAmount(world.free + 1, disk: world.disk)
+        await world.pick()
+        #expect(world.cleanUp.lastPick.count == 1)
+    }
+
+    @Test func aTickWhilePickingThatCoversTheAmountLeavesNothingToAdd() async throws {
+        let world = try await PickWorld()
+        defer { world.remove() }
+        world.cleanUp.setAmount(world.free + 1, disk: world.disk)
+        world.cleanUp.duringPick = { world.cache.toggleSelection(id: "ccache") }
+        await world.pick()
+        #expect(world.cleanUp.lastPick.isEmpty)
+        #expect(world.cache.selection == ["ccache"])
+        #expect(!world.installerTicked && !world.projectTicked)
     }
 
     @Test func whatWasUntickedByHandStaysUnticked() async throws {
@@ -234,6 +284,17 @@ struct RoomCleanUpPickTests {
         await world.pick()
         #expect(world.cleanUp.lastPick == world.pickable)
     }
+
+    #if !ROOM_APP_STORE
+    @Test func aStoppedSearchKeepsWhatWasUnticked() async throws {
+        let world = try await PickWorld()
+        defer { world.remove() }
+        world.developer.toggleBuildFolders(world.project.path)
+        world.developer.toggleBuildFolders(world.project.path)
+        try await world.searchProjects(stopped: true)
+        #expect(world.developer.untickedByHand == [world.project.path])
+    }
+    #endif
 
     enum Change: CaseIterable { case newScan, otherDisk }
 
