@@ -102,6 +102,8 @@ struct RoomCachesView: View {
         let caches: RoomCleanupReview.CacheSnapshot?
         /// The scans its rows came from. A project may have been built again since an older one.
         let scan: RoomSpacePlanScan?
+        /// Kept apart, because `scan` is nil while Developer looks again.
+        let projects: Date?
         let goal: RoomSpacePlanGoal?
         var id: UUID { folders.id }
     }
@@ -499,7 +501,7 @@ struct RoomCachesView: View {
             let found = model.foundGroups(folderTrash).flatMap(\.rows)
             if let chosen = cleanUp.folderSelection(cache: model, developer: developer, found: found).review(using: folderTrash) {
                 folderReview = MixedReview(folders: chosen, caches: model.cacheReviewSnapshot, scan: currentScan,
-                                           goal: cleanUp.reviewGoal(on: disk))
+                                           projects: developer.projectScan?.scannedAt, goal: cleanUp.reviewGoal(on: disk))
                 return
             }
         }
@@ -515,7 +517,9 @@ struct RoomCachesView: View {
                 guard let snapshot = review.caches, !chosen.isEmpty, chosen.isSubset(of: ids) else { return false }
                 return model.isCurrentCleanupReview(snapshot) && !RoomHideControl.shared.state.masksNow
             }
-        }, scanIsCurrent: { currentScan == review.scan }, goal: review.goal, stillAllowed: { requests in
+        }, scanIsCurrent: {
+            currentScan == review.scan && developer.projectScan?.scannedAt == review.projects
+        }, goal: review.goal, stillAllowed: { requests in
             let found = requests.filter { request in
                 switch request.offer {
                 case .installer, .folder: true
