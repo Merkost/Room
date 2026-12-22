@@ -142,7 +142,7 @@ struct RoomCleanUpKeptTests {
         defer { try? FileManager.default.removeItem(at: films.home) }
         let cleanUp = RoomCleanUpModel()
         func look(keeps: @escaping () -> [RoomSortKeep], now: Date? = nil) async -> [String] {
-            await cleanUp.look(in: films.map, home: films.home, excluding: [], keeps: keeps, scopes: [],
+            await cleanUp.look(in: films.map, home: films.home, excluding: [], inTrash: [], keeps: keeps, scopes: [],
                                now: now ?? films.now, smallest: 1)
             return cleanUp.untouched.map(\.url.lastPathComponent).sorted()
         }
@@ -159,6 +159,26 @@ struct RoomCleanUpKeptTests {
         #expect(await look(keeps: { [keep] }, now: keep.until) == ["Renders"])
     }
 
+    @Test func aKeptFileRenamedOnlyInCaseIsStillKept() async throws {
+        let films = try Films()
+        defer { try? FileManager.default.removeItem(at: films.home) }
+        let film = films.folder.appendingPathComponent("one.mov"), before = films.folder.appendingPathComponent("One.MOV")
+        try #require(rename(film.path, before.path) == 0)
+        let keep = try films.keep(before)
+        try #require(rename(before.path, film.path) == 0)
+        let cleanUp = RoomCleanUpModel()
+        func look() async throws -> RoomSortItem {
+            await cleanUp.look(in: films.map, home: films.home, excluding: [], inTrash: [], keeps: { [keep] }, scopes: [],
+                               now: films.now, smallest: 1)
+            #expect(cleanUp.untouched.map(\.url.lastPathComponent).sorted() == ["one.mov", "two.mov"], "and not their folder")
+            return try #require(cleanUp.untouched.first { $0.url.lastPathComponent == "one.mov" }.flatMap(RoomSortItem.init))
+        }
+        #expect(RoomSortKeeps([keep]).keep(for: try await look(), now: films.now) == keep)
+        // With something else in it, it isn't what was kept.
+        try Data([2, 3]).write(to: film)
+        #expect(RoomSortKeeps([keep]).keep(for: try await look(), now: films.now) == nil)
+    }
+
     @Test func aKeepMadeDuringTheSearchCounts() async throws {
         let films = try Films()
         defer { try? FileManager.default.removeItem(at: films.home) }
@@ -167,7 +187,7 @@ struct RoomCleanUpKeptTests {
         func look(keeping url: URL) async throws -> (offered: [String], asked: Int) {
             let keep = try films.keep(url)
             var asked = 0
-            await cleanUp.look(in: films.map, home: films.home, excluding: [], keeps: {
+            await cleanUp.look(in: films.map, home: films.home, excluding: [], inTrash: [], keeps: {
                 asked += 1
                 return asked == 1 ? [] : [keep]
             }, scopes: [], now: films.now, smallest: 1)

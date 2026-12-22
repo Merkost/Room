@@ -105,7 +105,7 @@ struct RoomOneByOneTests {
         #expect(cards.cards.map(\.bytes) == listed.map(\.bytes))
         #expect(cards.names == [film, song, installer] && cards.cards.map(\.installer) == [false, false, true])
         cards.start()
-        #expect(cards.model.session.queue == cards.cards && cards.model.session.left == 3)
+        #expect(cards.model.session.choices.map(\.item) == cards.cards && cards.model.session.left == 3)
 
         // The panel counts the same ones.
         let world = cards.world

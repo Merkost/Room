@@ -73,7 +73,7 @@ nonisolated struct RoomCleanUpStage: Equatable, Sendable {
     var order: [String] = []
 
     /// The smallest round amount that keeps the picture under `mostDots` dots.
-    static func unit(for total: Int64, mostDots: Int = Self.mostDots) -> Int64 {
+    static func unit(for total: Int64) -> Int64 {
         var scale: Int64 = 1_000_000
         for _ in 0...12 {
             for step: Int64 in [1, 2, 5] {

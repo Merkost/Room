@@ -290,38 +290,25 @@ extension RoomTokens.Surface {
 }
 
 extension RoomTokens {
-    /// Clean Up's picture: rooms of dots, and the dots that fly into the space you get back.
+    /// The card One by one shows.
     enum Sort {
-        nonisolated static let stageSpace = "RoomSortStage"
         static let previewWidth: CGFloat = 420
         static let previewHeight: CGFloat = 300
         static let previewMinHeight: CGFloat = 146
         static let previewInset: CGFloat = 12
-        static let finishedWidth: CGFloat = 310
-        static let wideStage: CGFloat = 760
-        static let pileWidth: CGFloat = 250
-        static let pilePadding: CGFloat = 16
-        static let compactPileHeight: CGFloat = 112
-        static let compactDetailsHeight: CGFloat = 294
-        static let wideDetailsHeight: CGFloat = 136
         static let folderTile: CGFloat = 96
         static let folderCaptionSpace: CGFloat = 46
-        static let dotDiameter: CGFloat = 5
-        static let goalLabelHeight: CGFloat = 16
-        static let dotHeight: CGFloat = 58
-        static let compactDotHeight: CGFloat = 30
-        static let closeTarget: CGFloat = 32
         static let choiceHeight: CGFloat = 38
         static let dragStart: CGFloat = 8
         static let swipeThreshold: CGFloat = 64
         static let dragTravel: CGFloat = 0.7
-        static let flightScale: CGFloat = 0.24
         /// How far a chosen card goes while it fades.
         static let cardExit: CGFloat = 48
         /// What One by one shows around the preview: the card's words, the choices and the line below them.
         static let cardDetailsHeight: CGFloat = 212
     }
 
+    /// Clean Up's picture: rooms of dots, and the dots that fly into the space you get back.
     enum CleanUp {
         static let flight: TimeInterval = 0.62
         /// Between one dot leaving and the next.

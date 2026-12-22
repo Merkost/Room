@@ -13,7 +13,7 @@ struct RoomOverviewWays: View {
 
     let ways: [Way]
     let open: (RoomCleanUpItem.Part) -> Void
-    var sortsUntouched = false
+    var hasOneByOne = false
     @Environment(\.roomHide) private var hide
 
     static func ways(_ items: [RoomCleanUpItem], dots: (Int64) -> Int) -> [Way] {
@@ -23,6 +23,10 @@ struct RoomOverviewWays: View {
             return bytes > 0 ? Way(part: part, bytes: bytes, dots: Dictionary(grouping: items, by: \.kind)
                 .mapValues { dots(RoomCleanUpList.bytes($0)) }) : nil
         }
+    }
+
+    func hint(_ part: RoomCleanUpItem.Part) -> String {
+        part == .untouched && hasOneByOne ? "Opens One by one in Clean Up" : "Opens Clean Up"
     }
 
     private func colors(_ way: Way) -> [Color] {
@@ -55,7 +59,7 @@ struct RoomOverviewWays: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(way.part.title)
                 .accessibilityValue(hide.masksNow ? "size hidden" : RoomFormat.gb(way.bytes))
-                .accessibilityHint(way.part == .untouched && sortsUntouched ? "Opens Sort through" : "Opens Clean Up")
+                .accessibilityHint(hint(way.part))
                 .accessibilityAddTraits(.isButton)
             }
         }

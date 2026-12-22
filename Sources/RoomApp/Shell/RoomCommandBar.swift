@@ -5,10 +5,10 @@ import RoomCore
 nonisolated struct RoomCommandBar: Equatable, Sendable {
     // Settings first, so it is among what shows before anything is typed.
     enum Action: String, CaseIterable, Sendable {
-        case settings, checkCaches, untouched, sortThrough, exactCopies, space, sharePicture, chooseFolder
+        case settings, checkCaches, untouched, exactCopies, space, sharePicture, chooseFolder
         case openTrash, scanProjects, hideSizes
         #if !ROOM_APP_STORE
-        case unusedApps
+        case oneByOne, unusedApps
         #endif
 
         var title: String {
@@ -16,7 +16,6 @@ nonisolated struct RoomCommandBar: Equatable, Sendable {
             case .settings: RoomPlacePlan.settingsTitle
             case .checkCaches: "Find caches"
             case .untouched: "Big untouched files"
-            case .sortThrough: "Sort through"
             case .exactCopies: "Exact copies…"
             case .space: "Where is my space"
             case .sharePicture: "Share a picture"
@@ -25,9 +24,18 @@ nonisolated struct RoomCommandBar: Equatable, Sendable {
             case .scanProjects: "Scan Developer"
             case .hideSizes: "Hide sizes"
             #if !ROOM_APP_STORE
+            case .oneByOne: "One by one"
             case .unusedApps: RoomUnusedAppsModel.title
             #endif
             }
+        }
+
+        /// What it was called before, for people who still type that.
+        fileprivate var words: [String] {
+            #if !ROOM_APP_STORE
+            if self == .oneByOne { return ["sort through"] }
+            #endif
+            return []
         }
     }
 
@@ -48,11 +56,11 @@ nonisolated struct RoomCommandBar: Equatable, Sendable {
 
         func includes(_ action: Action) -> Bool {
             switch action {
-            case .sortThrough: canOpenFlows && !overviewScanVisible && !cleanUpScanning && RoomFolderTrashModel.isAvailable
             case .exactCopies: canOpenFlows && !overviewScanVisible && !cleanUpScanning && !isMoving && !hide.isOn
             case .sharePicture: canOpenFlows && !overviewScanVisible && hasCapacity && !hide.isOn
             case .chooseFolder: canOpenFlows && canChooseFolder
             #if !ROOM_APP_STORE
+            case .oneByOne: canShowCleanUp
             case .unusedApps: canOpenFlows && !cleanUpScanning && foundUnusedApps
             #endif
             default: true
@@ -96,7 +104,6 @@ nonisolated struct RoomCommandBar: Equatable, Sendable {
             case .settings: (.settings, "Window")
             case .checkCaches: (.caches, "Action")
             case .untouched: (.film, "Disk Map")
-            case .sortThrough: (.film, "Clean Up")
             case .exactCopies: (.layers, "Clean Up")
             case .space: (.grid, "Overview")
             case .sharePicture: (.photo, "Overview")
@@ -105,10 +112,11 @@ nonisolated struct RoomCommandBar: Equatable, Sendable {
             case .scanProjects: (.developer, "Action")
             case .hideSizes: (.eye, "Action")
             #if !ROOM_APP_STORE
+            case .oneByOne: (.film, "Clean Up")
             case .unusedApps: (.grid, "Clean Up")
             #endif
             }
-            return Item(target: .action(action), title: action.title, glyph: glyph, value: .words(context))
+            return Item(target: .action(action), title: action.title, glyph: glyph, value: .words(context), words: action.words)
         }
         return items
     }

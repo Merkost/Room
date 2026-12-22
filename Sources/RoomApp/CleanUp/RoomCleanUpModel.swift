@@ -62,10 +62,7 @@ final class RoomCleanUpModel {
     }
 
     /// The one way from a door to Clean Up. An amount is only filled in: ticking is up to Pick for me and the person.
-    func take(_ request: RoomCleanUpRequest, disk: RoomVolumeCapacity?, navigation: RoomWindowNavigation,
-              sort: inout RoomSortModel?) {
-        // Sort through stands in for Clean Up.
-        sort = nil
+    func take(_ request: RoomCleanUpRequest, disk: RoomVolumeCapacity?, navigation: RoomWindowNavigation) {
         navigation.select(.screen(.clean), origin: .controlActivation)
         switch request {
         case .amount(let bytes?): setAmount(bytes, disk: disk)
@@ -175,10 +172,10 @@ final class RoomCleanUpModel {
         }
     }
 
-    /// Reads dates on disk, off the main thread. `keeps` say what no folder may take along. `scopes` are the folders macOS
-    /// lets Room read.
-    func look(in map: RoomStoredTree?, home: URL, excluding: Set<String>, keeps: () -> [RoomSortKeep], scopes: [URL],
-              now: Date = Date(), smallest: Int64 = UntouchedFinder.smallest) async {
+    /// Reads dates on disk, off the main thread. `keeps` say what no folder may take along, and `inTrash` where things in
+    /// Trash go when they are put back. `scopes` are the folders macOS lets Room read.
+    func look(in map: RoomStoredTree?, home: URL, excluding: Set<String>, inTrash: Set<String>, keeps: () -> [RoomSortKeep],
+              scopes: [URL], now: Date = Date(), smallest: Int64 = UntouchedFinder.smallest) async {
         searched = .some(map?.scannedAt)
         #if DEBUG
         if debugHolds { return }
@@ -192,8 +189,8 @@ final class RoomCleanUpModel {
         let search = Task.detached(priority: .utility) {
             let held = scopes.filter { $0.startAccessingSecurityScopedResource() }
             defer { held.forEach { $0.stopAccessingSecurityScopedResource() } }
-            return UntouchedFinder.findForCleanUp(in: tree, root: home, excluding: excluding, kept: kept, now: now,
-                                                  smallest: smallest)
+            return UntouchedFinder.findForCleanUp(in: tree, root: home, excluding: excluding, kept: kept, inTrash: inTrash,
+                                                  now: now, smallest: smallest)
         }
         let found = await withTaskCancellationHandler { await search.value } onCancel: { search.cancel() }
         guard mine == generation else { return }

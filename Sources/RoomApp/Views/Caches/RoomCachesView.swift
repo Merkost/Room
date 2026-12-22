@@ -82,7 +82,6 @@ struct RoomCachesView: View {
     var moved: (FolderTrashReceipt, UUID?) -> Void = { _, _ in }
     /// Receipts of what is still in Trash.
     var waiting: [RoomActivity] = []
-    var sortThrough: (() -> Void)? = nil
     var doors = RoomCleanUpDoors()
     /// Told of a move from a review that worked towards an amount.
     var planMoved: (RoomSpacePlanProgress) -> Void = { _ in }
@@ -366,11 +365,6 @@ struct RoomCachesView: View {
 
     private func headlineActions(hasItems: Bool, report: UUID?, finding: Bool) -> some View {
         HStack(spacing: RoomTokens.Space.row) {
-            if let sortThrough {
-                Button(RoomCommandBar.Action.sortThrough.title, action: sortThrough)
-                    .roomDropdown(chevron: false)
-                    .accessibilityIdentifier("RoomCleanUpSort")
-            }
             if finding {
                 RoomCleanUpFindField(find: find, covered: coversFind)
             } else {

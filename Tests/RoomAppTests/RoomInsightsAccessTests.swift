@@ -430,7 +430,7 @@ struct RoomHomeRescanTests {
         let insights = fixture.model()
         try await fixture.mapHome(insights)
         let first = try #require(insights.homeTree)
-        let sortKey = try #require(insights.sortMapRevision)
+        let firstKey = try #require(insights.settledMapRevision)
         try Data(repeating: 0x43, count: 8192).write(to: fixture.projects.appendingPathComponent("second.bin"))
 
         insights.rescanMappedFolder("Projects")
@@ -444,17 +444,17 @@ struct RoomHomeRescanTests {
         #expect(insights.diskMap.current?.tree.fileCount == 2)
         #expect(insights.homeTree?.tree.fileCount == 2)
         #expect(insights.homeTree?.scannedAt == first.scannedAt)
-        let replacedKey = try #require(insights.sortMapRevision)
-        #expect(replacedKey != sortKey, "the Sort reload key follows folder-only rescans")
+        let replacedKey = try #require(insights.settledMapRevision)
+        #expect(replacedKey != firstKey, "a folder scanned again also counts as a new map")
         await insights.refreshHomeMap()
-        #expect(insights.sortMapRevision == replacedKey)
+        #expect(insights.settledMapRevision == replacedKey)
         await insights.treeStore.flush()
 
         let reopened = RoomTreeStore(state: RoomStateStore(directory: fixture.state))
         #expect(await reopened.home()?.tree.fileCount == 2)
         #expect(await reopened.previous(rootID: first.rootID) == nil)
         await insights.clearDiskHistory()
-        #expect(insights.sortMapRevision == nil)
+        #expect(insights.settledMapRevision == nil)
     }
 }
 

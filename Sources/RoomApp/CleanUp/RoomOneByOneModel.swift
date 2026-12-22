@@ -158,8 +158,9 @@ extension RoomSortItem {
         }.value
     }
 
-    /// Opening a file writes the day it was last used, and that moves its stamp. What is in it is the same as long as the
-    /// date it was changed, its size and its number of files are.
+    /// Opening a file writes the day it was last used, and that moves its stamp. So this compares the item itself, the date
+    /// it was modified, its size, its number of files and the newest date in it. A file renamed inside a folder passes. A
+    /// new search would offer that folder just the same.
     private nonisolated func isSame(as live: FolderTrashEngine.Observation) -> Bool {
         live.stamp == stamp || (stamp.isSameFile(as: live.stamp) && live.bytes == bytes && live.files == fileCount
                                     && live.newest == changedAt)

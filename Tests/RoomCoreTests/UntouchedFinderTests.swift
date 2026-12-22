@@ -76,9 +76,10 @@ struct UntouchedFinderTests {
 
     /// What Clean Up's search offers, by name.
     private func cleanUp(_ home: URL, _ children: [RoomTreeNode], excluding: [URL] = [],
-                         kept: [String: FolderTrashStamp] = [:], mostRead: Int = 1_000) -> [String] {
+                         kept: [String: FolderTrashStamp] = [:], inTrash: Set<String> = [], mostRead: Int = 1_000) -> [String] {
         UntouchedFinder.findForCleanUp(in: node("", gb: 100, directory: true, children), root: home,
-                                       excluding: Set(excluding.map(\.path)), kept: kept, now: later, smallest: 1, mostRead: mostRead)
+                                       excluding: Set(excluding.map(\.path)), kept: kept, inTrash: inTrash, now: later,
+                                       smallest: 1, mostRead: mostRead)
             .map { $0.url.path.replacingOccurrences(of: home.path + "/", with: "") }.sorted()
     }
 
@@ -139,6 +140,19 @@ struct UntouchedFinderTests {
         for name in ["one.mov", "two.mov"] { try write("Movies/Café/" + name, in: home) }
         try write("Movies/Café/new.txt", in: home, changed: later)
         #expect(cleanUp(home, tree, kept: [folder.path: old]) == pieces)
+    }
+
+    /// Put Back returns a thing to the folder it came from, so that folder has to stay.
+    @Test func aFolderStaysWhileSomethingFromItWaitsInTrash() throws {
+        let (home, folder, tree) = try films()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let film = folder.appendingPathComponent("one.mov")
+        try FileManager.default.removeItem(at: film)
+        #expect(cleanUp(home, tree) == ["Movies/Café", "Movies/three.mov"])
+        #expect(cleanUp(home, tree, inTrash: [film.path]) == ["Movies/Café/two.mov", "Movies/three.mov"])
+        #expect(cleanUp(home, tree, inTrash: [home.path + "/movies/CAFE\u{301}/ONE.mov"]) == ["Movies/Café/two.mov", "Movies/three.mov"])
+        // Another thing at the place it left can go.
+        #expect(cleanUp(home, tree, inTrash: [folder.path]) == ["Movies/Café", "Movies/three.mov"])
     }
 
     @Test func nothingIsOfferedTogetherWithWhatHoldsIt() throws {

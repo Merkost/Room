@@ -70,7 +70,7 @@ nonisolated struct RoomMapSelection: Equatable, Sendable {
 
 /// Folder moves for the window: the engine, its receipts, and the review in progress. What the person picks
 /// (Disk Map, Exact copies) moves in both editions; the App Store edition asks macOS for each folder first.
-/// What Room suggests (Clean Up groups, Sort, Developer) is direct only: see `isAvailable`.
+/// What Room suggests (Clean Up's groups and files, Developer) is direct only: see `isAvailable`.
 @Observable @MainActor
 final class RoomFolderTrashModel {
     nonisolated struct Review: Identifiable, Equatable, Sendable {
@@ -118,7 +118,7 @@ final class RoomFolderTrashModel {
         }
     }
 
-    /// Whether Room may suggest folders to move: Clean Up groups, untouched files, Sort and Developer build folders.
+    /// Whether Room may suggest folders to move: Clean Up groups, untouched files and Developer build folders.
     nonisolated static var isAvailable: Bool {
         #if ROOM_APP_STORE
         false
@@ -267,9 +267,8 @@ final class RoomFolderTrashModel {
     }
 
     /// Disk Map brings the identity its scan saw. Clean Up brings the scan's original
-    /// identity. Sort brings the observation behind the card the person saw.
-    private nonisolated func review(entries: [ReviewEntry], origin: String? = nil,
-                                    sorted: [String: FolderTrashStamp] = [:]) -> Review? {
+    /// identity.
+    private nonisolated func review(entries: [ReviewEntry], origin: String? = nil) -> Review? {
         var requests: [FolderTrashRequest] = []
         var names: [String] = []
         var dropped: [String] = []
@@ -277,14 +276,12 @@ final class RoomFolderTrashModel {
         for entry in entries {
             guard !Task.isCancelled else { return nil }
             let path = entry.url.standardizedFileURL.path
-            let card = sorted[path]
-            let identity = card.map { (device: $0.device, inode: $0.inode) } ?? FolderTrashEngine.identity(of: entry.url)
-            guard entry.selectable, counts[path] == 1, protection(for: entry.url) == nil, let identity,
+            guard entry.selectable, counts[path] == 1, protection(for: entry.url) == nil,
+                  let identity = FolderTrashEngine.identity(of: entry.url),
                   !entry.needsMapped || entry.mapped == .init(device: identity.device, inode: identity.inode) else {
                 dropped.append(entry.name)
                 continue
             }
-            let stamp = entry.stamp ?? card
             var scanned = entry.identity
             if entry.identity != nil || entry.stamp != nil {
                 guard let root = FileIdentity.scanRoot(entry.url), root.device == identity.device, root.inode == identity.inode,
@@ -295,7 +292,7 @@ final class RoomFolderTrashModel {
                 scanned = root
             }
             var request = FolderTrashRequest(url: entry.url, bytes: entry.bytes, device: identity.device, inode: identity.inode,
-                                             offer: entry.offer, expectedStamp: stamp)
+                                             offer: entry.offer, expectedStamp: entry.stamp)
             request.scannedIdentity = scanned
             request.chosenCategory = entry.category
             requests.append(request)
@@ -311,17 +308,17 @@ final class RoomFolderTrashModel {
         })
     }
 
-    nonisolated func review(found rows: [RoomFoundRow], stamps: [String: FolderTrashStamp] = [:]) -> Review? {
+    nonisolated func review(found rows: [RoomFoundRow]) -> Review? {
         review(entries: rows.map {
             ReviewEntry(url: $0.item.url, name: $0.item.name, bytes: $0.item.bytes, offer: $0.offer,
                         category: $0.category, selectable: $0.tickable, identity: $0.item.scannedIdentity, stamp: $0.item.stamp)
-        }, origin: Review.found, sorted: stamps)
+        }, origin: Review.found)
     }
 
-    nonisolated func review(untouched items: [UntouchedItem], stamps: [String: FolderTrashStamp] = [:]) -> Review? {
+    nonisolated func review(untouched items: [UntouchedItem]) -> Review? {
         review(entries: items.map {
             ReviewEntry(url: $0.url, name: $0.url.lastPathComponent, bytes: $0.bytes, offer: .untouched, stamp: $0.stamp)
-        }, origin: Review.cleanUp, sorted: stamps)
+        }, origin: Review.cleanUp)
     }
 
     /// The folders macOS must allow before anything in a review can move: each item's exact parent.

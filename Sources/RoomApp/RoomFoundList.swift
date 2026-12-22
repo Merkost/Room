@@ -237,13 +237,6 @@ nonisolated struct RoomFoundSelection: Equatable, Sendable {
         ticks = ticks.filter { available[$0.key] == $0.value }
     }
 
-    mutating func removeMoved(_ receipt: FolderTrashReceipt) {
-        let paths = receipt.items.filter { $0.status == .trashed }.map(\.originalPath)
-        ticks = ticks.filter { tick in
-            !paths.contains { tick.key == $0 || tick.key.hasPrefix($0 + "/") }
-        }
-    }
-
     func isTicked(_ row: RoomFoundRow) -> Bool { row.tickable && ticks[row.id] == row.choice }
 
     /// The ticked rows that may still be ticked, still listed as what they were ticked as.

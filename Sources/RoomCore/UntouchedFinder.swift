@@ -65,7 +65,11 @@ public enum UntouchedFinder {
             }
         }
         for name in places { tree.children.first { $0.name == name }?.children.forEach(visit) }
-        return Array(found.sorted { $0.bytes == $1.bytes ? $0.id < $1.id : $0.bytes > $1.bytes }.prefix(mostListed))
+        return largest(found, mostListed)
+    }
+
+    private static func largest(_ found: [UntouchedItem], _ most: Int) -> [UntouchedItem] {
+        Array(found.sorted { $0.bytes == $1.bytes ? $0.id < $1.id : $0.bytes > $1.bytes }.prefix(most))
     }
 
     /// Asked again just before it moves.
@@ -76,34 +80,25 @@ public enum UntouchedFinder {
         return false
     }
 
-    /// Use the same live measurements for Clean Up and Sort. The saved map is
-    /// a shortlist, never proof that an old size or an old selection is current.
+    /// The big old files Clean Up lists, with facts read from disk now. The saved map only says where to look and supplies
+    /// the kind. It is never proof that an old size or an old selection is current.
     ///
     /// Nothing is offered together with what holds it. `excluding` and what's in it stay out. A folder with something from
-    /// `kept` in it is looked at piece by piece, and a kept folder is offered whole or not at all.
+    /// `kept` in it is looked at piece by piece, and a kept folder is offered whole or not at all. `inTrash` says where
+    /// things in Trash came from: Put Back needs that folder, so it's looked at piece by piece too.
     package static func findForCleanUp(in tree: RoomTreeNode, root: URL, excluding: Set<String>,
-                                       kept: [String: FolderTrashStamp] = [:], now: Date,
+                                       kept: [String: FolderTrashStamp] = [:], inTrash: Set<String> = [], now: Date,
                                        smallest: Int64 = Self.smallest, mostRead: Int = 100_000) -> [UntouchedItem] {
         (try? withoutDatalessMaterialization {
-            var remaining = mostRead
-            let protected = Set(excluding.map(RoomProtectionPath.init))
-            let measured = findForSort(in: tree, root: root, excluding: protected, kept: KeptPlaces(kept), reinstating: [],
-                                       now: now, smallest: smallest, remaining: &remaining)
-            guard !Task.isCancelled else { return [] }
-            return measured.prefix(mostListed).map { item, stamp in
-                var current = item
-                current.scannedDevice = stamp.device
-                current.stamp = stamp
-                return current
-            }
+            findLocal(in: tree, root: root, excluding: Set(excluding.map(RoomProtectionPath.init)), kept: KeptPlaces(kept),
+                      inTrash: Set(inTrash.map(RoomProtectionPath.init)), now: now, smallest: smallest, mostRead: mostRead)
         }) ?? []
     }
 
-    /// Sort gets its facts from live metadata. The saved map only decides where to look and supplies the kind.
-    package static func findForSort(in tree: RoomTreeNode, root: URL, excluding: Set<RoomProtectionPath>,
-                                    kept: KeptPlaces = KeptPlaces([:]), reinstating: Set<String>, now: Date, smallest: Int64,
-                                    remaining: inout Int) -> [(UntouchedItem, FolderTrashStamp)] {
-        var found: [(UntouchedItem, FolderTrashStamp)] = []
+    private static func findLocal(in tree: RoomTreeNode, root: URL, excluding: Set<RoomProtectionPath>, kept: KeptPlaces,
+                                  inTrash: Set<RoomProtectionPath>, now: Date, smallest: Int64, mostRead: Int) -> [UntouchedItem] {
+        var remaining = mostRead
+        var found: [UntouchedItem] = []
         let cutoff = now.addingTimeInterval(-minimumAge)
         func visit(_ nodes: [RoomTreeNode]) {
             for node in nodes {
@@ -113,31 +108,33 @@ public enum UntouchedFinder {
                 let url = root.appendingPathComponent(node.relativePath, isDirectory: node.isDirectory).standardizedFileURL
                 let path = url.path
                 let key = RoomProtectionPath(path)
-                guard path.hasPrefix(root.path + "/"),
-                      !excluding.contains(where: { $0.contains(key) && ($0 != key || !reinstating.contains(path)) })
-                else { continue }
+                guard path.hasPrefix(root.path + "/"), !excluding.contains(where: { $0.contains(key) }) else { continue }
                 // The move refuses a name that is spelled differently on disk, so don't offer one.
                 guard url.resolvingSymlinksInPath().path == path else { continue }
                 if node.isDirectory {
                     guard localSortMetadata(url, under: root) != nil,
                           isOutsideProject(url, remaining: &remaining) else { continue }
                 }
-                let staysInParts = kept.hasOne(in: key) || excluding.contains { $0 != key && key.contains($0) }
+                func holdsOne(of paths: Set<RoomProtectionPath>) -> Bool { paths.contains { $0 != key && key.contains($0) } }
+                let staysInParts = kept.hasOne(in: key) || holdsOne(of: excluding) || holdsOne(of: inTrash)
                 if !node.isPartial, !staysInParts,
                    let live = FolderTrashEngine.observe(url, offering: .untouched, olderThan: cutoff, under: root,
                                                        remaining: &remaining),
                    live.stamp.isDirectory == node.isDirectory, live.bytes >= smallest {
                     let kind = node.kindBytes.max { $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value }?.key
-                    found.append((UntouchedItem(url: url, bytes: live.bytes, changedAt: live.newest,
-                                                isDirectory: node.isDirectory, fileCount: live.files, kind: kind), live.stamp))
+                    var item = UntouchedItem(url: url, bytes: live.bytes, changedAt: live.newest,
+                                             isDirectory: node.isDirectory, fileCount: live.files, kind: kind)
+                    item.scannedDevice = live.stamp.device
+                    item.stamp = live.stamp
+                    found.append(item)
                 } else if !kept.covers(url) {
                     visit(node.children)
                 }
             }
         }
         for name in places { visit(tree.children.first { $0.name == name }?.children ?? []) }
-        let ranked = found.sorted { $0.0.bytes == $1.0.bytes ? $0.0.id < $1.0.id : $0.0.bytes > $1.0.bytes }
-        return Array(ranked.prefix(mostListed))
+        guard !Task.isCancelled else { return [] }
+        return largest(found, mostListed)
     }
 
     /// A project must not be offered piecemeal when its containing folder is recent, partial, or too large to observe.

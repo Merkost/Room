@@ -169,7 +169,7 @@ struct RoomHistoryScreen: View {
             await model.makeRoomStore?.checkNow()
             await insights.refreshHomeMap()
         }
-        .task(id: GrowthKey(revision: insights.sortMapRevision, volume: disk?.volumeID, device: disk?.device)) {
+        .task(id: GrowthKey(revision: insights.settledMapRevision, volume: disk?.volumeID, device: disk?.device)) {
             activeGrowth = nil
             growth = nil
             guard let device = disk?.device else { return }

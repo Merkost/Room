@@ -6,7 +6,7 @@ struct RoomSortPreview: View {
     let item: RoomSortItem
     let size: CGSize
     let home: URL
-    var radius = RoomTokens.Screen2.planRadius
+    let radius: CGFloat
     @Environment(\.roomHide) private var hide
     @State private var files: [URL] = []
 

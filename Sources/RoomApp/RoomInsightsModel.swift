@@ -52,7 +52,7 @@ final class RoomInsightsModel {
     func compareDiskMap() { diskComparisonRequest += 1 }
     private(set) var homeTree: RoomStoredTree?
     private var homeMapRevision = UUID()
-    var sortMapRevision: UUID? { isMappingHome || homeTree == nil ? nil : homeMapRevision }
+    var settledMapRevision: UUID? { isMappingHome || homeTree == nil ? nil : homeMapRevision }
     private(set) var applicationsTree: RoomStoredTree?
     private(set) var isMappingHome = false
     private(set) var stoppedMappingHome = false

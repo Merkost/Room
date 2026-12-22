@@ -72,7 +72,8 @@ struct RoomOverviewScreen: View {
     var openTrash: () -> Void = {}
     /// What Room moved that is still in Trash.
     var waitingBytes: Int64 = 0
-    var sortThrough: (() -> Void)? = nil
+    /// Opens One by one in Clean Up. Without it untouched files open the list.
+    var oneByOne: (() -> Void)? = nil
     var sharePicture: (() -> Void)? = nil
 
     @State private var space = RoomSpaceModel()
@@ -209,6 +210,11 @@ struct RoomOverviewScreen: View {
         if leadsToCleanUp { insights.requestedCleanUp = .amount(RoomBuildReadiness.wanted(need)) } else { navigate(.developer) }
     }
 
+    /// Untouched files can be gone through one by one. The rest is ticked in Clean Up's list.
+    func openWay(_ part: RoomCleanUpItem.Part) {
+        if part == .untouched, let oneByOne { oneByOne() } else { navigate(.clean) }
+    }
+
     /// What the last disk-filling notice named, for two days.
     @ViewBuilder private var grew: some View {
         #if !ROOM_APP_STORE
@@ -332,9 +338,8 @@ struct RoomOverviewScreen: View {
                     VStack(spacing: RoomTokens.Screen2.planGap) {
                         RoomOverviewFloorPlanView(plan: plan, prompt: mapPrompt)
                         if couldGoBytes > 0 {
-                            RoomOverviewWays(ways: RoomOverviewWays.ways(couldGo, dots: plan.dots), open: { part in
-                                if part == .untouched, let sortThrough { sortThrough() } else { navigate(.clean) }
-                            }, sortsUntouched: sortThrough != nil)
+                            RoomOverviewWays(ways: RoomOverviewWays.ways(couldGo, dots: plan.dots), open: openWay,
+                                             hasOneByOne: oneByOne != nil)
                         }
                     }
                     HStack(spacing: RoomTokens.Space.inner) {
@@ -388,7 +393,7 @@ struct RoomOverviewScreen: View {
                   window.identifier == RoomApplicationDelegate.primaryWindowID else { return }
             updateCapacityMonitoring(in: window)
         }
-        .task(id: insights.sortMapRevision) {
+        .task(id: insights.settledMapRevision) {
             earlierMap = nil
             let previous = await insights.previousHomeTreeForHistory()
             if !Task.isCancelled { earlierMap = previous }

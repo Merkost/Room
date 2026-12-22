@@ -29,10 +29,8 @@ nonisolated struct RoomSortKeep: Codable, Equatable, Sendable {
 
     func matches(_ item: RoomSortItem, now: Date) -> Bool {
         isCurrent(at: now) && RoomProtectionPath(path) == RoomProtectionPath(item.id)
-            && (stamp == item.stamp || (!path.utf8.elementsEqual(item.id.utf8) && sameFileAndModification(as: item.stamp)))
+            && (stamp == item.stamp || (!path.utf8.elementsEqual(item.id.utf8) && stamp.isSameFile(as: item.stamp)))
     }
-
-    func sameFileAndModification(as live: FolderTrashStamp) -> Bool { stamp.isSameFile(as: live) }
 }
 
 /// The keeps by place, to ask about a whole list.
