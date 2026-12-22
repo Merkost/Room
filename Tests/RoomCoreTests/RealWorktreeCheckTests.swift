@@ -1,11 +1,12 @@
 #if !ROOM_APP_STORE
+import Darwin
 import Foundation
 import Testing
 @testable import RoomCore
 
 /// A look at the worktrees of the Mac the tests run on. It only reads, and prints what the scan would offer.
 /// `ROOM_REAL_PROJECTS` names project folders, separated by colons. The home is not searched for them, since that
-/// could raise privacy prompts.
+/// could raise privacy prompts. Under "not offered" it lists only folders Git ignores, not single ignored files.
 struct RealWorktreeCheckTests {
     @Test(.enabled(if: ProcessInfo.processInfo.environment["ROOM_REAL_WORKTREES"] == "1"))
     func offersOnlyWhatGitIgnores() async throws {
@@ -17,6 +18,8 @@ struct RealWorktreeCheckTests {
         let scan = await WorktreeBuildScanner.scan(home: home, projects: projects)
         print("scan seconds: \(Self.seconds(start.duration(to: clock.now)))")
         print("worktrees: \(scan.worktrees.count), unchecked: \(scan.unchecked)")
+        // A run that finds nothing proves nothing.
+        #expect(!scan.worktrees.isEmpty)
 
         for worktree in scan.worktrees {
             let free = worktree.builds.filter { $0.hold == nil }
@@ -56,15 +59,27 @@ struct RealWorktreeCheckTests {
         }
     }
 
-    /// Git's own answer, asked about the folder itself: nothing in it is committed or waiting to be.
+    /// The folder is where its name says, through no link, and Git's own answer about it is that nothing in it is
+    /// committed or waiting to be.
     private func expectIgnoredAndUntracked(_ build: WorktreeBuild, in tree: URL) async throws {
-        #expect(build.url.path.hasPrefix(tree.path + "/"), "\(build.url.path) is outside its worktree")
+        let inside = try #require(Self.resolved(tree)) + "/" + build.name
+        #expect(Self.resolved(build.url) == inside, "\(build.url.path) is not where its name says")
+        var info = stat()
+        #expect(lstat(build.url.path, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR,
+                "\(build.url.path) is not a folder")
+        #expect(!build.name.split(separator: "/").contains(".git"), "\(build.url.path) is Git's own")
         for question in [["ls-files", "-z"], ["ls-files", "--others", "--exclude-standard", "-z"]] {
             let answer = try await AgentCommand.run(URL(fileURLWithPath: "/usr/bin/git"),
                 AgentGit.options + ["--no-lazy-fetch", "--literal-pathspecs"] + question + ["--", build.name], tree, 30)
             #expect(answer.status == 0)
             #expect(answer.data.isEmpty, "\(build.url.path) holds files Git doesn't ignore")
         }
+    }
+
+    private static func resolved(_ url: URL) -> String? {
+        guard let real = realpath(url.path, nil) else { return nil }
+        defer { free(real) }
+        return String(cString: real)
     }
 
     private static func seconds(_ duration: Duration) -> String {

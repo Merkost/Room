@@ -78,7 +78,7 @@ The App Store edition is sandboxed. The direct edition, [downloaded from GitHub]
 | Access | Folders you choose. | Your home folder; Full Disk Access is optional. |
 | Updates | Through the App Store. | Room asks to check GitHub once a day, then offers each new release. Every update is signature-checked. |
 
-In the Direct edition, **Developer → Worktrees** lets you move build folders out of the Git worktrees coding agents make, and leaves the worktree and your code where they are. Room looks in `~/.codex/worktrees`, `~/.claude/worktrees`, `~/.t3/worktrees`, `~/.grok/worktrees` and `~/.worktrees`, where `CODEX_HOME` and `CLAUDE_CONFIG_DIR` point inside your home folder, and in `.claude/worktrees` and `.worktrees` inside the projects it finds. A folder is offered only when both are true: Git ignores it, and a project rule or a cache marker shows a tool made it. A folder that is in use, or was written in the last hour, waits. Nothing starts ticked.
+In the Direct edition, **Developer → Worktrees** lets you move build folders out of the Git worktrees coding agents make, and leaves the worktree and your code where they are. Room looks in `~/.codex/worktrees`, `~/.claude/worktrees`, `~/.t3/worktrees`, `~/.grok/worktrees` and `~/.worktrees`, where `CODEX_HOME` and `CLAUDE_CONFIG_DIR` point inside your home folder, and in `.claude/worktrees` and `.worktrees` at the root of each repository it finds a project in. A folder is offered only when both are true: Git ignores it, and a project rule or a cache marker shows a tool made it. A folder that is in use, or was written in the last hour, waits. Nothing starts ticked.
 
 ## Keep every copy on less space
 

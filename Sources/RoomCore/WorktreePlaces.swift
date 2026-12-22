@@ -1,4 +1,5 @@
 #if !ROOM_APP_STORE
+import Darwin
 import Foundation
 
 /// A folder where Git worktrees are kept.
@@ -30,6 +31,22 @@ package enum WorktreePlaces {
         }
         var seen: Set<String> = []
         return places.filter { seen.insert($0.url.path).inserted }
+    }
+
+    /// The repository each project is in: the nearest folder up to it, below home, with a `.git` folder of its own.
+    /// A `.git` file only points elsewhere, and no link is followed. The move takes worktrees from a repository's
+    /// root only, so places inside projects are looked for there.
+    static func repositories(holding projects: [URL], home: URL) -> [URL] {
+        let home = home.roomLexicallyNormalized
+        return projects.compactMap { project in
+            var folder = project.roomLexicallyNormalized
+            while folder.path.hasPrefix(home.path + "/") {
+                if let git = localSortMetadata(folder.appendingPathComponent(".git"), under: home),
+                   git.st_mode & S_IFMT == S_IFDIR { return folder }
+                folder = folder.deletingLastPathComponent()
+            }
+            return nil
+        }
     }
 
     /// Shape only, no disk: a home place, or .claude/worktrees or .worktrees of this very repository.

@@ -44,7 +44,8 @@ public struct WorktreeBuilds: Equatable, Sendable, Identifiable {
 
 public struct WorktreeBuildScan: Equatable, Sendable {
     public package(set) var worktrees: [WorktreeBuilds]
-    /// Worktrees Git gave no answer for or that were past the limit, and places that couldn't be listed.
+    /// Worktrees Git gave no answer for, or that were past the limit on their number or on the time for asking,
+    /// and places that couldn't be listed.
     public let unchecked: Int
     public let scannedAt: Date
 }
@@ -53,6 +54,9 @@ public struct WorktreeBuildScan: Equatable, Sendable {
 /// runs off Swift's shared threads.
 public enum WorktreeBuildScanner {
     private static let mostWorktrees = 256
+    private static let askingAtOnce = 4
+    /// After this, Git is asked about no more worktrees.
+    private static let askingTime: TimeInterval = 60
     private static let limits = DeveloperProjectScanner.Limits()
 
     private struct Found: Sendable {
@@ -75,38 +79,65 @@ public enum WorktreeBuildScanner {
         let inUse: Bool?
     }
 
-    /// `skipping` holds full paths that are never opened. A worktree appears only when all of it was measured, so
+    /// `skipping` holds full paths that are never offered or measured. Git and the search for cache markers can
+    /// still read one that sits inside an ignored folder. A worktree appears only when all of it was measured, so
     /// cancelling returns the finished ones. `progress` hears how many those are.
     public static func scan(home: URL, projects: [URL], skipping: [String] = [],
                             environment: [String: String] = ProcessInfo.processInfo.environment, now: Date = Date(),
                             progress: (@Sendable (Int) -> Void)? = nil) async -> WorktreeBuildScan {
         let skipped = Set(skipping.map { URL(fileURLWithPath: $0).roomLexicallyNormalized.path })
-        let places = WorktreePlaces.known(home: home, environment: environment, projects: projects)
         let (found, missed) = await DeveloperProjectScanner.offPool { stop in
-            find(in: places, home: home.roomLexicallyNormalized, skipping: skipped, stop: stop)
+            let places = WorktreePlaces.known(home: home, environment: environment,
+                                              projects: WorktreePlaces.repositories(holding: projects, home: home))
+            return find(in: places, home: home.roomLexicallyNormalized, environment: environment,
+                        skipping: skipped, stop: stop)
         }
-        var unchecked = missed
-        var answered: [(Found, [String])] = []
-        for item in found {
-            if Task.isCancelled { break }
-            if let ignored = await WorktreeGit.ignoredFolders(in: item.worktree) {
-                answered.append((item, ignored))
-            } else if !Task.isCancelled {
-                unchecked += 1
-            }
+        let asked = await answers(found, atOnce: askingAtOnce, until: Date().addingTimeInterval(askingTime)) {
+            await WorktreeGit.ignoredFolders(in: $0.worktree)
         }
-        let asked = answered
-        let plans = await DeveloperProjectScanner.offPool { stop in plan(asked, skipping: skipped, stop: stop) }
+        let unchecked = missed + asked.missed
+        let answered = zip(found, asked.answers).compactMap { item, ignored in ignored.map { (item, $0) } }
+        let plans = await DeveloperProjectScanner.offPool { stop in plan(answered, skipping: skipped, stop: stop) }
         let worktrees = await measure(plans, skipping: skipped, now: now, progress: progress)
         return WorktreeBuildScan(worktrees: worktrees.sorted { $0.tree.path < $1.tree.path },
                                  unchecked: unchecked, scannedAt: now)
+    }
+
+    /// `ask` for each item, a few at a time, with the answers in the items' order. `missed` counts the items that got
+    /// no answer or whose turn came after `until`. Cancelling asks nothing more, and what it cuts off isn't missed.
+    static func answers<Item: Sendable, Answer: Sendable>(
+        _ items: [Item], atOnce: Int, until: Date, ask: @escaping @Sendable (Item) async -> Answer?
+    ) async -> (answers: [Answer?], missed: Int) {
+        var answers = [Answer?](repeating: nil, count: items.count)
+        var missed = 0
+        await withTaskGroup(of: (Int, Answer?).self) { group in
+            var next = 0
+            func start() {
+                guard next < items.count, !Task.isCancelled else { return }
+                guard Date() < until else {
+                    missed += items.count - next
+                    next = items.count
+                    return
+                }
+                let index = next, item = items[next]
+                next += 1
+                group.addTask { (index, await ask(item)) }
+            }
+            for _ in 0..<max(1, atOnce) { start() }
+            for await (index, answer) in group {
+                answers[index] = answer
+                if answer == nil, !Task.isCancelled { missed += 1 }
+                start()
+            }
+        }
+        return (answers, missed)
     }
 
     private static func isSkipped(_ url: URL, _ skipped: Set<String>) -> Bool {
         skipped.contains { url.path == $0 || url.path.hasPrefix($0 + "/") }
     }
 
-    private static func find(in places: [WorktreePlace], home: URL, skipping: Set<String>,
+    private static func find(in places: [WorktreePlace], home: URL, environment: [String: String], skipping: Set<String>,
                              stop: DeveloperProjectScanner.StopFlag) -> (found: [Found], unchecked: Int) {
         var found: [Found] = []
         var unchecked = 0
@@ -122,7 +153,10 @@ public enum WorktreeBuildScanner {
             }
             for (folder, _) in folders {
                 let tree = URL(fileURLWithPath: folder.path, isDirectory: true)
-                guard seen.insert(tree.path).inserted, let worktree = LinkedWorktree(tree, home: home) else { continue }
+                // A repository's place can hold another's worktree, which the move would refuse.
+                guard seen.insert(tree.path).inserted, let worktree = LinkedWorktree(tree, home: home),
+                      WorktreePlaces.holds(tree, repository: worktree.repository, home: home,
+                                           environment: environment) else { continue }
                 found.append(Found(worktree: worktree, tool: place.tool))
             }
         }

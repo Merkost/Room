@@ -567,9 +567,14 @@ public actor FolderTrashEngine {
             } else {
                 URL(fileURLWithPath: item.originalPath)
             }
-            var refusal: String?
-            #if !ROOM_APP_STORE
-            if let worktree = request.worktree { refusal = await worktreeProblem(url, request, worktree) }
+            #if ROOM_APP_STORE
+            let refusal: String? = nil
+            #else
+            let refusal: String? = if let worktree = request.worktree {
+                await worktreeProblem(url, request, worktree)
+            } else {
+                nil
+            }
             #endif
             // No await from here to the Trash call, so what was just checked is what moves.
             if let problem = refusal ?? check(url, request) {

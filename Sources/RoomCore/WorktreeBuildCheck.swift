@@ -187,7 +187,7 @@ enum WorktreeBuildCheck {
             }
         }
 
-        /// The names that may be folders, sorted so that the limit always cuts at the same place.
+        /// The names that may be folders, sorted for the visit. The limit cuts in the order the folder lists them.
         private mutating func folders(in descriptor: Int32) -> [String] {
             let copy = openat(descriptor, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
             guard copy >= 0 else { return [] }
