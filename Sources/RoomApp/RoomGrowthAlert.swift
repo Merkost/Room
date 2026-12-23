@@ -120,7 +120,7 @@ final class RoomGrowthScheduler {
     @ObservationIgnored private let measure: @Sendable () async -> [SizedPlace]
     @ObservationIgnored private let post: (String, String) async -> Void
     @ObservationIgnored private let postBuild: (String, String) async -> Void
-    /// Free space the last build notice asked for, so opening it sizes Make Room.
+    /// Free space the last build notice asked for, so opening it fills in the amount in Clean Up.
     @ObservationIgnored private(set) var buildWanted: Int64?
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let buildNeeds: () -> [RoomBuildNeed]

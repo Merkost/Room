@@ -71,6 +71,13 @@ nonisolated extension RoomActivity {
     }
 }
 
+nonisolated extension Sequence<RoomActivity> {
+    /// What Room moved that is still in this disk's Trash.
+    func waiting(on disk: RoomVolumeCapacity?) -> [RoomActivity] {
+        filter { $0.waitingBytes > 0 && disk?.includes(device: $0.receiptDevice) == true }
+    }
+}
+
 /// An exact recovery request. Even the timeline action is limited to the
 /// items that were offered when it was pressed.
 nonisolated struct RoomRestorePlan: Equatable, Sendable, Identifiable {

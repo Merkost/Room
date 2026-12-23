@@ -89,12 +89,13 @@ final class RoomInsightsModel {
     var requestedSpace = false
     /// Go to asked for Exact copies: Clean Up asks for the folder.
     var requestedCopies = false
-    var requestedSpacePlan: RoomSpacePlanRequest?
+    /// What a link, Shortcut, notice, the menu bar or Overview asked of Clean Up.
+    var requestedCleanUp: RoomCleanUpRequest?
 
-    func takeSpacePlanRequest(whenAvailable available: Bool) -> RoomSpacePlanRequest? {
+    func takeCleanUpRequest(whenAvailable available: Bool) -> RoomCleanUpRequest? {
         guard available else { return nil }
-        defer { requestedSpacePlan = nil }
-        return requestedSpacePlan
+        defer { requestedCleanUp = nil }
+        return requestedCleanUp
     }
 
     @ObservationIgnored private let readMemory: @MainActor () async -> MemoryReport
@@ -1117,24 +1118,6 @@ final class RoomInsightsModel {
     private func replaceHomeTree(_ tree: RoomStoredTree?) {
         homeTree = tree
         homeMapRevision = UUID()
-    }
-
-    /// A shortfall can be explored without opening a permission panel. Only use existing, still-authorised
-    /// maps of the displayed volume. Reveal in Finder is the only action on a personal file here.
-    func largeFilesForReview() -> [DiskMapItem] {
-        guard let volume = volumeCapacity?.volumeID else { return [] }
-        var files: [DiskMapItem] = []
-        if let map = homeTree, map.volumeUUID == volume, map.isFinished,
-           mappingScope(for: suggestedHome) != nil {
-            files = map.metadataReport(for: suggestedHome).largestFiles
-        }
-        if let map = diskMap.current, let root = diskMap.rootURL, map.volumeUUID == volume, map.isFinished,
-           !isHomeFolder(root), mappingScope(for: root) != nil {
-            files += map.metadataReport(for: root).largestFiles
-        }
-        var seen = Set<String>()
-        return Array(files.filter { !$0.isDirectory && $0.allocatedBytes > 0 && seen.insert($0.id).inserted }
-            .sorted { $0.allocatedBytes > $1.allocatedBytes }.prefix(20))
     }
 
     func previousHomeTreeForHistory() async -> RoomStoredTree? {

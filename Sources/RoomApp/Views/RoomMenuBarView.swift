@@ -112,7 +112,7 @@ struct RoomMenuBarView: View {
             }
             .roomPrimary(accent)
             .accessibilityLabel(spoken)
-            .accessibilityHint(belowGoal ? "Opens a plan in Room" : "")
+            .accessibilityHint(belowGoal ? "Opens Clean Up in Room" : "")
             .accessibilityIdentifier(belowGoal ? "RoomPopoverMakeRoom" : "RoomPopoverCachesCard")
             if !belowGoal { maskedCaption(action.caption) }
         }
@@ -237,7 +237,7 @@ struct RoomMenuBarView: View {
     }
 
     func openMakeRoom(goal: Int64) {
-        insights.requestedSpacePlan = .free(goal)
+        insights.requestedCleanUp = .amount(goal)
         openRoom()
     }
 

@@ -5,7 +5,7 @@ import RoomCore
 nonisolated struct RoomCommandBar: Equatable, Sendable {
     // Settings first, so it is among what shows before anything is typed.
     enum Action: String, CaseIterable, Sendable {
-        case settings, checkCaches, makeRoom, untouched, sortThrough, exactCopies, space, sharePicture, chooseFolder
+        case settings, checkCaches, untouched, sortThrough, exactCopies, space, sharePicture, chooseFolder
         case openTrash, scanProjects, hideSizes
         #if !ROOM_APP_STORE
         case unusedApps
@@ -15,7 +15,6 @@ nonisolated struct RoomCommandBar: Equatable, Sendable {
             switch self {
             case .settings: RoomPlacePlan.settingsTitle
             case .checkCaches: "Find caches"
-            case .makeRoom: "Make room"
             case .untouched: "Big untouched files"
             case .sortThrough: "Sort through"
             case .exactCopies: "Exact copies…"
@@ -44,9 +43,11 @@ nonisolated struct RoomCommandBar: Equatable, Sendable {
         /// Anything Room is moving, from caches or from picked items.
         var isMoving = false
 
+        /// When something outside Clean Up may show it with an amount or press Review there.
+        var canShowCleanUp: Bool { canOpenFlows && !overviewScanVisible && !cleanUpScanning && !isMoving }
+
         func includes(_ action: Action) -> Bool {
             switch action {
-            case .makeRoom: canOpenFlows && !overviewScanVisible && !cleanUpScanning
             case .sortThrough: canOpenFlows && !overviewScanVisible && !cleanUpScanning && RoomFolderTrashModel.isAvailable
             case .exactCopies: canOpenFlows && !overviewScanVisible && !cleanUpScanning && !isMoving && !hide.isOn
             case .sharePicture: canOpenFlows && !overviewScanVisible && hasCapacity && !hide.isOn
@@ -74,6 +75,8 @@ nonisolated struct RoomCommandBar: Equatable, Sendable {
         /// The folder it is in, and where it is on disk, for a file or folder.
         var place: String?
         var url: URL?
+        /// Other names people type for it. It still shows its own.
+        var words: [String] = []
         var id: Target { target }
     }
 
@@ -86,13 +89,12 @@ nonisolated struct RoomCommandBar: Equatable, Sendable {
     static func items(values: RoomPlaceValue.Input, availability: Availability = .init()) -> [Item] {
         var items = RoomPlacePlan.places.map { place in
             Item(target: .place(place), title: RoomPlacePlan.title(place), glyph: RoomPlacePlan.glyph(place),
-                 value: RoomPlaceValue.make(place, values))
+                 value: RoomPlaceValue.make(place, values), words: place == .clean ? ["make room"] : [])
         }
         items += Action.allCases.filter(availability.includes).map { action in
             let (glyph, context): (RoomGlyph, String) = switch action {
             case .settings: (.settings, "Window")
             case .checkCaches: (.caches, "Action")
-            case .makeRoom: (.overview, "Action")
             case .untouched: (.film, "Disk Map")
             case .sortThrough: (.film, "Clean Up")
             case .exactCopies: (.layers, "Clean Up")
@@ -111,13 +113,16 @@ nonisolated struct RoomCommandBar: Equatable, Sendable {
         return items
     }
 
-    /// Empty query: the six places and Settings. Typed: up to eight titles containing the text, case- and accent-insensitive.
+    /// Empty query: the six places and Settings. Typed: up to eight titles containing the text, case- and accent-insensitive,
+    /// then what has it in another name.
     /// What is left of the list goes to files and folders by that name, biggest first.
     /// While names are masked, no file or folder is offered, whatever the scan holds.
     func results(in items: [Item], home: RoomTreeNode? = nil, root: URL? = nil, hide: RoomHideState = .off) -> [Item] {
         let text = query.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty else { return Array(items.prefix(Self.firstLook)) }
-        let named = items.filter { Self.matches($0.title, text) }.prefix(Self.maxResults)
+        let titled = items.filter { Self.matches($0.title, text) }
+        let others = items.filter { !Self.matches($0.title, text) && $0.words.contains { Self.matches($0, text) } }
+        let named = (titled + others).prefix(Self.maxResults)
         guard !hide.masksNow, let home, let root, text.count > 1 else { return Array(named) }
         return named + RoomMapSearch.quickMatches(text, in: home, root: root.path, limit: Self.maxResults - named.count).map { node in
             Item(target: .thing(node.relativePath), title: node.name, glyph: node.isDirectory ? .folder : .doc,

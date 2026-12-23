@@ -209,10 +209,14 @@ final class RoomViewModel {
     let descriptions: RoomDescribeModel
     /// What the person ticked among the folders Clean Up sorted into groups.
     var found = RoomFoundSelection()
+    /// Cache rows the person unticked, in whole or in part, since the last finished check.
+    private(set) var untickedByHand: Set<String> = []
+    /// Moves on with each tick by hand and each move, either of which ends Undo in Clean Up.
+    private(set) var undoRevision = 0
     /// Installers left in Downloads, as of the last finished check. Never ticked.
     private(set) var installers: [RoomLeftItem] = []
     private(set) var downloadedInstallerPaths: Set<String> = []
-    /// What came back after cleanups, for Make Room's ranking.
+    /// What came back after cleanups, so Pick for me tries it last.
     @ObservationIgnored let regrowth: RoomRegrowthStore
     @ObservationIgnored private let findInstallers: (@Sendable () -> [OldInstaller])?
     var heldBytes: Int64 { max(0, totalBytes - clearableBytes) }
@@ -596,19 +600,42 @@ final class RoomViewModel {
         } else {
             selection.remove(id)
         }
+        noteByHand(id, unticked: !selected)
         selectionChanged()
         return true
     }
 
     func setSelection(id: String, selected: Bool) {
-        guard canEditSelection, let index = candidateIndex[id] else { return }
-        if selected {
+        guard canEditSelection, candidateIndex[id] != nil else { return }
+        if selected { tick([id]) } else { untick([id]) }
+        noteByHand(id, unticked: !selected)
+    }
+
+    /// Room's own ticking and unticking, which says nothing about what the person wants.
+    func tick(_ ids: Set<String>) {
+        guard canEditSelection else { return }
+        for id in ids {
+            guard let index = candidateIndex[id] else { continue }
             selection.insert(id)
             excludedEntryIDs.subtract(index.ids)
-        } else {
-            selection.remove(id)
         }
         selectionChanged()
+    }
+
+    func untick(_ ids: Set<String>) {
+        guard canEditSelection else { return }
+        selection.subtract(ids)
+        selectionChanged()
+    }
+
+    /// An unticked row stays remembered until all of it is ticked again.
+    private func noteByHand(_ id: String, unticked: Bool) {
+        if unticked {
+            untickedByHand.insert(id)
+        } else if !partiallySelectedSource(id) {
+            untickedByHand.remove(id)
+        }
+        undoRevision += 1
     }
 
     func selectRecommended() {
@@ -618,6 +645,8 @@ final class RoomViewModel {
     }
 
     private func setRecommendedSelection() {
+        untickedByHand = []
+        undoRevision += 1
         selection = Set(candidateIndex.keys.filter(isTickedForYou))
         excludedEntryIDs = []
         if let sortKeeps { untickCaches(overlapping: RoomSortKeep.currentPaths(sortKeeps.records, at: .now)) }
@@ -769,55 +798,6 @@ final class RoomViewModel {
         return spacePlanCandidates.filter { available.contains($0.id) }
     }
 
-    /// Replace only the source ticks the plan manages, including any partial ticks within them.
-    func applySpacePlan(_ plan: RoomMakeRoomPlan) {
-        guard canEditSelection else { return }
-        let managed = plan.managedIDs.intersection(candidateIndex.keys)
-        selection = plan.replacingTicks(selection).intersection(candidateIndex.keys)
-        for id in managed {
-            if let items = candidateIndex[id] { excludedEntryIDs.subtract(items.ids) }
-        }
-        selectionChanged()
-    }
-
-    func makeSpacePlanCacheReview(_ plan: RoomMakeRoomPlan) -> RoomSpacePlanCacheReview? {
-        guard canEditSelection, let scan = plan.scan, spacePlanReportID == scan.caches else { return nil }
-        let sources = spacePlanCandidates.filter { $0.tier != nil && plan.pickedIDs.contains($0.id) }
-        var seen: Set<UUID> = []
-        let rows = sources.flatMap { source in
-            cleanupCandidates(for: source.id).filter { seen.insert($0.id).inserted }.map { item in
-                RoomCleanupReview.Row(id: item.id.uuidString, name: item.name, bytes: item.bytes, consequence: "",
-                                      entryIDs: [item.id], parentFolders: [item.url.deletingLastPathComponent().path],
-                                      location: item.url.path, sourceID: source.id)
-            }
-        }
-        guard !rows.isEmpty else { return nil }
-        return RoomSpacePlanCacheReview(scan: scan, sourceIDs: Set(sources.map(\.id)), rows: rows, goal: plan.reviewGoal)
-    }
-
-    func isCurrentSpacePlanReview(_ review: RoomSpacePlanCacheReview, entryIDs: Set<UUID>) -> Bool {
-        guard spacePlanReportID == review.scan.caches, entryIDs.isSubset(of: review.entryIDs) else { return false }
-        let available = review.sourceIDs.reduce(into: Set<UUID>()) { ids, sourceID in
-            if !putBack.contains(sourceID), let index = candidateIndex[sourceID] { ids.formUnion(index.ids) }
-        }
-        return entryIDs.isSubset(of: available)
-    }
-
-    func setSpacePlanReviewSelection(_ review: RoomSpacePlanCacheReview, row: RoomCleanupReview.Row, selected: Bool) {
-        guard canEditSelection, review.rows.contains(row),
-              isCurrentSpacePlanReview(review, entryIDs: row.entryIDs) else { return }
-        if selected {
-            for key in review.sourceIDs {
-                guard let index = candidateIndex[key], !index.ids.isDisjoint(with: row.entryIDs) else { continue }
-                if selection.insert(key).inserted { excludedEntryIDs.formUnion(index.ids) }
-            }
-            excludedEntryIDs.subtract(row.entryIDs)
-        } else {
-            excludedEntryIDs.formUnion(row.entryIDs)
-            selection = selection.filter { !selectedIDs(for: $0).isEmpty }
-        }
-    }
-
     func source(containing path: String) -> RoomSource? {
         guard path.hasPrefix("/") else { return nil }
         let url = URL(fileURLWithPath: path)
@@ -857,6 +837,7 @@ final class RoomViewModel {
             excludedEntryIDs.insert(id)
         }
         if index.ids.isSubset(of: excludedEntryIDs) { selection.remove(sourceID) }
+        noteByHand(sourceID, unticked: !isEntrySelected(id, sourceID: sourceID))
         selectionChanged()
     }
 
@@ -927,6 +908,7 @@ final class RoomViewModel {
         lastStoreMoveCompleted = receipt.trashedCount > 0
         #endif
         if receipt.trashedCount > 0 {
+            undoRevision += 1
             movedEntryIDs.formUnion(receipt.items.filter { $0.status == .trashed }.map(\.id))
             if let report { apply(report, selectInitially: false) }
         }
@@ -1348,6 +1330,7 @@ final class RoomViewModel {
         candidateIndex = candidates
         if selectInitially {
             setRecommendedSelection()
+            found.forgetHandUnticks()
         } else {
             selection.formIntersection(candidateIndex.keys)
             excludedEntryIDs.formIntersection(candidateIndex.values.reduce(into: Set<UUID>()) { $0.formUnion($1.ids) })
@@ -1373,6 +1356,11 @@ final class RoomViewModel {
         (sourceGroups[sourceID] ?? []).filter { $0.entries.contains { matches($0.eligibility) } }
             .map { RoomLossLabel.ofRule($0.id) }
             .max { $0.loss < $1.loss } ?? RoomLossLabel(loss: .unknown)
+    }
+
+    /// Whether everything this row would move is made or downloaded again. A whole DerivedData can hold more than that.
+    func comesBack(_ sourceID: String, _ matches: (Eligibility) -> Bool) -> Bool {
+        lossLabel(of: sourceID, matches).comesBack && !containsWholeDerivedData(sourceID, matches)
     }
 
     /// Only dates from items in this row count toward its age.
@@ -1613,11 +1601,6 @@ final class RoomViewModel {
         updateStoreCleanupReview(reportID: request.reportID, entryIDs: entryIDs, rows: request.rows)
     }
 
-    func updateStoreSpacePlanReview(_ review: RoomSpacePlanCacheReview, entryIDs: Set<UUID>) {
-        guard isCurrentSpacePlanReview(review, entryIDs: entryIDs) else { return }
-        updateStoreCleanupReview(reportID: review.scan.caches, entryIDs: entryIDs, rows: review.rows)
-    }
-
     private func updateStoreCleanupReview(reportID: UUID, entryIDs: Set<UUID>, rows: [RoomCleanupReview.Row]) {
         guard case .cleanup(reportID, let previousIDs) = storeReviewKey else { return }
         let selected = rows.filter { !$0.entryIDs.isDisjoint(with: entryIDs) }
@@ -1725,8 +1708,8 @@ final class RoomViewModel {
 
     /// A whole DerivedData row can include checkouts and workspaces we cannot identify. Its detailed
     /// breakdown is read-only in Developer. Leave the whole cache unticked unless explicitly chosen.
-    private func containsWholeDerivedData(_ key: String) -> Bool {
-        sourceGroups[key]?.contains(where: { $0.id == "xcode-derived" && $0.entries.contains { $0.eligibility.isEligible } }) == true
+    private func containsWholeDerivedData(_ key: String, _ matches: (Eligibility) -> Bool = \.isEligible) -> Bool {
+        sourceGroups[key]?.contains(where: { $0.id == "xcode-derived" && $0.entries.contains { matches($0.eligibility) } }) == true
     }
 
     private func isTickedForYou(_ key: String) -> Bool {

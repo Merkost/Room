@@ -41,18 +41,19 @@ nonisolated struct RoomOverviewWords: Equatable, Sendable {
     }
 }
 
-/// What the dock offers on Overview: scan everything, stop the scan, or make room with a second way to scan again.
+/// What the dock offers on Overview: scan everything, stop the scan, or go on to what a scan found, with a second way
+/// to scan again.
 nonisolated struct RoomOverviewDock: Equatable, Sendable {
-    enum Step: Equatable, Sendable { case scan, stop, makeRoom, trash }
+    enum Step: Equatable, Sendable { case scan, stop, review(bytes: Int64), cleanUp, trash }
     let main: Step
     var rescan = false
 
-    /// `couldGo` is everything Clean Up would list.
+    /// `couldGo` is everything Clean Up would list, `ticked` what is ticked there.
     /// `waiting` is what Room moved that is still in Trash, once a scan has found nothing else to pick.
-    static func make(scanning: Bool, couldGo: Int64, waiting: Int64 = 0) -> RoomOverviewDock {
+    static func make(scanning: Bool, couldGo: Int64, ticked: Int64, waiting: Int64 = 0) -> RoomOverviewDock {
         if scanning { return RoomOverviewDock(main: .stop) }
         guard couldGo > 0 else { return waiting > 0 ? RoomOverviewDock(main: .trash, rescan: true) : RoomOverviewDock(main: .scan) }
-        return RoomOverviewDock(main: .makeRoom, rescan: true)
+        return RoomOverviewDock(main: ticked > 0 ? .review(bytes: ticked) : .cleanUp, rescan: true)
     }
 }
 
@@ -64,9 +65,8 @@ struct RoomOverviewScreen: View {
     var cacheModel: RoomViewModel? = nil
     /// Everything Clean Up would list.
     var couldGo: [RoomCleanUpItem] = []
-    var makeRoom: (() -> Void)? = nil
-    /// Make Room sized so free space covers a measured build.
-    var makeRoomForBuild: ((Int64) -> Void)? = nil
+    /// Whether a build short of space can lead to Clean Up now. Otherwise it leads to Developer.
+    var leadsToCleanUp = false
     var scan: RoomScanEverything? = nil
     var worktreeSavings: Int64 = 0
     var openTrash: () -> Void = {}
@@ -122,17 +122,6 @@ struct RoomOverviewScreen: View {
         .buttonStyle(.plain)
         .accessibilityHint("Opens Clean Up")
         .accessibilityIdentifier("RoomOverviewMore")
-    }
-
-    private var headlineActions: some View {
-        HStack(alignment: .lastTextBaseline, spacing: RoomTokens.Space.inner) {
-            if couldGoBytes > 0 { more }
-            if let makeRoom {
-                Button(RoomCommandBar.Action.makeRoom.title, action: makeRoom)
-                    .roomDropdown(chevron: false)
-                    .accessibilityIdentifier("RoomOverviewSpacePlan")
-            }
-        }
     }
 
     private var refreshesForDrop: Bool {
@@ -199,7 +188,7 @@ struct RoomOverviewScreen: View {
            let need = RoomBuildReadiness.warning(RoomBuildNeedStore.shared.needs(), free: free, device: capacity?.device) {
             let line = RoomBuildReadiness.line(need, free: free, hidden: hide.masksNow)
             Button {
-                if let makeRoomForBuild { makeRoomForBuild(RoomBuildReadiness.wanted(need)) } else { navigate(.developer) }
+                makeRoom(for: need)
             } label: {
                 HStack(spacing: RoomTokens.Space.tight) {
                     Image(systemName: "hammer").accessibilityHidden(true)
@@ -211,9 +200,13 @@ struct RoomOverviewScreen: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityHint(makeRoomForBuild == nil ? "Opens Developer" : "Opens Make Room sized for this build")
+            .accessibilityHint(leadsToCleanUp ? "Opens Clean Up with the space this build needs" : "Opens Developer")
             .accessibilityIdentifier("RoomOverviewBuildRoom")
         }
+    }
+
+    func makeRoom(for need: RoomBuildNeed) {
+        if leadsToCleanUp { insights.requestedCleanUp = .amount(RoomBuildReadiness.wanted(need)) } else { navigate(.developer) }
     }
 
     /// What the last disk-filling notice named, for two days.
@@ -327,7 +320,7 @@ struct RoomOverviewScreen: View {
                         note: isScanShowing ? "A scan only reads. Nothing moves." : RoomOverviewWords.reviewPromise,
                         noteAccessory: isScanShowing ? nil : AnyView(links),
                         separatesNoteAccessory: !isScanShowing,
-                        headlineAccessory: isScanShowing ? nil : AnyView(headlineActions),
+                        headlineAccessory: isScanShowing || couldGoBytes == 0 ? nil : AnyView(more),
                         headlineLineLimit: 1) {
             VStack(alignment: .leading, spacing: RoomTokens.Space.group) {
                 if isScanShowing {
@@ -419,10 +412,13 @@ struct RoomOverviewScreen: View {
     }
 
     private func dock(running: Bool) -> RoomOverviewDock {
-        .make(scanning: running, couldGo: isScanShowing ? 0 : couldGoBytes, waiting: isScanShowing || !cachesChecked ? 0 : waitingBytes)
+        // After Put Back the list is out of date, so Clean Up offers no review either.
+        let ticked = isScanShowing || cacheModel?.isAfterRestore == true ? 0 : RoomCleanUpList.goingBytes(couldGo)
+        return .make(scanning: running, couldGo: isScanShowing ? 0 : couldGoBytes, ticked: ticked,
+                     waiting: isScanShowing || !cachesChecked ? 0 : waitingBytes)
     }
 
-    private func dockMain(running: Bool) -> RoomDockAction {
+    func dockMain(running: Bool) -> RoomDockAction {
         switch dock(running: running).main {
         case .stop:
             let asked = (scan?.tiles ?? []).filter { $0.state != .skipped }
@@ -433,10 +429,13 @@ struct RoomOverviewScreen: View {
         case .scan:
             return RoomDockAction(title: "Scan your Mac", symbol: "magnifyingglass", hint: "A scan only reads",
                                   identifier: "RoomOverviewScanButton", perform: scanEverything)
-        case .makeRoom:
+        case .review(let bytes):
+            return .review(bytes, hidden: hide.masksNow, enabled: cacheModel?.isWorking != true,
+                           identifier: "RoomOverviewReview") { insights.requestedCleanUp = .review }
+        case .cleanUp:
             return RoomDockAction(title: "Clean Up", enabled: cacheModel?.isWorking != true,
                                   hint: "Opens Clean Up, where you pick what goes",
-                                  identifier: "RoomOverviewMakeRoom", perform: { navigate(.clean) })
+                                  identifier: "RoomOverviewCleanUp", perform: { navigate(.clean) })
         case .trash:
             return .trash(openTrash)
         }

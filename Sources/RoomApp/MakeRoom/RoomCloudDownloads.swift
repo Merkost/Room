@@ -21,6 +21,89 @@ enum RoomCloudHandoff {
     }
 }
 
+/// What iCloud downloads were found, for a view that offers them. `roomCloudSearch` does the looking.
+@Observable @MainActor
+final class RoomCloudSearch {
+    fileprivate(set) var found: CloudDownloadFinder.Result?
+    fileprivate var revision = 0
+    fileprivate var openedFinder = false
+
+    #if DEBUG
+    /// Screenshot fixture only: found without looking.
+    static var debugFound: CloudDownloadFinder.Result?
+    #endif
+
+    /// Nothing to offer isn't offered.
+    var offer: CloudDownloadFinder.Result? { found.flatMap { $0.files.isEmpty ? nil : $0 } }
+}
+
+private struct RoomCloudSearching: ViewModifier {
+    let search: RoomCloudSearch
+    let drive: URL?
+    @Environment(\.roomHide) private var hide
+
+    private struct Request: Equatable {
+        let drive: URL
+        let revision: Int
+    }
+
+    private var request: Request? {
+        guard let drive, !hide.isOn else { return nil }
+        return Request(drive: drive, revision: search.revision)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: request) {
+                search.found = nil
+                guard let request else { return }
+                #if DEBUG
+                if let sample = RoomCloudSearch.debugFound { search.found = sample; return }
+                #endif
+                let found = await CloudDownloadFinder.find(in: request.drive)
+                if !Task.isCancelled, !RoomHideControl.shared.state.isOn { search.found = found }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                if search.openedFinder {
+                    search.openedFinder = false
+                    search.revision += 1
+                }
+            }
+    }
+}
+
+extension View {
+    /// Looks through `drive` while there is one, and again once the person comes back from Finder.
+    func roomCloudSearch(_ search: RoomCloudSearch, in drive: URL?) -> some View {
+        modifier(RoomCloudSearching(search: search, drive: drive))
+    }
+}
+
+/// Finder can drop local copies iCloud already holds. The link opens the list of them.
+struct RoomCloudLink: View {
+    let search: RoomCloudSearch
+    let title: String
+    let identifier: String
+    @Environment(\.roomAccent) private var accent
+    @State private var shows = false
+
+    var body: some View {
+        if let offer = search.offer {
+            Button(title) { shows = true }
+                .roomLink(accent)
+                .help("These files stay in iCloud. Finder removes only the copy on this Mac.")
+                .accessibilityIdentifier(identifier)
+                .popover(isPresented: $shows) {
+                    RoomCloudDownloads(result: offer, reveal: { url in
+                        shows = false
+                        search.openedFinder = true
+                        NSWorkspace.shared.activateFileViewerSelecting([url])
+                    }, refresh: { search.revision += 1 })
+                }
+        }
+    }
+}
+
 struct RoomCloudDownloads: View {
     let result: CloudDownloadFinder.Result
     var check: RoomCloudHandoff.Check = CloudDownloadFinder.stillRemovable

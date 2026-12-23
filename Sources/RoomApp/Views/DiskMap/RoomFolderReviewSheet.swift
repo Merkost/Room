@@ -41,9 +41,7 @@ struct RoomFolderReviewSheet: View {
     let model: RoomFolderTrashModel
     var caches: RoomReviewedCaches? = nil
     var scanIsCurrent: () -> Bool = { true }
-    var planGoal: RoomSpacePlanGoal?
-    var adjustPlan: (() -> Void)?
-    var selectionChanged: ((RoomReviewReclaim.RowID, Set<RoomReviewReclaim.RowID>) -> Void)?
+    var goal: RoomSpacePlanGoal?
     /// Folder eligibility from the screen behind, checked again after any cache move.
     var stillAllowed: ([FolderTrashRequest]) async -> Bool = { _ in true }
     let finished: (FolderTrashReceipt?, ActivityReceipt?) -> Void
@@ -91,7 +89,6 @@ struct RoomFolderReviewSheet: View {
     private struct GainSelection: Equatable {
         let reviewID: UUID
         let caches: [RoomReviewedCaches.Row]
-        let excluded: Set<RoomReviewReclaim.RowID>
     }
 
     @State private var phase = Phase.reviewing
@@ -101,8 +98,8 @@ struct RoomFolderReviewSheet: View {
     @State private var snapshots = RoomLocalSnapshots()
     @State private var accepted = false
     @State private var changed = false
-    @State private var excluded: Set<RoomReviewReclaim.RowID> = []
-    @State private var submitted: RoomReviewItems?
+    /// Held from the moment of the move, because the screen behind empties its list.
+    @State private var submitted: [RoomReviewedCaches.Row]?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomDisk) private var disk
@@ -112,21 +109,18 @@ struct RoomFolderReviewSheet: View {
     #endif
 
     var body: some View {
-        let chosen = submitted ?? RoomReviewItems(review, caches: cacheRows, omitting: excluded)
-        let warnings = chosen.cautions(from: cautions)
-        let selection = phase == .reviewing && !hide.masksNow && !chosen.isEmpty
-            ? GainSelection(reviewID: review.id, caches: cacheRows, excluded: excluded) : nil
+        let selection = phase == .reviewing && !hide.masksNow && !isEmpty
+            ? GainSelection(reviewID: review.id, caches: cacheRows) : nil
         let reclaim = measurement.flatMap { $0.0 == selection ? $0.1 : nil } ?? .empty
-        let gain = RoomReviewGain.disk(disk, bytes: chosen.bytes, hidden: hide.masksNow, onDisk: reclaim.onDisk)
+        let gain = RoomReviewGain.disk(disk, bytes: bytes, hidden: hide.masksNow, onDisk: reclaim.onDisk)
         VStack(alignment: .leading, spacing: 0) {
-            RoomSheetHeading(title: title(chosen), subtitle: subtitle)
+            RoomSheetHeading(title: title, subtitle: subtitle)
             if let gain {
-                RoomReviewGain(disk: gain, reclaim: reclaim, forPlan: planGoal != nil).padding(.top, RoomTokens.Space.group)
+                RoomReviewGain(disk: gain, reclaim: reclaim, forPlan: goal != nil).padding(.top, RoomTokens.Space.group)
             }
-            if let planGoal, scanIsCurrent(), phase == .reviewing {
-                RoomReviewTarget(goal: planGoal, reclaim: reclaim, measuring: !chosen.isEmpty && measurement?.0 != selection,
-                                 hasSelection: !chosen.isEmpty,
-                                 adjust: adjustPlan.map { action in { dismiss(); action() } })
+            if let goal, scanIsCurrent(), phase == .reviewing {
+                RoomReviewTarget(goal: goal, reclaim: reclaim, measuring: !isEmpty && measurement?.0 != selection,
+                                 hasSelection: !isEmpty)
             }
             if let summary = reclaim.summary {
                 RoomReclaimCaption(summary).padding(.top, RoomTokens.Space.tight)
@@ -136,15 +130,11 @@ struct RoomFolderReviewSheet: View {
                     let (own, rebuilt) = parts
                     let parents = repeatedNameParents(including: cacheRows)
                     if hasParts { part("May be your only copy") }
-                    ForEach(own, id: \.self) { folderRow($0, parent: parents[$0], note: reclaim.rowNotes[.folder($0)]) }
+                    ForEach(own, id: \.self) { row(index: $0, request: review.requests[$0], parent: parents[$0], note: reclaim.rowNotes[.folder($0)]) }
                     if hasParts { part("Your apps and tools make these again").padding(.top, RoomTokens.Space.row) }
-                    ForEach(rebuilt, id: \.self) { folderRow($0, parent: parents[$0], note: reclaim.rowNotes[.folder($0)]) }
+                    ForEach(rebuilt, id: \.self) { row(index: $0, request: review.requests[$0], parent: parents[$0], note: reclaim.rowNotes[.folder($0)]) }
                     ForEach(Array(cacheRows.enumerated()), id: \.element.id) { index, row in
-                        let parent = parents[visible.names.count + index]
-                        HStack(spacing: RoomTokens.Space.row) {
-                            check(.cache(row.id), name: row.name, parent: parent)
-                            cacheRow(row, parent: parent, note: reclaim.rowNotes[.cache(row.id)])
-                        }
+                        cacheRow(row, parent: parents[review.names.count + index], note: reclaim.rowNotes[.cache(row.id)])
                     }
                 }
             }
@@ -161,7 +151,7 @@ struct RoomFolderReviewSheet: View {
                     Text("Checking what is inside…")
                         .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
                         .padding(.top, RoomTokens.Space.row)
-                } else if warnings?.contains(where: { !$0.isEmpty }) == true {
+                } else if cautions?.contains(where: { !$0.isEmpty }) == true {
                     Toggle("I’ve read the warnings and want to move these", isOn: $accepted)
                         .toggleStyle(.checkbox)
                         .padding(.top, RoomTokens.Space.group)
@@ -174,7 +164,7 @@ struct RoomFolderReviewSheet: View {
                     .padding(.top, RoomTokens.Space.group)
             }
             #endif
-            if changed || (phase == .reviewing && (!scanIsCurrent() || !chosen.caches.allSatisfy(\.isCurrent))) {
+            if changed || (phase == .reviewing && (!scanIsCurrent() || !cacheRows.allSatisfy(\.isCurrent))) {
                 Text("Something changed since you ticked these. Close this and check them again.")
                     .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -197,10 +187,10 @@ struct RoomFolderReviewSheet: View {
                         .roomSecondary().keyboardShortcut(.defaultAction)
                         .focusable()
                         .disabled(phase == .moving)
-                    Button(phase == .moving ? "Moving to Trash" : moveTitle(chosen), action: move)
+                    Button(phase == .moving ? "Moving to Trash" : moveTitle, action: move)
                         .roomPrimary(accent)
-                        .disabled(phase != .reviewing || changed || chosen.isEmpty || hide.masksNow || !model.canMove || !scanIsCurrent()
-                            || !chosen.caches.allSatisfy(\.isCurrent) || !Self.canMove(cautions: warnings, accepted: accepted)
+                        .disabled(phase != .reviewing || changed || isEmpty || hide.masksNow || !model.canMove || !scanIsCurrent()
+                            || !cacheRows.allSatisfy(\.isCurrent) || !Self.canMove(cautions: cautions, accepted: accepted)
                             || !storeAllows)
                         .help(hide.masksNow ? "Show names to review folders before moving them." : "")
                         .accessibilityIdentifier("RoomFolderReviewMove")
@@ -237,13 +227,13 @@ struct RoomFolderReviewSheet: View {
             let count = await snapshots.value()
             guard !Task.isCancelled else { return }
             let result = await RoomReclaimCache.shared.review(folders: review.requests, caches: selection.caches,
-                                                            scopes: scopes, snapshots: count, omitting: selection.excluded)
+                                                            scopes: scopes, snapshots: count)
             if !Task.isCancelled { measurement = (selection, result) }
         }
     }
 
     /// The person's own things, then what comes back by itself.
-    private var parts: (own: [Int], rebuilt: [Int]) { Self.split(visible.requests) }
+    private var parts: (own: [Int], rebuilt: [Int]) { Self.split(review.requests) }
 
     nonisolated static func split(_ requests: [FolderTrashRequest]) -> (own: [Int], rebuilt: [Int]) {
         let all = Array(requests.indices)
@@ -260,14 +250,15 @@ struct RoomFolderReviewSheet: View {
         #endif
     }
 
-    private var visible: RoomFolderTrashModel.Review { submitted?.folders ?? review }
-    private var cacheRows: [RoomReviewedCaches.Row] { submitted?.caches ?? caches?.rows ?? [] }
+    private var cacheRows: [RoomReviewedCaches.Row] { submitted ?? caches?.rows ?? [] }
+    private var isEmpty: Bool { review.requests.isEmpty && cacheRows.isEmpty }
+    private var bytes: Int64 { RoomDeveloperBuildFolders.sum(review.requests.map(\.bytes) + cacheRows.map(\.bytes)) }
     private var outcome: Outcome? { if case .outcome(let result) = phase { result } else { nil } }
     private var hasParts: Bool { !parts.own.isEmpty && (!parts.rebuilt.isEmpty || !cacheRows.isEmpty) }
 
     private func repeatedNameParents(including cacheRows: [RoomReviewedCaches.Row]) -> [URL?] {
-        guard !cacheRows.isEmpty else { return visible.repeatedNameParents }
-        let folderNames: [(String, URL?)] = zip(visible.names, visible.requests).map { ($0, $1.url.deletingLastPathComponent()) }
+        guard !cacheRows.isEmpty else { return review.repeatedNameParents }
+        let folderNames: [(String, URL?)] = zip(review.names, review.requests).map { ($0, $1.url.deletingLastPathComponent()) }
         let cacheNames = cacheRows.map { ($0.name, $0.url?.deletingLastPathComponent()) }
         return RoomReviewNames.parents(for: folderNames + cacheNames)
     }
@@ -289,18 +280,18 @@ struct RoomFolderReviewSheet: View {
             : "\(review.dropped.count) ticked \(noun.1) could not be checked, so they are not in this review."
     }
 
-    private func title(_ chosen: RoomReviewItems) -> String {
+    private var title: String {
         if let outcome {
             guard outcome.movedCount > 0 else { return "Nothing moved" }
             return hide.masksNow ? "Moved to Trash" : "Moved \(RoomFormat.gb(outcome.movedBytes)) to Trash"
         }
-        if chosen.isEmpty { return "Nothing to move" }
-        return RoomReviewWords.title(chosen.bytes, hidden: hide.masksNow)
+        if isEmpty { return "Nothing to move" }
+        return RoomReviewWords.title(bytes, hidden: hide.masksNow)
     }
 
     private var subtitle: String {
         if let outcome {
-            let stayed = visible.requests.count - (outcome.folders?.movedCount ?? 0)
+            let stayed = review.requests.count - (outcome.folders?.movedCount ?? 0)
                 + cacheRows.reduce(into: Set<UUID>()) { $0.formUnion($1.entryIDs) }.count - (outcome.caches?.trashedCount ?? 0)
             if stayed == 1 { return "1 item stayed where it was." }
             if stayed > 1 { return "\(stayed) items stayed where they were." }
@@ -313,31 +304,8 @@ struct RoomFolderReviewSheet: View {
         return RoomReviewWords.body(review.isBuildFolders ? .buildFolders : review.isFound ? .foundFolders : .ownFolders)
     }
 
-    private func moveTitle(_ chosen: RoomReviewItems) -> String {
-        chosen.isEmpty || hide.masksNow ? "Move to Trash" : "Move \(RoomFormat.gb(chosen.bytes)) to Trash"
-    }
-
-    @ViewBuilder private func check(_ id: RoomReviewReclaim.RowID, name: String, parent: URL?) -> some View {
-        if planGoal != nil, phase == .reviewing {
-            Toggle(RoomReviewNames.spoken(name, parent: parent, hidden: hide.masksNow), isOn: Binding(get: {
-                !excluded.contains(id)
-            }, set: { selected in
-                guard !hide.masksNow, phase == .reviewing, scanIsCurrent() else { return }
-                if selected { excluded.remove(id) } else { excluded.insert(id) }
-                if case .folder = id { accepted = false }
-                selectionChanged?(id, excluded)
-            }))
-            .toggleStyle(.checkbox).labelsHidden()
-            .disabled(hide.masksNow || changed || !scanIsCurrent())
-            .accessibilityIdentifier("RoomPlanReviewRow")
-        }
-    }
-
-    private func folderRow(_ index: Int, parent: URL?, note: String?) -> some View {
-        HStack(spacing: RoomTokens.Space.row) {
-            check(.folder(index), name: visible.names[index], parent: parent)
-            row(index: index, request: visible.requests[index], parent: parent, note: note)
-        }
+    private var moveTitle: String {
+        isEmpty || hide.masksNow ? "Move to Trash" : "Move \(RoomFormat.gb(bytes)) to Trash"
     }
 
     private func cacheRow(_ row: RoomReviewedCaches.Row, parent: URL?, note: String?) -> some View {
@@ -365,7 +333,7 @@ struct RoomFolderReviewSheet: View {
     }
 
     private func copyLabel(_ action: String, _ url: URL) -> some View {
-        let label = visible.copyLabels[url] ?? url.path
+        let label = review.copyLabels[url] ?? url.path
         return RoomMaskable(action + " · " + label, kind: .name, spoken: action + ", " + url.path)
             .lineLimit(1).truncationMode(.middle)
             .help(hide.masksNow ? "Path hidden" : url.path)
@@ -393,7 +361,7 @@ struct RoomFolderReviewSheet: View {
                 }
                 RoomMaskable(RoomFormat.gb(request.bytes)).foregroundStyle(RoomTokens.Ink.secondary)
             }
-            if phase == .reviewing, !excluded.contains(.folder(index)), let found = cautions, found.indices.contains(index) {
+            if phase == .reviewing, let found = cautions, found.indices.contains(index) {
                 ForEach(FolderCaution.allCases.filter(found[index].contains), id: \.self) { caution in
                     Label(caution.sentence, systemImage: "exclamationmark.triangle")
                         .font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
@@ -415,27 +383,26 @@ struct RoomFolderReviewSheet: View {
     }
 
     @ViewBuilder private func regularLabel(_ index: Int, parent: URL?) -> some View {
-        RoomMaskable(visible.names[index], kind: .name).lineLimit(1).truncationMode(.middle)
+        RoomMaskable(review.names[index], kind: .name).lineLimit(1).truncationMode(.middle)
         if let parent { RoomReviewParent(parent: parent) }
     }
 
     /// One submit only: the button disables and the sheet stays put until the move has finished.
     private func move() {
-        let omitted = excluded
-        let chosen = RoomReviewItems(review, caches: cacheRows, omitting: omitted)
-        guard phase == .reviewing, !changed, !hide.masksNow, model.canMove, scanIsCurrent(), !chosen.isEmpty, storeAllows,
-              let cautions, Self.canMove(cautions: chosen.cautions(from: cautions), accepted: accepted) else { return }
-        submitted = chosen
+        guard phase == .reviewing, !changed, !hide.masksNow, model.canMove, scanIsCurrent(), !isEmpty, storeAllows,
+              let cautions, Self.canMove(cautions: cautions, accepted: accepted) else { return }
+        let rows = cacheRows
+        submitted = rows
         phase = .moving
         Task {
-            guard let result = await moveReviewedItems(cautions: cautions, omitting: omitted) else {
+            guard let result = await moveReviewedItems(cautions: cautions) else {
                 changed = true
                 submitted = nil
                 phase = .reviewing
                 return
             }
             changed = result.foldersChanged
-            if result.isComplete(cacheIDs: chosen.cacheIDs, folderCount: chosen.folders.requests.count) {
+            if result.isComplete(cacheIDs: Set(rows.flatMap(\.entryIDs)), folderCount: review.requests.count) {
                 close(result)
             } else {
                 phase = .outcome(result)
@@ -443,27 +410,24 @@ struct RoomFolderReviewSheet: View {
         }
     }
 
-    func moveReviewedItems(cautions all: [Set<FolderCaution>],
-                           omitting excluded: Set<RoomReviewReclaim.RowID> = []) async -> Outcome? {
-        guard excluded.isEmpty || planGoal != nil else { return nil }
-        let chosen = RoomReviewItems(review, caches: caches?.rows ?? [], omitting: excluded)
-        guard let cautions = chosen.cautions(from: all) else { return nil }
-        let folders = chosen.folders
-        guard !chosen.isEmpty, chosen.caches.allSatisfy(\.isCurrent), await stillAllowed(folders.requests),
+    func moveReviewedItems(cautions: [Set<FolderCaution>]) async -> Outcome? {
+        let rows = caches?.rows ?? []
+        guard cautions.count == review.requests.count, !(review.requests.isEmpty && rows.isEmpty),
+              rows.allSatisfy(\.isCurrent), await stillAllowed(review.requests),
               !Task.isCancelled, scanIsCurrent(), !RoomHideControl.shared.state.masksNow else { return nil }
         // One cleanup at a time: the caches are done before the folders start.
-        let cacheReceipt = chosen.caches.isEmpty ? nil : await caches?.move(chosen.cacheIDs)
-        guard chosen.caches.isEmpty || cacheReceipt != nil else { return nil }
-        guard !folders.requests.isEmpty else { return Outcome(caches: cacheReceipt, folders: nil) }
-        let stillTickable = if cacheReceipt != nil || folders.requests.contains(where: { $0.expectedStamp != nil }) {
-            await stillAllowed(folders.requests)
+        let cacheReceipt = rows.isEmpty ? nil : await caches?.move(Set(rows.flatMap(\.entryIDs)))
+        guard rows.isEmpty || cacheReceipt != nil else { return nil }
+        guard !review.requests.isEmpty else { return Outcome(caches: cacheReceipt, folders: nil) }
+        let stillTickable = if cacheReceipt != nil || review.requests.contains(where: { $0.expectedStamp != nil }) {
+            await stillAllowed(review.requests)
         } else {
             true
         }
         guard stillTickable, scanIsCurrent(), !RoomHideControl.shared.state.masksNow else {
             return cacheReceipt.map { Outcome(caches: $0, folders: nil, foldersChanged: true) }
         }
-        return Outcome(caches: cacheReceipt, folders: await model.move(folders.accepting(cautions)))
+        return Outcome(caches: cacheReceipt, folders: await model.move(review.accepting(cautions)))
     }
 
     private func close(_ result: Outcome) {

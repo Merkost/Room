@@ -7,43 +7,25 @@ nonisolated struct RoomSpacePlanScan: Equatable, Sendable {
     var volumeID: String?
     var device: UInt64?
     var protectedProjects: RoomProjectKeeps = []
+}
 
-    func isOnCurrentDisk() async -> Bool {
-        // Reviews created outside Make Room have no disk binding.
-        if volumeID == nil && device == nil { return true }
-        guard let volumeID, let device else { return false }
-        return await RoomVolumeCapacity.homeDevice(for: volumeID) == device
+extension RoomSpacePlanScan {
+    /// The finished scans a choice may be made from. Nil while either is running or after a stopped check.
+    @MainActor static func current(cache: RoomViewModel, developer: RoomDeveloperModel,
+                                   folderTrash: RoomFolderTrashModel?, disk: RoomVolumeCapacity?) -> Self? {
+        let folders = folderTrash != nil && RoomFolderTrashModel.isAvailable
+        guard let caches = cache.spacePlanReportID, !folders || !developer.isScanning else { return nil }
+        return Self(caches: caches, projects: folders ? developer.projectScan?.scannedAt : nil,
+                    volumeID: disk?.volumeID, device: disk?.device,
+                    protectedProjects: folders ? developer.keptDependencyProjects : [])
     }
 }
 
-/// A proposal made from completed scan results. It can change ticks and open a review, never move anything.
+/// What Pick for me chooses from completed scan results. It only names things to tick and never moves anything.
 nonisolated struct RoomMakeRoomPlan: Equatable, Sendable {
-    static let preferenceKey = "RoomLastSpacePlanBytes"
-    private static let startingAmount = 20 * RoomGoalRulerBridge.bytesPerGB
-
     enum Tier: CaseIterable, Sendable {
         /// Last is what a scan saw come back within days of Room moving it: tried only when nothing else is enough.
         case rebuilds, downloadsAgain, oldInstallers, oldBuilds, growsBack
-
-        var title: String {
-            switch self {
-            case .rebuilds: RoomLoss.rebuilds.title
-            case .downloadsAgain: RoomLoss.downloadsAgain.title
-            case .oldInstallers: "Old installers"
-            case .oldBuilds: "Old build folders"
-            case .growsBack: "Comes back fast"
-            }
-        }
-
-        var meaning: String {
-            switch self {
-            case .rebuilds: "Apps and tools make these again."
-            case .downloadsAgain: "Apps and tools fetch these again."
-            case .oldInstallers: "Installers with a recorded download source."
-            case .oldBuilds: "Your tools rebuild these when needed."
-            case .growsBack: "A scan found these back within days of the last cleanup."
-            }
-        }
     }
 
     struct Candidate: Equatable, Sendable {
@@ -98,10 +80,9 @@ nonisolated struct RoomMakeRoomPlan: Equatable, Sendable {
         }
     }
 
-    struct Group: Equatable, Identifiable, Sendable {
+    struct Group: Equatable, Sendable {
         let tier: Tier
         let items: [Candidate]
-        var id: Tier { tier }
         let bytes: Int64
 
         init(tier: Tier, items: [Candidate]) {
@@ -112,74 +93,52 @@ nonisolated struct RoomMakeRoomPlan: Equatable, Sendable {
     }
 
     let groups: [Group]
-    let mode: RoomSpacePlanMode
-    let requestedBytes: Int64
     let target: Int64
     let total: Int64
+    let freeNow: Int64?
     let freeAfter: Int64?
-    let managedIDs: Set<String>
-    let scan: RoomSpacePlanScan?
-    let keepDependencies: Bool
-    private let disk: RoomVolumeCapacity?
-    private let available: Int64
 
     var pickedIDs: Set<String> { Set(groups.flatMap(\.items).map(\.id)) }
-    var freeNow: Int64? { disk?.freeBytes }
-    var reviewGoal: RoomSpacePlanGoal? {
-        RoomSpacePlanGoal(disk: disk, mode: mode, requestedBytes: requestedBytes, keepDependencies: keepDependencies)
-    }
-    var exceedsCapacity: Bool {
-        guard let disk else { return false }
-        return mode == .freeSpace ? requestedBytes > disk.capacityBytes : requestedBytes > disk.capacityBytes - disk.freeBytes
-    }
-    var alreadyEnough: Bool { mode == .freeSpace && freeNow != nil && target == 0 }
-    /// Both the forecast and the ruler must stop at the same physical limit.
-    private var projectedGain: Int64 { max(0, (freeAfter ?? 0) - (freeNow ?? 0)) }
-    var shortfall: Int64 { max(0, target - projectedGain) }
+    /// Stops at the same physical limit as `freeAfter`.
+    var shortfall: Int64 { max(0, target - max(0, (freeAfter ?? 0) - (freeNow ?? 0))) }
 
-    func replacingTicks(_ ticks: Set<String>) -> Set<String> {
-        ticks.subtracting(managedIDs).union(pickedIDs)
+    static func plan(from items: [Candidate], target: Int64, disk: RoomVolumeCapacity? = nil,
+                     keepDependencies: Bool = false) -> Self {
+        Prepared(items, disk: disk).plan(target: target, disk: disk, keepDependencies: keepDependencies)
     }
 
-    static func plan(from items: [Candidate], target requested: Int64, disk: RoomVolumeCapacity? = nil,
-                     scan: RoomSpacePlanScan? = nil, keepDependencies: Bool = false,
-                     mode: RoomSpacePlanMode = .additional) -> Self {
-        Prepared(items, disk: disk).makePlan(target: requested, disk: disk, scan: scan,
-                                              keepDependencies: keepDependencies, mode: mode)
+    /// What to tick on top of what is ticked already. `taken` are the paths of those ticks.
+    static func additions(from items: [Candidate], missing: Int64, disk: RoomVolumeCapacity,
+                          keepDependencies: Bool, taken: [String]) -> Set<String> {
+        Prepared(items, disk: disk, taken: taken).plan(target: missing, disk: disk, keepDependencies: keepDependencies).pickedIDs
     }
 
-    @concurrent static func prepare(from items: [Candidate], disk: RoomVolumeCapacity?) async -> Prepared {
-        Prepared(items, disk: disk)
-    }
-
-    /// Sorting and comparing every path belongs to the scan, not to each drag of the ruler.
-    /// Only a fresh reading of free space on the same disk may change without a new preparation.
+    /// Everything that may be picked on this disk, sorted, with nothing inside anything else.
     struct Prepared: Sendable {
-        private let source: RoomVolumeCapacity?
-        private let managed: Set<String>
         private let standard: [Tier: Group]
         private let offline: [Tier: Group]
         let hasDependencies: Bool
 
-        init(_ items: [Candidate], disk: RoomVolumeCapacity?) {
-            source = disk
+        /// Nothing that contains a `taken` path, or lies inside one, is picked.
+        init(_ items: [Candidate], disk: RoomVolumeCapacity?, taken: [String] = []) {
             let here = items.filter { item in
                 item.tier != nil && (disk?.includes(device: item.scannedDevice) ?? true)
             }
-            managed = Set(here.map(\.id))
             hasDependencies = here.contains { item in
                 item.tier == .downloadsAgain || item.preservingDependencies == nil || (item.kind == .oldBuild &&
                     (item.buildFolders?.contains { !$0.content.canRebuildOffline } ?? true))
             }
-            standard = Self.grouped(here)
+            // A folder written with a trailing slash still holds what's inside it.
+            let taken = taken.map { RoomProtectionPath($0.count > 1 && $0.hasSuffix("/") ? String($0.dropLast()) : $0).comparisonKey }
+            standard = Self.grouped(here, taken: taken)
             // Dropping a dependency can also make an overlapping path eligible.
-            offline = hasDependencies ? Self.grouped(here.compactMap(\.preservingDependencies)) : standard
+            offline = hasDependencies ? Self.grouped(here.compactMap(\.preservingDependencies), taken: taken) : standard
         }
 
-        private static func grouped(_ candidates: [Candidate]) -> [Tier: Group] {
+        private static func grouped(_ candidates: [Candidate], taken: [String]) -> [Tier: Group] {
             let tiers = Dictionary(grouping: candidates, by: \.tier)
-            var paths: Set<String> = []
-            var parents: Set<String> = []
+            var paths = Set(taken)
+            var parents = Set(taken.flatMap(RoomMakeRoomPlan.ancestors))
             var seen: Set<String> = []
             var groups: [Tier: Group] = [:]
             for tier in Tier.allCases {
@@ -207,27 +166,12 @@ nonisolated struct RoomMakeRoomPlan: Equatable, Sendable {
             return groups
         }
 
-        func plan(target: Int64, disk: RoomVolumeCapacity?, scan: RoomSpacePlanScan?,
-                  keepDependencies: Bool, mode: RoomSpacePlanMode) -> RoomMakeRoomPlan? {
-            guard let disk, let source, let device = source.device, device == disk.device,
-                  let volume = source.volumeID, !volume.isEmpty, volume == disk.volumeID,
-                  scan?.device == nil || scan?.device == device,
-                  scan?.volumeID == nil || scan?.volumeID == volume else { return nil }
-            return makePlan(target: target, disk: disk, scan: scan, keepDependencies: keepDependencies, mode: mode)
-        }
-
-        fileprivate func makePlan(target: Int64, disk: RoomVolumeCapacity?, scan: RoomSpacePlanScan?,
-                                  keepDependencies: Bool, mode: RoomSpacePlanMode) -> RoomMakeRoomPlan {
-            RoomMakeRoomPlan.pick(from: keepDependencies ? offline : standard, managed: managed, requested: target,
-                                  disk: disk, scan: scan, keepDependencies: keepDependencies, mode: mode)
+        fileprivate func plan(target: Int64, disk: RoomVolumeCapacity?, keepDependencies: Bool) -> RoomMakeRoomPlan {
+            RoomMakeRoomPlan.pick(from: keepDependencies ? offline : standard, target: max(0, target), disk: disk)
         }
     }
 
-    private static func pick(from available: [Tier: Group], managed: Set<String>, requested: Int64,
-                             disk: RoomVolumeCapacity?, scan: RoomSpacePlanScan?, keepDependencies: Bool,
-                             mode: RoomSpacePlanMode) -> Self {
-        let requestedBytes = max(0, requested)
-        let target = mode.needed(requestedBytes, free: disk?.freeBytes)
+    private static func pick(from available: [Tier: Group], target: Int64, disk: RoomVolumeCapacity?) -> Self {
         var selected: [Tier: [Candidate]] = [:]
         var remaining = target
         var surplus: Int64 = 0
@@ -268,26 +212,10 @@ nonisolated struct RoomMakeRoomPlan: Equatable, Sendable {
         let total = RoomDeveloperBuildFolders.sum(groups.map(\.bytes))
         let device = RoomCleanUpList.commonDevice(groups.flatMap(\.items).lazy.map(\.scannedDevice))
         let freeAfter = total == 0 ? disk?.freeBytes : disk?.projectedFree(gaining: total, from: device)
-        return Self(groups: groups, mode: mode, requestedBytes: requestedBytes, target: target, total: total, freeAfter: freeAfter,
-                    managedIDs: managed, scan: scan,
-                    keepDependencies: keepDependencies, disk: disk,
-                    available: RoomDeveloperBuildFolders.sum(available.values.map(\.bytes)))
+        return Self(groups: groups, target: target, total: total, freeNow: disk?.freeBytes, freeAfter: freeAfter)
     }
 
-    /// A new reading of free space is expected. A different volume, device or list requires another review.
-    func revalidated(from candidates: [Candidate], disk current: RoomVolumeCapacity?) -> Self? {
-        revalidated(against: Prepared(candidates, disk: disk), disk: current)
-    }
-
-    func revalidated(against choices: Prepared, disk current: RoomVolumeCapacity?) -> Self? {
-        guard reviewGoal?.matches(current) == true,
-              let checked = choices.plan(target: requestedBytes, disk: current, scan: scan,
-                                         keepDependencies: keepDependencies, mode: mode),
-              checked.groups == groups else { return nil }
-        return checked
-    }
-
-    /// Both lists are in descending order, with ID breaking ties. The ruler is live while dragging,
+    /// Both lists are in descending order, with ID breaking ties. This runs on the main thread,
     /// so there is a fixed bound on the combinatorial search. Large sets use a linear best swap.
     private static func closest(_ picks: [Candidate], in choices: [Candidate], surplus: inout Int64) -> [Candidate] {
         let current = picks.reduce(Int128.zero) { $0 + Int128($1.bytes) }
@@ -335,54 +263,5 @@ nonisolated struct RoomMakeRoomPlan: Equatable, Sendable {
 
     private static func ancestors(_ path: String) -> [String] {
         path.indices.dropFirst().compactMap { path[$0] == "/" ? String(path[..<$0]) : nil }
-    }
-
-    static func initialTarget(remembered: Int64, goal: Int64?, freeNow: Int64?) -> Int64 {
-        if remembered >= 0 { return min(remembered, RoomGoalRulerBridge.maximumAmountBytes) }
-        if let goal, let freeNow, goal > max(0, freeNow) { return goal - max(0, freeNow) }
-        return startingAmount
-    }
-
-    struct DotBar: Equatable, Sendable {
-        let unit: Int64
-        let count: Int
-        let filledTiers: [Tier]
-        /// The goal can fall between dots.
-        let goal: Double
-    }
-
-    func dotBar(hidden: Bool) -> DotBar? {
-        guard !hidden else { return nil }
-        // Use the scan's scale as the ruler moves; extend it if the desired amount goes beyond what it found.
-        let scale = max(Self.startingAmount, available, target)
-        let unit = max(scale / 40 + (scale % 40 == 0 ? 0 : 1),
-                       Int64(RoomKindStrip.dotUnit(totalGB: RoomGoalRulerBridge.gb(scale), targetDots: 40)
-                             * Double(RoomGoalRulerBridge.bytesPerGB)))
-        let count = Int(scale / unit) + (scale % unit == 0 ? 0 : 1)
-        var bytes: Int64 = 0
-        var filledTiers: [Tier] = []
-        for group in groups {
-            bytes = min(projectedGain, RoomDeveloperBuildFolders.sum([bytes, group.bytes]))
-            filledTiers += Array(repeating: group.tier, count: min(count, Int(bytes / unit)) - filledTiers.count)
-        }
-        return DotBar(unit: unit, count: count, filledTiers: filledTiers,
-                      goal: min(Double(count), Double(target) / Double(unit)))
-    }
-
-    var resultLine: String {
-        if alreadyEnough { return "Already enough space" }
-        return shortfall > 0 ? "\(RoomFormat.planAmount(shortfall)) short" : "\(RoomFormat.planAmount(total)) planned"
-    }
-    var spaceLine: String? {
-        guard let freeNow, let freeAfter, total > 0 else { return nil }
-        let future = RoomReviewReclaim.afterTrash(freeBytes: freeNow, gaining: freeAfter - freeNow,
-                                                  capacityBytes: freeAfter, forPlan: true)
-        return "\(RoomFormat.planFree(freeNow)) free now. \(future)"
-    }
-
-    func spokenBreakdown(hide: RoomHideState) -> String {
-        guard !hide.masksNow else { return "Sizes hidden" }
-        let picked = total > 0 && shortfall > 0 ? "\(RoomFormat.planAmount(total)) in the plan" : nil
-        return [resultLine, picked, spaceLine].compactMap { $0 }.joined(separator: ". ")
     }
 }

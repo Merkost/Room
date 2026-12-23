@@ -27,10 +27,10 @@ struct RoomFreeSpaceIntent: AppIntent {
     }
 }
 
-/// Opens Make Room, sized when asked. It only opens the plan: everything still goes through its review.
+/// Opens Clean Up, with the free space to end up with when asked. It ticks nothing: everything still goes through its review.
 struct RoomMakeRoomIntent: AppIntent {
     static let title: LocalizedStringResource = "Make Room"
-    static let description = IntentDescription("Opens a Make Room plan in Room. Nothing moves until you review it.")
+    static let description = IntentDescription("Opens Clean Up in Room. Nothing moves until you review it.")
     static let openAppWhenRun = true
 
     /// The same bounds as a `room://make-room?free=` link (`RoomURLRoute.maxFreeGigabytes`).
@@ -41,8 +41,9 @@ struct RoomMakeRoomIntent: AppIntent {
         Summary("Make room for \(\.$gigabytes) GB free")
     }
 
+    var route: RoomURLRoute { .makeRoom(freeBytes: gigabytes.map { Int64($0) * RoomGoalRulerBridge.bytesPerGB }) }
+
     @MainActor func perform() async throws -> some IntentResult {
-        let route = RoomURLRoute.makeRoom(freeBytes: gigabytes.map { Int64($0) * RoomGoalRulerBridge.bytesPerGB })
         (NSApp.delegate as? RoomApplicationDelegate)?.open(route)
         return .result()
     }

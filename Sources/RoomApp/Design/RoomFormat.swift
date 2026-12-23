@@ -72,6 +72,17 @@ nonisolated enum RoomFormat {
         return number(Double(bytes) / 1e9, decimals: 1, keepsZero: true, locale: locale) + " GB"
     }
 
+    /// Gigabytes to one decimal and without a unit, for figures that have to add up side by side ("12.4 of 36 GB").
+    static func gigabytes(_ bytes: Int64, locale: Locale = .current) -> String {
+        number(Double(max(0, bytes)) / 1e9, decimals: 1, keepsZero: false, locale: locale)
+    }
+
+    /// The same figure on its own. Sizes under 1 GB and over 1 TB read as everywhere else.
+    static func tenths(_ bytes: Int64, locale: Locale = .current) -> String {
+        guard (1_000_000_000..<1_000_000_000_000).contains(bytes) else { return gb(bytes, hero: false, locale: locale) }
+        return gigabytes(bytes, locale: locale) + " GB"
+    }
+
     /// A disk size that may be missing: nil reads "not measured".
     static func gb(_ bytes: Int64?, hero: Bool = false, partial: Bool = false, locale: Locale = .current) -> String {
         guard let bytes else { return notMeasured }

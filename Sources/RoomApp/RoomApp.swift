@@ -26,6 +26,8 @@ struct RoomApp: App {
 
     init() {
         RoomDisplayFont.register()   // Fraunces before the first frame: the welcome's titles and its one big number
+        // What the old Make room sheet remembered. The amount lives in Clean Up now, for as long as Room is open.
+        for key in ["RoomLastSpacePlanBytes", "RoomLastSpacePlanMode"] { UserDefaults.standard.removeObject(forKey: key) }
         #if ROOM_APP_STORE
         let home = RoomStoreEnvironment.userHome ?? FileManager.default.homeDirectoryForCurrentUser
         #else
@@ -129,12 +131,7 @@ struct RoomApp: App {
                     delegate.model = model
                     delegate.insights = insights
                     delegate.configureOpenEvents(showWindow: openMainWindow) { route in
-                        switch route {
-                        case .open(let destination):
-                            navigation.select(destination)
-                        case .makeRoom(let freeBytes):
-                            insights.requestedSpacePlan = freeBytes.map(RoomSpacePlanRequest.free) ?? .standard
-                        }
+                        route.follow(navigation: navigation, insights: insights)
                     }
                     insights.recordCapacityOnLaunch()
                     #if !ROOM_APP_STORE
@@ -156,8 +153,7 @@ struct RoomApp: App {
                         insights.requestedSpace = true
                         openMainWindow()
                     }, openBuild: { wanted in
-                        navigation.select(.overview)
-                        insights.requestedSpacePlan = wanted.map(RoomSpacePlanRequest.free) ?? .standard
+                        insights.requestedCleanUp = .amount(wanted)
                         openMainWindow()
                     })
                     #endif

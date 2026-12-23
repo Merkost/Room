@@ -1,24 +1,5 @@
 import SwiftUI
 
-/// A picture, and beside it the list that goes with it. The smallest window has space for both.
-struct RoomPictureAndList<Picture: View, List: View>: View {
-    var share = RoomTokens.ListPane.pictureShare
-    var most = RoomTokens.ListPane.pictureMax
-    @ViewBuilder let picture: () -> Picture
-    /// Gets its own width, so its rows can decide what fits.
-    @ViewBuilder let list: (CGFloat) -> List
-
-    var body: some View {
-        GeometryReader { area in
-            let picture = min(most, area.size.width * share)
-            HStack(alignment: .top, spacing: RoomTokens.Space.breath2) {
-                self.picture().frame(width: picture)
-                list(area.size.width - picture - RoomTokens.Space.breath2)
-            }
-        }
-    }
-}
-
 struct RoomInventoryFilter: View {
     let title: String
     @Binding var query: String

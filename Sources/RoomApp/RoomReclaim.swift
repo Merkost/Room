@@ -194,16 +194,14 @@ actor RoomReclaimCache {
     }
 
     func review(folders: [FolderTrashRequest], caches: [RoomReviewedCaches.Row],
-                scopes: [URL], snapshots: Int?, omitting excluded: Set<RoomReviewReclaim.RowID> = []) -> RoomReviewReclaim {
-        let folders = folders.enumerated().compactMap { index, request -> RoomReviewReclaim.Row? in
-            guard !excluded.contains(.folder(index)) else { return nil }
+                scopes: [URL], snapshots: Int?) -> RoomReviewReclaim {
+        let folders = folders.enumerated().map { index, request in
             let target = RoomReclaimTarget(url: request.url, expected: .init(device: request.device, inode: request.inode),
                                            expectedStamp: request.expectedStamp, bytes: request.bytes)
             return RoomReviewReclaim.Row(id: .folder(index), targets: [target])
         }
-        let checked = caches.filter { !excluded.contains(.cache($0.id)) }
-        guard checked.allSatisfy(\.isCurrent) else { return .empty }
-        let rows = checked.map { RoomReviewReclaim.Row(id: .cache($0.id), targets: $0.candidates.map(\.reclaimTarget)) }
+        guard caches.allSatisfy(\.isCurrent) else { return .empty }
+        let rows = caches.map { RoomReviewReclaim.Row(id: .cache($0.id), targets: $0.candidates.map(\.reclaimTarget)) }
         return review(folders + rows, scopes: scopes, snapshots: snapshots)
     }
 

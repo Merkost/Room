@@ -24,8 +24,53 @@ nonisolated struct RoomCleanUpSelection: Equatable, Sendable {
         count = chosen.count
         bytes = RoomDeveloperBuildFolders.sum(groups.map(\.bytes))
     }
+}
 
-    var countLabel: String { count == 1 ? "1 place" : "\(count.formatted()) places" }
+/// What fills the ring, clockwise from the top. With an amount set the whole circle is what is still needed. Without one
+/// it is whatever is ticked.
+nonisolated struct RoomCleanUpRing: Equatable, Sendable {
+    enum Kind: Equatable, Sendable { case part(RoomCleanUpItem.Part), trash }
+
+    struct Arc: Equatable, Sendable {
+        let kind: Kind
+        /// Shares of the circle.
+        let start: Double
+        let end: Double
+    }
+
+    let arcs: [Arc]
+
+    /// `waiting` is what waits in this disk's Trash.
+    init(_ selection: RoomCleanUpSelection, reading: RoomSpaceAmount.Reading?, waiting: Int64) {
+        var pieces: [(kind: Kind, bytes: Int64)]
+        let whole: Int64
+        if let reading, !reading.isEnough {
+            pieces = RoomCleanUpItem.Part.allCases.compactMap { part in reading.parts[part].map { (.part(part), $0) } }
+            pieces.append((.trash, reading.waiting))
+            whole = reading.needed
+        } else {
+            pieces = selection.groups.map { (.part($0.part), $0.bytes) }
+            if pieces.isEmpty { pieces = [(.trash, waiting)] }
+            whole = RoomCleanUpList.sum(pieces.lazy.map(\.bytes))
+        }
+        var arcs: [Arc] = []
+        var filled: Int64 = 0
+        for piece in pieces where piece.bytes > 0 && filled < whole {
+            let end = min(whole, RoomCleanUpList.sum([filled, piece.bytes]))
+            arcs.append(Arc(kind: piece.kind, start: Double(filled) / Double(whole), end: Double(end) / Double(whole)))
+            filled = end
+        }
+        self.arcs = arcs
+    }
+}
+
+private extension RoomCleanUpRing.Kind {
+    var color: Color {
+        switch self {
+        case .part(let part): part.color
+        case .trash: RoomTokens.Ink.tertiary
+        }
+    }
 }
 
 private extension RoomCleanUpItem.Part {
@@ -71,87 +116,41 @@ struct RoomCleanUpScanList: View {
     }
 }
 
-/// The same ring starts as scan progress, then shows the size of each part of the selection.
-struct RoomCleanUpSelectionView: View {
-    let selection: RoomCleanUpSelection
-    var preview = false
+/// The same ring starts as scan progress, then shows what is ticked.
+struct RoomCleanUpRingView: View {
+    let ring: RoomCleanUpRing
+    let side: CGFloat
+    let middle: RoomCleanUpPanelState.Middle
+    /// Nil when Hide is on or there is nothing to say.
+    var spoken: String?
     var progress: RoomDockProgress?
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomHide) private var hide
     @Environment(\.roomMotion) private var motion
-    @State private var open: RoomCleanUpItem.Part?
 
     var body: some View {
-        VStack(spacing: RoomTokens.Space.group) {
-            ring
-                .aspectRatio(1, contentMode: .fit)
-                .frame(maxWidth: 216, maxHeight: 216)
-            if !preview && progress == nil && selection.groups.isEmpty {
-                Text("Tick a place to add it here.")
-                    .font(RoomTokens.Typography.body)
-                    .foregroundStyle(RoomTokens.Ink.secondary)
-            } else if !preview && progress == nil {
-                VStack(spacing: RoomTokens.Space.tight) {
-                    ForEach(selection.groups) { group in
-                        Button { open = group.part } label: {
-                            HStack(spacing: RoomTokens.Space.row) {
-                                Circle().fill(group.part.color).frame(width: 8, height: 8)
-                                Text(group.part.title).font(RoomTokens.Typography.bodyStrong)
-                                Spacer(minLength: 0)
-                                RoomMaskable(RoomFormat.gb(group.bytes)).font(RoomTokens.Screen2.listValue)
-                                if !hide.masksNow {
-                                    Image(systemName: "chevron.right").font(RoomTokens.Typography.micro)
-                                        .foregroundStyle(RoomTokens.Ink.secondary)
-                                        .accessibilityHidden(true)
-                                }
-                            }
-                            .padding(.horizontal, RoomTokens.Space.row)
-                            .frame(minHeight: RoomTokens.Control.height)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(RoomHoverButtonStyle(cornerRadius: RoomTokens.Radius.row))
-                        .disabled(hide.masksNow)
-                        .accessibilityHint("Show chosen places")
-                        .popover(isPresented: Binding(get: { open == group.part && !hide.masksNow },
-                                                      set: { if !$0 { open = nil } })) {
-                            if !hide.masksNow { chosen(group) }
-                        }
-                    }
-                }
-                .lineLimit(1)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onChange(of: hide.masksNow) { if hide.masksNow { open = nil } }
-    }
-
-    private var ring: some View {
         ZStack {
             Canvas { context, size in
                 let side = min(size.width, size.height)
-                let stroke = side * 0.105
+                let stroke = side * RoomTokens.CleanUp.ringStroke
                 let radius = max(0, (side - stroke) / 2)
                 let center = CGPoint(x: size.width / 2, y: size.height / 2)
                 let circle = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
                 context.stroke(Path(ellipseIn: circle), with: .color(RoomTokens.Surface.track), lineWidth: stroke)
-                if let progress {
-                    guard let fraction = progress.fraction, fraction > 0 else { return }
+                func draw(_ start: Double, _ end: Double, _ color: Color) {
                     var arc = Path()
-                    arc.addArc(center: center, radius: radius, startAngle: .degrees(-90),
-                               endAngle: .degrees(-90 + fraction * 360), clockwise: false)
-                    context.stroke(arc, with: .color(accent.text), lineWidth: stroke)
+                    arc.addArc(center: center, radius: radius, startAngle: .degrees(start - 90), endAngle: .degrees(end - 90),
+                               clockwise: false)
+                    context.stroke(arc, with: .color(color), lineWidth: stroke)
+                }
+                if let progress {
+                    if let fraction = progress.fraction, fraction > 0 { draw(0, fraction * 360, accent.text) }
                     return
                 }
-                guard !hide.masksNow, selection.bytes > 0 else { return }
-                var start = -90.0
-                for group in selection.groups {
-                    let angle = 360 * Double(group.bytes) / Double(selection.bytes)
-                    let gap = selection.groups.count > 1 ? min(1, angle / 5) : 0
-                    var arc = Path()
-                    arc.addArc(center: center, radius: radius, startAngle: .degrees(start + gap),
-                               endAngle: .degrees(start + angle - gap), clockwise: false)
-                    context.stroke(arc, with: .color(group.part.color), lineWidth: stroke)
-                    start += angle
+                guard !hide.masksNow else { return }
+                for arc in ring.arcs {
+                    let gap = ring.arcs.count > 1 ? min(1, (arc.end - arc.start) * 360 / 5) : 0
+                    draw(arc.start * 360 + gap, arc.end * 360 - gap, arc.kind.color)
                 }
             }
             .accessibilityHidden(true)
@@ -159,25 +158,86 @@ struct RoomCleanUpSelectionView: View {
                 if let fraction = progress.fraction {
                     Text(fraction, format: .percent.precision(.fractionLength(0)).rounded(rule: .down))
                         .font(RoomTokens.Screen2.headlineCompact).monospacedDigit()
+                        .minimumScaleFactor(0.5)
                         .accessibilityLabel("Scan progress")
                         .accessibilityValue(progress.words ?? "")
                 } else {
                     ProgressView().accessibilityLabel("Scanning")
                 }
-            } else if hide.masksNow || selection.count == 0 {
-                RoomGlyphView(glyph: .caches, size: 42).foregroundStyle(RoomTokens.Ink.secondary)
-            } else {
+            } else if let words {
                 VStack(spacing: 0) {
-                    Text(selection.count.formatted()).font(RoomTokens.Screen2.headlineCompact).monospacedDigit()
+                    Text(words.figure).font(RoomTokens.CleanUp.ringFigure(in: side)).monospacedDigit()
                         .contentTransition(.numericText())
-                        .animation(motion.animation(RoomTokens.Motion.ui, fallback: nil), value: selection.count)
-                    Text(selection.count == 1 ? "place" : "places")
-                        .font(RoomTokens.Typography.bodyStrong).foregroundStyle(RoomTokens.Ink.secondary)
+                        .animation(motion.animation(RoomTokens.Motion.ui, fallback: nil), value: words.figure)
+                    Text(words.caption)
+                        .font(RoomTokens.CleanUp.ringCaption(in: side)).foregroundStyle(RoomTokens.Ink.secondary)
                 }
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .frame(maxWidth: side * RoomTokens.CleanUp.ringWords)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(selection.countLabel) chosen")
+                .accessibilityLabel(spoken ?? "")
+            } else {
+                RoomGlyphView(glyph: .caches, size: RoomTokens.CleanUp.ringMark).foregroundStyle(RoomTokens.Ink.secondary)
             }
         }
+        .frame(width: side, height: side)
+    }
+
+    private var words: (figure: String, caption: String)? {
+        switch middle {
+        case .none: nil
+        case .places(let count): (count.formatted(), count == 1 ? "place" : "places")
+        case .chosen(let bytes, let needed): (RoomFormat.gigabytes(bytes), "of \(RoomFormat.gigabytes(needed)) GB")
+        case .inTrash(let bytes): inTrash(RoomFormat.split(RoomFormat.tenths(bytes)))
+        }
+    }
+
+    private func inTrash(_ size: (value: String, unit: String)) -> (figure: String, caption: String) {
+        (size.value, "\(size.unit) in Trash")
+    }
+}
+
+/// The size of each part of the selection. A row opens the chosen places in it.
+struct RoomCleanUpLegend: View {
+    let selection: RoomCleanUpSelection
+    /// Figures that add up to the ring's own.
+    var tenths = false
+    @Environment(\.roomHide) private var hide
+    @State private var open: RoomCleanUpItem.Part?
+
+    var body: some View {
+        VStack(spacing: RoomTokens.Space.tight) {
+            ForEach(selection.groups) { group in
+                Button { open = group.part } label: {
+                    HStack(spacing: RoomTokens.Space.row) {
+                        Circle().fill(group.part.color)
+                            .frame(width: RoomTokens.CleanUp.legendDot, height: RoomTokens.CleanUp.legendDot)
+                        Text(group.part.title).font(RoomTokens.Typography.bodyStrong)
+                        Spacer(minLength: 0)
+                        RoomMaskable(tenths ? RoomCleanUpPanelState.size(group.bytes) : RoomFormat.gb(group.bytes))
+                            .font(RoomTokens.Screen2.listValue)
+                        if !hide.masksNow {
+                            Image(systemName: "chevron.right").font(RoomTokens.Typography.micro)
+                                .foregroundStyle(RoomTokens.Ink.secondary)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .padding(.horizontal, RoomTokens.Space.row)
+                    .frame(minHeight: RoomTokens.Control.height)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(RoomHoverButtonStyle(cornerRadius: RoomTokens.Radius.row))
+                .disabled(hide.masksNow)
+                .accessibilityHint("Show chosen places")
+                .popover(isPresented: Binding(get: { open == group.part && !hide.masksNow },
+                                              set: { if !$0 { open = nil } })) {
+                    if !hide.masksNow { chosen(group) }
+                }
+            }
+        }
+        .lineLimit(1)
+        .onChange(of: hide.masksNow) { if hide.masksNow { open = nil } }
     }
 
     private func chosen(_ group: RoomCleanUpSelection.Group) -> some View {
@@ -202,26 +262,22 @@ struct RoomCleanUpSelectionView: View {
     }
 }
 
+/// Before a first scan: the three kinds of things it can find.
 struct RoomCleanUpStart: View {
     let parts: [RoomPreviewRooms.Part]
     var body: some View {
-        HStack(spacing: RoomTokens.Space.breath2) {
-            VStack(alignment: .leading, spacing: RoomTokens.Space.breath1) {
-                ForEach(parts) { part in
-                    HStack(spacing: RoomTokens.Space.group) {
-                        RoomGlyphView(glyph: part.glyph, size: 32, filled: true).foregroundStyle(part.color)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(part.title).font(RoomTokens.Screen2.figure)
-                            Text(part.detail).font(RoomTokens.Typography.body).foregroundStyle(RoomTokens.Ink.secondary)
-                        }
+        VStack(alignment: .leading, spacing: RoomTokens.Space.breath1) {
+            ForEach(parts) { part in
+                HStack(spacing: RoomTokens.Space.group) {
+                    RoomGlyphView(glyph: part.glyph, size: 32, filled: true).foregroundStyle(part.color)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(part.title).font(RoomTokens.Screen2.figure)
+                        Text(part.detail).font(RoomTokens.Typography.body).foregroundStyle(RoomTokens.Ink.secondary)
                     }
-                    .accessibilityElement(children: .combine)
                 }
+                .accessibilityElement(children: .combine)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            RoomCleanUpSelectionView(selection: .init([]), preview: true)
-                .frame(maxWidth: 216, maxHeight: 216)
-                .padding(.horizontal, RoomTokens.Space.breath1)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 }

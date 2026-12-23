@@ -4,11 +4,13 @@ import Testing
 /// What each screen puts in the dock, state by state.
 @MainActor
 struct RoomDockPlanTests {
-    @Test func overviewScansThenStopsThenMakesRoom() {
-        #expect(RoomOverviewDock.make(scanning: false, couldGo: 0) == .init(main: .scan))
-        #expect(RoomOverviewDock.make(scanning: false, couldGo: 0, waiting: 9) == .init(main: .trash, rescan: true))
-        #expect(RoomOverviewDock.make(scanning: true, couldGo: 5) == .init(main: .stop))
-        #expect(RoomOverviewDock.make(scanning: false, couldGo: 5) == .init(main: .makeRoom, rescan: true))
+    @Test func overviewScansThenStopsThenGoesOnToWhatWasFound() {
+        #expect(RoomOverviewDock.make(scanning: false, couldGo: 0, ticked: 0) == .init(main: .scan))
+        #expect(RoomOverviewDock.make(scanning: false, couldGo: 0, ticked: 0, waiting: 9) == .init(main: .trash, rescan: true))
+        #expect(RoomOverviewDock.make(scanning: true, couldGo: 5, ticked: 3) == .init(main: .stop))
+        #expect(RoomOverviewDock.make(scanning: false, couldGo: 5, ticked: 3) == .init(main: .review(bytes: 3), rescan: true))
+        #expect(RoomOverviewDock.make(scanning: false, couldGo: 5, ticked: 0) == .init(main: .cleanUp, rescan: true))
+        #expect(RoomOverviewDock.make(scanning: false, couldGo: 5, ticked: 0, waiting: 9) == .init(main: .cleanUp, rescan: true))
     }
 
     @Test func cachesOfferTheFolderPickerWhenNoApprovedFolderCanBeRead() {

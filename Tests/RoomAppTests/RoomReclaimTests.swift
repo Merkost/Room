@@ -164,21 +164,20 @@ struct RoomReclaimTests {
         }
     }
 
-    @Test @MainActor func mixedReviewOnlyMeasuresCheckedRowsAndPreservesWarningIndexes() async throws {
+    @Test @MainActor func mixedReviewMeasuresNothingUnlessEveryRowIsStillThere() async throws {
         try await withFixture { root, file in
             let stamp = try #require(FolderTrashEngine.stamp(of: file))
             let missing = FolderTrashRequest(url: root.appendingPathComponent("missing"), bytes: 25,
                                              device: stamp.device, inode: 42)
             let checked = FolderTrashRequest(url: file, bytes: shared.allocated, device: stamp.device,
                                              inode: stamp.inode, expectedStamp: stamp)
-            let unavailable = RoomReviewedCaches.Row(id: "omitted", name: "Cache", url: nil, bytes: 620, candidates: [])
+            let unavailable = RoomReviewedCaches.Row(id: "gone", name: "Cache", url: nil, bytes: 620, candidates: [])
             let worker = RoomReclaimCache(diskDevice: { stamp.device }, measure: { _, _ in shared })
-            let result = await worker.review(folders: [missing, checked], caches: [unavailable], scopes: [],
-                                             snapshots: 0, omitting: [.folder(0), .cache("omitted")])
+            let result = await worker.review(folders: [checked], caches: [], scopes: [], snapshots: 0)
             #expect(result.measuredGain == shared.comesBackNow)
-            #expect(result.rowNotes[.folder(0)] == nil)
-            #expect(result.rowNotes[.folder(1)] != nil)
-            #expect(result.rowNotes[.cache("omitted")] == nil)
+            #expect(result.rowNotes[.folder(0)] != nil)
+            let withoutCache = await worker.review(folders: [checked], caches: [unavailable], scopes: [], snapshots: 0)
+            #expect(withoutCache.measuredGain == nil)
             let withMissing = await worker.review(folders: [missing, checked], caches: [], scopes: [], snapshots: 0)
             #expect(withMissing.measuredGain == nil)
         }

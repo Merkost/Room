@@ -68,6 +68,12 @@ public struct RoomLossLabel: Equatable, Sendable {
         self.proof = proof
     }
 
+    /// Known to be made or downloaded again. A guess, or no proof at all, doesn't count.
+    public var comesBack: Bool {
+        guard let proof, proof != .guess else { return false }
+        return loss == .rebuilds || loss == .downloadsAgain
+    }
+
     public var line: String { proof.map { "\(loss.title) · \($0.title)" } ?? loss.title }
 
     /// The label for what one of Room's cleanup rules would move. An installed app's own cache folder has no rule

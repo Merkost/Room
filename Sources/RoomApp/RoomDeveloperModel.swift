@@ -147,6 +147,10 @@ final class RoomDeveloperModel {
     private(set) var buildFoldersState: RoomDeveloperScanPart.State?
     /// Projects whose build folders are ticked, by project path.
     private var tickedProjects: Set<String> = []
+    /// Projects the person unticked since the last finished search.
+    private(set) var untickedByHand: Set<String> = []
+    /// Moves on with each tick by hand and each move, either of which ends Undo in Clean Up.
+    private(set) var undoRevision = 0
     var keepDependencies = false
     /// Projects whose dependencies are kept whatever the general switch says; the rest can still be cleared.
     private(set) var keptDependencyProjects: RoomProjectKeeps = []
@@ -354,6 +358,7 @@ final class RoomDeveloperModel {
     func toggleWorktree(_ id: String) {
         guard !isScanning, worktreeRows.ready.contains(where: { $0.id == id && !$0.movable.isEmpty }) else { return }
         if tickedWorktrees.remove(id) == nil { tickedWorktrees.insert(id) }
+        undoRevision += 1
     }
 
     /// The ticked folders, for the review sheet, in the list's order.
@@ -1032,6 +1037,7 @@ final class RoomDeveloperModel {
             // A stopped search suggests nothing: what it saw of each project may be too little to judge.
             self.buildFoldersState = cancelled ? .stopped : .done
             self.tickedProjects = self.suggestedProjects
+            if !cancelled { self.untickedByHand = [] }
         }
     }
 
@@ -1042,12 +1048,30 @@ final class RoomDeveloperModel {
         resourceProgress = "Measuring \(name)…"
     }
 
-    func toggleBuildFolders(_ projectID: String) {
-        guard !isScanning, let project = projectScan?.projects.first(where: { $0.id == projectID }),
-              !RoomDeveloperBuildFolders.movable(project, keepingDependencies: keepDependencies, keptProjects: keptDependencyProjects).isEmpty,
-              !RoomDeveloperBuildFolders.overlaps(project, keptPaths: buildProtections) else { return }
-        if tickedProjects.remove(projectID) == nil { tickedProjects.insert(projectID) }
+    private func canTickBuilds(_ projectID: String) -> Bool {
+        guard !isScanning, let project = projectScan?.projects.first(where: { $0.id == projectID }) else { return false }
+        return !RoomDeveloperBuildFolders.movable(project, keepingDependencies: keepDependencies,
+                                                  keptProjects: keptDependencyProjects).isEmpty
+            && !RoomDeveloperBuildFolders.overlaps(project, keptPaths: buildProtections)
     }
+
+    func toggleBuildFolders(_ projectID: String) {
+        guard canTickBuilds(projectID) else { return }
+        if tickedProjects.remove(projectID) == nil {
+            tickedProjects.insert(projectID)
+            untickedByHand.remove(projectID)
+        } else {
+            untickedByHand.insert(projectID)
+        }
+        undoRevision += 1
+    }
+
+    /// Room's own ticking and unticking, which says nothing about what the person wants.
+    func tick(_ ids: Set<String>) {
+        tickedProjects.formUnion(ids.filter(canTickBuilds))
+    }
+
+    func untick(_ ids: Set<String>) { tickedProjects.subtract(ids) }
 
     func untickBuilds(overlapping kept: RoomProtectionPath) {
         let projects = (projectScan?.projects ?? []).filter {
@@ -1086,6 +1110,7 @@ final class RoomDeveloperModel {
     func removeMoved(_ receipt: FolderTrashReceipt) {
         let moved = Set(receipt.items.filter { $0.status == .trashed }.map(\.originalPath))
         guard !moved.isEmpty else { return }
+        undoRevision += 1
         #if !ROOM_APP_STORE
         if var scan = worktreeScan {
             for index in scan.worktrees.indices {
@@ -1105,6 +1130,7 @@ final class RoomDeveloperModel {
     func debugInstall(projects: DeveloperProjectScan) {
         projectScan = projects
         tickedProjects = suggestedProjects
+        untickedByHand = []
     }
     #endif
 

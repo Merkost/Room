@@ -83,8 +83,9 @@ struct RoomCachesView: View {
     /// Receipts of what is still in Trash.
     var waiting: [RoomActivity] = []
     var sortThrough: (() -> Void)? = nil
-    var makeRoom: (() -> Void)? = nil
-    @Binding var plannedFolders: RoomPlannedFolderReview?
+    var doors = RoomCleanUpDoors()
+    /// Told of a move from a review that worked towards an amount.
+    var planMoved: (RoomSpacePlanProgress) -> Void = { _ in }
 
     @Environment(\.roomAccent) private var accent
     @Environment(\.roomMotion) private var motion
@@ -93,9 +94,17 @@ struct RoomCachesView: View {
     @State private var showsPlaces = false
     @State private var find = RoomCleanUpFindState()
     @State private var pointer = RoomCleanUpPointer()
+    @State private var cloud = RoomCloudSearch()
+    /// Whether Room could tick more, and whether Keep dependencies holds some of it back.
+    @State private var additions = (canAdd: true, held: false)
     private struct MixedReview: Identifiable {
         let folders: RoomFolderTrashModel.Review
         let caches: RoomCleanupReview.CacheSnapshot?
+        /// The scans its rows came from. A project may have been built again since an older one.
+        let scan: RoomSpacePlanScan?
+        /// Kept apart, because `scan` is nil while Developer looks again.
+        let projects: Date?
+        let goal: RoomSpacePlanGoal?
         var id: UUID { folders.id }
     }
     @State private var folderReview: MixedReview?
@@ -140,7 +149,7 @@ struct RoomCachesView: View {
             // Unreadable caches are not the whole answer once something else was found.
             measured: items.isEmpty ? model.measuredSourceCount : 0, readable: model.readableSourceCount, checked: model.scannedLocationCount, toCheck: model.scanLocationCount,
             unreadable: model.scanIssues.count, rememberedBytes: model.cachesCheckStore.check?.bytes,
-            needsFolder: needsFolderApproval, waitingBytes: waitingBytes))
+            needsFolder: needsFolderApproval, waitingBytes: waitingBytes, allComesBack: RoomCleanUpList.allComesBack(items)))
     }
 
     var body: some View {
@@ -153,36 +162,27 @@ struct RoomCachesView: View {
         let shown = items.isEmpty ? cleanUp.foundSoFar(model) : items
         let words = words(shown)
         let starts = shown.isEmpty && !model.hasReport && (model.isScanning || !model.isPartialScan)
-        let cleared = allClear && shown.isEmpty && !model.isAfterRestore && !waiting.isEmpty
         let draws = !finding && !shown.isEmpty && mode != .list && !model.isAfterRestore
-        let showsList = finding || (!draws && !shown.isEmpty && !model.isAfterRestore)
+        let question = cleanUp.addQuestion(cache: model, developer: developer, folderTrash: folderTrash, disk: disk,
+                                           keeps: sortKeeps, found: groups.flatMap(\.rows))
         RoomScreenFrame(headline: words.headline, supporting: words.supporting, supportingMasked: true,
                         note: draws ? nil : footerNote(words),
                         noteAccessory: AnyView(footerActions(shown, draws: draws, starts: starts)),
                         headlineAccessory: AnyView(headlineActions(hasItems: !items.isEmpty && !model.isAfterRestore, report: report, finding: finding)),
                         headlineLineLimit: 1,
-                        scrollsEvidence: !draws && !starts && !cleared && !showsList,
                         entersEvidence: !(model.hasReport || model.isScanning || model.isPartialScan)) {
-            if draws {
-                VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
-                    #if ROOM_APP_STORE
-                    npmBatch
-                    #endif
-                    RoomCleanUpStageView(items: shown, mode: model.isScanning ? .rooms : mode, pointer: pointer, enabled: model.canEditSelection,
-                                         left: model.isScanning ? max(0, model.scanLocationCount - model.scannedLocationCount) : nil,
-                                         toggle: { toggle($0) }, showOnMap: showOnMap, showList: { ids in
-                                             guard !model.isScanning else { return }
-                                             if let report { find.open(report, only: ids) } else { mode = .list }
-                                         })
-                }
-            } else if showsList {
-                GeometryReader { area in
-                    HStack(alignment: .top, spacing: RoomTokens.Space.breath1) {
-                        if finding {
+            GeometryReader { area in
+                HStack(alignment: .top, spacing: RoomTokens.Space.breath1) {
+                    Group {
+                        if draws {
+                            drawing(shown, report: report)
+                        } else if finding {
                             RoomCleanUpFindList(find: find, scope: .scope(model: model, items: items, groups: groups),
                                                 model: model, items: items) { matches in
                                 placesList(items, groups: groups, matches: matches)
                             }
+                        } else if starts {
+                            RoomCleanUpStart(parts: Self.preview)
                         } else {
                             ScrollView {
                                 Group {
@@ -192,34 +192,28 @@ struct RoomCachesView: View {
                                         list(items, groups: groups)
                                     }
                                 }
+                                .frame(maxWidth: .infinity, alignment: .topLeading)
                                 .padding(.horizontal, RoomTokens.Space.row)
                                 .padding(.bottom, RoomTokens.Space.group)
                             }
                             .padding(.horizontal, -RoomTokens.Space.row)
                             .roomScrollFade()
                         }
-                        if model.isScanning || items.contains(where: \.tickable) {
-                            Divider()
-                            RoomCleanUpSelectionView(selection: RoomCleanUpSelection(items), progress: scanProgress)
-                                .frame(width: min(272, max(224, area.size.width * 0.28)))
-                        }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    Divider()
+                    panel(items).frame(width: RoomTokens.CleanUp.panelWidth(in: area.size.width))
                 }
-            } else if starts {
-                RoomCleanUpStart(parts: Self.preview)
-            } else if cleared {
-                RoomPictureAndList {
-                    RoomTrashRoom(receipts: waiting, pointed: nil)
-                } list: { _ in
-                    ScrollView { list(items, groups: groups).padding(.top, -RoomTokens.Space.group).frame(maxWidth: .infinity, alignment: .topLeading) }.roomScrollFade()
-                }
-            } else {
-                list(items, groups: groups)
             }
         } action: {
             EmptyView()
         }
         .roomDock(dockMain(items), side: dockSide(items))
+        .onChange(of: question, initial: true) { _, question in
+            // While nothing can be ticked, as during a move, the last answer stands, so the panel doesn’t say “short”.
+            guard question == nil || model.canEditSelection else { return }
+            additions = question == nil ? (true, false) : askAdditions(groups.flatMap(\.rows))
+        }
         .onChange(of: report) { find.close() }
         .onDisappear { find.close() }
         .onChange(of: RoomFoundSelection.available(in: groups), initial: true) { _, available in
@@ -233,10 +227,7 @@ struct RoomCachesView: View {
             }, shared: { insights.refreshDiskCapacity() })
         }
         .sheet(item: $folderReview) { review in
-            if let folderTrash { reviewSheet(review.folders, folderTrash: folderTrash, snapshot: review.caches) }
-        }
-        .sheet(item: $plannedFolders) { plan in
-            if let folderTrash { reviewSheet(plan.folders, folderTrash: folderTrash, plan: plan) }
+            if let folderTrash { reviewSheet(review, folderTrash: folderTrash) }
         }
         .task(id: undo) {
             guard undo != nil else { return }
@@ -252,19 +243,83 @@ struct RoomCachesView: View {
                                                            isMoving: model.isWorking).includes(.exactCopies) else { return }
             Task { await chooseCopiesFolder() }
         }
+        .onChange(of: cleanUp.reviewRequested, initial: true) { _, requested in
+            // Without a button to press the request is dropped; it isn't kept for later.
+            guard requested, cleanUp.takeReviewRequest(), !coversFind, case .review = dock(items).main,
+                  let button = dockMain(items), button.enabled, !button.waiting else { return }
+            button.perform()
+        }
+    }
+
+    private func drawing(_ shown: [RoomCleanUpItem], report: UUID?) -> some View {
+        VStack(alignment: .leading, spacing: RoomTokens.Space.row) {
+            #if ROOM_APP_STORE
+            npmBatch
+            #endif
+            RoomCleanUpStageView(items: shown, mode: model.isScanning ? .rooms : mode, pointer: pointer, enabled: model.canEditSelection,
+                                 left: model.isScanning ? max(0, model.scanLocationCount - model.scannedLocationCount) : nil,
+                                 toggle: { toggle($0) }, showOnMap: showOnMap, showList: { ids in
+                                     guard !model.isScanning else { return }
+                                     if let report { find.open(report, only: ids) } else { mode = .list }
+                                 })
+        }
+    }
+
+    // MARK: The panel
+
+    private var sortKeeps: [RoomSortKeep] { RoomFolderTrashModel.isAvailable ? RoomSortStore.shared.records : [] }
+
+    private func askAdditions(_ found: [RoomFoundRow]) -> (canAdd: Bool, held: Bool) {
+        (cleanUp.canAdd(cache: model, developer: developer, folderTrash: folderTrash, disk: disk, keeps: sortKeeps, found: found),
+         cleanUp.holdsDependencies(cache: model, developer: developer, folderTrash: folderTrash, disk: disk, keeps: sortKeeps,
+                                   found: found))
+    }
+
+    private func panel(_ items: [RoomCleanUpItem]) -> some View {
+        let selection = RoomCleanUpSelection(items)
+        let inTrash = waiting.waiting(on: disk)
+        let waits = RoomCleanUpList.sum(inTrash.lazy.map(\.waitingBytes))
+        let reading = disk.flatMap { cleanUp.amount?.reading(disk: $0, items: items, waiting: waits) }
+        let state = RoomCleanUpPanelState(
+            amount: cleanUp.amount, reached: cleanUp.reached, reading: reading, disk: disk,
+            hasScan: currentScan != nil,
+            canAdd: additions.canAdd, picked: cleanUp.canUndoPick(cache: model, developer: developer), places: selection.count,
+            help: help(items, waiting: waits), dockOpensTrash: dock(items).main == .trash, hide: hide)
+        return RoomCleanUpPanel(
+            state: state, selection: selection, ring: RoomCleanUpRing(selection, reading: reading, waiting: waits),
+            amount: cleanUp.amount, capacityBytes: disk?.capacityBytes ?? 0, progress: scanProgress,
+            hint: items.contains(where: \.tickable), isPicking: cleanUp.isPicking,
+            isBusy: model.isWorking || model.isScanning,
+            keepDependencies: additions.held ? Binding { developer.keepDependencies } set: { developer.keepDependencies = $0 } : nil,
+            sharePlace: doors.share?.place, cloud: cloud,
+            act: .init(setAmount: { cleanUp.setAmount($0, disk: disk) }, pick: { Task { await doors.pick() } },
+                       undo: { cleanUp.undoPick(cache: model, developer: developer) }, help: follow,
+                       openTrash: model.openTrash,
+                       putBack: { if let one = RoomCleanUpPanelState.putBack(inTrash) { restore(one) } else { doors.history() } }))
+            .roomCloudSearch(cloud, in: state.isShort ? doors.cloudDrive : nil)
+    }
+
+    private func help(_ items: [RoomCleanUpItem], waiting: Int64) -> [RoomCleanUpPanelState.Help] {
+        RoomCleanUpPanelState.offers(bigFiles: doors.bigFiles == nil ? nil : RoomCleanUpPanelState.bigFiles(items, on: disk),
+                                     share: doors.share?.bytes ?? 0, cloud: cloud.offer != nil, waiting: waiting)
+    }
+
+    private func follow(_ help: RoomCleanUpPanelState.Help) {
+        switch help {
+        case .bigFiles: doors.bigFiles?()
+        case .share: doors.share?.open()
+        case .trash: doors.history()
+        // Its link opens its own list.
+        case .cloud: break
+        }
     }
 
     private var coversFind: Bool {
-        behindSheet || folderReview != nil || plannedFolders != nil || copyScope != nil
+        behindSheet || folderReview != nil || copyScope != nil
     }
 
     private func headlineActions(hasItems: Bool, report: UUID?, finding: Bool) -> some View {
         HStack(spacing: RoomTokens.Space.row) {
-            if let makeRoom {
-                Button(RoomCommandBar.Action.makeRoom.title, action: makeRoom)
-                    .roomDropdown(chevron: false)
-                    .accessibilityIdentifier("RoomCleanUpMakeRoom")
-            }
             if let sortThrough {
                 Button(RoomCommandBar.Action.sortThrough.title, action: sortThrough)
                     .roomDropdown(chevron: false)
@@ -436,39 +491,35 @@ struct RoomCachesView: View {
         if !insights.showOnDiskMap(url, inside: inside) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
     }
 
+    private var currentScan: RoomSpacePlanScan? {
+        .current(cache: model, developer: developer, folderTrash: folderTrash, disk: disk)
+    }
+
     /// Caches alone keep their own review, where single items can be unticked. Anything else joins one review.
     private func reviewChosen() {
         if let folderTrash {
             let found = model.foundGroups(folderTrash).flatMap(\.rows)
             if let chosen = cleanUp.folderSelection(cache: model, developer: developer, found: found).review(using: folderTrash) {
-                folderReview = MixedReview(folders: chosen, caches: model.cacheReviewSnapshot)
+                folderReview = MixedReview(folders: chosen, caches: model.cacheReviewSnapshot, scan: currentScan,
+                                           projects: developer.projectScan?.scannedAt, goal: cleanUp.reviewGoal(on: disk))
                 return
             }
         }
         review()
     }
 
-    private func reviewSheet(_ review: RoomFolderTrashModel.Review, folderTrash: RoomFolderTrashModel,
-                             snapshot: RoomCleanupReview.CacheSnapshot? = nil,
-                             plan: RoomPlannedFolderReview? = nil) -> some View {
-        let rows = plan?.caches?.reclaimRows(in: model) ?? snapshot?.reclaimRows(in: model) ?? []
-        let ids = plan?.caches?.entryIDs ?? Set(rows.flatMap(\.entryIDs))
-        let scanIsCurrent = { plan?.scanIsCurrent ?? true }
-        let cachesAreCurrent = { (chosen: Set<UUID>) in
-            guard !chosen.isEmpty, chosen.isSubset(of: ids) else { return false }
-            if let snapshot { return model.isCurrentCleanupReview(snapshot) }
-            guard let caches = plan?.caches else { return false }
-            return model.isCurrentSpacePlanReview(caches, entryIDs: chosen)
-        }
-        return RoomFolderReviewSheet(review: review, model: folderTrash,
+    private func reviewSheet(_ review: MixedReview, folderTrash: RoomFolderTrashModel) -> some View {
+        let rows = review.caches?.reclaimRows(in: model) ?? []
+        let ids = Set(rows.flatMap(\.entryIDs))
+        return RoomFolderReviewSheet(review: review.folders, model: folderTrash,
                                      caches: rows.isEmpty ? nil : RoomReviewedCaches(rows: rows) { chosen in
             await model.cleanSelected(reviewedIDs: chosen, showsAlert: false) {
-                scanIsCurrent() && cachesAreCurrent(chosen) && !RoomHideControl.shared.state.masksNow
+                guard let snapshot = review.caches, !chosen.isEmpty, chosen.isSubset(of: ids) else { return false }
+                return model.isCurrentCleanupReview(snapshot) && !RoomHideControl.shared.state.masksNow
             }
-        }, scanIsCurrent: scanIsCurrent, planGoal: plan?.goal, adjustPlan: plan?.adjust, selectionChanged: { key, excluded in
-            plan?.update(key, omitting: excluded, cache: model, developer: developer)
-        }, stillAllowed: { requests in
-            if let plan, !(await plan.scan.isOnCurrentDisk()) { return false }
+        }, scanIsCurrent: {
+            currentScan == review.scan && developer.projectScan?.scannedAt == review.projects
+        }, goal: review.goal, stillAllowed: { requests in
             let found = requests.filter { request in
                 switch request.offer {
                 case .installer, .folder: true
@@ -481,14 +532,9 @@ struct RoomCachesView: View {
             }
             return !Task.isCancelled && cleanUp.stillLists(requests, cache: model)
         }) { receipt, caches in
-            if let plan {
-                var ids = Set<UUID>()
-                if let receipt, receipt.movedCount > 0 { ids.insert(receipt.id) }
-                if let caches, caches.trashedCount > 0 { ids.insert(caches.id) }
-                if !ids.isEmpty { plan.moved?(ids) }
-            }
+            if let progress = RoomSpacePlanProgress(goal: review.goal, folders: receipt, caches: caches) { planMoved(progress) }
             guard let receipt, receipt.movedCount > 0 else { return }
-            if plan == nil { model.found.clear() } else { model.found.removeMoved(receipt) }
+            model.found.clear()
             developer.removeMoved(receipt)
             cleanUp.removeMoved(receipt)
             moved(receipt, caches.flatMap { $0.trashedCount > 0 ? $0.id : nil })
@@ -543,11 +589,12 @@ struct RoomCachesView: View {
                                   symbol: "folder.badge.plus", enabled: model.canScan, identifier: "RoomCachesCheck",
                                   perform: chooseFolder)
         case .review(let bytes):
-            return RoomDockAction(title: bytes > 0 ? "Review" : "Choose what goes",
-                                  figure: bytes > 0 && !hidden ? format(bytes) : nil,
-                                  enabled: model.canEditSelection && folderTrash?.isMoving != true,
-                                  waiting: bytes <= 0, hint: bytes > 0 ? "Nothing moves before you confirm." : nil,
-                                  identifier: "RoomCachesReview", perform: reviewChosen)
+            let enabled = model.canEditSelection && folderTrash?.isMoving != true
+            guard bytes > 0 else {
+                return RoomDockAction(title: "Choose what goes", enabled: enabled, waiting: true,
+                                      identifier: "RoomCachesReview", perform: reviewChosen)
+            }
+            return .review(bytes, hidden: hidden, enabled: enabled, identifier: "RoomCachesReview", perform: reviewChosen)
         case .trash:
             return .trash(model.openTrash)
         case .none:
@@ -692,12 +739,6 @@ struct RoomCachesView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .transition(.opacity)
-    }
-
-    private func format(_ bytes: Int64) -> String { format(bytes, hero: false) }
-
-    private func format(_ bytes: Int64, hero: Bool) -> String {
-        RoomCachesVisibility.figure(RoomFormat.gb(bytes, hero: hero), hidden: hidden)
     }
 
     private func neverSuggest(_ source: RoomSource) {

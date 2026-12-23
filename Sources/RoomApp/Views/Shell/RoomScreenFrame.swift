@@ -37,7 +37,6 @@ struct RoomScreenFrame<Evidence: View, Action: View>: View {
     var headlineLineLimit = 2
     /// A shorter header leaves the working area to the map, inventory or live chart.
     var compactHeader = false
-    var scrollsEvidence = false
     /// False when the evidence staggers its own rows in (`roomEnter(2 + index)`).
     var entersEvidence = true
     @ViewBuilder var evidence: () -> Evidence
@@ -71,16 +70,8 @@ struct RoomScreenFrame<Evidence: View, Action: View>: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .roomEnter(1)
             }
-            Group {
-                if scrollsEvidence {
-                    ScrollView { evidence().frame(maxWidth: .infinity, alignment: .topLeading) }
-                        .scrollIndicators(.automatic)
-                        .roomScrollFade()
-                } else {
-                    // The evidence takes all the height left, so one that can grow (the floor plan) fills the screen.
-                    evidence().frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                }
-            }
+            // The evidence takes all the height left, so one that can grow (the floor plan) fills the screen.
+            evidence().frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .modifier(RoomEnterIf(enabled: entersEvidence, index: 2))
             .padding(.top, compactHeader ? RoomTokens.Space.group : RoomTokens.Screen2.evidenceGap)
             HStack(alignment: .center, spacing: RoomTokens.Space.group) {

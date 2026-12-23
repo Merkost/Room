@@ -21,6 +21,13 @@ struct RoomDockAction: Equatable {
     var progress: RoomDockProgress? = nil
     var perform: () -> Void
 
+    /// Opens the review of everything ticked. Overview and Clean Up show the same button.
+    static func review(_ bytes: Int64, hidden: Bool, enabled: Bool, identifier: String,
+                       perform: @escaping () -> Void) -> RoomDockAction {
+        RoomDockAction(title: "Review", figure: hidden ? nil : RoomFormat.gb(bytes), enabled: enabled,
+                       hint: "Nothing moves before you confirm.", identifier: identifier, perform: perform)
+    }
+
     /// The last step to the space: Room never empties Trash itself.
     static func trash(_ perform: @escaping () -> Void) -> RoomDockAction {
         RoomDockAction(title: "Open Trash", symbol: "trash",

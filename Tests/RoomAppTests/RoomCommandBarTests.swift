@@ -30,14 +30,27 @@ struct RoomCommandBarTests {
         let titles = bar.results(in: items).map(\.title)
         #expect(titles.first == "Developer")
         #expect(titles.count <= RoomCommandBar.maxResults)
-        bar.type("make")
-        #expect(bar.results(in: items).map(\.title) == ["Make room"])
-        #expect(bar.results(in: items).first?.target == .action(.makeRoom))
         bar.type("HIDE")
         #expect(bar.results(in: items).map(\.target) == [.action(.hideSizes)], "case does not matter")
         bar.type("zzz")
         #expect(bar.results(in: items).isEmpty)
         #expect(bar.chosen(in: []) == nil)
+    }
+
+    @Test func makeRoomInGoToFindsCleanUp() {
+        var bar = RoomCommandBar()
+        for words in ["make room", "Make Room", "make", "room"] {
+            bar.type(words)
+            #expect(bar.results(in: items).map(\.target) == [.place(.clean)], "\(words)")
+            #expect(bar.results(in: items).map(\.title) == ["Clean Up"], "it shows the place's own name")
+        }
+        bar.type("m")
+        let titles = bar.results(in: items).map(\.title)
+        #expect(titles.first == "Disk Map" && titles.last == "Clean Up", "a title comes before a word that isn't shown")
+        bar.type("clean")
+        #expect(bar.results(in: items).map(\.title) == ["Clean Up"], "once, however it was found")
+        bar.type("make rooms")
+        #expect(bar.results(in: items).isEmpty)
     }
 
     @Test func goToUsesTheNamesOfTheScreenActions() {
@@ -80,7 +93,6 @@ struct RoomCommandBarTests {
         }
 
         var state = RoomCommandBar.Availability(canChooseFolder: false)
-        #expect(titles(state).contains("Make room"), "Make room can offer a first scan")
         #expect(!titles(state).contains("Share a picture"))
         #expect(!titles(state).contains("Choose a folder to scan…"))
         #expect(!titles(state).contains("Apps you haven't opened"))
@@ -99,14 +111,14 @@ struct RoomCommandBarTests {
         #expect(!titles(state).contains("Share a picture"), "peeking does not expose the share action")
         state.hide = .off
         state.overviewScanVisible = true
-        #expect(titles(state).isDisjoint(with: ["Make room", "Sort through", "Share a picture"]))
+        #expect(titles(state).isDisjoint(with: ["Sort through", "Share a picture"]))
         state.overviewScanVisible = false
         state.cleanUpScanning = true
-        #expect(titles(state).isDisjoint(with: ["Make room", "Sort through", "Apps you haven't opened"]))
+        #expect(titles(state).isDisjoint(with: ["Sort through", "Apps you haven't opened"]))
         #expect(titles(state).contains("Share a picture"), "an individual Clean Up scan leaves Overview available")
 
         state.canOpenFlows = false
-        #expect(titles(state).isDisjoint(with: ["Make room", "Sort through", "Share a picture",
+        #expect(titles(state).isDisjoint(with: ["Sort through", "Share a picture",
                                                "Choose a folder to scan…", "Apps you haven't opened"]))
     }
 

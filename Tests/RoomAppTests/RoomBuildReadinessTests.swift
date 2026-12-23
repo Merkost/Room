@@ -151,41 +151,4 @@ struct RoomBuildReadinessTests {
         #expect(defaults.dictionary(forKey: RoomGrowthScheduler.buildAlertsKey) == nil)
     }
     #endif
-
-    @Test func makeRoomResumesWithTheExactOriginalGoalAndRemeasuresTheGap() throws {
-        func disk(_ free: Int64, volume: String = "home", device: UInt64 = 2) throws -> RoomVolumeCapacity {
-            try #require(RoomVolumeCapacity(capacityBytes: 500 * gb, freeBytes: free, volumeID: volume, device: device))
-        }
-        let start = try disk(12 * gb)
-        let goal = try #require(RoomSpacePlanGoal(disk: start, mode: .additional, requestedBytes: 3 * gb,
-                                                  keepDependencies: true))
-        let request = RoomSpacePlanRequest.resume(goal)
-        #expect(request.previousGoal?.keepDependencies == true)
-        for available in [12 * gb, 12 * gb + 400_000_000, 15 * gb, 16 * gb] {
-            let current = try disk(available)
-            let opening = try #require(request.opening(on: current, remembered: 32 * gb, mode: .additional, goal: nil))
-            #expect(opening.mode == .freeSpace)
-            #expect(opening.amount == 15 * gb)
-            #expect(opening.mode.needed(opening.amount, free: available) == max(0, 15 * gb - available))
-        }
-        let other = try disk(12 * gb, volume: "away")
-        let remounted = try disk(12 * gb, device: 3)
-        for changed in [nil, other, remounted] {
-            #expect(request.opening(on: changed, remembered: 0, mode: .additional, goal: nil) == nil)
-        }
-    }
-
-    @Test func alreadySatisfiedRequestsShowDoneAndLargeGoalsKeepTheirSize() throws {
-        let disk = try #require(RoomVolumeCapacity(capacityBytes: 900 * gb, freeBytes: 12 * gb, volumeID: "home", device: 2))
-        for amount in [gb, 12 * gb, 30 * gb, 600 * gb] {
-            let request = RoomSpacePlanRequest.free(amount)
-            let opening = try #require(request.opening(on: disk, remembered: 7 * gb, mode: .additional, goal: nil))
-            #expect(opening.amount == amount && opening.mode == .freeSpace)
-            let plan = RoomMakeRoomPlan.plan(from: [], target: opening.amount, disk: disk, mode: opening.mode)
-            let action = RoomMakeRoomSheet.Status.needsScan(chooseFolder: false).action(for: plan)
-            #expect(action == (amount <= disk.freeBytes ? .done : .scan(chooseFolder: false)))
-        }
-        let normal = RoomSpacePlanRequest.standard.opening(on: disk, remembered: 7 * gb, mode: .additional, goal: nil)
-        #expect(normal == .init(amount: 7 * gb, mode: .additional))
-    }
 }
