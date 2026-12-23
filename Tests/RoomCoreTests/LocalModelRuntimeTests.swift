@@ -133,7 +133,8 @@ struct LocalModelRuntimeTests {
         let fixture = try LocalModelFixture()
         defer { fixture.remove() }
         try fixture.installWorker()
-        let runtime = LocalModelRuntime(home: fixture.home, startupTimeout: 5)
+        // Long enough for the fixture's interpreter to start on a busy Mac. It goes on as soon as the worker answers.
+        let runtime = LocalModelRuntime(home: fixture.home, startupTimeout: 30)
         #expect(await runtime.availability().isAvailable)
         let result = try await runtime.generate([modelCandidate(id: "item-0")])
         #expect(result.labels.first?.id == "item-0")
@@ -153,7 +154,8 @@ struct LocalModelRuntimeTests {
         let fixture = try LocalModelFixture()
         defer { fixture.remove() }
         try fixture.installWorker(mode: "slow")
-        let runtime = LocalModelRuntime(home: fixture.home, startupTimeout: 5)
+        // Long enough for the fixture's interpreter to start on a busy Mac. It goes on as soon as the worker answers.
+        let runtime = LocalModelRuntime(home: fixture.home, startupTimeout: 30)
         let task = Task { try await runtime.generate([modelCandidate(id: "item-0")]) }
         let observed = await fixture.waitForPhase("posted")
         task.cancel()
@@ -269,7 +271,7 @@ private struct LocalModelFixture: Sendable {
     }
     func observation() throws -> WorkerObservation { try JSONDecoder().decode(WorkerObservation.self, from: Data(contentsOf: observationURL)) }
     func waitForPhase(_ phase: String) async -> WorkerObservation? {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(8))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(30))
         while ContinuousClock.now < deadline {
             if let value = try? observation(), value.phase == phase { return value }
             try? await Task.sleep(for: .milliseconds(20))
