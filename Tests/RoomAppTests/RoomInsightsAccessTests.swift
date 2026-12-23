@@ -197,9 +197,10 @@ struct RoomOnboardingMapHomeTests {
             #expect(await RoomTestWait.until { !insights.isChoosingDiskFolder })
             #expect(picks.count == (everything ? 0 : 1))
             #expect(everything || picks.title == "Select your home folder")
-            // A small made-up home can finish before this looks, so a finished map counts as started too.
+            // A small made-up home can finish before this looks, so a finished map counts as started too. It counts while
+            // it's still being saved as well, when the scan goes on and the mapping has ended.
             #expect(insights.isScanningDisk || insights.diskReport != nil)
-            #expect(!insights.isScanningDisk || insights.isMappingHome)
+            #expect(!insights.isScanningDisk || insights.isMappingHome || insights.diskReport != nil)
             #expect(insights.requestedDestination == nil)
             insights.cancelDiskScan()
             #expect(await RoomTestWait.until(timeout: .seconds(10)) { !insights.isScanningDisk })
