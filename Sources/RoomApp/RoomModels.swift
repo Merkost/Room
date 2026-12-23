@@ -101,9 +101,10 @@ struct RoomCacheRow: Identifiable, Sendable, Equatable {
         }
     }
 
-    /// The engine's first sentence: "Xcode is running".
+    /// The engine's first sentence: "Xcode is running", "Gradle 9.6.1 is running".
     static func inUseNote(_ reason: String) -> String {
-        String(reason.prefix { $0 != "." })
+        let sentence = reason.range(of: ". ").map { reason[..<$0.lowerBound] } ?? reason[...]
+        return String(sentence.hasSuffix(".") ? sentence.dropLast() : sentence)
     }
 }
 

@@ -18,6 +18,7 @@ public actor CacheEngine {
     }
     private let activityDirectory: URL
     private let processProvider: @Sendable () throws -> [String]
+    private let openFilesProvider: @Sendable (Set<String>) throws -> [[String]]
     private let trashProvider: @Sendable (URL) throws -> URL
     private let fixtureTrashDirectory: URL?
     private let trashHomeDirectory: URL?
@@ -40,6 +41,7 @@ public actor CacheEngine {
         self.activityDirectory = activityDirectory ?? configuration.homeDirectory
             .appendingPathComponent("Library/Application Support/Room/Activity", isDirectory: true)
         self.processProvider = { try Self.liveProcessNames() }
+        self.openFilesProvider = { try Self.liveOpenFiles($0) }
         self.trashProvider = { try Self.systemTrash($0) }
         self.fixtureTrashDirectory = nil
         self.trashHomeDirectory = nil
@@ -57,6 +59,7 @@ public actor CacheEngine {
         self.activityDirectory = activityDirectory ?? FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/Room/Activity", isDirectory: true)
         self.processProvider = processProvider ?? { try Self.liveProcessNames() }
+        self.openFilesProvider = { try Self.liveOpenFiles($0) }
         self.trashProvider = { try Self.systemTrash($0) }
         self.fixtureTrashDirectory = nil
         self.trashHomeDirectory = trashHomeDirectory?.roomLexicallyNormalized
@@ -69,6 +72,7 @@ public actor CacheEngine {
     // Tests may substitute only their own isolated Trash folder and process listing.
     init(configuration: CacheConfiguration, activityDirectory: URL,
          processProvider: @escaping @Sendable () throws -> [String],
+         openFilesProvider: @escaping @Sendable (Set<String>) throws -> [[String]] = { _ in [] },
          fixtureTrashDirectory: URL? = nil,
          protectedMeasurementNodeLimit: Int = 25_000,
          protectedMeasurementTimeLimit: TimeInterval = 1,
@@ -79,6 +83,7 @@ public actor CacheEngine {
         self.configurationProvider = nil
         self.activityDirectory = activityDirectory
         self.processProvider = processProvider
+        self.openFilesProvider = openFilesProvider
         self.trashProvider = trashProvider ?? { try Self.systemTrash($0) }
         self.fixtureTrashDirectory = fixtureTrashDirectory
         self.trashHomeDirectory = nil
@@ -107,8 +112,7 @@ public actor CacheEngine {
         var issues: [ScanIssue] = configuration.inspectionIssues
         var pendingCandidates: [UUID: Candidate] = [:]
         let contentBudget = NPMContentBudget(npmContentLimits)
-        let processes = configuration.roots.contains(where: { !$0.guardedProcesses.isEmpty })
-            ? Result { try ProcessSnapshot(processProvider()) } : .success(ProcessSnapshot([]))
+        let running = Result { try observe(configuration.roots) }
         var seenRootIDs: Set<String> = []
         let totalRoots = configuration.roots.count + configuration.protectedLocations.count
         var completedRoots = 0
@@ -189,10 +193,11 @@ public actor CacheEngine {
                     guard rootStat.isDirectory else { throw EngineError.message("Expected a cache folder. This location was skipped.") }
                     children = [root.url]
                 }
-                // The process list is fixed for this scan. Its match is the same for every child.
-                // Singleton locks are still checked live, including during partitioning.
-                let owner = processes.map { $0.owner(of: root) }
+                // The process list is fixed for this scan. Its match is the same for every child, except in a cache kept
+                // per tool version. Singleton locks are still checked live, including during partitioning.
+                let sharedOwner = root.toolVersions == nil ? Self.owner(of: root, item: root.url, in: running) : nil
                 for child in children {
+                    let owner = sharedOwner ?? Self.owner(of: root, item: child, in: running)
                     if Task.isCancelled || activeScan != scanID { partial = true; break }
                     if boundedMeasurement && (remainingNodes <= 0 || Date() >= measurementDeadline) { partial = true; break }
                     if inspectionOnly && (Self.isExcluded(child, exclusions: root.excludedURLs) ||
@@ -282,7 +287,7 @@ public actor CacheEngine {
             } catch is CancellationError { break }
             catch { issues.append(ScanIssue(url: location.url, message: error.localizedDescription)) }
         }
-        if case .failure(let error) = processes, configuration.roots.contains(where: { !$0.guardedProcesses.isEmpty }) {
+        if case .failure(let error) = running, configuration.roots.contains(where: { !$0.guardedProcesses.isEmpty }) {
             issues.append(ScanIssue(url: URL(fileURLWithPath: "/bin/ps"),
                 message: "Running tools could not be checked. Guarded caches stay unavailable. \(error.localizedDescription)"))
         }
@@ -364,17 +369,18 @@ public actor CacheEngine {
     /// Report candidates whose owning app or tool is now active, using the same guard as the move.
     package func heldSpacePlanEntries(_ ids: Set<UUID>) -> Set<UUID> {
         guard !Task.isCancelled else { return ids }
-        let guarded = ids.compactMap { id -> (UUID, CacheRoot)? in
-            guard let root = candidates[id]?.root, !root.guardedProcesses.isEmpty else { return nil }
-            return (id, root)
-        }
+        let guarded = ids.compactMap { id in candidates[id].flatMap { $0.root.guardedProcesses.isEmpty ? nil : (id: id, item: $0) } }
         guard !guarded.isEmpty else { return [] }
-        let processes = Result { try ProcessSnapshot(processProvider()) }
-        let roots = Dictionary(guarded.map { ($0.1.id, $0.1) }, uniquingKeysWith: { first, _ in first })
-        let held = Set(roots.values.filter { root in
-            isBlockedByOwner(root, owner: processes.map { $0.owner(of: root) })
+        let running = Result { try observe(guarded.map(\.item.root)) }
+        // One answer covers a whole cache, except where every tool version has its own.
+        var answers: [String: Bool] = [:]
+        return Set(guarded.filter { _, item in
+            let place = item.root.id + "/" + (Self.toolVersion(of: item.entry.url, in: item.root) ?? "")
+            if let known = answers[place] { return known }
+            let held = isBlockedByOwner(item.root, owner: Self.owner(of: item.root, item: item.entry.url, in: running))
+            answers[place] = held
+            return held
         }.map(\.id))
-        return Set(guarded.filter { held.contains($0.1.id) }.map(\.0))
     }
 
     /// `includingRecent` names the recently used items the person ticked by hand. Any other item
@@ -429,7 +435,7 @@ public actor CacheEngine {
                 try validate(candidate, contentBudget: contentBudget, verifyContent: false,
                              allowingRecent: includingRecent.contains(id))
                 // Re-check live tools after walking the tree, immediately before the move.
-                try requireInactive(candidate.root)
+                try requireInactive(candidate.root, item: candidate.entry.url)
                 try Self.validateAncestors(candidate.entry.url)
                 guard try Self.metadata(candidate.entry.url).identity == candidate.snapshot.identity,
                       Self.sameObject(try Self.metadata(candidate.entry.url.deletingLastPathComponent()).identity, candidate.parentIdentity) else {
@@ -438,7 +444,7 @@ public actor CacheEngine {
                 if candidate.root.contentValidation != nil {
                     try NPMContentPolicy.verify(source: candidate.entry.url, originalURL: candidate.entry.url,
                         root: candidate.root, identity: candidate.snapshot.identity, budget: contentBudget)
-                    try requireInactive(candidate.root)
+                    try requireInactive(candidate.root, item: candidate.entry.url)
                     guard try Self.metadata(candidate.entry.url).identity == candidate.snapshot.identity,
                           Self.sameObject(try Self.metadata(candidate.entry.url.deletingLastPathComponent()).identity, candidate.parentIdentity) else {
                         throw EngineError.move(.changed, "The npm object or its parent changed after verification. Nothing moved.")
@@ -681,7 +687,7 @@ public actor CacheEngine {
                       Self.sameObject(identity, item.originalIdentity) else {
                     throw EngineError.restore(.changed, "The item in Trash changed or is unavailable. Restore it manually in Finder.")
                 }
-                try requireInactive(root)
+                try requireInactive(root, item: item.originalURL)
                 if root.contentValidation != nil {
                     try NPMContentPolicy.verify(source: trashURL, originalURL: item.originalURL,
                         root: root, identity: current.identity, budget: contentBudget, exactTrashItem: true)
@@ -737,7 +743,7 @@ public actor CacheEngine {
     }
 
     private func eligibility(for root: CacheRoot, url: URL, snapshot: TreeSnapshot, now: Date,
-                             owner: Result<String?, any Error>) -> Eligibility {
+                             owner: Result<Owner?, any Error>) -> Eligibility {
         if case .inspectOnly(let reason) = root.cleanupPolicy { return .blocked(reason) }
         if intersectsProtected(url) { return .blocked("Contains protected user work or installed resources. Inspect only.") }
         if root.contentValidation != nil,
@@ -780,9 +786,9 @@ public actor CacheEngine {
                 #else
                 return .inUse("Running tools could not be checked. Try scanning again.")
                 #endif
-            case .success(let name):
-                if let process = Self.activeProcess(for: root, matching: name) {
-                    return .inUse("\(process) is running. Quit it and scan again.")
+            case .success(let found):
+                if let owner = Self.activeOwner(of: root, matching: found) {
+                    return .inUse("\(owner.name) is running. \(owner.release)")
                 }
             }
         }
@@ -796,11 +802,11 @@ public actor CacheEngine {
             url.path == location.url.path || url.path.hasPrefix(location.url.path + "/") || location.url.path.hasPrefix(url.path + "/")
         }
     }
-    private func isBlockedByOwner(_ root: CacheRoot, owner: Result<String?, any Error>) -> Bool {
+    private func isBlockedByOwner(_ root: CacheRoot, owner: Result<Owner?, any Error>) -> Bool {
         guard !root.guardedProcesses.isEmpty else { return false }
         switch owner {
         case .failure: return true
-        case .success(let name): return Self.activeProcess(for: root, matching: name) != nil
+        case .success(let found): return Self.activeOwner(of: root, matching: found) != nil
         }
     }
 
@@ -834,7 +840,7 @@ public actor CacheEngine {
         guard allowingRecent && ownerCanBeChecked || Date().timeIntervalSince(current.latestModification) >= minimumAge else {
             throw EngineError.move(.changed, "The item was recently modified. It will stay in place.")
         }
-        try requireInactive(candidate.root)
+        try requireInactive(candidate.root, item: candidate.entry.url)
         if verifyContent, candidate.root.contentValidation != nil {
             try NPMContentPolicy.verify(source: candidate.entry.url, originalURL: candidate.entry.url,
                 root: candidate.root, identity: candidate.snapshot.identity,
@@ -851,10 +857,10 @@ public actor CacheEngine {
         return current.matches(identity: identity, fingerprint: fingerprint)
     }
 
-    private func requireInactive(_ root: CacheRoot) throws {
+    private func requireInactive(_ root: CacheRoot, item: URL) throws {
         guard !root.guardedProcesses.isEmpty else { return }
-        let owner: String?
-        do { owner = try ProcessSnapshot(processProvider()).owner(of: root) }
+        let found: Owner?
+        do { found = try observe([root]).owner(of: root, item: item) }
         catch {
             #if ROOM_APP_STORE
             throw EngineError.message("Background-tool activity is unavailable in the App Store sandbox. This cache stays held; review it with its owning app.")
@@ -862,14 +868,58 @@ public actor CacheEngine {
             throw EngineError.message("Running tools could not be checked. Nothing moved.")
             #endif
         }
-        if let name = Self.activeProcess(for: root, matching: owner) {
-            throw EngineError.move(.inUse, "\(name) started running. Quit it and scan again.")
+        if let owner = Self.activeOwner(of: root, matching: found) {
+            throw EngineError.move(.inUse, "\(owner.name) started running. \(owner.release)")
         }
     }
 
-    private static func activeProcess(for root: CacheRoot, matching name: String?) -> String? {
-        if let lock = root.runningLock, lockIsHeld(lock) { return root.title }
-        return name
+    private static func activeOwner(of root: CacheRoot, matching found: Owner?) -> Owner? {
+        if let lock = root.runningLock, lockIsHeld(lock) { return Owner(name: root.title) }
+        return found
+    }
+
+    /// What holds a cache in place, and what lets go of it.
+    private struct Owner {
+        let name: String
+        var release = "Quit it and scan again."
+    }
+
+    /// Looks once at what is running. Open files are only asked for when a cache is kept per tool version.
+    private func observe(_ roots: [CacheRoot]) throws -> Running {
+        guard roots.contains(where: { !$0.guardedProcesses.isEmpty }) else { return Running(processes: ProcessSnapshot([]), openFiles: .success([])) }
+        let processes = ProcessSnapshot(try processProvider())
+        let names = roots.reduce(into: Set<String>()) { $0.formUnion($1.toolVersions?.processNames ?? []) }
+        return Running(processes: processes, openFiles: names.isEmpty ? .success([]) : Result { try openFilesProvider(names) })
+    }
+
+    /// The tool version whose folder an item is, or is in.
+    private static func toolVersion(of item: URL, in root: CacheRoot) -> String? {
+        let inside = root.url.path + "/"
+        guard let tool = root.toolVersions, item.path.hasPrefix(inside),
+              let folder = item.path.dropFirst(inside.count).split(separator: "/").first else { return nil }
+        return tool.version(ofFolder: String(folder))
+    }
+
+    private static func owner(of root: CacheRoot, item: URL, in running: Result<Running, any Error>) -> Result<Owner?, any Error> {
+        running.flatMap { running in Result { try running.owner(of: root, item: item) } }
+    }
+
+    private struct Running {
+        let processes: ProcessSnapshot
+        let openFiles: Result<[[String]], any Error>
+
+        func owner(of root: CacheRoot, item: URL) throws -> Owner? {
+            guard !root.guardedProcesses.isEmpty else { return nil }
+            guard let tool = root.toolVersions, let version = CacheEngine.toolVersion(of: item, in: root) else {
+                return processes.owner(named: root.guardedProcesses, inside: root.url.path).map { Owner(name: $0) }
+            }
+            // The tool's own processes answer for themselves below, even when an editor's Java runs them.
+            if let name = processes.owner(named: tool.readers, inside: root.url.path + "/" + version, except: tool.processNames) { return Owner(name: name) }
+            switch tool.use(cache: root.url, openFiles: try openFiles.get()) {
+            case .everyVersion: return Owner(name: tool.title, release: tool.release)
+            case .versions(let versions): return versions.contains(version) ? Owner(name: tool.title + " " + version, release: tool.release) : nil
+            }
+        }
     }
 
     /// Parse a command once per observation. A process path is just a string here.
@@ -884,17 +934,16 @@ public actor CacheEngine {
             }
         }
 
-        func owner(of root: CacheRoot) -> String? {
-            guard !root.guardedProcesses.isEmpty else { return nil }
-            let path = root.url.path
+        func owner(named names: [String], inside path: String, except skipped: Set<String> = []) -> String? {
             let prefix = path == "/" ? "/" : path + "/"
             if commands.contains(where: { $0.original.hasPrefix("/") && $0.original.hasPrefix(prefix) }) {
                 return "A cached tool"
             }
-            for name in root.guardedProcesses {
+            for name in names {
                 let bundle = "/\(name).app/"
                 let folder = "/\(name)/"
                 if commands.contains(where: { command in
+                    if skipped.contains(command.base) { return false }
                     if command.lower.contains(bundle) || command.lower.contains(folder) ||
                         (name == "studio" && command.lower.contains("android studio.app")) { return true }
                     guard command.base.hasPrefix(name) else { return false }
@@ -1415,6 +1464,14 @@ extension CacheEngine {
         // A registered extension may have an unrelated executable name.
         let commands = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
         return commands + NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
+        #endif
+    }
+
+    private static func liveOpenFiles(_ processNames: Set<String>) throws -> [[String]] {
+        #if ROOM_APP_STORE
+        throw EngineError.message("The App Store sandbox cannot see which files other tools hold open.")
+        #else
+        return try OpenFilesByProcess.paths(ofProcessesNamed: processNames)
         #endif
     }
 
