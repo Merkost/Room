@@ -36,7 +36,7 @@ extension CacheConfiguration {
                 excludedURLs: root.excludedURLs, childNameRule: root.childNameRule,
                 excludedChildNameRules: root.excludedChildNameRules, inspectionNodeLimit: root.inspectionNodeLimit,
                 inspectionTimeLimit: root.inspectionTimeLimit, contentValidation: root.contentValidation,
-                runningLock: root.runningLock)
+                runningLock: root.runningLock, toolVersions: root.toolVersions)
         }
         var roots = base.roots.filter { sandboxLimit > 0 || automaticPathAllowed($0.url) }.map(retainedRoot)
         var protected = base.protectedLocations

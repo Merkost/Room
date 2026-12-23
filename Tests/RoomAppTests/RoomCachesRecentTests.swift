@@ -5,6 +5,12 @@ import Testing
 
 #if !ROOM_APP_STORE
 @MainActor struct RoomCachesRecentTests {
+    @Test func aHeldCacheIsNamedWithItsVersion() {
+        #expect(RoomCacheRow.inUseNote("Xcode is running. Quit it and scan again.") == "Xcode is running")
+        #expect(RoomCacheRow.inUseNote("Gradle 9.6.1 is running. It quits by itself. Then scan again.") == "Gradle 9.6.1 is running")
+        #expect(RoomCacheRow.inUseNote("Gradle 9.6.1 is running.") == "Gradle 9.6.1 is running")
+    }
+
     @Test func recentCachesAreListedUntickedAndMoveOnlyWhenTicked() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

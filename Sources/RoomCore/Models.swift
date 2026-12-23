@@ -380,6 +380,8 @@ public struct CacheRoot: Sendable {
     /// An installed app's own cache folder: never ticked for the person, never offered while anything in it is recent,
     /// and never offered when it holds personal files, a project or saved app state.
     public let isAppCache: Bool
+    /// The folder keeps one subfolder per version of its tool, each held only by that version.
+    public let toolVersions: CacheToolVersions?
 
     public init(id: String, title: String, subtitle: String, symbol: String, category: String,
                 url: URL, consequence: String, minimumAge: TimeInterval = 7 * 86_400,
@@ -387,7 +389,7 @@ public struct CacheRoot: Sendable {
                 cleanupPolicy: CacheCleanupPolicy = .allowed, candidateDepth: Int = 1,
                 excludedURLs: [URL] = [], childNameRule: CacheChildNameRule? = nil, excludedChildNameRules: [CacheChildNameRule] = [], inspectionNodeLimit: Int = 25_000,
                 inspectionTimeLimit: TimeInterval = 2, contentValidation: CacheContentValidation? = nil,
-                runningLock: URL? = nil, isAppCache: Bool = false) {
+                runningLock: URL? = nil, isAppCache: Bool = false, toolVersions: CacheToolVersions? = nil) {
         self.id = id
         self.title = title
         self.subtitle = subtitle
@@ -408,6 +410,7 @@ public struct CacheRoot: Sendable {
         self.inspectionTimeLimit = max(0, inspectionTimeLimit)
         self.runningLock = runningLock?.roomLexicallyNormalized
         self.isAppCache = isAppCache
+        self.toolVersions = toolVersions
     }
 }
 

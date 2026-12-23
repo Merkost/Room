@@ -15,10 +15,10 @@ extension CacheConfiguration {
         var roots: [CacheRoot] = []
         func add(_ id: String, _ title: String, _ path: String, _ category: String,
                  _ symbol: String, _ processes: [String], _ consequence: String,
-                 age: TimeInterval = week, scope: CacheScope = .children) {
+                 age: TimeInterval = week, scope: CacheScope = .children, versions: CacheToolVersions? = nil) {
             roots.append(CacheRoot(id: id, title: title, subtitle: path, symbol: symbol,
                 category: category, url: location(path), consequence: consequence,
-                minimumAge: age, guardedProcesses: processes, scope: scope))
+                minimumAge: age, guardedProcesses: processes, scope: scope, toolVersions: versions))
         }
 
         // Some desktop installations retain ChatGPT as the executable/app name.
@@ -53,8 +53,8 @@ extension CacheConfiguration {
 
         add("xcode-derived", "Xcode", "Library/Developer/Xcode/DerivedData", "developer", "hammer", ["xcode", "xcodebuild", "swift", "sourcekit"],
             "Build products and indexes rebuild. Downloaded packages may need a connection.")
-        add("gradle", "Gradle", ".gradle/caches", "developer", "shippingbox", ["gradle", "java", "studio"],
-            "Gradle downloads dependencies and rebuilds cached outputs during future builds.")
+        add("gradle", "Gradle", ".gradle/caches", "developer", "shippingbox", ["gradle", "java", "studio", "idea"],
+            "Gradle downloads dependencies and rebuilds cached outputs during future builds.", versions: .gradle)
         add("npm", "npm", ".npm/_cacache", "developer", "shippingbox", ["node", "npm", "pnpm", "yarn"],
             "Package archives download again during future installs.")
         add("yarn", "Yarn", "Library/Caches/Yarn", "developer", "shippingbox", ["node", "npm", "pnpm", "yarn"],

@@ -1,6 +1,6 @@
 # Roadmap
 
-Updated 22 December 2026. Order is the plan; dates are not promises.
+Updated 23 December 2026. Order is the plan; dates are not promises.
 
 ## Shipped
 
@@ -24,10 +24,15 @@ Updated 22 December 2026. Order is the plan; dates are not promises.
 
 Before release, on a real Mac: two home scans in the direct build, the Store build against a test folder (Disk Map move and Put Back, Exact copies), Full Disk Access with only some folders allowed, the Shortcuts actions in the Shortcuts app, the widget with Hide sizes on and off, and a signed archive passing `scripts/verify-store.sh`.
 
-## Next
+## Built, waiting for a release
 
 - **1.6 Worktree builds:** clear the build output in Git worktrees and leave the work alone.
 - **1.7 What grew:** Overview names what took your space, how much and since when.
+- **1.8 Free space you need, and One by one:** say how much you want free and Room picks what gets you there; go through big files one at a time.
+
+## 1.9 (in progress)
+
+- **Gradle by version.** Gradle keeps a cache folder per version. A build now holds only the folder of its own version, so the others can be cleaned while you work. Direct download only: the App Store sandbox can't see what other tools have open.
 
 ## 2.0.0 "Room for AI and developers"
 
