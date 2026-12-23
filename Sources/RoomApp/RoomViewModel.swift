@@ -215,6 +215,9 @@ final class RoomViewModel {
     private(set) var undoRevision = 0
     /// Installers left in Downloads, as of the last finished check. Never ticked.
     private(set) var installers: [RoomLeftItem] = []
+    private var installerSearches = 0
+    /// A scan looks for old installers after it ends.
+    var isFindingInstallers: Bool { installerSearches > 0 }
     private(set) var downloadedInstallerPaths: Set<String> = []
     /// What came back after cleanups, so Pick for me tries it last.
     @ObservationIgnored let regrowth: RoomRegrowthStore
@@ -1343,7 +1346,11 @@ final class RoomViewModel {
             let scopes: [URL] = []
             #endif
             descriptions.update(Self.leftItems(in: groups, excluding: movedEntryIDs.union(ignoredEntryIDs)), scopes: scopes)
-            Task { await refreshInstallers() }
+            installerSearches += 1
+            Task {
+                await refreshInstallers()
+                installerSearches -= 1
+            }
         } else {
             descriptions.reset()
             installers = []
@@ -1375,6 +1382,12 @@ final class RoomViewModel {
         Set(protectedCleanUpPaths).union(installers.lazy.map(\.id))
     }
 
+    /// The same installer with a newer stamp.
+    func renewInstaller(_ item: RoomSortItem) {
+        guard let index = installers.firstIndex(where: { $0.url.standardizedFileURL.path == item.id }) else { return }
+        installers[index].stamp = item.stamp
+    }
+
     /// Looks for old installers again. The folder walk runs off the main thread.
     func refreshInstallers() async {
         guard let findInstallers, !isScanning else { return }
@@ -1389,7 +1402,14 @@ final class RoomViewModel {
         guard !Task.isCancelled, !isScanning, scanGeneration == generation, report?.id == reportID else { return }
         downloadedInstallerPaths = downloaded
         let rules = ignoreStore?.rules ?? []
-        installers = found.filter { !RoomIgnoreFilter.keeps(path: $0.url.path, rules: rules) }.map { installer in
+        let kept = KeptPlaces(RoomSortKeep.current(sortKeeps?.records ?? [], at: .now))
+        installers = found.filter { installer in
+            // An installer can be a folder with something kept in it, or lie in a folder that was kept. The search goes no
+            // deeper than one folder.
+            !RoomIgnoreFilter.keeps(path: installer.url.path, rules: rules)
+                && !kept.hasOne(in: RoomProtectionPath(installer.url.path))
+                && !kept.covers(installer.url.deletingLastPathComponent())
+        }.map { installer in
             RoomLeftItem(url: installer.url, place: .mapped, name: installer.url.lastPathComponent,
                          bytes: installer.bytes, files: installer.fileCount, modifiedAt: installer.changedAt,
                          reason: Self.unchangedSince(installer.changedAt), scannedDevice: installer.scannedDevice,

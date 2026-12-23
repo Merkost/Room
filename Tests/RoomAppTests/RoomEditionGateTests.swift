@@ -3,7 +3,7 @@ import Testing
 @testable import RoomApp
 @testable import RoomCore
 
-/// What Room suggests moving (Clean Up groups, Sort, Developer) exists only in the direct edition.
+/// What Room suggests moving (Clean Up's groups and files, Developer) exists only in the direct edition.
 /// What the person picks (Disk Map, receipts, Put Back) moves in both.
 @MainActor
 struct RoomEditionGateTests {

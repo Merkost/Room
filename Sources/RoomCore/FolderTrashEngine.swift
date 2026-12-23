@@ -54,7 +54,7 @@ public enum FolderOffer: Equatable, Sendable {
     case untouched
 }
 
-/// The identity and metadata of a Sort through item when it was offered.
+/// The identity and metadata of a file or folder when it was offered.
 public nonisolated struct FolderTrashStamp: Codable, Equatable, Sendable {
     public struct Time: Codable, Comparable, Sendable {
         public let seconds: Int
@@ -77,13 +77,24 @@ public nonisolated struct FolderTrashStamp: Codable, Equatable, Sendable {
     public let changedAt: Time
     public let isDirectory: Bool
 
+    /// The same file or folder, not modified since. Its name, attributes or what is inside a folder may differ.
+    package func isSameFile(as live: Self) -> Bool {
+        device == live.device && inode == live.inode && isDirectory == live.isDirectory && modifiedAt == live.modifiedAt
+    }
+
     /// A quick check before Review. A directory stamp can be newer than its
     /// root because it includes descendants. The full tree is checked at move.
     package func matchesRoot(_ root: FileIdentity) -> Bool {
-        let modified = Time(seconds: Int(root.modifiedSeconds), nanoseconds: Int(root.modifiedNanoseconds))
-        let changed = Time(seconds: Int(root.changedSeconds), nanoseconds: Int(root.changedNanoseconds))
-        return root.device == device && root.inode == inode && (root.mode & S_IFMT == S_IFDIR) == isDirectory
-            && modifiedAt == modified && (isDirectory ? changed <= changedAt : changed == changedAt)
+        let live = Self(root)
+        return isSameFile(as: live) && (isDirectory ? live.changedAt <= changedAt : live.changedAt == changedAt)
+    }
+
+    /// Of the item alone, without what is inside a folder.
+    package init(_ root: FileIdentity) {
+        self.init(device: root.device, inode: root.inode,
+                  modifiedAt: Time(seconds: Int(root.modifiedSeconds), nanoseconds: Int(root.modifiedNanoseconds)),
+                  changedAt: Time(seconds: Int(root.changedSeconds), nanoseconds: Int(root.changedNanoseconds)),
+                  isDirectory: root.mode & S_IFMT == S_IFDIR)
     }
 
     public init(device: UInt64, inode: UInt64, modifiedAt: Time, changedAt: Time, isDirectory: Bool) {
@@ -397,7 +408,6 @@ public actor FolderTrashEngine {
         package let bytes: Int64
         package let files: Int
         package let newest: Date
-        package let latestChildChange: FolderTrashStamp.Time?
     }
 
     /// The stamp and the card's facts come from the same stat calls. Pick a smaller shared budget for discovery.
@@ -493,7 +503,7 @@ public actor FolderTrashEngine {
         }
         let stamp = FolderTrashStamp(device: UInt64(UInt32(bitPattern: info.st_dev)), inode: UInt64(info.st_ino), modifiedAt: modified,
                                     changedAt: max(changed, latestChildChange ?? changed), isDirectory: directory)
-        return Observation(stamp: stamp, bytes: bytes, files: files, newest: newest, latestChildChange: latestChildChange)
+        return Observation(stamp: stamp, bytes: bytes, files: files, newest: newest)
     }
 
     package nonisolated static func dateAdded(_ url: URL) throws -> Date? {
@@ -923,7 +933,7 @@ public actor FolderTrashEngine {
                   observation.stamp == expected
             else {
                 return request.scannedIdentity != nil ? "It changed since the check, so it stays."
-                    : "It changed since you sorted it. It stays."
+                    : "It changed since you chose it. It stays."
             }
         }
         if request.copyKeeper != nil, !ExactCopyScanner.stillMatches(request) {

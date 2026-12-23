@@ -120,6 +120,37 @@ struct RoomCleanUpTests {
         #expect(stage.tiles.allSatisfy { $0.frame.width > 40 && $0.frame.height > 30 })
     }
 
+    private func longList(ticked: Int? = nil) -> [RoomCleanUpItem] {
+        RoomCleanUpList.sorted((0..<200).map { item("p\($0)", gb: Double(200 - $0), going: $0 == ticked ? 1 : 0) })
+    }
+
+    @Test func theListHoldsTwoHundredAndDrawsForty() {
+        let items = longList()
+        let drawn = RoomCleanUpList.drawn(items, all: false, staying: [])
+        #expect(RoomCleanUpList.firstShown == 40)
+        #expect(drawn.rows.map(\.id) == items.prefix(40).map(\.id))
+        #expect(drawn.hidden == 160)
+        let all = RoomCleanUpList.drawn(items, all: true, staying: [])
+        #expect(all.rows == items)
+        #expect(all.hidden == 0)
+        #expect(RoomCleanUpList.drawn(Array(items.prefix(40)), all: false, staying: []).hidden == 0)
+    }
+
+    @Test func aTickedRowBeyondFortyShows() {
+        let items = longList(ticked: 150)
+        let drawn = RoomCleanUpList.drawn(items, all: false, staying: ["p90"])
+        #expect(drawn.rows.map(\.id) == items.prefix(40).map(\.id) + ["p90", "p150"])
+        #expect(drawn.hidden == 158)
+    }
+
+    @Test func twoHundredItemsKeepThePictureWithinItsLimits() {
+        let items = longList()
+        let stage = RoomCleanUpStage.make(items: items, mode: .rooms, size: size, now: now)
+        #expect(stage.tiles.count == RoomCleanUpStage.mostRooms)
+        #expect(stage.tiles.reduce(0) { $0 + $1.count } == 200)
+        #expect(RoomCleanUpList.bytes(items) / stage.unit <= RoomCleanUpStage.mostDots)
+    }
+
     @Test func ageShowsTheActualChangeDateOnlyWhenMeasured() throws {
         let place = item("Compilation cache", gb: 2)
         let changed = try #require(place.changedAt)

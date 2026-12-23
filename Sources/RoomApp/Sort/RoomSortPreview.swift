@@ -6,11 +6,12 @@ struct RoomSortPreview: View {
     let item: RoomSortItem
     let size: CGSize
     let home: URL
+    let radius: CGFloat
     @Environment(\.roomHide) private var hide
     @State private var files: [URL] = []
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: RoomTokens.Screen2.planRadius)
+        let shape = RoundedRectangle(cornerRadius: radius)
         let folder = hide.isOn || !item.isDirectory ? nil : item.url
         ZStack {
             shape.fill(RoomTokens.Surface.tile)

@@ -5,6 +5,11 @@ import Testing
 @testable import RoomApp
 @testable import RoomCore
 
+/// A test process has no active app, and SwiftUI gives nothing the keys outside a key window.
+private final class KeyWindow: NSWindow {
+    override var isKeyWindow: Bool { true }
+}
+
 /// The window's side of a door, over a checked home in a temporary folder.
 @MainActor
 private final class DoorWindow {
@@ -12,7 +17,8 @@ private final class DoorWindow {
     let insights: RoomInsightsModel
     let navigation: RoomWindowNavigation
     let defaults: UserDefaults
-    var sort: RoomSortModel?
+    let keeps: RoomSortStore
+    var hidden = false
     private let suite = roomTestSuite(UUID().uuidString)
 
     init() async throws {
@@ -25,7 +31,7 @@ private final class DoorWindow {
         insights.refreshDiskCapacity()
         navigation = RoomWindowNavigation(defaults: defaults)
         navigation.select(.memory)
-        sort = RoomSortModel(store: RoomSortStore(writer: RoomStateWriter(store: state)))
+        keeps = RoomSortStore(writer: RoomStateWriter(store: state))
     }
 
     func remove() {
@@ -35,7 +41,7 @@ private final class DoorWindow {
 
     func take() {
         guard let request = insights.takeCleanUpRequest(whenAvailable: true) else { return }
-        world.cleanUp.take(request, disk: world.disk, navigation: navigation, sort: &sort)
+        world.cleanUp.take(request, disk: world.disk, navigation: navigation)
     }
 
     func follow(_ link: String) throws {
@@ -51,19 +57,85 @@ private final class DoorWindow {
     /// Clean Up on screen, off the desktop's sight, counting what it opens.
     func showCleanUp(opened: @escaping () -> Void) -> NSWindow {
         _ = NSApplication.shared
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 1000, height: 700),
+        let window = KeyWindow(contentRect: NSRect(x: 100, y: 100, width: 1000, height: 700),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.alphaValue = 0
         window.ignoresMouseEvents = true
         window.contentView = NSHostingView(rootView: RoomCachesView(
             model: world.cache, review: opened, inspect: { _ in }, showHidden: {}, restore: { _ in },
-            cleanUp: world.cleanUp, developer: world.developer, insights: insights, folderTrash: world.trash, check: {})
-            .environment(\.roomDisk, world.disk))
+            cleanUp: world.cleanUp, developer: world.developer, insights: insights, folderTrash: world.trash, check: {},
+            keeps: keeps)
+            .environment(\.roomDisk, world.disk)
+            .environment(\.roomHide, RoomHideState(isOn: hidden)))
         window.orderBack(nil)
         return window
     }
+
+    #if !ROOM_APP_STORE
+    /// Two files of the person's own, beside the installer.
+    func addFiles() throws {
+        world.cleanUp.debugInstall(try ["Movies/film.mov": 3 * PickWorld.gb, "Music/song.wav": 2 * PickWorld.gb].map { path, bytes in
+            let url = world.home.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(path.utf8).write(to: url)
+            var item = UntouchedItem(url: url, bytes: bytes, changedAt: .now.addingTimeInterval(-400 * 86_400), isDirectory: false)
+            item.stamp = FolderTrashEngine.stamp(of: url)
+            return item
+        })
+    }
+
+    /// The window's search for big files, over the map it has.
+    func look() async {
+        await world.cleanUp.look(in: insights.homeTree, home: world.home, excluding: world.cache.untouchedExclusions,
+                                 inTrash: [], keeps: { self.keeps.records }, scopes: [])
+    }
+
+    func ask() {
+        insights.requestedCleanUp = .oneByOne
+        take()
+    }
+
+    var kept: [String] { keeps.records.map { URL(fileURLWithPath: $0.path).lastPathComponent } }
+    var own: [String] { world.cleanUp.untouched.map(\.url.lastPathComponent).sorted() }
+    #endif
 }
+
+#if !ROOM_APP_STORE
+private extension NSWindow {
+    /// The card holds the only view in Clean Up that listens for sideways swipes.
+    var showsCard: Bool {
+        func listens(_ view: NSView) -> Bool { view is RoomSortScrollGesture.Monitor || view.subviews.contains(where: listens) }
+        return contentView.map(listens) ?? false
+    }
+
+    /// Time for the view to take in a change, its fade included.
+    func settle() async { try? await Task.sleep(for: .milliseconds(400)) }
+}
+
+private enum CardKey: UInt16 {
+    case left = 123, right, down, escape = 53, undo = 6
+
+    @MainActor func press(in window: NSWindow) throws {
+        let characters = switch self {
+        case .left: "\u{F702}"
+        case .right: "\u{F703}"
+        case .down: "\u{F701}"
+        case .escape: "\u{1B}"
+        case .undo: "z"
+        }
+        let flags: NSEvent.ModifierFlags = switch self {
+        case .left, .right, .down: [.numericPad, .function]
+        case .escape: []
+        case .undo: .command
+        }
+        let key = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: rawValue))
+        if !window.performKeyEquivalent(with: key) { window.sendEvent(key) }
+    }
+}
+#endif
 
 @MainActor
 struct RoomCleanUpRequestTests {
@@ -99,7 +171,7 @@ struct RoomCleanUpRequestTests {
 
             window.take()
             #expect(world.cleanUp.amount == RoomSpaceAmount(wanted: 11 * gb))
-            #expect(window.navigation.destination == .clean && window.sort == nil)
+            #expect(window.navigation.destination == .clean)
             #expect(world.ticks == ticks)
             #expect(world.cache.untickedByHand.isEmpty && !world.cleanUp.reviewRequested)
             #expect(window.insights.requestedCleanUp == nil)
@@ -125,7 +197,7 @@ struct RoomCleanUpRequestTests {
         #expect(window.insights.requestedCleanUp == .amount(nil))
         window.take()
         #expect(window.world.cleanUp.amount == RoomSpaceAmount(wanted: 30 * gb))
-        #expect(window.navigation.destination == .clean && window.sort == nil)
+        #expect(window.navigation.destination == .clean)
     }
 
     @Test func aLinkForMoreThanTheDiskStopsAtTheDisk() async throws {
@@ -134,6 +206,16 @@ struct RoomCleanUpRequestTests {
         try window.follow("room://make-room?free=100000")
         window.take()
         #expect(window.world.cleanUp.amount == RoomSpaceAmount(wanted: 100 * gb))
+    }
+
+    private func root(_ model: RoomViewModel, _ insights: RoomInsightsModel) -> RoomRootView {
+        #if ROOM_APP_STORE
+        RoomRootView(model: model, insights: insights, memoryActions: MemoryActionsModel(),
+                     rooms: RoomRoomsModel(), navigation: RoomWindowNavigation())
+        #else
+        RoomRootView(model: model, insights: insights, memoryActions: MemoryActionsModel(),
+                     rooms: RoomRoomsModel(), navigation: RoomWindowNavigation(), agentWork: AgentWorkModel())
+        #endif
     }
 
     @Test func aRequestWaitsForTheReviewAndTheScan() {
@@ -150,20 +232,11 @@ struct RoomCleanUpRequestTests {
         RoomScanEverything.debugInjected = board
         defer { board.dismiss(); RoomScanEverything.debugInjected = nil }
         let insights = RoomInsightsModel()
-        func window(_ model: RoomViewModel) -> RoomRootView {
-            #if ROOM_APP_STORE
-            RoomRootView(model: model, insights: insights, memoryActions: MemoryActionsModel(),
-                         rooms: RoomRoomsModel(), navigation: RoomWindowNavigation())
-            #else
-            RoomRootView(model: model, insights: insights, memoryActions: MemoryActionsModel(),
-                         rooms: RoomRoomsModel(), navigation: RoomWindowNavigation(), agentWork: AgentWorkModel())
-            #endif
-        }
         insights.requestedCleanUp = .amount(20 * gb)
         let busy = RoomViewModel()
         busy.debugScanning(done: 1, total: 2)
-        #expect(!window(busy).canTakeCleanUpRequest)
-        let idle = window(RoomViewModel())
+        #expect(!root(busy, insights).canTakeCleanUpRequest)
+        let idle = root(RoomViewModel(), insights)
         board.start()
         #expect(board.isPresented && !board.isRunning)
         #expect(insights.takeCleanUpRequest(whenAvailable: idle.canTakeCleanUpRequest) == nil)
@@ -185,7 +258,7 @@ struct RoomCleanUpRequestTests {
         #expect(window.insights.requestedCleanUp == .review)
         #expect(window.navigation.destination == .memory, "the request shows Clean Up, not the button")
         window.take()
-        #expect(window.navigation.destination == .clean && window.sort == nil)
+        #expect(window.navigation.destination == .clean)
 
         var opened = 0
         let ticks = world.ticks
@@ -242,17 +315,24 @@ struct RoomCleanUpRequestTests {
         #expect(opened == 1, "going away and back doesn't open it again")
     }
 
-    @Test func noLinkCanAskForAReview() async throws {
+    @Test func noLinkCanAskForAReviewOrOneByOne() async throws {
         let window = try await DoorWindow()
         defer { window.remove() }
         window.world.cache.setSelection(id: "go", selected: true)
         for link in ["room://make-room", "room://make-room?free=20", "room://clean-up", "room://review", "room://clean-up?review",
-                     "room://make-room?review=1", "room://overview", "room://history"] {
+                     "room://make-room?review=1", "room://one-by-one", "room://clean-up?one-by-one", "room://overview",
+                     "room://history"] {
             guard let route = URL(string: link).flatMap(RoomURLRoute.init(url:)) else { continue }
             route.follow(navigation: window.navigation, insights: window.insights)
             #expect(window.insights.requestedCleanUp != .review, "\(link)")
+            #if !ROOM_APP_STORE
+            #expect(window.insights.requestedCleanUp != .oneByOne, "\(link)")
+            #endif
             window.take()
             #expect(!window.world.cleanUp.reviewRequested, "\(link)")
+            #if !ROOM_APP_STORE
+            #expect(!window.world.cleanUp.oneByOneRequested, "\(link)")
+            #endif
         }
         for gigabytes in [nil, 20] {
             let intent = RoomMakeRoomIntent()
@@ -260,6 +340,187 @@ struct RoomCleanUpRequestTests {
             #expect(intent.route == .makeRoom(freeBytes: gigabytes.map { Int64($0) * gb }))
         }
     }
+
+    // MARK: One by one
+
+    #if ROOM_APP_STORE
+    @Test func theStoreEditionHasNoOneByOne() async throws {
+        let window = try await DoorWindow()
+        defer { window.remove() }
+        var bar = RoomCommandBar()
+        for words in ["one by one", "sort through"] {
+            bar.type(words)
+            #expect(bar.results(in: RoomCommandBar.items(values: .init())).isEmpty, "\(words)")
+        }
+        let door = root(RoomViewModel(), window.insights).oneByOne
+        #expect(door == nil)
+        window.overview.openWay(.untouched)
+        #expect(window.navigation.destination == .clean && window.insights.requestedCleanUp == nil)
+    }
+    #else
+    @Test func untouchedOnOverviewOpensOneByOne() async throws {
+        let window = try await DoorWindow()
+        defer { window.remove() }
+        let insights = window.insights
+        var overview = window.overview
+        overview.oneByOne = root(RoomViewModel(), insights).oneByOne
+        overview.openWay(.untouched)
+        #expect(insights.requestedCleanUp == .oneByOne)
+        #expect(window.navigation.destination == .memory, "a door only asks")
+        window.take()
+        #expect(window.navigation.destination == .clean && window.world.cleanUp.oneByOneRequested)
+        #expect(window.world.nothingTicked && window.world.cleanUp.amount == nil)
+        for part in RoomCleanUpItem.Part.allCases where part != .untouched {
+            window.navigation.select(.memory)
+            overview.openWay(part)
+            #expect(window.navigation.destination == .clean && insights.requestedCleanUp == nil, "\(part)")
+        }
+        // While Clean Up can't show it, there is only the list.
+        let busy = RoomViewModel()
+        busy.debugScanning(done: 1, total: 2)
+        overview.oneByOne = root(busy, insights).oneByOne
+        window.navigation.select(.memory)
+        overview.openWay(.untouched)
+        #expect(window.navigation.destination == .clean && insights.requestedCleanUp == nil)
+
+        func hint(_ part: RoomCleanUpItem.Part, hasOneByOne: Bool) -> String {
+            RoomOverviewWays(ways: [], open: { _ in }, hasOneByOne: hasOneByOne).hint(part)
+        }
+        #expect(hint(.untouched, hasOneByOne: true) == "Opens One by one in Clean Up")
+        #expect(hint(.untouched, hasOneByOne: false) == "Opens Clean Up")
+        #expect(hint(.caches, hasOneByOne: true) == "Opens Clean Up")
+    }
+
+    @Test func aOneByOneRequestOnlyShowsCleanUp() async throws {
+        let window = try await DoorWindow()
+        defer { window.remove() }
+        try window.addFiles()
+        window.insights.requestedCleanUp = .oneByOne
+        #expect(window.navigation.destination == .memory && !window.world.cleanUp.oneByOneRequested)
+        window.take()
+        #expect(window.navigation.destination == .clean)
+        #expect(window.world.cleanUp.oneByOneRequested && window.world.nothingTicked)
+        #expect(window.world.cleanUp.amount == nil && !window.world.cleanUp.reviewRequested)
+        // Leaving Clean Up before it could start.
+        window.world.cleanUp.forgetOneByOne()
+        #expect(!window.world.cleanUp.oneByOneRequested)
+    }
+
+    /// Clean Up with its searches done, asked for One by one, once the card has the keys.
+    private func open(_ window: DoorWindow) async throws -> NSWindow {
+        window.ask()
+        let shown = window.showCleanUp {}
+        shown.makeKey()
+        #expect(await RoomTestWait.until { shown.showsCard })
+        #expect(!window.world.cleanUp.oneByOneRequested)
+        await shown.settle()
+        return shown
+    }
+
+    @Test(arguments: [false, true]) func theCardAnswersToKeys(hidden: Bool) async throws {
+        let window = try await DoorWindow()
+        defer { window.remove() }
+        let world = window.world
+        window.hidden = hidden
+        try window.addFiles()
+        await window.look()
+        let shown = try await open(window)
+        defer { shown.close() }
+        try CardKey.down.press(in: shown)
+        await shown.settle()
+        #expect(shown.showsCard && world.nothingTicked && window.kept.isEmpty)
+        try CardKey.right.press(in: shown)
+        #expect(await RoomTestWait.until { window.kept == ["song.wav"] })
+        #expect(await RoomTestWait.until { !shown.showsCard }, "that was the last one")
+        #expect(world.nothingTicked && window.own == ["film.mov", "song.wav"])
+    }
+
+    @Test func escapeReturnsToTheList() async throws {
+        let window = try await DoorWindow()
+        defer { window.remove() }
+        try window.addFiles()
+        await window.look()
+        let shown = try await open(window)
+        defer { shown.close() }
+        try CardKey.escape.press(in: shown)
+        #expect(await RoomTestWait.until { !shown.showsCard })
+        try CardKey.right.press(in: shown)
+        await shown.settle()
+        #expect(window.kept.isEmpty && window.world.nothingTicked)
+        // It opens again from the start.
+        window.ask()
+        #expect(await RoomTestWait.until { shown.showsCard })
+        await shown.settle()
+        try CardKey.right.press(in: shown)
+        #expect(await RoomTestWait.until { window.kept == ["film.mov"] })
+        await shown.settle()
+        try CardKey.undo.press(in: shown)
+        #expect(await RoomTestWait.until { window.kept.isEmpty })
+        #expect(shown.showsCard)
+    }
+
+    /// Files this new aren't ones the list would find, so the check before a tick turns them away.
+    @Test func trashChecksTheFileBeforeItTicks() async throws {
+        let window = try await DoorWindow()
+        defer { window.remove() }
+        try window.addFiles()
+        await window.look()
+        let shown = try await open(window)
+        defer { shown.close() }
+        try CardKey.left.press(in: shown)
+        #expect(await RoomTestWait.until { window.own == ["song.wav"] })
+        #expect(window.world.nothingTicked && shown.showsCard)
+        await shown.settle()
+        try CardKey.right.press(in: shown)
+        #expect(await RoomTestWait.until { window.kept == ["song.wav"] })
+    }
+
+    @Test func aNewScanClosesTheCard() async throws {
+        let window = try await DoorWindow()
+        defer { window.remove() }
+        try window.addFiles()
+        await window.look()
+        let shown = try await open(window)
+        defer { shown.close() }
+        window.world.cache.debugScanning(done: 1, total: 2)
+        #expect(await RoomTestWait.until { !shown.showsCard })
+    }
+
+    @Test func aOneByOneRequestWaitsForTheSearches() async throws {
+        let window = try await DoorWindow()
+        defer { window.remove() }
+        let world = window.world
+        try window.addFiles()
+        #expect(world.cleanUp.isSearching(window.insights.homeTree), "nothing was searched yet")
+        window.ask()
+        let shown = window.showCleanUp {}
+        defer { shown.close() }
+        await shown.settle()
+        #expect(world.cleanUp.oneByOneRequested && !shown.showsCard)
+        await window.look()
+        #expect(!world.cleanUp.isSearching(window.insights.homeTree))
+        #expect(await RoomTestWait.until { shown.showsCard })
+        #expect(!world.cleanUp.oneByOneRequested)
+    }
+
+    /// The choice between List, Rooms and Age is kept, so it changes only when there is a card to show.
+    @Test(arguments: [false, true]) func oneByOneSwitchesToTheListOnlyForACard(hasCards: Bool) async throws {
+        let key = "RoomCleanUpView", before = UserDefaults.standard.string(forKey: key)
+        defer { UserDefaults.standard.set(before, forKey: key) }
+        let window = try await DoorWindow()
+        defer { window.remove() }
+        if hasCards { try window.addFiles() }
+        await window.look()
+        UserDefaults.standard.set(RoomCleanUpStage.Mode.rooms.rawValue, forKey: key)
+        window.ask()
+        let shown = window.showCleanUp {}
+        defer { shown.close() }
+        #expect(await RoomTestWait.until { !window.world.cleanUp.oneByOneRequested })
+        await shown.settle()
+        #expect(shown.showsCard == hasCards)
+        #expect(UserDefaults.standard.string(forKey: key) == (hasCards ? "list" : "rooms"))
+    }
+    #endif
 
     // MARK: The review and History
 

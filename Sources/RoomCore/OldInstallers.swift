@@ -58,8 +58,8 @@ public enum OldInstallerFinder {
         return found.sorted { $0.bytes == $1.bytes ? $0.url.path < $1.url.path : $0.bytes > $1.bytes }
     }
 
-    /// Bounded shallow discovery. Sort sizes packages separately with its shared observation budget.
-    package static func candidates(in folders: [URL], mostLookedAt: Int = 4_000) -> [URL] {
+    /// Bounded shallow discovery.
+    private static func candidates(in folders: [URL], mostLookedAt: Int) -> [URL] {
         var found: [URL] = []
         var looked = 0
         func look(_ folder: URL, deeper: Bool) {

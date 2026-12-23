@@ -6,6 +6,10 @@ nonisolated enum RoomCleanUpRequest: Equatable, Sendable {
     case amount(Int64?)
     /// Press Review there. Only Overview's button asks for it.
     case review
+    #if !ROOM_APP_STORE
+    /// Go through the big files there, one card at a time.
+    case oneByOne
+    #endif
 }
 
 extension RoomURLRoute {

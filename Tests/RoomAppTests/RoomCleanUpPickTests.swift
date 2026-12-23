@@ -9,6 +9,7 @@ import Testing
 final class SearchHold: Sendable {
     let holds = Mutex(false)
     let running = Mutex<[String]>([])
+    let installerSearches = Mutex(0)
 }
 
 /// A checked home in a temporary folder: two caches, and where this edition can tick them, an installer and a project.
@@ -34,7 +35,8 @@ final class PickWorld {
         RoomVolumeCapacity(capacityBytes: 100 * Self.gb, freeBytes: free, volumeID: volume, device: device)
     }
 
-    init() async throws {
+    /// `stamped` gives the installer the facts a keep is matched by.
+    init(stamped: Bool = false) async throws {
         let files = FileManager.default
         let home = URL(fileURLWithPath: "/private/tmp", isDirectory: true)
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -88,9 +90,13 @@ final class PickWorld {
         let old = Date().addingTimeInterval(-60 * 86_400)
         var found = OldInstaller(url: installer, bytes: Self.gb, changedAt: old)
         found.scannedDevice = device
+        if stamped { found.stamp = FolderTrashEngine.stamp(of: installer) }
         let installers = [found]
         cache = RoomViewModel(engine: engine, cachesCheckStore: RoomCachesCheckStore(defaults: defaults),
-                              findInstallers: { installers })
+                              findInstallers: {
+                                  hold.installerSearches.withLock { $0 += 1 }
+                                  return installers
+                              })
         var folder = DeveloperBuildFolder(url: build, name: "node_modules", kind: .node, bytes: Self.gb,
                                           partial: false, sharesFiles: false)
         folder.scannedDevice = device

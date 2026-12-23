@@ -44,21 +44,151 @@ struct UntouchedFinderTests {
         #expect(found == ["Downloads/old.zip", "Movies/wedding.mov"])
     }
 
-    @Test func sortLeavesOutNamesThatChangedCaseSinceTheScan() throws {
+    @Test func cleanUpFindsUpToTwoHundredWithinItsReads() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let files = try (0..<230).map { index in
+            let path = "Movies/clip-\(index).mov"
+            try write(path, in: home)
+            return node(path, gb: 1)
+        }
+        let tree = node("", gb: 500, directory: true, [node("Movies", gb: 230, directory: true, files)])
+        let found = UntouchedFinder.findForCleanUp(in: tree, root: home, excluding: [], now: later, smallest: 1)
+        #expect(UntouchedFinder.mostListed == 200)
+        #expect(found.count == 200)
+    }
+
+    @Test func cleanUpLeavesOutNamesThatChangedCaseSinceTheScan() throws {
         let home = try makeHome()
         defer { try? FileManager.default.removeItem(at: home) }
         try write("Movies/clip.mov", in: home)
         try write("Movies/Renders/a.mov", in: home)
         func offered(file: String, folder: String) -> [String] {
-            var remaining = 1_000
-            let tree = node("", gb: 100, directory: true, [node("Movies", gb: 9, directory: true, [
+            cleanUp(home, [node("Movies", gb: 9, directory: true, [
                 node("Movies/\(file)", gb: 5),
                 node("Movies/\(folder)", gb: 4, directory: true, [node("Movies/\(folder)/a.mov", gb: 4)])])])
-            return UntouchedFinder.findForSort(in: tree, root: home, excluding: [], reinstating: [], now: later,
-                                               smallest: 1, remaining: &remaining).map(\.0.url.lastPathComponent).sorted()
         }
-        #expect(offered(file: "clip.mov", folder: "Renders") == ["Renders", "clip.mov"])
+        #expect(offered(file: "clip.mov", folder: "Renders") == ["Movies/Renders", "Movies/clip.mov"])
         #expect(offered(file: "Clip.mov", folder: "renders") == [])
+    }
+
+    // MARK: What is kept or left out
+
+    /// What Clean Up's search offers, by name.
+    private func cleanUp(_ home: URL, _ children: [RoomTreeNode], excluding: [URL] = [],
+                         kept: [String: FolderTrashStamp] = [:], inTrash: Set<String> = [], mostRead: Int = 1_000) -> [String] {
+        UntouchedFinder.findForCleanUp(in: node("", gb: 100, directory: true, children), root: home,
+                                       excluding: Set(excluding.map(\.path)), kept: kept, inTrash: inTrash, now: later,
+                                       smallest: 1, mostRead: mostRead)
+            .map { $0.url.path.replacingOccurrences(of: home.path + "/", with: "") }.sorted()
+    }
+
+    /// Two films in a folder beside a third.
+    private func films() throws -> (home: URL, folder: URL, tree: [RoomTreeNode]) {
+        let home = try makeHome()
+        let first = try write("Movies/Café/one.mov", in: home)
+        try write("Movies/Café/two.mov", in: home)
+        try write("Movies/three.mov", in: home)
+        return (home, first.deletingLastPathComponent(), [node("Movies", gb: 9, directory: true, [
+            node("Movies/Café", gb: 6, directory: true, [node("Movies/Café/one.mov", gb: 3), node("Movies/Café/two.mov", gb: 3)]),
+            node("Movies/three.mov", gb: 3)])])
+    }
+
+    private let pieces = ["Movies/Café/one.mov", "Movies/Café/two.mov", "Movies/three.mov"]
+
+    @Test func aFolderNeverTakesAKeptFileAlong() throws {
+        let (home, folder, tree) = try films()
+        defer { try? FileManager.default.removeItem(at: home) }
+        #expect(cleanUp(home, tree) == ["Movies/Café", "Movies/three.mov"])
+        let film = folder.appendingPathComponent("one.mov")
+        let stamp = try #require(FolderTrashEngine.stamp(of: film))
+        // The kept file itself is still listed, where it says that it is kept.
+        #expect(cleanUp(home, tree, kept: [film.path: stamp]) == pieces)
+        for other in ["movies/CAFE\u{301}/ONE.mov", "Movies/Cafe\u{301}/one.mov"] {
+            #expect(cleanUp(home, tree, kept: [home.path + "/" + other: stamp]) == pieces, "\(other)")
+        }
+        #expect(cleanUp(home, tree, kept: [folder.path + " two/one.mov": stamp]).contains("Movies/Café"), "only a name that starts the same")
+
+        // Its place is enough, whatever became of the file.
+        try Data("changed".utf8).write(to: film)
+        #expect(cleanUp(home, tree, kept: [film.path: stamp]) == pieces)
+        try FileManager.default.removeItem(at: film)
+        #expect(cleanUp(home, tree, kept: [film.path: stamp]) == Array(pieces.dropFirst()))
+        #expect(cleanUp(home, tree) == ["Movies/Café", "Movies/three.mov"])
+    }
+
+    @Test func nothingInAKeptFolderIsOffered() throws {
+        let (home, folder, tree) = try films()
+        defer { try? FileManager.default.removeItem(at: home) }
+        // Something new in it, so it can't be offered as one thing.
+        let new = try write("Movies/Café/new.txt", in: home, changed: later)
+        #expect(cleanUp(home, tree) == pieces)
+        let stamp = try #require(FolderTrashEngine.stamp(of: folder))
+        #expect(cleanUp(home, tree, kept: [folder.path: stamp]) == ["Movies/three.mov"])
+        #expect(cleanUp(home, tree, kept: [home.path + "/MOVIES/cafe\u{301}": stamp]) == ["Movies/three.mov"])
+        // A file inside changed. It's the same folder all the same.
+        try FileManager.default.setAttributes([.modificationDate: later.addingTimeInterval(-60)], ofItemAtPath: new.path)
+        #expect(cleanUp(home, tree, kept: [folder.path: stamp]) == ["Movies/three.mov"])
+
+        // Without the new file it is old enough again, and listed as the kept folder it is.
+        try FileManager.default.removeItem(at: new)
+        let old = try #require(FolderTrashEngine.stamp(of: folder))
+        #expect(cleanUp(home, tree, kept: [folder.path: old]) == ["Movies/Café", "Movies/three.mov"])
+
+        // Another folder in its place was never kept.
+        try FileManager.default.moveItem(at: folder, to: home.appendingPathComponent("previous"))
+        for name in ["one.mov", "two.mov"] { try write("Movies/Café/" + name, in: home) }
+        try write("Movies/Café/new.txt", in: home, changed: later)
+        #expect(cleanUp(home, tree, kept: [folder.path: old]) == pieces)
+    }
+
+    /// Put Back returns a thing to the folder it came from, so that folder has to stay.
+    @Test func aFolderStaysWhileSomethingFromItWaitsInTrash() throws {
+        let (home, folder, tree) = try films()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let film = folder.appendingPathComponent("one.mov")
+        try FileManager.default.removeItem(at: film)
+        #expect(cleanUp(home, tree) == ["Movies/Café", "Movies/three.mov"])
+        #expect(cleanUp(home, tree, inTrash: [film.path]) == ["Movies/Café/two.mov", "Movies/three.mov"])
+        #expect(cleanUp(home, tree, inTrash: [home.path + "/movies/CAFE\u{301}/ONE.mov"]) == ["Movies/Café/two.mov", "Movies/three.mov"])
+        // Another thing at the place it left can go.
+        #expect(cleanUp(home, tree, inTrash: [folder.path]) == ["Movies/Café", "Movies/three.mov"])
+    }
+
+    @Test func nothingIsOfferedTogetherWithWhatHoldsIt() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let installer = try write("Downloads/Old/Setup.dmg", in: home)
+        try write("Downloads/Old/film.mov", in: home)
+        try write("Downloads/Old/Raw/a.dng", in: home)
+        let letter = try write("Downloads/Old/Raw/Private/letter.pages", in: home)
+        let tree = [node("Downloads", gb: 9, directory: true, [node("Downloads/Old", gb: 9, directory: true, [
+            node("Downloads/Old/Setup.dmg", gb: 3), node("Downloads/Old/film.mov", gb: 3),
+            node("Downloads/Old/Raw", gb: 3, directory: true, [node("Downloads/Old/Raw/a.dng", gb: 2)])])])]
+        #expect(cleanUp(home, tree) == ["Downloads/Old"])
+        // Old installers are listed on their own.
+        #expect(cleanUp(home, tree, excluding: [installer]) == ["Downloads/Old/Raw", "Downloads/Old/film.mov"])
+        // Never Suggest, however far down and however it's spelled.
+        let spelled = URL(fileURLWithPath: letter.path.replacingOccurrences(of: "Old/Raw/Private", with: "OLD/raw/private"))
+        #expect(cleanUp(home, tree, excluding: [spelled])
+            == ["Downloads/Old/Raw/a.dng", "Downloads/Old/Setup.dmg", "Downloads/Old/film.mov"])
+        #expect(cleanUp(home, tree, excluding: [letter.deletingLastPathComponent(), installer])
+            == ["Downloads/Old/Raw/a.dng", "Downloads/Old/film.mov"])
+    }
+
+    @Test func aSearchStaysWithinItsReadsAndACancelledOneFindsNothing() async throws {
+        let (home, _, tree) = try films()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let all = ["Movies/Café", "Movies/three.mov"]
+        #expect(cleanUp(home, tree) == all)
+        // Too few to read the folder with: neither it nor what comes after it is offered unread.
+        for reads in 0...4 { #expect(cleanUp(home, tree, mostRead: reads).isEmpty, "\(reads)") }
+        #expect(cleanUp(home, tree, mostRead: 100) == all)
+        let cancelled = await Task.detached {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return self.cleanUp(home, tree)
+        }.value
+        #expect(cancelled.isEmpty)
     }
 
     @Test func aSavedMapCannotSupplyStaleSizesOrFollowProtectedPathsIntoCleanUp() throws {

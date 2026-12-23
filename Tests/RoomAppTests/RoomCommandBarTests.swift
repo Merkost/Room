@@ -53,12 +53,21 @@ struct RoomCommandBarTests {
         #expect(bar.results(in: items).isEmpty)
     }
 
+    #if !ROOM_APP_STORE
+    @Test func sortThroughInGoToFindsOneByOne() {
+        var bar = RoomCommandBar()
+        for words in ["one by one", "One by One", "sort through", "Sort", "through"] {
+            bar.type(words)
+            let found = bar.results(in: items)
+            #expect(found.map(\.target) == [.action(.oneByOne)], "\(words)")
+            #expect(found.map(\.title) == ["One by one"], "it shows its own name")
+            #expect(found.map(\.value) == [.words("Clean Up")])
+        }
+    }
+    #endif
+
     @Test func goToUsesTheNamesOfTheScreenActions() {
         var bar = RoomCommandBar()
-        #if !ROOM_APP_STORE
-        bar.type("sort through")
-        #expect(bar.results(in: items).map(\.title) == ["Sort through"])
-        #endif
         bar.type("share a picture")
         #expect(bar.results(in: items).map(\.title) == ["Share a picture"])
         bar.type("choose a folder to scan")
@@ -102,23 +111,26 @@ struct RoomCommandBarTests {
         state.foundUnusedApps = true
         #expect(titles(state).isSuperset(of: ["Share a picture", "Choose a folder to scan…"]))
         #if ROOM_APP_STORE
-        #expect(titles(state).isDisjoint(with: ["Sort through", "Apps you haven't opened"]))
+        #expect(titles(state).isDisjoint(with: ["One by one", "Apps you haven't opened"]))
         #else
-        #expect(titles(state).isSuperset(of: ["Sort through", "Apps you haven't opened"]))
+        #expect(titles(state).isSuperset(of: ["One by one", "Apps you haven't opened"]))
         #endif
 
         state.hide = .init(isOn: true, isPeeking: true)
         #expect(!titles(state).contains("Share a picture"), "peeking does not expose the share action")
         state.hide = .off
+        state.isMoving = true
+        #expect(!titles(state).contains("One by one"))
+        state.isMoving = false
         state.overviewScanVisible = true
-        #expect(titles(state).isDisjoint(with: ["Sort through", "Share a picture"]))
+        #expect(titles(state).isDisjoint(with: ["One by one", "Share a picture"]))
         state.overviewScanVisible = false
         state.cleanUpScanning = true
-        #expect(titles(state).isDisjoint(with: ["Sort through", "Apps you haven't opened"]))
+        #expect(titles(state).isDisjoint(with: ["One by one", "Apps you haven't opened"]))
         #expect(titles(state).contains("Share a picture"), "an individual Clean Up scan leaves Overview available")
 
         state.canOpenFlows = false
-        #expect(titles(state).isDisjoint(with: ["Sort through", "Share a picture",
+        #expect(titles(state).isDisjoint(with: ["One by one", "Share a picture",
                                                "Choose a folder to scan…", "Apps you haven't opened"]))
     }
 

@@ -34,6 +34,10 @@ nonisolated struct RoomCleanUpItem: Identifiable, Equatable, Sendable {
     var scannedDevice: UInt64?
     /// Known to be made or downloaded again. False for the person's own files and wherever Room can't tell.
     var comesBack = false
+    /// The day a current keep of it ends.
+    var keptUntil: Date?
+    /// How One by one shows it. Only the person's own files and old installers have one.
+    var card: RoomSortItem?
 
     var isTicked: Bool { goingBytes > 0 }
     var isPartial: Bool { isTicked && goingBytes < bytes }
@@ -56,6 +60,21 @@ nonisolated enum RoomCleanUpList {
     /// Largest first, so the biggest wins are never below the fold.
     static func sorted(_ items: [RoomCleanUpItem]) -> [RoomCleanUpItem] {
         items.filter { $0.bytes > 0 }.sorted { $0.bytes == $1.bytes ? $0.id < $1.id : $0.bytes > $1.bytes }
+    }
+
+    static let firstShown = 40
+
+    /// The first of a long list, and past them whatever is ticked or `staying`. `items` come largest first.
+    static func drawn(_ items: [RoomCleanUpItem], all: Bool,
+                      staying: Set<String>) -> (rows: [RoomCleanUpItem], hidden: Int) {
+        let rows = all ? items : items.enumerated()
+            .filter { $0.offset < firstShown || $0.element.isTicked || staying.contains($0.element.id) }.map(\.element)
+        return (rows, items.count - rows.count)
+    }
+
+    /// Day and month only: a keep lasts half a year.
+    static func keptNote(_ until: Date, locale: Locale = .current) -> String {
+        "Kept until \(until.formatted(.dateTime.day().month(.wide).locale(locale)))"
     }
 
     static func sum(_ bytes: some Sequence<Int64>) -> Int64 {

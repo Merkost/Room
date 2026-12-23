@@ -109,6 +109,19 @@ struct OldInstallersTests {
         #expect(Set(found.map(\.url.lastPathComponent)) == ["a.dmg", "m.dmg", "z.dmg"])
     }
 
+    @Test func aCancelledSearchFindsNothing() async throws {
+        let downloads = try folder()
+        defer { try? FileManager.default.removeItem(at: downloads) }
+        try write("a.dmg", in: downloads)
+        let later = later
+        #expect(OldInstallerFinder.find(in: [downloads], now: later).count == 1)
+        let found = await Task.detached {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return OldInstallerFinder.find(in: [downloads], now: later)
+        }.value
+        #expect(found.isEmpty)
+    }
+
     @Test func aMissingFolderIsJustEmpty() {
         #expect(OldInstallerFinder.find(in: [URL(fileURLWithPath: "/nowhere-\(UUID())")], now: Date()).isEmpty)
     }

@@ -87,7 +87,7 @@ struct FolderTrashEngineTests {
         #expect(getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD) == originalPolicy)
     }
 
-    @Test func aDatalessRegularFileMakesAnOtherwiseLocalFolderIneligibleForSort() throws {
+    @Test func aDatalessRegularFileKeepsAnOtherwiseLocalFolderFromBeingOffered() throws {
         let box = try sandbox()
         defer { try? FileManager.default.removeItem(at: box.root) }
         let local = try folder("Local", in: box.home)

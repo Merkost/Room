@@ -181,7 +181,7 @@ struct StoreScreenshotEntry {
 struct StoreScreenshotFixture: View {
     private enum Screen: String {
         case overview, diskMap = "disk-map", cachesReview = "caches-review", developer, aiTools = "ai-tools", memory, monitor
-        case caches, history, onboarding, space, share, tools, part, sort
+        case caches, history, onboarding, space, share, tools, part
         #if !ROOM_APP_STORE
         case apps
         #endif
@@ -212,10 +212,7 @@ struct StoreScreenshotFixture: View {
     #endif
     #if !ROOM_APP_STORE
     private let agentWork = AgentWorkModel()
-    private let sortModel: RoomSortModel?
-    private let sortHome: URL
-    private let sortTrash: RoomFolderTrashModel
-    @State private var showSort = true
+    private let sharingTrash: RoomFolderTrashModel
     #endif
     /// nav-v3 media: rich sample data on every screen (Disk Map home, six caches, Developer rooms, receipts).
     /// `--sparse` keeps the old Store media set.
@@ -230,6 +227,8 @@ struct StoreScreenshotFixture: View {
     static var scanning: Bool { CommandLine.arguments.contains("--scanning") }
     static var stopped: Bool { CommandLine.arguments.contains("--stopped") }
     private static var shortPlan: Bool { CommandLine.arguments.contains("--short") }
+    /// Opens One by one the way the panel does, on a picture that can be previewed.
+    private static var oneByOne: Bool { CommandLine.arguments.contains("--one-by-one") }
     /// Clean Up's panel: `--need <GB>` sets an amount, `--unticked` leaves some of what Room suggests to pick, and
     /// `--picked` lets it pick. `--nothing` ticks nothing at all. Overview counts the same ticks. `--short` adds what
     /// else could help, and `--trash <GB>` is one move that waits in Trash.
@@ -264,13 +263,9 @@ struct StoreScreenshotFixture: View {
         defaults.set("teal", forKey: "RoomAccent")
 
         let sampleHome = directory.appendingPathComponent("Sample Home", isDirectory: true)
-        #if ROOM_APP_STORE
-        if screen == .sort { throw CocoaError(.featureUnsupported) }
-        #else
-        sortHome = sampleHome
-        sortTrash = RoomFolderTrashModel(home: sampleHome, directory: directory.appendingPathComponent("Sort receipts"),
-                                        trash: { _ in throw CocoaError(.fileWriteNoPermission) })
-        sortModel = screen == .sort ? try Self.sampleSort(home: sampleHome, state: RoomStateStore(directory: directory)) : nil
+        #if !ROOM_APP_STORE
+        sharingTrash = RoomFolderTrashModel(home: sampleHome, directory: directory.appendingPathComponent("Sharing receipts"),
+                                            trash: { _ in throw CocoaError(.fileWriteNoPermission) })
         #endif
         workspace = sampleHome.appendingPathComponent("Studio Projects", isDirectory: true)
         try FileManager.default.createDirectory(at: workspace.appendingPathComponent("Mobile Studio", isDirectory: true),
@@ -314,7 +309,7 @@ struct StoreScreenshotFixture: View {
         case .cachesReview: navigation.select(.clean)
         case .developer, .aiTools: navigation.select(.developer)
         case .memory: navigation.select(.memory)
-        case .caches, .sort: navigation.select(.clean)
+        case .caches: navigation.select(.clean)
         #if !ROOM_APP_STORE
         case .apps: navigation.select(.clean)
         #endif
@@ -455,24 +450,6 @@ struct StoreScreenshotFixture: View {
     }
 
     @ViewBuilder private var fixtureContent: some View {
-        #if !ROOM_APP_STORE
-        if let sortModel, showSort {
-            RoomShellView(navigation: navigation, insights: insights) {
-                RoomScreenScaffold(title: "Sort through", subtitle: nil, scrolls: false, chip: AnyView(
-                    Text("Sample files").font(RoomTokens.Typography.caption).foregroundStyle(RoomTokens.Ink.secondary)
-                )) {
-                    RoomSortView(model: sortModel, home: sortHome, folderTrash: sortTrash, close: { showSort = false })
-                }
-            }
-        } else {
-            otherContent
-        }
-        #else
-        otherContent
-        #endif
-    }
-
-    @ViewBuilder private var otherContent: some View {
         if screen == .onboarding {
             RoomOnboardingView(capacity: insights.volumeCapacity, isWorking: false, needsPicker: true,
                                onFinish: { _ in false }, debugStep: Self.option("--step").flatMap(Int.init)
@@ -577,10 +554,6 @@ struct StoreScreenshotFixture: View {
     private func prepare() async {
         guard !ready else { return }
         ready = true
-        if screen == .sort {
-            if CommandLine.arguments.contains("--hide") != RoomHideControl.shared.state.isOn { RoomHideControl.shared.toggle() }
-            return
-        }
         insights.refreshDiskCapacity()
         if screen == .share {
             if CommandLine.arguments.contains("--hide") != RoomHideControl.shared.state.isOn { RoomHideControl.shared.toggle() }
@@ -632,7 +605,7 @@ struct StoreScreenshotFixture: View {
             caches.scan()
             while caches.isScanning, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(30)) }
             caches.selectRecommended()
-        case .history, .onboarding, .space, .share, .tools, .part, .sort:
+        case .history, .onboarding, .space, .share, .tools, .part:
             break
         #if !ROOM_APP_STORE
         case .apps:
@@ -717,6 +690,9 @@ struct StoreScreenshotFixture: View {
             if let picked = Self.option("--pick") { insights.diskMap.select(picked) }
         case .caches, .overview:
             await prepareAmount()
+            #if !ROOM_APP_STORE
+            if Self.oneByOne { insights.requestedCleanUp = .oneByOne }
+            #endif
         case .cachesReview:
             #if ROOM_APP_STORE
             // The Store review asks for write access to folders the engine found itself, so check the sample npm cache.
@@ -742,7 +718,7 @@ struct StoreScreenshotFixture: View {
         #if !ROOM_APP_STORE
         if Self.shortPlan {
             let share = Self.sampleShare(in: workspace)
-            let sharing = RoomDeveloperSharing(folders: sortTrash) { _, _, _, _ in share }
+            let sharing = RoomDeveloperSharing(folders: sharingTrash) { _, _, _, _ in share }
             developer.attachSharing(sharing)
             sharing.reset(scheduled: true)
             await sharing.scan(projects: [], protecting: developer.sharingProtections) { _ in }
@@ -846,43 +822,8 @@ struct StoreScreenshotFixture: View {
         }
     }
 
-    private static func sampleSort(home: URL, state: RoomStateStore) throws -> RoomSortModel {
-        let pictures = home.appendingPathComponent("Pictures", isDirectory: true)
-        let folderCard = CommandLine.arguments.contains("--folder")
-        let current = pictures.appendingPathComponent(folderCard ? "Field studies" : "North coast panorama.png",
-                                                     isDirectory: folderCard)
-        try FileManager.default.createDirectory(at: folderCard ? current : pictures, withIntermediateDirectories: true)
-        if folderCard {
-            for index in 0..<6 {
-                try sampleCoast(at: current.appendingPathComponent("Study \(index + 1).png"), phase: Double(index))
-            }
-        } else {
-            try sampleCoast(at: current, phase: 0)
-        }
-        let changed = Date().addingTimeInterval(-420 * 86_400)
-        let kinds: [StorageKind] = [.media, .archives, .documents]
-        let items = (0..<48).map { index in
-            let stamp = FolderTrashStamp(device: 1, inode: UInt64(index + 1), modifiedAt: .init(seconds: 1),
-                                         changedAt: .init(seconds: 1), isDirectory: folderCard && index == 11)
-            return RoomSortItem(url: index == 11 ? current : pictures.appendingPathComponent("Archive \(index + 1).zip"),
-                                bytes: gb(3.5 - Double(index) * 0.065),
-                                changedAt: changed, fileCount: stamp.isDirectory ? 214 : 1,
-                                kind: kinds[index % kinds.count], installer: false, stamp: stamp)
-        }
-        var session = RoomSortSession(items)
-        for _ in 0..<9 { session.choose(.trash) }
-        session.choose(.keep)
-        session.choose(.later)
-        if CommandLine.arguments.contains("--done") {
-            while session.current != nil { session.choose(.keep) }
-        }
-        let model = RoomSortModel(store: RoomSortStore(writer: RoomStateWriter(store: state)))
-        model.debugInstall(session)
-        return model
-    }
-
-    /// A made-up coastal survey image. Each study uses a different stretch of the same coast.
-    private static func sampleCoast(at url: URL, phase: Double) throws {
+    /// A made-up coastal survey image.
+    private static func sampleCoast(at url: URL) throws {
         let width = 960, height = 640
         let space = CGColorSpace(name: CGColorSpace.sRGB)!
         let image = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
@@ -893,7 +834,7 @@ struct StoreScreenshotFixture: View {
         image.drawLinearGradient(CGGradient(colorsSpace: space, colors: sea as CFArray, locations: nil)!,
                                  start: .zero, end: CGPoint(x: width, y: height), options: [])
         func coast(_ x: Double) -> Double {
-            225 + 0.18 * x + 60 * sin(x / 175 + phase) + 24 * sin(x / 51 + phase)
+            225 + 0.18 * x + 60 * sin(x / 175) + 24 * sin(x / 51)
         }
         let land = CGMutablePath()
         land.move(to: CGPoint(x: 0, y: 0))
@@ -1163,11 +1104,21 @@ struct StoreScreenshotFixture: View {
             ("Pictures/Spring raw photos", 6.1, 8, true, 212, "media"),
             ("Downloads/Course videos", 4.2, 11, true, 38, "media"),
             ("Documents/Thesis scans", 1.8, 19, true, 640, "documents")]
-        return samples.map { path, size, months, directory, files, kind in
+            + (oneByOne ? [("Pictures/North coast panorama.png", 14.2, 14, false, 1, "media")] : [])
+        #if !ROOM_APP_STORE
+        if oneByOne {
+            try? FileManager.default.createDirectory(at: home.appendingPathComponent("Pictures"), withIntermediateDirectories: true)
+            try? sampleCoast(at: home.appendingPathComponent("Pictures/North coast panorama.png"))
+        }
+        #endif
+        return samples.enumerated().map { index, sample in
+            let (path, size, months, directory, files, kind) = sample
             var item = UntouchedItem(url: home.appendingPathComponent(path), bytes: gb(size),
                                      changedAt: Date().addingTimeInterval(-months * 30.4 * 86_400), isDirectory: directory,
                                      fileCount: files, kind: kind)
             item.scannedDevice = sampleDevice
+            item.stamp = FolderTrashStamp(device: sampleDevice, inode: UInt64(index + 1), modifiedAt: .init(seconds: 1),
+                                          changedAt: .init(seconds: 1), isDirectory: directory)
             return item
         }
     }
