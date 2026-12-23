@@ -268,6 +268,101 @@ struct DeveloperProjectScannerTests {
         #expect(scan.partial)
     }
 
+    @Test func measuringSkipsWhatItIsToldToAndNoticesCheckouts() throws {
+        let home = try Home()
+        defer { home.remove() }
+        try home.file("build/x/.git/HEAD")
+        try home.file("build/kept/a")
+        try home.write("build/skip/big", String(repeating: "x", count: 20_000))
+        try home.file("build/kept/alone")
+        try home.file("tools/checkouts/x/.git/HEAD")
+        try home.file("tools/_deps/x-src/.git")
+        try home.file("linked/keep")
+        try FileManager.default.createSymbolicLink(at: home.url.appendingPathComponent("linked/.git"),
+                                                   withDestinationURL: home.url.appendingPathComponent("tools"))
+        func path(_ relative: String) -> String { home.url.appendingPathComponent(relative).path }
+        typealias Scanner = DeveloperProjectScanner
+        let walks: [(URL, Set<String>) -> Scanner.Size] = [
+            { url, skipping in
+                // nil is a failure here: it is read as a partial answer, which no expectation below allows.
+                Scanner.bulkMeasure(url, maximumEntries: 1_000, deadline: .distantFuture, stop: .init(),
+                                    skipping: skipping) ?? .init(partial: true)
+            },
+            { Scanner.walkMeasure($0, maximumEntries: 1_000, deadline: .distantFuture, stop: .init(), skipping: $1) },
+        ]
+        var results: [[Scanner.Size]] = []
+        for walk in walks {
+            let build = home.url.appendingPathComponent("build")
+            let whole = walk(build, [])
+            let less = walk(build, [path("build/skip"), path("build/kept/alone")])
+            #expect(!whole.partial && !less.partial)
+            #expect(whole.containsCheckout && less.containsCheckout)
+            #expect(whole.files == 4 && less.files == 2)
+            #expect(less.bytes < whole.bytes - 16_000)
+            #expect(less.entries < whole.entries)
+            #expect(!walk(build, [path("build/x")]).containsCheckout)
+            #expect(!walk(home.url.appendingPathComponent("tools"), []).containsCheckout)
+            // Only a folder inside the measured one excuses a checkout.
+            #expect(walk(home.url.appendingPathComponent("tools/checkouts"), []).containsCheckout)
+            #expect(walk(home.url.appendingPathComponent("linked"), []).containsCheckout)
+            results.append([whole, less])
+        }
+        for (bulk, portable) in zip(results[0], results[1]) {
+            #expect(bulk.bytes == portable.bytes)
+            #expect(bulk.files == portable.files)
+            #expect(bulk.newest == portable.newest)
+            #expect(bulk.containsCheckout == portable.containsCheckout)
+        }
+    }
+
+    @Test func theBulkReadAnswersForFoldersAndAgreesWithTheWalk() throws {
+        let home = try Home()
+        defer { home.remove() }
+        let long = String(repeating: "long-folder-name-", count: 12)
+        try home.write("tree/a/one", String(repeating: "x", count: 20_000))
+        try home.file("tree/\(long)/b/two")
+        try home.write("tree/\(long)/\(long)", "x")
+        try home.folder("tree/empty")
+        try home.folder("tree/Old.xcarchive")
+        let tree = home.url.appendingPathComponent("tree")
+        try FileManager.default.createSymbolicLink(at: tree.appendingPathComponent("a/link"),
+                                                   withDestinationURL: home.url)
+        try FileManager.default.linkItem(at: tree.appendingPathComponent("a/one"),
+                                         to: tree.appendingPathComponent("\(long)/again"))
+        try home.file("outside")
+        try FileManager.default.linkItem(at: home.url.appendingPathComponent("outside"),
+                                         to: tree.appendingPathComponent("a/shared"))
+
+        let bulk = try #require(DeveloperProjectScanner.bulkMeasure(tree, maximumEntries: 1_000,
+                                                                    deadline: .distantFuture, stop: .init()))
+        let portable = DeveloperProjectScanner.walkMeasure(tree, maximumEntries: 1_000, deadline: .distantFuture,
+                                                           stop: .init())
+        #expect(bulk.files == 5)
+        #expect(bulk.bytes >= 20_000)
+        #expect(bulk.shared && bulk.containsArchive && !bulk.partial)
+        #expect(bulk.bytes == portable.bytes)
+        #expect(bulk.files == portable.files)
+        #expect(bulk.newest == portable.newest)
+        #expect(bulk.shared == portable.shared)
+        #expect(bulk.partial == portable.partial)
+        #expect(bulk.containsArchive == portable.containsArchive)
+        #expect(bulk.containsCheckout == portable.containsCheckout)
+        #expect(bulk.scannedDevice == portable.scannedDevice)
+    }
+
+    /// Every Mac has other volumes mounted under /System/Volumes. Data shares the folder's own device number
+    /// and is far too big to walk.
+    @Test func aVolumeMountedInsideLeavesTheMeasurementPartial() throws {
+        let volumes = URL(fileURLWithPath: "/System/Volumes", isDirectory: true)
+        let data: Set<String> = ["/System/Volumes/Data"]
+        let portable = DeveloperProjectScanner.walkMeasure(volumes, maximumEntries: 10_000,
+            deadline: Date().addingTimeInterval(5), stop: .init(), skipping: data)
+        #expect(portable.partial && portable.entries < 10_000)
+        let bulk = try #require(DeveloperProjectScanner.bulkMeasure(volumes, maximumEntries: 10_000,
+            deadline: Date().addingTimeInterval(5), stop: .init(), skipping: data))
+        #expect(bulk.partial && bulk.entries < 10_000)
+    }
+
     private struct Home {
         let url: URL
         init() throws {

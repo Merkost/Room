@@ -22,13 +22,14 @@ enum RoomAgentWorktreeHint {
     }
 
     /// A Developer scan wins once it exists; until then the Clean Up check's measurement stands in.
-    static func suggestedBytes(scanned: Int64?, measured: Int64) -> Int64? {
-        let bytes = scanned ?? measured
-        return bytes >= heavyBytes ? bytes : nil
-    }
+    static func total(scanned: Int64?, measured: Int64) -> Int64 { scanned ?? measured }
 
-    static func line(bytes: Int64, hidden: Bool) -> String {
-        "Agent worktrees take \(RoomCachesVisibility.figure(RoomFormat.gb(bytes), hidden: hidden))"
+    /// Clean Up's line, or nil below the limit. Once the builds are known they speak alone: heavy worktrees with
+    /// little to take from them would open a list with nothing much in it.
+    static func line(builds: Int64?, total: Int64?, hidden: Bool) -> String? {
+        guard let bytes = builds ?? total, bytes >= heavyBytes else { return nil }
+        let figure = RoomCachesVisibility.figure(RoomFormat.gb(bytes), hidden: hidden)
+        return builds == nil ? "Agent worktrees take \(figure)" : "\(figure) of builds in agent worktrees"
     }
 
     static let actionTitle = "Review in Developer"

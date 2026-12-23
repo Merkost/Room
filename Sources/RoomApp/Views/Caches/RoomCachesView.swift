@@ -67,8 +67,8 @@ struct RoomCachesView: View {
     let inspect: (RoomSource) -> Void
     let showHidden: () -> Void
     let restore: (RoomActivity) -> Void
-    /// Heavy agent worktrees (already over the threshold), or nil. Never cleaned here.
-    var agentWorktreeBytes: Int64? = nil
+    /// What to say about heavy agent worktrees, or nil. Never cleaned here.
+    var agentWorktreeLine: String? = nil
     var reviewWorktrees: (() -> Void)? = nil
     let cleanUp: RoomCleanUpModel
     let developer: RoomDeveloperModel
@@ -405,8 +405,8 @@ struct RoomCachesView: View {
             if model.hasReport || model.isPartialScan {
                 placesList(items, groups: groups)
             }
-            if let bytes = agentWorktreeBytes, let reviewWorktrees, !model.isScanning {
-                worktreeHint(bytes, review: reviewWorktrees)
+            if let line = agentWorktreeLine, let reviewWorktrees, !model.isScanning {
+                worktreeHint(line, review: reviewWorktrees)
             }
             if model.hasReport || model.isPartialScan, allClear, items.isEmpty { places(checked: true) }
             if let store = model.ignoreStore, !store.rules.isEmpty {
@@ -679,9 +679,9 @@ struct RoomCachesView: View {
     }
 
     /// One quiet line and one secondary button; Developer does the reviewing.
-    private func worktreeHint(_ bytes: Int64, review: @escaping () -> Void) -> some View {
+    private func worktreeHint(_ line: String, review: @escaping () -> Void) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: RoomTokens.Space.inner) {
-            Text(RoomAgentWorktreeHint.line(bytes: bytes, hidden: hidden))
+            Text(line)
                 .font(RoomTokens.Typography.body)
                 .foregroundStyle(RoomTokens.Ink.secondary)
                 .fixedSize(horizontal: false, vertical: true)

@@ -38,3 +38,36 @@ import Testing
         #expect(chips.last?.unused == true && chips.last?.detail == "No references found · \(RoomFormat.gb(1_200_000_000))")
     }
 }
+
+extension RoomDeveloperPageTests {
+    @Test func worktreeBuildsComeAfterOldBuildsAndBeforeUnusedVersions() {
+        let headline = RoomDeveloperHeadline(unreferenced: 14_000_000_000)
+        func page(_ clearable: Int64) -> RoomDeveloperPage {
+            RoomDeveloperPage.make(headline: headline, worktreesBytes: 22_000_000_000, projects: 2,
+                                   clearable: clearable, worktreeBuilds: 12_000_000_000)
+        }
+        #expect(page(6_000_000_000).supporting == "\(RoomFormat.gb(6_000_000_000)) of it is old builds")
+        #expect(page(0).supporting == "\(RoomFormat.gb(12_000_000_000)) of it is builds in worktrees")
+        #expect(page(0).supportingHasSize)
+    }
+
+    @Test func aPartlyMeasuredWorktreeMakesTheTotalALowerBound() {
+        let page = RoomDeveloperPage.make(headline: .init(), worktreesBytes: 2_000_000_000, projects: 0,
+                                          worktreesPartial: true)
+        #expect(page.headline.figure == RoomFormat.lowerBound(2_000_000_000))
+    }
+
+    @Test func theNoteNamesTicksInAListThatIsNotShowing() {
+        func note(_ shown: RoomDeveloperPage.Kind, _ projects: Int, _ worktrees: Int, hidden: Bool = false) -> String? {
+            RoomDeveloperWords.reviewNote(shown: shown, projects: projects, worktrees: worktrees, hidden: hidden)
+        }
+        #expect(note(.devices, 2, 1) == "Review 2 projects and 1 worktree")
+        #expect(note(.devices, 1, 0) == "Review 1 project")
+        #expect(note(.devices, 0, 3) == "Review 3 worktrees")
+        #expect(note(.projects, 2, 0) == nil && note(.worktrees, 0, 2) == nil && note(.devices, 0, 0) == nil)
+        #expect(note(.projects, 2, 1) == "Review 2 projects and 1 worktree")
+        #expect(note(.devices, 2, 1, hidden: true) == "Review selected projects and worktrees")
+        #expect(note(.devices, 0, 1, hidden: true) == "Review selected worktrees")
+        #expect(note(.devices, 2, 0, hidden: true) == "Review selected projects")
+    }
+}

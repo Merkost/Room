@@ -374,7 +374,15 @@ struct StoreScreenshotFixture: View {
             caches.debugActivity = Self.richReceipts()
             insights.debugSeedMemory(Self.memoryCurve())
             #if !ROOM_APP_STORE
-            agentWork.debugInstall(Self.richWorktrees(home: sampleHome))
+            // `--unchecked` adds worktrees only the older sheet knows, and long names.
+            let unchecked = CommandLine.arguments.contains("--unchecked")
+            agentWork.debugInstall(Self.richWorktrees(home: sampleHome, unchecked: unchecked))
+            developer.debugInstall(worktreeScan: Self.richWorktreeBuilds(home: sampleHome))
+            // `--worktrees` opens that list as Clean Up's link does; `--ticked` ticks a whole row and a partly held one.
+            if CommandLine.arguments.contains("--worktrees") { developer.requestedKind = .worktrees }
+            if CommandLine.arguments.contains("--ticked") {
+                for row in developer.worktreeRows.ready.prefix(2) { developer.toggleWorktree(row.id) }
+            }
             #endif
         }
         if screen == .aiTools {
@@ -1225,19 +1233,56 @@ struct StoreScreenshotFixture: View {
     }
 
     #if !ROOM_APP_STORE
-    private static func richWorktrees(home: URL) -> AgentWorkReport {
+    private static func richWorktrees(home: URL, unchecked: Bool) -> AgentWorkReport {
         let rows: [(String, String, AgentWorkOwner, Double, Int)] = [
             ("atlas-offline", "release/2.0.0", .claude, 4.2, 3), ("sketchbook-sync", "release/redesign", .codex, 1.3, 0),
             ("lantern-ui", "merged", .codex, 0.8, 0)]
+            + (unchecked ? [("release-notes-review", "docs/notes", .codex, 1.9, 0),
+                            ("spike-renderer", "spike", .codex, 0.6, 0)] : [])
         let items = rows.map { name, branch, owner, size, changed in
             AgentWorkItem(id: name, url: home.appendingPathComponent(".codex/worktrees/" + name), title: name, owner: owner,
-                repositoryURL: nil, gitAdminURL: nil, gitCommonURL: nil, branch: branch, head: nil,
+                repositoryURL: unchecked ? home.appendingPathComponent("Studio Projects/atlas") : nil,
+                gitAdminURL: nil, gitCommonURL: nil, branch: branch, head: nil,
                 lastActivityAt: Date().addingTimeInterval(-86_400 * 3), allocatedBytes: gb(size), isPartial: false,
                 changedCount: changed, untrackedCount: 0, ignoredCount: 0, processIDs: [], isLinkedWorktree: true,
                 isLocked: false, isPrunable: false, heldReasons: [], pushVerification: .notChecked)
         }
         return AgentWorkReport(id: UUID(), scannedAt: Date(), items: items, processAssociations: [], issues: [],
                                cancelled: false, isPartial: false)
+    }
+
+    /// The same three worktrees as `richWorktrees`, two more with builds and one without. `--no-builds` leaves every
+    /// one of them without, and `--unchecked` adds one with a long name and one with a long project.
+    private static func richWorktreeBuilds(home: URL) -> WorktreeBuildScan {
+        typealias Folder = (name: String, size: Double, kind: DeveloperProjectKind, hold: WorktreeBuildHold?)
+        let now = Date()
+        func tree(_ name: String, _ project: String, hoursAgo: Double, other: Double,
+                  _ folders: [Folder]) -> WorktreeBuilds {
+            let tree = home.appendingPathComponent(".codex/worktrees/" + name, isDirectory: true)
+            let kept = CommandLine.arguments.contains("--no-builds") ? [] : folders
+            return WorktreeBuilds(tree: tree, repository: home.appendingPathComponent("Studio Projects/" + project),
+                branch: "work/" + name, tool: "Codex",
+                builds: kept.map {
+                    WorktreeBuild(url: tree.appendingPathComponent($0.name, isDirectory: true), name: $0.name,
+                                  proof: .rule($0.kind), bytes: gb($0.size), device: 1, inode: 1, hold: $0.hold)
+                },
+                otherBytes: gb(other), partial: false, lastChanged: now.addingTimeInterval(-hoursAgo * 3_600), inUse: false)
+        }
+        let long = CommandLine.arguments.contains("--unchecked")
+            ? [tree("rebuild-the-onboarding-flow-with-offline-sync-and-retries", "atlas",
+                    hoursAgo: 14, other: 0.9, [("node_modules", 4.6, .node, nil)]),
+               tree("ios-fix", "customer-workspace-mobile-and-web-monorepo",
+                    hoursAgo: 14, other: 0.5, [("node_modules", 4.1, .node, nil)])] : []
+        return WorktreeBuildScan(worktrees: long + [
+            tree("atlas-offline", "atlas", hoursAgo: 14, other: 1.4,
+                 [("node_modules", 2.9, .node, nil), (".next", 0.8, .node, nil)]),
+            tree("sketchbook-sync", "sketchbook", hoursAgo: 26, other: 0.7,
+                 [("node_modules", 2.2, .node, nil), ("target", 1.1, .rust, .written(now.addingTimeInterval(-25 * 60)))]),
+            tree("lantern-ui", "lantern", hoursAgo: 0, other: 0.6, [("node_modules", 3.4, .node, .inUse)]),
+            tree("new-icons", "notes", hoursAgo: 0.2, other: 0.2,
+                 [(".next", 0.9, .node, .written(now.addingTimeInterval(-12 * 60)))]),
+            tree("docs-pass", "notes", hoursAgo: 90, other: 0.1, []),
+        ], unchecked: 0, scannedAt: now)
     }
     #endif
 

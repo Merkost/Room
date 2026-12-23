@@ -356,6 +356,10 @@ struct RoomDeveloperScanAllTests {
     private(set) var stops = 0
     var isBusy = false
     var measuredBytes: Int64?
+    #if !ROOM_APP_STORE
+    var measuredItems: [AgentWorkItem] { [] }
+    var onWorktreeMoved: ((URL) -> Void)?
+    #endif
     private var waiter: CheckedContinuation<Void, Never>?
     func scan() { scans += 1; isScanning = true }
     func stop() { stops += 1; finish() }

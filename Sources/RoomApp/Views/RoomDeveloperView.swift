@@ -58,19 +58,21 @@ struct RoomDeveloperView: View {
             || model.projectScan != nil
     }
 
-    private var worktreesBytes: Int64 {
+    private var worktreeBuildBytes: Int64 {
         #if ROOM_APP_STORE
         0
         #else
-        agentWork.report?.items.reduce(Int64(0)) { $0 + $1.allocatedBytes } ?? 0
+        model.worktreeBuildBytes ?? 0
         #endif
     }
 
     private var page: RoomDeveloperPage {
-        .make(headline: model.headline, worktreesBytes: worktreesBytes, projects: projectCount,
+        let worktrees = model.worktreesSize
+        return .make(headline: model.headline, worktreesBytes: worktrees.bytes, projects: projectCount,
               clearable: canTick ? RoomDeveloperBuildFolders.bytes(model.projectScan, selection: model.suggestedProjects,
                                                                        keepingDependencies: model.keepDependencies,
-                                                                       keptProjects: model.keptDependencyProjects) : 0)
+                                                                       keptProjects: model.keptDependencyProjects) : 0,
+              worktreeBuilds: worktreeBuildBytes, worktreesPartial: worktrees.partial)
     }
 
     /// Projects of every kind: the build-folder search and the Gradle and Xcode review, counted once.
@@ -147,6 +149,15 @@ struct RoomDeveloperView: View {
         .roomDock(dockMain, side: dockSide)
         .onChange(of: hide.masksNow) { if hide.masksNow { query = "" } }
         .onChange(of: model.isScanning) { if model.isScanning { query = "" } }
+        #if !ROOM_APP_STORE
+        // Also on appearing: Clean Up asks before this screen exists.
+        .onChange(of: model.requestedKind, initial: true) {
+            guard let kind = model.requestedKind else { return }
+            chosen = kind
+            query = ""
+            model.requestedKind = nil
+        }
+        #endif
         .sheet(isPresented: $showingProjectKeeps) {
             RoomProjectKeepsSheet(model: model)
         }
@@ -218,12 +229,27 @@ struct RoomDeveloperView: View {
         if scanStopped, !unread.isEmpty { return "Not scanned yet: \(unread.formatted(.list(type: .and)))." }
         #if !ROOM_APP_STORE
         if !model.isScanning, model.sharedAssets?.incomplete == true { return "Some worktrees couldn’t be compared." }
-        #endif
-        if canTick, !model.isScanning, page.shown(chosen) != .projects, !model.buildSelection.isEmpty {
-            let count = model.buildSelection.count
-            return hide.masksNow ? "Review selected projects" : "Review \(count) \(count == 1 ? "project" : "projects")"
+        // Only beside its own list: one unreadable worktree must not hide what is ticked everywhere else.
+        if !model.isScanning, RoomDeveloperWords.saysUnchecked(model.worktreeScan?.unchecked ?? 0, shown: page.shown(chosen),
+                                                              listed: page.rooms.contains { $0.kind == .worktrees }) {
+            return "Some worktrees couldn’t be checked."
         }
-        return model.headline.partial || model.projectSearchPartial ? "Sizes marked ≥ are lower bounds." : nil
+        #endif
+        if canTick, !model.isScanning,
+           let line = RoomDeveloperWords.reviewNote(shown: page.shown(chosen), projects: model.buildSelection.count,
+                                                    worktrees: tickedWorktreeCount, hidden: hide.masksNow) {
+            return line
+        }
+        return model.headline.partial || model.projectSearchPartial || model.worktreesSize.partial
+            ? "Sizes marked ≥ are lower bounds." : nil
+    }
+
+    private var tickedWorktreeCount: Int {
+        #if ROOM_APP_STORE
+        0
+        #else
+        model.worktreeSelection.count
+        #endif
     }
 
     /// What a stopped scan never reached.
@@ -249,8 +275,13 @@ struct RoomDeveloperView: View {
     }
 
     private func reviewBuildFolders() {
-        guard let folderTrash, let review = folderTrash.review(buildFolders: model.selectedBuildFolders) else { return }
-        buildReview = review
+        guard let folderTrash else { return }
+        #if ROOM_APP_STORE
+        buildReview = folderTrash.review(buildFolders: model.selectedBuildFolders)
+        #else
+        buildReview = folderTrash.review(buildFolders: model.selectedBuildFolders,
+                                         worktreeBuilds: model.selectedWorktreeBuilds)
+        #endif
     }
 
     private var dockMain: RoomDockAction {
@@ -322,7 +353,7 @@ struct RoomDeveloperView: View {
                     chosen = kind
                 }
             }
-            GeometryReader { area in list(shown, width: area.size.width) }
+            GeometryReader { area in openList(shown, width: area.size.width) }
         }
     }
 
@@ -341,6 +372,20 @@ struct RoomDeveloperView: View {
             RoomDeveloperLargest.worktrees(agentWork.report)
             #endif
         }
+    }
+
+    /// Worktrees have rows of their own once a check has looked for their builds and they can be ticked.
+    @ViewBuilder private func openList(_ kind: RoomDeveloperPage.Kind, width: CGFloat) -> some View {
+        #if ROOM_APP_STORE
+        list(kind, width: width)
+        #else
+        if kind == .worktrees, canTick, model.worktreeScan != nil {
+            RoomDeveloperWorktreeList(model: model, query: $query, width: width, precise: preciseSelection)
+                .id(kind)
+        } else {
+            list(kind, width: width)
+        }
+        #endif
     }
 
     private func list(_ kind: RoomDeveloperPage.Kind, width: CGFloat) -> some View {
@@ -386,9 +431,7 @@ struct RoomDeveloperView: View {
         case .projects:
             HStack(spacing: RoomTokens.Space.inner) {
                 if canTick, model.projectScan?.projects.contains(where: RoomDeveloperBuildFolders.hasDependencies) == true {
-                    Toggle("Keep dependencies", isOn: $model.keepDependencies)
-                        .toggleStyle(.checkbox)
-                        .help("Skip packages and mixed build folders.")
+                    RoomKeepDependenciesToggle(model: model)
                 } else if ticking { Text("Tick to clear old builds") }
                 if projectCount > 0 || model.report?.toolchains.contains(where: { $0.breakdown != nil }) == true {
                     Button("Details") { showsContents = true }
@@ -412,15 +455,22 @@ struct RoomDeveloperView: View {
     }
 
     /// As wide as the list allows beside a bar and a size.
-    static func nameColumn(width: CGFloat) -> CGFloat {
-        min(RoomTokens.Developer.nameColumnMax, max(RoomTokens.Developer.nameColumnMin, width - RoomTokens.Developer.besideName))
+    static func nameColumn(width: CGFloat, most: CGFloat = RoomTokens.Developer.nameColumnMax) -> CGFloat {
+        min(most, max(RoomTokens.Developer.nameColumnMin, width - RoomTokens.Developer.besideName))
     }
 
     /// Whole-unit sizes of the ticked projects would not add up to the review's figure, so both show one decimal.
     private var preciseSelection: Bool {
         let selection = model.buildSelection
-        let rows = rows(.projects).filter { selection.contains($0.id) && $0.buildBytes > 0 }
-        return RoomFormat.disagrees(rows.map(\.buildBytes), total: model.selectedBuildBytes)
+        let projects = rows(.projects).filter { selection.contains($0.id) && $0.buildBytes > 0 }.map(\.buildBytes)
+        #if ROOM_APP_STORE
+        let parts = projects
+        #else
+        // Each ticked worktree shows its builds' size too.
+        let parts = projects + Dictionary(grouping: model.selectedWorktreeBuilds, by: \.origin.tree)
+            .values.map { RoomDeveloperPresentation.sum($0.map(\.build.bytes)) }
+        #endif
+        return RoomFormat.disagrees(parts, total: model.selectedBuildBytes)
     }
 
     private func evidence<Leading: View>(_ row: RoomDeveloperLargestRow, kind: RoomDeveloperPage.Kind, width: CGFloat, going: Int64? = nil,
@@ -474,7 +524,7 @@ struct RoomDeveloperView: View {
         let folders = project.map { RoomDeveloperBuildFolders.movable($0, keepingDependencies: model.keepDependencies, keptProjects: model.keptDependencyProjects) } ?? []
         // A ticked row whose size is all build folders shows the decimal its total needs to add up.
         let value = on && row.bytes == row.buildBytes && precise ? RoomFormat.precise(row.bytes) : nil
-        return Button { model.toggleBuildFolders(row.id) } label: {
+        return RoomTickRow { model.toggleBuildFolders(row.id) } label: {
             evidence(row, kind: kind, width: width, going: on ? row.buildBytes : 0, value: value) {
                 HStack(spacing: RoomTokens.Space.row) {
                     if held { Image(systemName: "lock").foregroundStyle(RoomTokens.Ink.secondary) }
@@ -482,11 +532,7 @@ struct RoomDeveloperView: View {
                     RoomThingIcon(path: row.path, name: row.name, fallback: row.glyph, project: row.project)
                 }
             }
-            .padding(.horizontal, RoomTokens.Space.row)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(RoomHoverButtonStyle(cornerRadius: RoomTokens.Radius.row))
-        .padding(.horizontal, -RoomTokens.Space.row)
         .disabled(model.isScanning || held)
         .help(held ? "Kept by your selection or a Never Suggest rule." : hide.masksNow ? "" : ([project.map(RoomDeveloperBuildFolders.summary) ?? ""]
             + folders.map { "\($0.name)  \(RoomFormat.gb($0.bytes))" }).joined(separator: "\n"))
@@ -716,6 +762,33 @@ struct RoomDeveloperView: View {
                 commit: { model.commitRemoval(location) }, undo: { model.undoRemoval(location) })
                 .help("Room stops reading this folder. Nothing in it is changed or deleted. Folder access is managed in Settings.")
         }
+    }
+}
+
+/// The one switch for keeping dependencies, beside the Projects list and the Worktrees list.
+struct RoomKeepDependenciesToggle: View {
+    @Bindable var model: RoomDeveloperModel
+
+    var body: some View {
+        Toggle("Keep dependencies", isOn: $model.keepDependencies)
+            .toggleStyle(.checkbox)
+            .help("Skip packages and mixed build folders.")
+    }
+}
+
+/// A row that ticks: the whole width takes the click and the wash reaches past the text.
+struct RoomTickRow<Label: View>: View {
+    let action: () -> Void
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        Button(action: action) {
+            label()
+                .padding(.horizontal, RoomTokens.Space.row)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(RoomHoverButtonStyle(cornerRadius: RoomTokens.Radius.row))
+        .padding(.horizontal, -RoomTokens.Space.row)
     }
 }
 

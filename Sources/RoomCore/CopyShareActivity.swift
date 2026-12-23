@@ -11,6 +11,7 @@ struct CopyShareActivity {
     }
     private let busy: Set<Identity>
     private let occupied: Set<URL>
+    private let tracked: Set<URL>
     private let checked: ContinuousClock.Instant
     var expired: Bool { checked.duration(to: .now) >= .seconds(1) }
 
@@ -22,6 +23,9 @@ struct CopyShareActivity {
     func contains(_ checkout: CopyShareCheckout) -> Bool {
         occupied.contains(checkout.tree) || occupied.contains(checkout.admin)
     }
+
+    /// A tree that wasn't tracked can't be answered for, so it counts as used.
+    func isUsed(_ tree: URL) -> Bool { !tracked.contains(tree) || occupied.contains(tree) }
 
     enum Scope { case all, here, otherApps }
 
@@ -45,17 +49,22 @@ struct CopyShareActivity {
         var watched: [String: URL] = [:]
         for tree in tracking { watched[tree.path] = tree }
         let shortest = watched.keys.map(\.utf8.count).min() ?? 0
-        func observe(_ node: inout vnode_info_path) {
-            guard node.vip_vi.vi_stat.vst_uid == uid else { return }
-            var path = withUnsafeBytes(of: &node.vip_path) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        func observe(_ path: String) {
+            var path = path
             while path.utf8.count >= shortest {
                 if let url = watched[path] { usedRoots.insert(url); break }
                 guard let slash = path.lastIndex(of: "/") else { break }
                 path.removeSubrange(slash...)
             }
         }
+        func observe(_ node: inout vnode_info_path) {
+            guard node.vip_vi.vi_stat.vst_uid == uid else { return }
+            observe(withUnsafeBytes(of: &node.vip_path) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) })
+        }
+        // PROC_PIDPATHINFO_MAXSIZE, which Swift doesn't import.
+        var program = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
         let stride = MemoryLayout<proc_fdinfo>.stride
-        for pid in pids where pid > 0 && (scope != .otherApps || pid != getpid()) {
+        for pid in pids where pid > 0 {
             guard !stop.isStopped else { return nil }
             if !watched.isEmpty {
                 var paths = proc_vnodepathinfo()
@@ -63,7 +72,12 @@ struct CopyShareActivity {
                 if proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &paths, amount) == amount {
                     observe(&paths.pvi_cdir)
                 }
+                let written = proc_pidpath(pid, &program, UInt32(program.count))
+                if written > 0 { observe(String(decoding: program.prefix(Int(written)), as: UTF8.self)) }
             }
+            // Room's own open files are its scans and previews. The program it runs from and its folder count,
+            // so that a build of Room kept in a worktree is never moved from under it.
+            if scope == .otherApps && pid == getpid() { continue }
             let length = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
             // macOS hides protected processes. The per-file locks and final identity
             // and byte comparisons apply even to files absent from this snapshot.
@@ -97,6 +111,7 @@ struct CopyShareActivity {
         }
         busy = result
         occupied = usedRoots
+        tracked = tracking
         checked = .now
     }
 }
